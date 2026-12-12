@@ -1,0 +1,199 @@
+// Client of the workspace API. Every request that writes carries the CSRF
+// token; every error comes back as an ApiError holding the server's message.
+
+import { readSSE } from "./sse";
+import type {
+  ApiErrorBody,
+  Batch,
+  Lease,
+  Message,
+  Session,
+  ToolStatus,
+  Turn,
+  Workspace,
+} from "./types";
+
+export class ApiError extends Error {
+  /** HTTP status, 0 when the request did not reach the server. */
+  readonly status: number;
+  readonly code: string;
+  readonly body: ApiErrorBody;
+
+  constructor(status: number, body: ApiErrorBody) {
+    super(body.message);
+    this.status = status;
+    this.code = body.code;
+    this.body = body;
+  }
+
+  /**
+   * True when the server may not have seen the request, or failed in a way
+   * the same request could get past: the caller may send it again as is.
+   */
+  get transient(): boolean {
+    return this.status === 0 || this.status >= 500 || this.code === "storage_unavailable";
+  }
+}
+
+const NETWORK: ApiErrorBody = {
+  code: "network",
+  message: "Le serveur ne répond pas. Vérifiez la connexion puis réessayez.",
+};
+
+export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface StepHandlers {
+  onDelta(content: string): void;
+  onMessage(message: Message): void;
+}
+
+export interface StepOutcome {
+  turn: Turn | null;
+}
+
+export class Api {
+  readonly workspace: string;
+  #csrf: string;
+  #fetch: FetchFn;
+  /** Called on a 401: the session is gone. */
+  onUnauthenticated: () => void = () => {};
+
+  constructor(workspace: string, csrf: string, fetchFn: FetchFn = (input, init) => fetch(input, init)) {
+    this.workspace = workspace;
+    this.#csrf = csrf;
+    this.#fetch = fetchFn;
+  }
+
+  get base(): string {
+    return `/api/workspaces/${encodeURIComponent(this.workspace)}`;
+  }
+
+  async #send(method: string, path: string, body?: BodyInit | object | null, signal?: AbortSignal): Promise<Response> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    let payload: BodyInit | undefined;
+    if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = this.#csrf;
+    if (body instanceof Blob || body instanceof Uint8Array || body instanceof ArrayBuffer) {
+      headers["Content-Type"] = "application/octet-stream";
+      payload = body as BodyInit;
+    } else if (body !== undefined && body !== null) {
+      headers["Content-Type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
+
+    let response: Response;
+    try {
+      response = await this.#fetch(path, { method, headers, body: payload, credentials: "same-origin", signal });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      throw new ApiError(0, NETWORK);
+    }
+
+    if (!response.ok) throw await this.#error(response);
+    return response;
+  }
+
+  async #error(response: Response): Promise<ApiError> {
+    let body: ApiErrorBody | undefined;
+    try {
+      const parsed = await response.json();
+      if (parsed && typeof parsed.error === "object") body = parsed.error;
+    } catch {
+      // Not JSON: a proxy, or a crash.
+    }
+    if (response.status === 401) this.onUnauthenticated();
+    return new ApiError(
+      response.status,
+      body ?? { code: response.status >= 500 ? "internal" : "http", message: `Le serveur a répondu ${response.status}.` },
+    );
+  }
+
+  async #json<T>(method: string, path: string, body?: object | null, signal?: AbortSignal): Promise<T> {
+    const response = await this.#send(method, path, body, signal);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+
+  session(holder: string): Promise<Session> {
+    return this.#json("GET", `${this.base}/session?holder=${encodeURIComponent(holder)}`);
+  }
+
+  lease(holder: string, takeover = false): Promise<Lease> {
+    return this.#json("POST", `${this.base}/lease`, { holder, takeover });
+  }
+
+  async putBlob(sha: string, bytes: Uint8Array): Promise<void> {
+    await this.#send("PUT", `${this.base}/blobs/${sha}`, bytes);
+  }
+
+  async getBlob(sha: string): Promise<Uint8Array> {
+    const response = await this.#send("GET", `${this.base}/blobs/${sha}`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  commit(batch: Batch): Promise<{ revision: number; replayed: boolean }> {
+    return this.#json("POST", `${this.base}/commits`, batch);
+  }
+
+  async saveAgentState(reads: Record<string, string>, cwd: string): Promise<void> {
+    await this.#json("PUT", `${this.base}/agent-state`, { reads, cwd });
+  }
+
+  async patchWorkspace(patch: { name?: string; model_id?: string }): Promise<Workspace> {
+    return (await this.#json<{ workspace: Workspace }>("PATCH", this.base, patch)).workspace;
+  }
+
+  startTurn(content: string, holder: string): Promise<{ turn: Turn; message: Message }> {
+    return this.#json("POST", `${this.base}/turns`, { content, holder });
+  }
+
+  /**
+   * Runs one step of a turn. Deltas and messages are handed over as they
+   * arrive; an error event throws an ApiError, an abort throws the abort.
+   */
+  async step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<StepOutcome> {
+    const response = await this.#send("POST", `${this.base}/turns/${turnID}/steps`, null, signal);
+    if (!response.body) throw new ApiError(0, NETWORK);
+
+    let outcome: StepOutcome | null = null;
+    let failure: ApiError | null = null;
+
+    await readSSE(response.body, ({ event, data }) => {
+      let parsed: any;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        return;
+      }
+      switch (event) {
+        case "delta":
+          if (typeof parsed?.content === "string") handlers.onDelta(parsed.content);
+          break;
+        case "message":
+          handlers.onMessage(parsed as Message);
+          break;
+        case "done":
+          outcome = { turn: (parsed?.turn as Turn) ?? null };
+          break;
+        case "error":
+          failure = new ApiError(200, parsed?.error ?? { code: "internal", message: "Erreur pendant le tour." });
+          break;
+      }
+    });
+
+    if (failure) throw failure;
+    if (!outcome) throw new ApiError(0, { code: "network", message: "Le flux de réponse a été coupé avant la fin." });
+    return outcome;
+  }
+
+  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<{ message: Message; replayed: boolean }> {
+    return this.#json("POST", `${this.base}/turns/${turnID}/tool-results`, { tool_call_id: callID, content, status });
+  }
+
+  invokeTool(turnID: string, callID: string, signal?: AbortSignal): Promise<{ message: Message; replayed: boolean }> {
+    return this.#json("POST", `${this.base}/turns/${turnID}/tool-calls/${encodeURIComponent(callID)}/invoke`, null, signal);
+  }
+
+  stopTurn(turnID: string): Promise<{ turn: Turn }> {
+    return this.#json("POST", `${this.base}/turns/${turnID}/stop`, null);
+  }
+}

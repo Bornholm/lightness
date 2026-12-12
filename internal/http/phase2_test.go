@@ -488,7 +488,9 @@ func TestAdmin_StorageAndTemplatePages(t *testing.T) {
 		t.Fatalf("the creation did not open the workspace: %s", res.Request.URL)
 	}
 
-	if _, page := analyst.Raw(http.MethodGet, res.Request.URL.Path, nil); !strings.Contains(string(page), "AGENTS.md") {
+	// The settings page lists the files whether the workspace application
+	// was built into the binary or not.
+	if _, page := analyst.Raw(http.MethodGet, strings.TrimSuffix(res.Request.URL.Path, "/settings")+"/settings", nil); !strings.Contains(string(page), "AGENTS.md") {
 		t.Errorf("the workspace page does not list the template file")
 	}
 }

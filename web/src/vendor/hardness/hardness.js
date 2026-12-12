@@ -1,0 +1,294 @@
+// Host for the hardness WebAssembly module. Works in browsers and in Node.
+//
+//   const hardness = await Hardness.load(new URL("./hardness.wasm", import.meta.url));
+//   const result = hardness.exec("echo hello | tr a-z A-Z");
+//
+// Hardness runs the module on the calling thread, so a long script blocks it. In a
+// page, use HardnessWorker from hardness-async.js instead: same methods, but they
+// return promises and the module runs in a Web Worker.
+//
+// The module keeps its filesystem in its own memory, so the WASI imports below
+// only provide a clock, randomness and a place to print runtime panics.
+//
+// The host can add commands to the shell. The shell calls them and waits for
+// their result, so run must be synchronous:
+//
+//   const hardness = await Hardness.load(source, {
+//     commands: {
+//       upper: {
+//         description: "Upper-case the input",
+//         stdin: true, // the command reads its standard input
+//         run: ({ args, stdin, cwd }) => ({ stdout: new TextDecoder().decode(stdin).toUpperCase() }),
+//       },
+//     },
+//   });
+//
+// run receives stdin as a Uint8Array and returns { stdout, stderr, exit_code },
+// stdout and stderr being strings or Uint8Arrays. Throwing fails the command.
+// A command does not see the files of the shell. See remote-commands.js for
+// commands that run on a server.
+
+// Version of the protocol this file speaks: the JSON requests and the
+// functions of the module. Hardness.load refuses a module built for another
+// one, which happens when a browser has cached one of the two files.
+export const PROTOCOL_VERSION = 1;
+
+const ERRNO_BADF = 8;
+const ERRNO_NOSYS = 52;
+
+export class HardnessError extends Error {}
+
+// HardnessInterrupted is thrown by the calls that HardnessWorker.interrupt cut short.
+export class HardnessInterrupted extends HardnessError {}
+
+// decodeBase64 turns the base64 text of a response into bytes.
+export function decodeBase64(text) {
+  const binary = atob(text ?? "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// encodeBase64 is the reverse of decodeBase64.
+export function encodeBase64(bytes) {
+  let binary = "";
+  for (let off = 0; off < bytes.length; off += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(off, off + 0x8000));
+  }
+  return btoa(binary);
+}
+
+const textEncoder = new TextEncoder();
+const toBase64 = (value) => {
+  if (value === undefined || value === null) return undefined;
+  return encodeBase64(typeof value === "string" ? textEncoder.encode(value) : value);
+};
+
+// runHostCommand answers one call of the shell to a command of the host.
+function runHostCommand(commands, call) {
+  const command = commands[call.name];
+  if (!command) return { error: "the host has no such command" };
+  try {
+    const result =
+      command.run({ name: call.name, args: call.args ?? [], stdin: decodeBase64(call.stdin), cwd: call.cwd }) ?? {};
+    return {
+      stdout: toBase64(result.stdout),
+      stderr: toBase64(result.stderr),
+      exit_code: result.exit_code ?? 0,
+      error: result.error,
+    };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+export class Hardness {
+  #exports;
+  #runtime;
+  #encoder = new TextEncoder();
+  #decoder = new TextDecoder();
+  // Set once the module has trapped: its memory is no longer to be trusted.
+  #crashed = null;
+
+  constructor(exports, runtime) {
+    this.#exports = exports;
+    this.#runtime = runtime;
+  }
+
+  // source is a URL, a Response, or the bytes of hardness.wasm. commands maps
+  // the names of the commands the host adds to the shell to
+  // { description, stdin, run }, as described at the top of this file. config
+  // sets the limits and the policy of the session, for instance
+  // { timeout_ms: 30000, deny: ["rm"] }: see Config in hardness.d.ts.
+  static async load(source, { commands = {}, config = null } = {}) {
+    let memory;
+    // The last thing the Go runtime printed: the reason of a crash.
+    const runtime = { said: "" };
+    const view = () => new DataView(memory.buffer);
+    const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
+    const decoder = new TextDecoder();
+    const nosys = () => ERRNO_NOSYS;
+
+    const wasi = {
+      fd_write(fd, iovs, iovsLen, nwritten) {
+        let text = "";
+        let total = 0;
+        for (let i = 0; i < iovsLen; i++) {
+          const ptr = view().getUint32(iovs + i * 8, true);
+          const len = view().getUint32(iovs + i * 8 + 4, true);
+          text += decoder.decode(bytes(ptr, len).slice());
+          total += len;
+        }
+        if (text.trim() !== "") {
+          console.error("[hardness.wasm]", text.trimEnd());
+          runtime.said = text.trim();
+        }
+        view().setUint32(nwritten, total, true);
+        return 0;
+      },
+      fd_read(fd, iovs, iovsLen, nread) {
+        view().setUint32(nread, 0, true);
+        return 0;
+      },
+      fd_close: () => 0,
+      fd_fdstat_get(fd, stat) {
+        if (fd > 2) return ERRNO_BADF;
+        bytes(stat, 24).fill(0);
+        view().setUint8(stat, 2); // character device
+        return 0;
+      },
+      fd_prestat_get: () => ERRNO_BADF,
+      fd_prestat_dir_name: () => ERRNO_BADF,
+      clock_time_get(id, precision, out) {
+        const ms = id === 0 ? Date.now() : performance.now();
+        view().setBigUint64(out, BigInt(Math.round(ms * 1e6)), true);
+        return 0;
+      },
+      // A browser cannot block, so every subscription fires at once. The Go
+      // runtime calls again until its own deadline has passed.
+      poll_oneoff(subs, events, nsubs, nevents) {
+        for (let i = 0; i < nsubs; i++) {
+          const sub = subs + i * 48;
+          const event = events + i * 32;
+          bytes(event, 32).fill(0);
+          view().setBigUint64(event, view().getBigUint64(sub, true), true);
+          view().setUint8(event + 10, view().getUint8(sub + 8));
+        }
+        view().setUint32(nevents, nsubs, true);
+        return 0;
+      },
+      random_get(ptr, len) {
+        for (let off = 0; off < len; off += 65536) {
+          crypto.getRandomValues(bytes(ptr + off, Math.min(65536, len - off)));
+        }
+        return 0;
+      },
+      args_sizes_get(argc, size) {
+        view().setUint32(argc, 0, true);
+        view().setUint32(size, 0, true);
+        return 0;
+      },
+      args_get: () => 0,
+      environ_sizes_get(count, size) {
+        view().setUint32(count, 0, true);
+        view().setUint32(size, 0, true);
+        return 0;
+      },
+      environ_get: () => 0,
+      proc_exit(code) {
+        throw new HardnessError(`hardness.wasm exited with code ${code}`);
+      },
+    };
+    // The result of the host command being run, until the module has read it.
+    let hostResult = new Uint8Array(0);
+    const host = {
+      host_call(ptr, len) {
+        const call = JSON.parse(decoder.decode(bytes(ptr, len).slice()));
+        hostResult = textEncoder.encode(JSON.stringify(runHostCommand(commands, call)));
+        return hostResult.length;
+      },
+      host_read(ptr) {
+        bytes(ptr, hostResult.length).set(hostResult);
+      },
+    };
+    // Anything else the runtime imports is reported as unsupported.
+    const imports = {
+      hardness: host,
+      wasi_snapshot_preview1: new Proxy(wasi, {
+        get: (target, name) => target[name] ?? nosys,
+      }),
+    };
+
+    let instance;
+    if (source instanceof Uint8Array || source instanceof ArrayBuffer) {
+      ({ instance } = await WebAssembly.instantiate(source, imports));
+    } else {
+      const response = source instanceof Response ? source : fetch(source);
+      ({ instance } = await WebAssembly.instantiateStreaming(response, imports));
+    }
+    memory = instance.exports.memory;
+    instance.exports._initialize();
+    const version = instance.exports.hardness_version?.() ?? 0;
+    if (version !== PROTOCOL_VERSION) {
+      throw new HardnessError(
+        `hardness.wasm speaks version ${version} of the protocol and hardness.js version ${PROTOCOL_VERSION}: take both from the same release`,
+      );
+    }
+    const hardness = new Hardness(instance.exports, runtime);
+    // The module takes its configuration with its first request only.
+    if (config) hardness.call({ op: "configure", config });
+    const infos = Object.entries(commands).map(([name, { description, stdin }]) => ({ name, description, stdin }));
+    if (infos.length > 0) hardness.call({ op: "register_commands", commands: infos });
+    return hardness;
+  }
+
+  // callRaw sends one request object and returns the response object, whether
+  // the request succeeded (ok: true) or not (ok: false, error).
+  //
+  // It throws a HardnessError when the module crashes, which is what happens
+  // when a script takes more memory than the module may have. The module is
+  // then unusable, with the files it held: load another one. HardnessWorker
+  // does it by itself and brings back the files of the last completed call.
+  callRaw(request) {
+    if (this.#crashed) throw new HardnessError(`the hardness module crashed earlier: ${this.#crashed}`);
+    const { memory, hardness_alloc, hardness_free, hardness_call } = this.#exports;
+    const input = this.#encoder.encode(JSON.stringify({ v: PROTOCOL_VERSION, ...request }));
+    let located;
+    try {
+      const ptr = hardness_alloc(input.length);
+      new Uint8Array(memory.buffer, ptr, input.length).set(input);
+      located = hardness_call(ptr, input.length);
+      hardness_free(ptr);
+    } catch (err) {
+      if (!(err instanceof WebAssembly.RuntimeError)) throw err;
+      this.#crashed = this.#runtime.said.replace(/^(fatal error|panic): /, "") || err.message;
+      throw new HardnessError(`the hardness module crashed: ${this.#crashed}`);
+    }
+    const outPtr = Number(located >> 32n);
+    const outLen = Number(located & 0xffffffffn);
+    const output = new Uint8Array(memory.buffer, outPtr, outLen).slice();
+    return JSON.parse(this.#decoder.decode(output));
+  }
+
+  // call is callRaw, except that a failed request throws a HardnessError.
+  call(request) {
+    const response = this.callRaw(request);
+    if (!response.ok) throw new HardnessError(response.error);
+    return response;
+  }
+
+  // exec runs a shell script. It resolves to
+  // { stdout, stderr, exit_code, timed_out, truncated, cwd, commands }.
+  exec(script) {
+    return this.call({ op: "exec", script }).result;
+  }
+
+  readFile(path) {
+    return this.call({ op: "read_file", path }).content ?? "";
+  }
+
+  // readBytes returns the content of any file, text or not, as a Uint8Array.
+  readBytes(path) {
+    return decodeBase64(this.call({ op: "read_bytes", path }).data);
+  }
+
+  writeFile(path, content) {
+    return this.call({ op: "write_file", path, content }).entry;
+  }
+
+  listDir(path) {
+    return this.call({ op: "list_dir", path }).entries ?? [];
+  }
+
+  stat(path) {
+    return this.call({ op: "stat", path }).entry;
+  }
+
+  mkdir(path) {
+    return this.call({ op: "mkdir", path }).entry;
+  }
+
+  remove(path, { recursive = false } = {}) {
+    this.call({ op: "remove", path, recursive });
+  }
+}
