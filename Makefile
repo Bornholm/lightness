@@ -33,7 +33,7 @@ test-web: wasm
 
 # The browser test of the workspace page: it starts the development server,
 # drives Chromium through it, then stops the server.
-test-e2e: wasm web extensions
+test-e2e: wasm web extensions plugins
 	cd web && npx playwright test
 
 # The public SDK of the Web extensions, built with the TypeScript of the

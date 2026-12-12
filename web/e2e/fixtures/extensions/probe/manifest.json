@@ -1,0 +1,21 @@
+{
+  "id": "probe",
+  "name": "Sonde d'isolation",
+  "description": "Extension des tests navigateur : vérifie depuis son cadre ce qui doit lui être interdit.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": ["interactions", "panels", "actions"],
+  "contributions": {
+    "tools": [
+      {
+        "name": "check",
+        "kind": "interaction",
+        "description": "Run the isolation checks of the test probe.",
+        "parameters": { "type": "object", "properties": {} }
+      }
+    ],
+    "panels": [{ "id": "status", "title": "Sonde", "slot": "side" }],
+    "actions": [{ "id": "ping", "title": "Sonder" }]
+  }
+}

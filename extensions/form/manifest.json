@@ -1,0 +1,52 @@
+{
+  "id": "form",
+  "name": "Formulaire",
+  "description": "Demande à l'utilisateur de remplir un formulaire que le modèle décrit par un schéma JSON.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": ["interactions"],
+  "contributions": {
+    "tools": [
+      {
+        "name": "ask",
+        "kind": "interaction",
+        "blocking": true,
+        "description": "Ask the user to fill a form and wait for the answer. Describe the form as a flat JSON Schema object in schema: properties of type string, number, integer or boolean, an enum for a list of options, title and description for labels and hints, required for mandatory fields, and constraints such as minimum, maximum, minLength, maxLength or pattern. The answer is an object that matches this schema.",
+        "parameters": {
+          "type": "object",
+          "required": ["schema"],
+          "additionalProperties": false,
+          "properties": {
+            "title": { "type": "string", "maxLength": 200, "description": "Title of the form." },
+            "description": { "type": "string", "maxLength": 1000, "description": "What the form is for." },
+            "schema": {
+              "type": "object",
+              "required": ["type", "properties"],
+              "properties": {
+                "type": { "const": "object" },
+                "properties": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 30,
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": ["type"],
+                    "properties": {
+                      "type": { "enum": ["string", "number", "integer", "boolean"] },
+                      "title": { "type": "string" },
+                      "description": { "type": "string" },
+                      "enum": { "type": "array", "minItems": 1 }
+                    }
+                  }
+                },
+                "required": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "response_schema_from": "/schema"
+      }
+    ]
+  }
+}

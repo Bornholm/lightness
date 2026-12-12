@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ApiError, type StepHandlers } from "../src/lib/api";
 import type { SaveState } from "../src/lib/publisher";
 import type { ToolOutcome } from "../src/lib/tools";
-import { TurnRunner, type TurnApi } from "../src/lib/turn";
-import type { Message, ToolCall, ToolStatus, Turn } from "../src/lib/types";
+import { TurnRunner, type Confirmation, type ConfirmRequest, type TurnApi, type TurnDeps } from "../src/lib/turn";
+import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Turn } from "../src/lib/types";
 import { HardnessInterrupted } from "../src/vendor/hardness/hardness.js";
 
 let seq = 0;
@@ -16,14 +16,22 @@ const msg = (role: Message["role"], extra: Partial<Message> = {}): Message => ({
   created_at: "",
   ...extra,
 });
-const call = (id: string, name: string, side: "local" | "server" = "local", args = "{}"): ToolCall => ({ id, name, arguments: args, side });
+const call = (id: string, name: string, side: ToolCall["side"] = "local", args = "{}", extension?: string): ToolCall => ({
+  id,
+  name,
+  arguments: args,
+  side,
+  ...(extension ? { extension } : {}),
+});
 const turn = (status: Turn["status"]): Turn => ({ id: "t1", number: 1, status, model_id: "m", provider_id: "p" });
 
-type Step = { deltas?: string[]; messages: Message[]; status: Turn["status"] } | ApiError;
+type Step = { deltas?: string[]; messages: Message[]; status: Turn["status"]; interactions?: Interaction[] } | ApiError;
+type Invoke = { status?: ToolStatus; files?: ProducedFile[] } | ApiError;
 
 class FakeApi implements TurnApi {
   log: string[] = [];
   steps: Step[];
+  invokes: Invoke[] = [];
   constructor(steps: Step[]) {
     this.steps = steps;
   }
@@ -39,15 +47,26 @@ class FakeApi implements TurnApi {
     if (signal?.aborted) throw new DOMException("aborted", "AbortError");
     for (const d of step.deltas ?? []) handlers.onDelta(d);
     for (const m of step.messages) handlers.onMessage(m);
+    for (const i of step.interactions ?? []) handlers.onInteraction?.(i);
     return { turn: turn(step.status) };
   }
   async postToolResult(_t: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">) {
     this.log.push(`result ${callID} ${status} ${content}`);
     return { message: msg("tool", { tool_call_id: callID, content, tool_status: status }), replayed: false };
   }
-  async invokeTool(_t: string, callID: string) {
-    this.log.push(`invoke ${callID}`);
-    return { message: msg("tool", { tool_call_id: callID, content: "server", tool_status: "ok" as const }), replayed: false };
+  async invokeTool(_t: string, callID: string, _signal?: AbortSignal, confirmed?: boolean) {
+    this.log.push(`invoke ${callID}${confirmed ? " confirmed" : ""}`);
+    const next = this.invokes.shift() ?? {};
+    if (next instanceof ApiError) throw next;
+    return {
+      message: msg("tool", { tool_call_id: callID, content: "server", tool_status: next.status ?? ("ok" as const) }),
+      replayed: false,
+      files: next.files,
+    };
+  }
+  async declineTool(_t: string, callID: string) {
+    this.log.push(`decline ${callID}`);
+    return { message: msg("tool", { tool_call_id: callID, content: "declined", tool_status: "refused" as const }), replayed: false };
   }
   async stopTurn() {
     this.log.push("stop");
@@ -55,7 +74,11 @@ class FakeApi implements TurnApi {
   }
 }
 
-function setup(api: FakeApi, runLocal: (name: string, args: string) => Promise<ToolOutcome>, opts: { interrupt?: () => Promise<boolean> } = {}) {
+function setup(
+  api: FakeApi,
+  runLocal: (name: string, args: string) => Promise<ToolOutcome>,
+  opts: { interrupt?: () => Promise<boolean>; deps?: Partial<TurnDeps> } = {},
+) {
   const publisher = {
     committed: 0,
     state: { kind: "saved", revision: 1 } as SaveState,
@@ -67,14 +90,22 @@ function setup(api: FakeApi, runLocal: (name: string, args: string) => Promise<T
     },
     async idle() {},
   };
-  const view = { drafts: [] as (string | null)[], messages: [] as Message[], turns: [] as Turn["status"][] };
+  const view = {
+    drafts: [] as (string | null)[],
+    messages: [] as Message[],
+    turns: [] as Turn["status"][],
+    interactions: [] as Interaction[],
+    files: [] as ProducedFile[],
+  };
   const runner = new TurnRunner(
-    { api, shell: { interrupt: opts.interrupt ?? (async () => false) }, publisher, runLocal, holder: "tab" },
+    { api, shell: { interrupt: opts.interrupt ?? (async () => false) }, publisher, runLocal, holder: "tab", ...opts.deps },
     {
       message: (m) => view.messages.push(m),
       draft: (d) => view.drafts.push(d),
       turn: (t) => view.turns.push(t.status),
       running: () => {},
+      interaction: (i) => view.interactions.push(i),
+      files: (_c, files) => view.files.push(...files),
     },
   );
   return { runner, publisher, view };
@@ -179,5 +210,208 @@ describe("TurnRunner", () => {
     const outcome = await runner.stop();
     await sending;
     expect(outcome).toEqual({ interrupted: true, alreadySaved: true });
+  });
+});
+
+const interaction = (status: Interaction["status"], extra: Partial<Interaction> = {}): Interaction => ({
+  id: "t1/1/q1",
+  turn_id: "t1",
+  call_id: "q1",
+  extension: "qcm",
+  tool: "ask",
+  renderer_version: "1.0.0",
+  blocking: true,
+  request: {},
+  status,
+  ...extra,
+});
+
+describe("TurnRunner and interactions (EXT-04)", () => {
+  it("runs the other calls of an answer that waits, then stops until the answer resumes it once", async () => {
+    const api = new FakeApi([
+      {
+        messages: [msg("assistant", { tool_calls: [call("q1", "qcm_ask", "interaction", "{}", "qcm"), call("c1", "write_file")] })],
+        interactions: [interaction("pending")],
+        status: "waiting_interaction",
+      },
+      { messages: [msg("assistant", { content: "Merci." })], status: "done" },
+    ]);
+    const { runner, view } = setup(api, async () => ({ content: "wrote", status: "ok" }));
+
+    await runner.send("qcm");
+    // The local call ran, the request was left to the user, no step was asked.
+    expect(api.log).toEqual(["start qcm", "step", "publish", "result c1 ok wrote"]);
+    expect(view.interactions.map((i) => i.status)).toEqual(["pending"]);
+    expect(runner.turn?.status).toBe("waiting_interaction");
+    expect(runner.looping).toBe(false);
+
+    // The answer makes the turn run: resume drives it to its end.
+    runner.adopt(turn("running"));
+    await Promise.all([runner.resume(), runner.resume()]);
+    expect(api.log.filter((l) => l === "step")).toHaveLength(2);
+    expect(runner.turn?.status).toBe("done");
+  });
+
+  it("keeps driving when the answer lands while the other calls still run", async () => {
+    const api = new FakeApi([
+      {
+        messages: [msg("assistant", { tool_calls: [call("q1", "qcm_ask", "interaction", "{}", "qcm"), call("c1", "shell_exec")] })],
+        status: "waiting_interaction",
+      },
+      { messages: [msg("assistant", { content: "Fin." })], status: "done" },
+    ]);
+    let runner!: TurnRunner;
+    ({ runner } = setup(api, async () => {
+      // The user answers while the script runs.
+      runner.adopt(turn("running"));
+      return { content: "ok", status: "ok" };
+    }));
+    await runner.send("go");
+    expect(api.log.filter((l) => l === "step")).toHaveLength(2);
+    expect(runner.turn?.status).toBe("done");
+  });
+
+  it("does nothing on resume when the turn does not run", async () => {
+    const api = new FakeApi([]);
+    const { runner } = setup(api, async () => ({ content: "", status: "ok" }));
+    runner.adopt(turn("waiting_interaction"));
+    await runner.resume();
+    expect(api.log).toEqual([]);
+  });
+
+  it("stops a turn that waits: the server closes it", async () => {
+    const api = new FakeApi([]);
+    const { runner } = setup(api, async () => ({ content: "", status: "ok" }));
+    runner.adopt(turn("waiting_interaction"));
+    await runner.stop();
+    expect(api.log).toEqual(["stop"]);
+    expect(runner.turn?.status).toBe("interrupted");
+  });
+
+  it("runs a local tool of an extension in its frame, and asks for the compaction before each step", async () => {
+    const api = new FakeApi([
+      { messages: [msg("assistant", { tool_calls: [call("c1", "notes_count", "local", "{}", "notes")] })], status: "running" },
+      { messages: [msg("assistant", { content: "Fait." })], status: "done" },
+    ]);
+    const ran: string[] = [];
+    const { runner } = setup(api, async () => ({ content: "shell", status: "ok" }), {
+      deps: {
+        runExtension: async (c) => {
+          ran.push(`${c.extension}:${c.name}`);
+          return { content: "3", status: "ok" };
+        },
+        beforeStep: async () => {
+          api.log.push("compaction");
+        },
+      },
+    });
+    await runner.send("compte");
+    expect(ran).toEqual(["notes:notes_count"]);
+    expect(api.log).toEqual(["start compte", "compaction", "step", "publish", "result c1 ok 3", "compaction", "step"]);
+  });
+});
+
+describe("TurnRunner and server actions (SRV-04, AC-11)", () => {
+  const external: Tool = {
+    spec: { name: "mail_send", description: "", parameters: {} },
+    side: "server",
+    remote: { name: "mail_send", plugin: "mail", effects: ["transmit"], destinations: ["smtp.exemple.fr"] },
+    confirm: true,
+  };
+  const steps = (): Step[] => [
+    { messages: [msg("assistant", { tool_calls: [call("c1", "mail_send", "server")] })], status: "running" },
+    { messages: [msg("assistant", { content: "Fin." })], status: "done" },
+  ];
+  const deps = (decisions: Confirmation[], asked: ConfirmRequest[]): Partial<TurnDeps> => ({
+    tool: (name) => (name === "mail_send" ? external : undefined),
+    confirm: async (request) => {
+      asked.push(request);
+      const decision = decisions.shift();
+      if (!decision) throw new Error("no more decisions");
+      return decision;
+    },
+  });
+
+  it("invokes an action that needs it only once the user allowed it", async () => {
+    const api = new FakeApi(steps());
+    const asked: ConfirmRequest[] = [];
+    const { runner } = setup(api, async () => ({ content: "", status: "ok" }), { deps: deps(["allow"], asked) });
+    await runner.send("envoie");
+    expect(asked).toHaveLength(1);
+    expect(asked[0].retry).toBe(false);
+    expect(api.log).toEqual(["start envoie", "step", "invoke c1 confirmed", "step"]);
+  });
+
+  it("records the refusal and does not invoke", async () => {
+    const api = new FakeApi(steps());
+    const { runner, view } = setup(api, async () => ({ content: "", status: "ok" }), { deps: deps(["decline"], []) });
+    await runner.send("envoie");
+    expect(api.log).toEqual(["start envoie", "step", "decline c1", "step"]);
+    expect(view.messages.find((m) => m.tool_call_id === "c1")?.tool_status).toBe("refused");
+  });
+
+  it("never sends again on its own after a lost connection: it asks the user again", async () => {
+    const api = new FakeApi(steps());
+    api.invokes = [new ApiError(0, { code: "network", message: "coupé" }), { status: "unknown" }];
+    const asked: ConfirmRequest[] = [];
+    const { runner, view } = setup(api, async () => ({ content: "", status: "ok" }), { deps: deps(["allow", "allow"], asked) });
+    await runner.send("envoie");
+    // One invoke per decision of the user, and the second ask says why.
+    expect(api.log.filter((l) => l.startsWith("invoke"))).toEqual(["invoke c1 confirmed", "invoke c1 confirmed"]);
+    expect(asked.map((a) => a.retry)).toEqual([false, true]);
+    expect(view.messages.find((m) => m.tool_call_id === "c1")?.tool_status).toBe("unknown");
+  });
+
+  it("does not ask again when the user declines after a lost connection", async () => {
+    const api = new FakeApi(steps());
+    api.invokes = [new ApiError(0, { code: "network", message: "coupé" })];
+    const { runner } = setup(api, async () => ({ content: "", status: "ok" }), { deps: deps(["allow", "decline"], []) });
+    await runner.send("envoie");
+    expect(api.log).toEqual(["start envoie", "step", "invoke c1 confirmed", "decline c1", "step"]);
+  });
+
+  it("shows an unknown result as it is and goes on, without replay", async () => {
+    const api = new FakeApi([
+      { messages: [msg("assistant", { tool_calls: [call("c1", "render_pdf", "server")] })], status: "running" },
+      { messages: [msg("assistant", { content: "Fin." })], status: "done" },
+    ]);
+    api.invokes = [{ status: "unknown" }];
+    const { runner, view } = setup(api, async () => ({ content: "", status: "ok" }));
+    await runner.send("pdf");
+    expect(api.log.filter((l) => l.startsWith("invoke"))).toEqual(["invoke c1"]);
+    expect(view.messages.find((m) => m.tool_call_id === "c1")?.tool_status).toBe("unknown");
+    expect(runner.turn?.status).toBe("done");
+  });
+
+  it("hands the files a server tool produced to the view", async () => {
+    const api = new FakeApi([
+      { messages: [msg("assistant", { tool_calls: [call("c1", "render_pdf", "server")] })], status: "running" },
+      { messages: [msg("assistant", { content: "Fin." })], status: "done" },
+    ]);
+    api.invokes = [{ files: [{ name: "rapport.pdf", media_type: "application/pdf", data: "JVBERi0=" }] }];
+    const { runner, view } = setup(api, async () => ({ content: "", status: "ok" }));
+    await runner.send("pdf");
+    expect(view.files.map((f) => f.name)).toEqual(["rapport.pdf"]);
+  });
+
+  it("a stop while the user decides closes the turn and invokes nothing", async () => {
+    const api = new FakeApi(steps());
+    let asking!: () => void;
+    const asked = new Promise<void>((resolve) => (asking = resolve));
+    const { runner } = setup(api, async () => ({ content: "", status: "ok" }), {
+      deps: {
+        tool: () => external,
+        confirm: (request) =>
+          new Promise((_, reject) => {
+            asking();
+            request.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      },
+    });
+    const sending = runner.send("envoie");
+    await asked;
+    await runner.stop();
+    await sending;
+    expect(api.log).toEqual(["start envoie", "step", "stop"]);
   });
 });

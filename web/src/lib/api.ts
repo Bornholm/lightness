@@ -5,8 +5,11 @@ import { readSSE } from "./sse";
 import type {
   ApiErrorBody,
   Batch,
+  CompactionRequest,
+  Interaction,
   Lease,
   Message,
+  ProducedFile,
   Session,
   ToolStatus,
   Turn,
@@ -45,6 +48,32 @@ export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 export interface StepHandlers {
   onDelta(content: string): void;
   onMessage(message: Message): void;
+  /** A request the step shows in the conversation. */
+  onInteraction?(interaction: Interaction): void;
+}
+
+/** What recording the result of a call returns. */
+export interface CallOutcome {
+  message: Message;
+  replayed: boolean;
+  /** Files a server tool produced, given once. */
+  files?: ProducedFile[];
+}
+
+/** What answering or cancelling an interaction returns. */
+export interface InteractionOutcome {
+  interaction: Interaction;
+  message: Message;
+  turn: Turn;
+  replayed: boolean;
+}
+
+/**
+ * The path of an interaction. Its identifier holds slashes that the server
+ * reads as such: each segment is encoded, the slashes are kept.
+ */
+export function interactionPath(id: string): string {
+  return id.split("/").map(encodeURIComponent).join("/");
 }
 
 export interface StepOutcome {
@@ -171,6 +200,9 @@ export class Api {
         case "message":
           handlers.onMessage(parsed as Message);
           break;
+        case "interaction":
+          handlers.onInteraction?.(parsed as Interaction);
+          break;
         case "done":
           outcome = { turn: (parsed?.turn as Turn) ?? null };
           break;
@@ -185,12 +217,34 @@ export class Api {
     return outcome;
   }
 
-  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<{ message: Message; replayed: boolean }> {
+  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome> {
     return this.#json("POST", `${this.base}/turns/${turnID}/tool-results`, { tool_call_id: callID, content, status });
   }
 
-  invokeTool(turnID: string, callID: string, signal?: AbortSignal): Promise<{ message: Message; replayed: boolean }> {
-    return this.#json("POST", `${this.base}/turns/${turnID}/tool-calls/${encodeURIComponent(callID)}/invoke`, null, signal);
+  /** Runs a server tool. confirmed says a person agreed to an action that needs it. */
+  invokeTool(turnID: string, callID: string, signal?: AbortSignal, confirmed = false): Promise<CallOutcome> {
+    return this.#json("POST", `${this.base}/turns/${turnID}/tool-calls/${encodeURIComponent(callID)}/invoke`, confirmed ? { confirmed: true } : null, signal);
+  }
+
+  /** Records that the user refused a server action that needed a confirmation. */
+  declineTool(turnID: string, callID: string): Promise<CallOutcome> {
+    return this.#json("POST", `${this.base}/turns/${turnID}/tool-calls/${encodeURIComponent(callID)}/decline`, null);
+  }
+
+  answerInteraction(id: string, holder: string, response: unknown): Promise<InteractionOutcome> {
+    return this.#json("POST", `${this.base}/interactions/${interactionPath(id)}/answer`, { holder, response });
+  }
+
+  cancelInteraction(id: string, holder: string): Promise<InteractionOutcome> {
+    return this.#json("POST", `${this.base}/interactions/${interactionPath(id)}/cancel`, { holder });
+  }
+
+  compaction(turnID: string): Promise<CompactionRequest> {
+    return this.#json("GET", `${this.base}/turns/${turnID}/compaction`);
+  }
+
+  async proposeCompaction(turnID: string, extension: string, upToSeq: number, summary: string): Promise<void> {
+    await this.#json("POST", `${this.base}/turns/${turnID}/compaction`, { extension, up_to_seq: upToSeq, summary });
   }
 
   stopTurn(turnID: string): Promise<{ turn: Turn }> {

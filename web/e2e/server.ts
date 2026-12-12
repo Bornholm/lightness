@@ -19,7 +19,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   const server = spawn("go", ["test", "./internal/devserver", "-run", "TestServe", "-count=1", "-timeout", "0", "-v"], {
     cwd: root,
-    env: { ...process.env, LIGHTNESS_DEV: "1", LIGHTNESS_DEV_URL_FILE: urlFile },
+    // The extensions of dist/test-extensions (the isolation probe) too.
+    env: { ...process.env, LIGHTNESS_DEV: "1", LIGHTNESS_DEV_URL_FILE: urlFile, LIGHTNESS_DEV_TEST_EXTENSIONS: "1" },
     // Its own process group, so the test binary goes with it.
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],

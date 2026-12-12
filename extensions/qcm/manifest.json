@@ -1,0 +1,58 @@
+{
+  "id": "qcm",
+  "name": "QCM",
+  "description": "Pose à l'utilisateur une question à choix simple ou multiple, dans la conversation.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": ["interactions"],
+  "contributions": {
+    "tools": [
+      {
+        "name": "ask",
+        "kind": "interaction",
+        "blocking": true,
+        "description": "Ask the user a multiple choice question and wait for the answer. Use it when the user has to pick among a few known options. Set multiple to true to let the user pick several options. The answer is {\"selected\": [ids of the chosen options]}.",
+        "parameters": {
+          "type": "object",
+          "required": ["question", "choices"],
+          "additionalProperties": false,
+          "properties": {
+            "question": { "type": "string", "minLength": 1, "maxLength": 500, "description": "The question, in the language of the user." },
+            "choices": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "required": ["id", "label"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 200 }
+                }
+              }
+            },
+            "multiple": { "type": "boolean", "description": "True to allow several options. Defaults to false." }
+          }
+        },
+        "response_schema": {
+          "type": "object",
+          "required": ["selected"],
+          "additionalProperties": false,
+          "properties": {
+            "selected": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": { "$args": "/choices/*/id" } }
+            },
+            "multiple": { "enum": { "$args": "/multiple" } }
+          },
+          "if": { "required": ["multiple"], "properties": { "multiple": { "const": true } } },
+          "else": { "properties": { "selected": { "maxItems": 1 } } }
+        }
+      }
+    ]
+  }
+}

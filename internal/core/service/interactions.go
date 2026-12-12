@@ -59,13 +59,10 @@ func newInteraction(principal *Principal, turn *model.Turn, tool Tool, call mode
 	return interaction, nil
 }
 
+// reason is what a schema error says, with the place it points at: the
+// model and the user both need to know which field is wrong.
 func reason(err error) string {
-	_, detail, found := strings.Cut(err.Error(), ": ")
-	if !found {
-		return err.Error()
-	}
-
-	return strings.TrimSuffix(detail, ": "+schema.ErrInvalid.Error())
+	return strings.TrimSuffix(err.Error(), ": "+schema.ErrInvalid.Error())
 }
 
 // responseSchema computes what an answer must match, from the declaration

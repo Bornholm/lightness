@@ -2,18 +2,24 @@
 // message, ask the server for a step, run the calls of the answer, post
 // their results, and ask again until the turn is over. The server keeps the
 // history; the browser only adds events to it.
+//
+// A turn may wait for the user (EXT-04): a step that shows a blocking
+// request ends with the status waiting_interaction. The loop then runs the
+// other calls of the same answer and stops. Answering or cancelling the
+// request makes the turn run again, and resume() picks the loop up.
 
 import { HardnessInterrupted } from "../vendor/hardness/hardness.js";
-import type { StepHandlers } from "./api";
+import { ApiError, type CallOutcome, type StepHandlers } from "./api";
 import type { SaveState } from "./publisher";
 import type { ToolOutcome } from "./tools";
-import type { Message, ToolStatus, Turn } from "./types";
+import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Turn } from "./types";
 
 export interface TurnApi {
   startTurn(content: string, holder: string): Promise<{ turn: Turn; message: Message }>;
   step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<{ turn: Turn | null }>;
-  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<{ message: Message; replayed: boolean }>;
-  invokeTool(turnID: string, callID: string, signal?: AbortSignal): Promise<{ message: Message; replayed: boolean }>;
+  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome>;
+  invokeTool(turnID: string, callID: string, signal?: AbortSignal, confirmed?: boolean): Promise<CallOutcome>;
+  declineTool(turnID: string, callID: string): Promise<CallOutcome>;
   stopTurn(turnID: string): Promise<{ turn: Turn }>;
 }
 
@@ -36,6 +42,21 @@ export interface TurnView {
   turn(turn: Turn): void;
   /** The local call running in the shell, or null. */
   running(callID: string | null): void;
+  /** A request a step showed in the conversation. */
+  interaction?(interaction: Interaction): void;
+  /** Files a server tool returned for a call. */
+  files?(call: ToolCall, files: ProducedFile[]): void;
+}
+
+/** What the user decided about a server action that needs a confirmation. */
+export type Confirmation = "allow" | "decline";
+
+export interface ConfirmRequest {
+  call: ToolCall;
+  tool: Tool;
+  /** The previous attempt lost its connection: its outcome is not known. */
+  retry: boolean;
+  signal: AbortSignal;
 }
 
 export interface StopOutcome {
@@ -51,6 +72,17 @@ export interface TurnDeps {
   publisher: TurnPublisher;
   runLocal(name: string, argumentsJSON: string): Promise<ToolOutcome>;
   holder: string;
+  /** Runs a local tool of a Web extension, in its frame. */
+  runExtension?(call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
+  /** Called before each step: the compaction by an extension goes there. */
+  beforeStep?(turnID: string): Promise<void>;
+  /** The tool of the catalog a call names. */
+  tool?(name: string): Tool | undefined;
+  /**
+   * Asks the user whether a server action that needs it may run (SRV-04).
+   * Rejects with an AbortError when the turn is stopped meanwhile.
+   */
+  confirm?(request: ConfirmRequest): Promise<Confirmation>;
 }
 
 const isAbort = (err: unknown) => err instanceof DOMException && err.name === "AbortError";
@@ -61,6 +93,7 @@ export class TurnRunner {
   #turn: Turn | null = null;
   #abort: AbortController | null = null;
   #stopped = false;
+  #looping = false;
   #committedAtStart = 0;
 
   constructor(deps: TurnDeps, view: TurnView) {
@@ -72,9 +105,24 @@ export class TurnRunner {
     return this.#turn;
   }
 
+  /** True while the loop drives the turn. */
+  get looping(): boolean {
+    return this.#looping;
+  }
+
   #setTurn(turn: Turn) {
     this.#turn = turn;
     this.#view.turn(turn);
+  }
+
+  /**
+   * Takes a turn the server reports: one found open when the tab starts,
+   * or the state an answer to a request returned. A loop in progress reads
+   * it when it has run the calls it holds.
+   */
+  adopt(turn: Turn | null) {
+    if (!turn) return;
+    this.#turn = turn;
   }
 
   /**
@@ -96,13 +144,37 @@ export class TurnRunner {
       return;
     }
 
+    await this.#drive(started.turn.id);
+  }
+
+  /**
+   * Drives again a turn that runs and that no loop drives: after the answer
+   * to a request, in this tab or after a reload. Does nothing otherwise.
+   */
+  async resume(): Promise<void> {
+    const turn = this.#turn;
+    if (!turn || turn.status !== "running" || this.#looping) return;
+    this.#stopped = false;
+    this.#committedAtStart = this.#deps.publisher.committed;
+    await this.#drive(turn.id);
+  }
+
+  async #drive(turnID: string) {
+    this.#looping = true;
     try {
-      await this.#loop(started.turn.id);
+      // The loop returns when the turn stops running. An answer that came
+      // while it was finishing makes it run again: no gap is left where
+      // nobody drives it.
+      while (!this.#stopped) {
+        await this.#loop(turnID);
+        if (this.#turn?.status !== "running") break;
+      }
     } catch (err) {
       if (this.#stopped && (err instanceof HardnessInterrupted || isAbort(err))) return;
       if (this.#stopped) return;
       throw err;
     } finally {
+      this.#looping = false;
       this.#abort = null;
       this.#view.draft(null);
       this.#view.running(null);
@@ -114,6 +186,10 @@ export class TurnRunner {
     const messages: Message[] = [];
 
     while (!this.#stopped) {
+      if (this.#deps.beforeStep) {
+        await this.#deps.beforeStep(turnID);
+        if (this.#stopped) return;
+      }
       this.#abort = new AbortController();
       let draft = "";
       this.#view.draft("");
@@ -129,14 +205,19 @@ export class TurnRunner {
             this.#view.message(message);
             if (message.role === "assistant") this.#view.draft(null);
           },
+          onInteraction: (interaction) => this.#view.interaction?.(interaction),
         },
         this.#abort.signal,
       );
       this.#view.draft(null);
       if (outcome.turn) this.#setTurn(outcome.turn);
-      if (!outcome.turn || outcome.turn.status !== "running") return;
+      const status = outcome.turn?.status;
+      // A turn that waits for the user still takes the results of the
+      // other calls of the same answer.
+      if (status !== "running" && status !== "waiting_interaction") return;
 
       await this.#runCalls(turnID, messages);
+      if (this.#turn?.status !== "running") return;
     }
   }
 
@@ -149,20 +230,23 @@ export class TurnRunner {
 
     for (const call of messages[last].tool_calls ?? []) {
       if (this.#stopped) return;
-      // A call the server refused already has its result.
-      if (answered.has(call.id)) continue;
+      // A call the server refused already has its result, and a request
+      // shown in the conversation is answered by the user.
+      if (answered.has(call.id) || call.side === "interaction") continue;
 
       if (call.side === "server") {
-        this.#view.running(call.id);
-        const { message } = await api.invokeTool(turnID, call.id, this.#abort?.signal);
-        this.#view.running(null);
+        const message = await this.#runServer(turnID, call);
+        if (!message) return;
         messages.push(message);
         this.#view.message(message);
         continue;
       }
 
       this.#view.running(call.id);
-      const outcome = await this.#deps.runLocal(call.name, call.arguments);
+      const outcome =
+        call.extension && this.#deps.runExtension
+          ? await this.#deps.runExtension(call, this.#abort?.signal ?? new AbortController().signal)
+          : await this.#deps.runLocal(call.name, call.arguments);
       this.#view.running(null);
 
       // The call completed: what it changed is published before its result
@@ -179,6 +263,50 @@ export class TurnRunner {
       const { message } = await api.postToolResult(turnID, call.id, content, outcome.status);
       messages.push(message);
       this.#view.message(message);
+    }
+  }
+
+  /**
+   * Runs a server call. A tool that acts outside the instance runs only
+   * once a person allowed it, and is never sent again on its own: after a
+   * lost connection, the person is asked again, and the server answers
+   * that the outcome is unknown rather than running it twice.
+   */
+  async #runServer(turnID: string, call: ToolCall): Promise<Message | null> {
+    const { api } = this.#deps;
+    const tool = this.#deps.tool?.(call.name);
+
+    if (!tool?.confirm || !this.#deps.confirm) {
+      this.#view.running(call.id);
+      const outcome = await api.invokeTool(turnID, call.id, this.#abort?.signal);
+      this.#view.running(null);
+      if (outcome.files?.length) this.#view.files?.(call, outcome.files);
+      return outcome.message;
+    }
+
+    let retry = false;
+    for (;;) {
+      const signal = this.#abort?.signal ?? new AbortController().signal;
+      const decision = await this.#deps.confirm({ call, tool, retry, signal });
+      if (this.#stopped) return null;
+
+      if (decision === "decline") return (await api.declineTool(turnID, call.id)).message;
+
+      this.#view.running(call.id);
+      try {
+        const outcome = await api.invokeTool(turnID, call.id, signal, true);
+        if (outcome.files?.length) this.#view.files?.(call, outcome.files);
+        return outcome.message;
+      } catch (err) {
+        // The request may have reached the tool: the person decides.
+        if (err instanceof ApiError && err.status === 0 && !this.#stopped) {
+          retry = true;
+          continue;
+        }
+        throw err;
+      } finally {
+        this.#view.running(null);
+      }
     }
   }
 

@@ -35,7 +35,7 @@ export interface Turn {
   error?: string;
 }
 
-export type ToolSide = "local" | "server";
+export type ToolSide = "local" | "server" | "interaction";
 export type ToolStatus = "ok" | "error" | "refused" | "interrupted" | "unknown";
 
 export interface ToolCall {
@@ -43,6 +43,8 @@ export interface ToolCall {
   name: string;
   arguments: string;
   side: ToolSide;
+  /** The Web extension that contributed the tool, if any. */
+  extension?: string;
 }
 
 export interface Message {
@@ -64,9 +66,87 @@ export interface ToolSpec {
   parameters: Record<string, unknown>;
 }
 
+/** A tool of a server plugin, as the catalog describes it. */
+export interface RemoteTool {
+  name: string;
+  plugin: string;
+  effects?: string[] | null;
+  /** The places the operator approved for the plugin. */
+  destinations?: string[] | null;
+}
+
 export interface Tool {
   spec: ToolSpec;
   side: ToolSide;
+  /** For a tool of a Web extension: its id, and the tool's own name. */
+  extension?: string;
+  name?: string;
+  blocking?: boolean;
+  /** For a tool of a server plugin. */
+  remote?: RemoteTool;
+  /** The tool acts outside the instance: a person confirms each call. */
+  confirm?: boolean;
+}
+
+/** A file a server tool returned. It lives in the tab until it is saved. */
+export interface ProducedFile {
+  name: string;
+  media_type: string;
+  /** Base64. */
+  data: string;
+}
+
+export type InteractionStatus = "pending" | "answered" | "cancelled" | "shown";
+
+/** A structured request shown in the conversation (EXT-04). */
+export interface Interaction {
+  id: string;
+  turn_id: string;
+  call_id: string;
+  extension: string;
+  tool: string;
+  renderer_version: string;
+  blocking: boolean;
+  request: unknown;
+  schema?: unknown;
+  response?: unknown;
+  status: InteractionStatus;
+  created_at?: string;
+}
+
+export interface ExtensionSlot {
+  id: string;
+  title: string;
+  slot?: string;
+  exclusive?: boolean;
+}
+
+export interface ExtensionContributions {
+  tools?: { name: string; description: string; kind: "local" | "interaction"; blocking?: boolean }[] | null;
+  panels?: ExtensionSlot[] | null;
+  menus?: ExtensionSlot[] | null;
+  actions?: ExtensionSlot[] | null;
+  renderers?: { tool?: string; role?: string }[] | null;
+  compaction?: boolean;
+}
+
+/** An extension the tab runs: approved, and allowed to the role. */
+export interface ExtensionInfo {
+  id: string;
+  name: string;
+  version: string;
+  url: string;
+  capabilities: string[] | null;
+  contributions: ExtensionContributions;
+  priority: number;
+}
+
+export interface CompactionRequest {
+  needed: boolean;
+  up_to_seq?: number;
+  previous?: string;
+  messages?: { role: string; content: string }[] | null;
+  max_tokens?: number;
 }
 
 export interface SandboxConfig {
@@ -100,6 +180,8 @@ export interface Session {
   models: CatalogEntry[] | null;
   skills: unknown[] | null;
   limits: Record<string, number>;
+  extensions?: ExtensionInfo[] | null;
+  interactions?: Interaction[] | null;
 }
 
 export interface Lease {

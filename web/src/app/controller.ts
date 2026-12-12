@@ -3,13 +3,15 @@
 
 import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
-import { Api, ApiError } from "../lib/api";
+import { Api, ApiError, type InteractionOutcome } from "../lib/api";
+import { compactor, compactWithExtension, ExtensionHost, has, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
+import { saveProducedFile } from "../lib/produced";
 import { Publisher, type SaveState } from "../lib/publisher";
 import { Shell } from "../lib/shell";
-import { clip, runLocalTool, type ExecResult } from "../lib/tools";
-import { TurnRunner } from "../lib/turn";
-import type { CatalogEntry, Message, SandboxConfig, Tool, Turn, Workspace } from "../lib/types";
+import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
+import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
+import type { CatalogEntry, ExtensionInfo, Interaction, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
 
 export interface Notice {
   kind: "info" | "ok" | "warn" | "danger";
@@ -44,7 +46,35 @@ export interface PageConfig {
   admin: boolean;
 }
 
+/** A server action waiting for the user's decision (SRV-04). */
+export interface PendingConfirmation {
+  call: ToolCall;
+  tool: Tool;
+  /** The previous attempt lost its connection: its outcome is not known. */
+  retry: boolean;
+}
+
+/** A file a server tool returned. It lives in this tab until it is saved. */
+export interface OfferedFile {
+  key: string;
+  callID: string;
+  turnID: string;
+  file: ProducedFile;
+  /** Where it was saved, once it is. */
+  savedAt?: string;
+  error?: string;
+  busy?: boolean;
+}
+
 const LEASE_RENEWAL_MS = 30_000;
+
+/** Bytes of base64 data. */
+function decodeBase64(data: string): Uint8Array {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 
 function holderFor(workspace: string): string {
   // The holder survives a reload of the tab, so a turn this tab left
@@ -84,6 +114,22 @@ export class Controller {
   terminal: TerminalLine[] = [];
   terminalBusy = false;
 
+  /** The Web extensions this tab runs, highest priority first. */
+  extensions: ExtensionInfo[] = [];
+  /** Every request shown in the conversation. */
+  interactions: Interaction[] = [];
+  /** What the server said of the last answer to a request, by interaction. */
+  interactionErrors: Record<string, string> = {};
+  /** Requests whose answer is being sent. */
+  interactionBusy: Record<string, boolean> = {};
+  /** Server actions waiting for the user's decision, by call. */
+  confirmations: Record<string, PendingConfirmation> = {};
+  /** Files server tools returned during this visit. */
+  offered: OfferedFile[] = [];
+  readonly host: ExtensionHost;
+  #confirmWaiters = new Map<string, { resolve(decision: Confirmation): void; reject(err: unknown): void }>();
+  #detachHost: (() => void) | null = null;
+
   publisher!: Publisher;
   shell!: Shell;
   #worker: HardnessWorker | null = null;
@@ -100,6 +146,24 @@ export class Controller {
       window.location.assign("/login");
     };
     this.holder = holderFor(config.workspace);
+    this.host = new ExtensionHost({
+      readFile: async (path) => (await this.shell.run({ op: "read_file", path: toShell(path) }, "plugin")).content ?? "",
+      listDir: async (path) => {
+        const response = await this.shell.run({ op: "list_dir", path: toShell(path) }, "plugin");
+        return ((response.entries ?? []) as { name: string; is_dir: boolean; size: number }[]).map((e): DirEntry => ({ name: e.name, dir: !!e.is_dir, size: e.size ?? 0 }));
+      },
+      writeFile: async (path, content) => {
+        if (!this.writer) throw new Error("Ce workspace est en lecture seule dans cet onglet.");
+        // As a plugin: the file must be new, or read by the agent in its
+        // current version (write after read).
+        await this.shell.run({ op: "write_file", path: toShell(path), content }, "plugin");
+        void this.publisher.publish("agent");
+      },
+      conversation: () =>
+        this.messages.map((m) => ({ seq: m.seq, role: m.role, content: m.content, tool_name: m.tool_name, tool_status: m.tool_status })),
+      answer: (id, response) => this.answerInteraction(id, response),
+      cancel: (id) => this.cancelInteraction(id),
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -129,6 +193,16 @@ export class Controller {
     return this.sending;
   }
 
+  /** The turn waits for the user's answer to a request. */
+  get waiting(): boolean {
+    return this.turn?.status === "waiting_interaction";
+  }
+
+  /** Stop applies: a loop drives the turn, or the turn waits for the user. */
+  get canStop(): boolean {
+    return this.sending || this.waiting;
+  }
+
   get currentModel(): CatalogEntry | undefined {
     return this.models.find((m) => m.id === this.workspace?.model_id);
   }
@@ -144,6 +218,9 @@ export class Controller {
       this.sandbox = session.sandbox ?? {};
       this.messages = session.messages ?? [];
       this.turn = session.turn;
+      this.extensions = session.extensions ?? [];
+      this.interactions = session.interactions ?? [];
+      if (typeof window !== "undefined") this.#detachHost = this.host.attach(window);
       this.emit();
 
       const lease = await this.api.lease(this.holder);
@@ -188,6 +265,14 @@ export class Controller {
           publisher: this.publisher,
           runLocal: (name, args) => runLocalTool(this.shell, name, args),
           holder: this.holder,
+          runExtension: (call, signal) => this.#runExtensionTool(call, signal),
+          beforeStep: compactor(this.extensions)
+            ? async (turnID) => {
+                await compactWithExtension(this.api, this.host, this.extensions, turnID);
+              }
+            : undefined,
+          tool: (name) => this.tools.find((t) => t.spec.name === name),
+          confirm: (request) => this.#confirm(request),
         },
         {
           message: (message) => this.#upsertMessage(message),
@@ -203,8 +288,13 @@ export class Controller {
             this.runningCall = callID;
             this.emit();
           },
+          interaction: (interaction) => this.#upsertInteraction(interaction),
+          files: (call, files) => this.#offer(call, files),
         },
       );
+      // A turn that waits for the user is still open after a reload: the
+      // answer resumes it from this tab.
+      this.#runner.adopt(session.turn);
 
       if (!lease.writer) {
         this.notice = { kind: "warn", text: "Un autre onglet écrit dans ce workspace. Celui-ci est en lecture seule." };
@@ -223,6 +313,7 @@ export class Controller {
 
   /** Stops the timers and the shell, when the page goes away. */
   dispose() {
+    this.#detachHost?.();
     if (this.#renewal) clearInterval(this.#renewal);
     this.#renewal = null;
     this.#worker?.terminate();
@@ -292,12 +383,230 @@ export class Controller {
     return accepted;
   }
 
-  async stop() {
-    if (!this.#runner || this.stopping) return;
-    this.stopping = true;
+  /** Drives again a turn that runs after an answer, in this tab. */
+  async #resume() {
+    if (!this.#runner || this.sending || this.#runner.looping) return;
+    this.sending = true;
     this.emit();
     try {
+      await this.#runner.resume();
+    } catch (err) {
+      this.#show(err);
+      if (this.turn && this.turn.status === "running" && err instanceof ApiError && err.code !== "waiting_interaction") {
+        this.turn = { ...this.turn, status: "failed", error: err.message };
+      }
+    } finally {
+      this.sending = false;
+      this.emit();
+    }
+  }
+
+  // ---- Interactions (EXT-04) -------------------------------------------
+
+  #upsertInteraction(interaction: Interaction) {
+    const index = this.interactions.findIndex((i) => i.id === interaction.id);
+    this.interactions =
+      index >= 0 ? [...this.interactions.slice(0, index), interaction, ...this.interactions.slice(index + 1)] : [...this.interactions, interaction];
+    this.emit();
+  }
+
+  /** The request a call showed, if any. */
+  interactionFor(turnID: string, callID: string): Interaction | undefined {
+    return this.interactions.find((i) => i.turn_id === turnID && i.call_id === callID);
+  }
+
+  extension(id: string): ExtensionInfo | undefined {
+    return this.extensions.find((e) => e.id === id);
+  }
+
+  #closed(outcome: InteractionOutcome) {
+    this.#upsertInteraction(outcome.interaction);
+    this.#upsertMessage(outcome.message);
+    delete this.interactionErrors[outcome.interaction.id];
+    this.turn = outcome.turn;
+    this.#runner?.adopt(outcome.turn);
+    this.emit();
+    // The turn runs again: this tab drives it. A loop still finishing the
+    // other calls of the same answer picks it up by itself.
+    if (outcome.turn.status === "running") void this.#resume();
+  }
+
+  /**
+   * Sends the answer to a request. A refused answer (422) is kept next to
+   * the request and thrown: the turn does not resume.
+   */
+  async answerInteraction(id: string, response: unknown): Promise<void> {
+    await this.#closeInteraction(id, () => this.api.answerInteraction(id, this.holder, response));
+  }
+
+  async cancelInteraction(id: string): Promise<void> {
+    await this.#closeInteraction(id, () => this.api.cancelInteraction(id, this.holder));
+  }
+
+  async #closeInteraction(id: string, send: () => Promise<InteractionOutcome>) {
+    if (this.interactionBusy[id]) throw new ApiError(409, { code: "busy", message: "Une réponse est déjà en cours d'envoi." });
+    this.interactionBusy = { ...this.interactionBusy, [id]: true };
+    this.emit();
+    try {
+      this.#closed(await send());
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "La réponse n'a pas pu être envoyée.";
+      this.interactionErrors = { ...this.interactionErrors, [id]: message };
+      if (err instanceof ApiError && err.code === "interaction_closed") void this.#refreshInteractions();
+      throw err;
+    } finally {
+      const { [id]: _, ...rest } = this.interactionBusy;
+      this.interactionBusy = rest;
+      this.emit();
+    }
+  }
+
+  /** Reads the requests again, after another tab closed one. */
+  async #refreshInteractions() {
+    try {
+      const session = await this.api.session(this.holder);
+      this.interactions = session.interactions ?? [];
+      this.emit();
+    } catch {
+      // The state shown stays as it was.
+    }
+  }
+
+  // ---- Extensions ------------------------------------------------------
+
+  async #runExtensionTool(call: ToolCall, signal: AbortSignal): Promise<ToolOutcome> {
+    const extension = call.extension ? this.extension(call.extension) : undefined;
+    if (!extension) return { content: `error: the extension that provides "${call.name}" is not available in this tab`, status: "error" };
+    let args: unknown;
+    try {
+      args = JSON.parse(call.arguments || "{}");
+    } catch {
+      return { content: "error: the tool arguments must be a JSON object", status: "error" };
+    }
+    const name = call.name.startsWith(`${extension.id}_`) ? call.name.slice(extension.id.length + 1) : call.name;
+    try {
+      return toolContent(await this.host.call(extension, "tool", { name, arguments: args }, { signal }));
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      return { content: `error: ${err instanceof Error ? err.message : String(err)}`, status: "error" };
+    }
+  }
+
+  /** Runs an action of the action bar, or an entry of the menu. */
+  async runContribution(ref: PanelRef, kind: "action" | "menu") {
+    try {
+      const result = (await this.host.call(ref.extension, kind, { id: ref.panel.id })) as { notice?: unknown } | null;
+      if (result && typeof result.notice === "string" && result.notice) this.notice = { kind: "info", text: result.notice };
+    } catch (err) {
+      this.notice = { kind: "danger", text: `${ref.extension.name} : ${err instanceof Error ? err.message : "l'action a échoué."}` };
+    }
+    this.emit();
+  }
+
+  /** True when the extension may render requests. */
+  rendersInteractions(extension: ExtensionInfo | undefined): boolean {
+    return has(extension, "interactions");
+  }
+
+  // ---- Server actions (SRV-04, SRV-06) ---------------------------------
+
+  #confirm(request: ConfirmRequest): Promise<Confirmation> {
+    const id = request.call.id;
+    return new Promise<Confirmation>((resolve, reject) => {
+      const clear = () => {
+        this.#confirmWaiters.delete(id);
+        const { [id]: _, ...rest } = this.confirmations;
+        this.confirmations = rest;
+        this.emit();
+      };
+      if (request.signal.aborted) {
+        reject(new DOMException("aborted", "AbortError"));
+        return;
+      }
+      request.signal.addEventListener(
+        "abort",
+        () => {
+          clear();
+          reject(new DOMException("aborted", "AbortError"));
+        },
+        { once: true },
+      );
+      this.#confirmWaiters.set(id, {
+        resolve: (decision) => {
+          clear();
+          resolve(decision);
+        },
+        reject,
+      });
+      this.confirmations = { ...this.confirmations, [id]: { call: request.call, tool: request.tool, retry: request.retry } };
+      this.emit();
+    });
+  }
+
+  /** The user's decision about a server action. */
+  decide(callID: string, decision: Confirmation) {
+    this.#confirmWaiters.get(callID)?.resolve(decision);
+  }
+
+  #offer(call: ToolCall, files: ProducedFile[]) {
+    const turnID = this.turn?.id ?? "";
+    this.offered = [
+      ...this.offered,
+      ...files.map((file, index) => ({ key: `${turnID}/${call.id}/${index}`, callID: call.id, turnID, file })),
+    ];
+    this.emit();
+  }
+
+  /** Where an offered file goes by default: its name, in the current directory. */
+  defaultPath(file: ProducedFile): string {
+    const name = file.name.replace(/^.*[\\/]/, "") || "fichier";
+    const dir = this.shell ? toWorkspace(this.shell.cwd) : null;
+    return dir ? `${dir}/${name}` : name;
+  }
+
+  #updateOffered(key: string, patch: Partial<OfferedFile>) {
+    this.offered = this.offered.map((o) => (o.key === key ? { ...o, ...patch } : o));
+    this.emit();
+  }
+
+  /**
+   * Saves an offered file in the workspace, as a plugin: a new file is
+   * created; an existing one is replaced only if the agent read its current
+   * version (AC-06). The bytes go through the guard of the module.
+   */
+  async saveOffered(key: string, path: string): Promise<boolean> {
+    const offered = this.offered.find((o) => o.key === key);
+    if (!offered) return false;
+    if (!this.writer) {
+      this.#updateOffered(key, { error: "Ce workspace est en lecture seule dans cet onglet." });
+      return false;
+    }
+    this.#updateOffered(key, { busy: true, error: undefined });
+    const outcome = await saveProducedFile(this.shell, path, offered.file.data);
+    if (!outcome.ok) {
+      this.#updateOffered(key, { busy: false, error: outcome.message });
+      return false;
+    }
+    void this.publisher.publish("agent");
+    this.#updateOffered(key, { busy: false, savedAt: path });
+    return true;
+  }
+
+  /** The bytes of an offered file, for a download. */
+  offeredBytes(key: string): Uint8Array | null {
+    const offered = this.offered.find((o) => o.key === key);
+    return offered ? decodeBase64(offered.file.data) : null;
+  }
+
+  async stop() {
+    if (!this.#runner || this.stopping || !this.canStop) return;
+    this.stopping = true;
+    this.emit();
+    const turnID = this.turn?.id;
+    try {
       const outcome = await this.#runner.stop();
+      // The server closed what the turn awaited.
+      this.interactions = this.interactions.map((i) => (i.turn_id === turnID && i.status === "pending" ? { ...i, status: "cancelled" } : i));
       this.notice = outcome.alreadySaved
         ? { kind: "info", text: "Tour arrêté. Les changements précédant l'arrêt étaient déjà enregistrés." }
         : outcome.interrupted

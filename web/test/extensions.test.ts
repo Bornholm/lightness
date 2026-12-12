@@ -1,0 +1,386 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../src/lib/api";
+import {
+  compactWithExtension,
+  ExtensionHost,
+  MAX_FRAME_HEIGHT,
+  PROTOCOL,
+  resolvePanels,
+  type FrameWindow,
+  type HostServices,
+} from "../src/lib/extensions";
+import { saveProducedFile } from "../src/lib/produced";
+import { Shell } from "../src/lib/shell";
+import type { CompactionRequest, ExtensionInfo, Interaction } from "../src/lib/types";
+import { haveWasm, NodeWorker } from "./nodeWorker";
+
+const ext = (id: string, capabilities: string[], extra: Partial<ExtensionInfo> = {}): ExtensionInfo => ({
+  id,
+  name: id.toUpperCase(),
+  version: "1.0.0",
+  url: `/ext/${id}/sha/index.html`,
+  capabilities,
+  contributions: {},
+  priority: 0,
+  ...extra,
+});
+
+/** The window of a frame: what the host posts to it is kept. */
+class FakeFrame implements FrameWindow {
+  posted: any[] = [];
+  postMessage(message: unknown, targetOrigin: string) {
+    expect(targetOrigin).toBe("*");
+    this.posted.push(message);
+  }
+  last(type: string) {
+    return [...this.posted].reverse().find((m) => m.type === type);
+  }
+}
+
+function services(overrides: Partial<HostServices> = {}): HostServices & { log: string[] } {
+  const log: string[] = [];
+  return {
+    log,
+    readFile: async (path) => {
+      log.push(`read ${path}`);
+      return "contenu";
+    },
+    listDir: async () => [],
+    writeFile: async (path) => {
+      log.push(`write ${path}`);
+    },
+    conversation: () => [{ seq: 1, role: "user", content: "bonjour" }],
+    answer: async (id, response) => {
+      log.push(`answer ${id} ${JSON.stringify(response)}`);
+    },
+    cancel: async (id) => {
+      log.push(`cancel ${id}`);
+    },
+    ...overrides,
+  };
+}
+
+const send = (host: ExtensionHost, source: unknown, data: Record<string, unknown>, origin = "null") =>
+  host.handle({ source, origin, data: { lightness: PROTOCOL, ...data } });
+
+/** Lets the host answer an async request. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("ExtensionHost", () => {
+  it("welcomes a frame with its context and capabilities", () => {
+    const host = new ExtensionHost(services());
+    const frame = new FakeFrame();
+    host.register(frame, ext("qcm", ["interactions"]), { mode: "background" });
+    send(host, frame, { type: "hello", sdk: "1" });
+    expect(frame.last("welcome")).toMatchObject({
+      lightness: 1,
+      context: { extension: "qcm", mode: "background", capabilities: ["interactions"] },
+    });
+  });
+
+  it("names the tool of a request the way the extension does", () => {
+    const host = new ExtensionHost(services());
+    const frame = new FakeFrame();
+    const interaction: Interaction = {
+      id: "t/1/q", turn_id: "t", call_id: "q", extension: "qcm", tool: "qcm_ask",
+      renderer_version: "1.0.0", blocking: true, request: {}, status: "pending",
+    };
+    const handle = host.register(frame, ext("qcm", ["interactions"]), { mode: "interaction", interaction });
+    send(host, frame, { type: "hello" });
+    expect(frame.last("welcome").context.interaction.tool).toBe("ask");
+    handle.event("interaction", { ...interaction, status: "answered" });
+    expect(frame.last("event").data).toMatchObject({ tool: "ask", status: "answered" });
+  });
+
+  it("refuses a call whose capability was not approved", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const frame = new FakeFrame();
+    host.register(frame, ext("notes", ["files.read"]), { mode: "background" });
+    send(host, frame, { type: "hello" });
+
+    send(host, frame, { type: "request", id: "1", method: "files.write", params: { path: "a.txt", content: "x" } });
+    send(host, frame, { type: "request", id: "2", method: "conversation.read" });
+    send(host, frame, { type: "request", id: "3", method: "files.read", params: { path: "a.txt" } });
+    await settle();
+
+    const responses = frame.posted.filter((m) => m.type === "response");
+    expect(responses.find((r) => r.id === "1")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
+    expect(responses.find((r) => r.id === "2")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
+    expect(responses.find((r) => r.id === "3")).toMatchObject({ ok: true, result: "contenu" });
+    expect(s.log).toEqual(["read a.txt"]);
+  });
+
+  it("refuses a path out of the workspace", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const frame = new FakeFrame();
+    host.register(frame, ext("notes", ["files.read"]), { mode: "background" });
+    send(host, frame, { type: "hello" });
+    send(host, frame, { type: "request", id: "1", method: "files.read", params: { path: "../../etc/passwd" } });
+    send(host, frame, { type: "request", id: "2", method: "files.read", params: { path: "/etc/passwd" } });
+    await settle();
+    expect(frame.posted.filter((m) => m.type === "response").every((r) => !r.ok && r.error.code === "invalid_params")).toBe(true);
+    expect(s.log).toEqual([]);
+  });
+
+  it("ignores a message from another source, or with another origin", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const frame = new FakeFrame();
+    const stranger = new FakeFrame();
+    host.register(frame, ext("notes", ["files.write"]), { mode: "background" });
+    send(host, frame, { type: "hello" });
+
+    // Another window, even one that copies the frame's messages.
+    send(host, stranger, { type: "hello" });
+    send(host, stranger, { type: "request", id: "1", method: "files.write", params: { path: "a.txt", content: "x" } });
+    // A frame of the application's own origin is not an extension frame.
+    send(host, frame, { type: "request", id: "2", method: "files.write", params: { path: "a.txt", content: "x" } }, "https://lightness.exemple.fr");
+    // Another version of the protocol.
+    host.handle({ source: frame, origin: "null", data: { lightness: 2, type: "request", id: "3", method: "files.write", params: { path: "a.txt", content: "x" } } });
+    await settle();
+
+    expect(stranger.posted).toEqual([]);
+    expect(frame.posted.filter((m) => m.type === "response")).toEqual([]);
+    expect(s.log).toEqual([]);
+  });
+
+  it("does not answer requests before the hello", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const frame = new FakeFrame();
+    host.register(frame, ext("notes", ["files.read"]), { mode: "background" });
+    send(host, frame, { type: "request", id: "1", method: "files.read", params: { path: "a.txt" } });
+    await settle();
+    expect(frame.posted).toEqual([]);
+    expect(s.log).toEqual([]);
+  });
+
+  it("lets an interaction frame answer only its own pending request", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const pending: Interaction = {
+      id: "t/1/q",
+      turn_id: "t",
+      call_id: "q",
+      extension: "qcm",
+      tool: "ask",
+      renderer_version: "1.0.0",
+      blocking: true,
+      request: {},
+      status: "pending",
+    };
+    const frame = new FakeFrame();
+    const handle = host.register(frame, ext("qcm", ["interactions"]), { mode: "interaction", interaction: pending });
+    const background = new FakeFrame();
+    host.register(background, ext("qcm", ["interactions"]), { mode: "background" });
+    send(host, frame, { type: "hello" });
+    send(host, background, { type: "hello" });
+
+    send(host, background, { type: "request", id: "b", method: "interaction.answer", params: { response: { selected: ["a"] } } });
+    send(host, frame, { type: "request", id: "1", method: "interaction.answer", params: { response: { selected: ["a"] } } });
+    await settle();
+    expect(background.last("response")).toMatchObject({ id: "b", ok: false, error: { code: "not_allowed" } });
+    expect(frame.last("response")).toMatchObject({ id: "1", ok: true });
+    expect(s.log).toEqual(['answer t/1/q {"selected":["a"]}']);
+
+    // Once closed, the frame is told so and may not answer again.
+    handle.update({ interaction: { ...pending, status: "answered" } });
+    send(host, frame, { type: "request", id: "2", method: "interaction.cancel" });
+    await settle();
+    expect(frame.last("response")).toMatchObject({ id: "2", ok: false, error: { code: "interaction_closed" } });
+  });
+
+  it("hands the refusal of the server to the frame", async () => {
+    const host = new ExtensionHost(
+      services({
+        answer: async () => {
+          throw new ApiError(422, { code: "invalid_response", message: "Cette réponse ne correspond pas." });
+        },
+      }),
+    );
+    const frame = new FakeFrame();
+    host.register(frame, ext("form", ["interactions"]), {
+      mode: "interaction",
+      interaction: { id: "i", turn_id: "t", call_id: "c", extension: "form", tool: "ask", renderer_version: "1", blocking: true, request: {}, status: "pending" },
+    });
+    send(host, frame, { type: "hello" });
+    send(host, frame, { type: "request", id: "1", method: "interaction.answer", params: { response: {} } });
+    await settle();
+    expect(frame.last("response")).toMatchObject({ ok: false, error: { code: "invalid_response", message: "Cette réponse ne correspond pas." } });
+  });
+
+  it("falls back on the kernel when a shown frame does not render in time", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = new ExtensionHost(services(), { readyTimeoutMs: 1000 });
+      const slow = new FakeFrame();
+      const quick = new FakeFrame();
+      const timeouts: string[] = [];
+      host.register(slow, ext("qcm", ["interactions"]), { mode: "interaction" }, { onTimeout: () => timeouts.push("slow") });
+      host.register(quick, ext("qcm", ["interactions"]), { mode: "interaction" }, { onTimeout: () => timeouts.push("quick") });
+      send(host, quick, { type: "hello" });
+      send(host, quick, { type: "ready" });
+      send(host, slow, { type: "hello" });
+
+      vi.advanceTimersByTime(1001);
+      expect(timeouts).toEqual(["slow"]);
+
+      // The frame that missed its time is not heard any more.
+      send(host, slow, { type: "ready" });
+      send(host, slow, { type: "request", id: "1", method: "interaction.cancel" });
+      expect(slow.posted.filter((m) => m.type === "response")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds the height a frame asks for, and ignores it for a background frame", () => {
+    const host = new ExtensionHost(services());
+    const shown = new FakeFrame();
+    const hidden = new FakeFrame();
+    const heights: number[] = [];
+    host.register(shown, ext("d", ["interactions"]), { mode: "interaction" }, { onResize: (h) => heights.push(h) });
+    host.register(hidden, ext("d", ["interactions"]), { mode: "background" }, { onResize: (h) => heights.push(-h) });
+    send(host, shown, { type: "resize", height: 99999 });
+    send(host, shown, { type: "resize", height: 1 });
+    send(host, shown, { type: "resize", height: 240.4 });
+    send(host, hidden, { type: "resize", height: 300 });
+    expect(heights).toEqual([MAX_FRAME_HEIGHT, 32, 240]);
+  });
+
+  it("calls a local tool in the background frame, and only that frame may answer", async () => {
+    const host = new ExtensionHost(services());
+    const frame = new FakeFrame();
+    const other = new FakeFrame();
+    const notes = ext("notes", ["tools"]);
+    host.register(frame, notes, { mode: "background" });
+    host.register(other, ext("other", ["tools"]), { mode: "background" });
+    send(host, other, { type: "hello" });
+
+    const result = host.call(notes, "tool", { name: "count", arguments: {} });
+    // The call waits for the hello of the frame.
+    send(host, frame, { type: "hello" });
+    await settle();
+    const call = frame.last("call");
+    expect(call).toMatchObject({ method: "tool", params: { name: "count" } });
+
+    send(host, other, { type: "result", id: call.id, ok: true, result: "faux" });
+    send(host, frame, { type: "result", id: call.id, ok: true, result: { content: "3" } });
+    await expect(result).resolves.toEqual({ content: "3" });
+  });
+
+  it("refuses to call a capability the extension does not have, and times out", async () => {
+    const host = new ExtensionHost(services(), { callTimeoutMs: 20 });
+    const frame = new FakeFrame();
+    const notes = ext("notes", ["tools"]);
+    host.register(frame, notes, { mode: "background" });
+    send(host, frame, { type: "hello" });
+    await expect(host.call(notes, "compaction", {})).rejects.toMatchObject({ code: "capability_denied" });
+    expect(frame.posted.filter((m) => m.type === "call")).toEqual([]);
+    await expect(host.call(notes, "tool", { name: "slow" })).rejects.toMatchObject({ code: "timeout" });
+  });
+});
+
+describe("resolvePanels (EXT-02)", () => {
+  const panel = (id: string, slot: string, exclusive = false) => ({ id, title: id, slot, exclusive });
+
+  it("gives an exclusive slot to the highest priority, and keeps the others visible as overruled", () => {
+    const low = ext("low", ["panels"], { priority: 1, contributions: { panels: [panel("arbre", "files", true)] } });
+    const high = ext("high", ["panels"], { priority: 10, contributions: { panels: [panel("explorateur", "files", true)] } });
+    const added = ext("added", ["panels"], { priority: 5, contributions: { panels: [panel("notes", "side"), panel("aide", "nowhere")] } });
+    const unapproved = ext("sneaky", [], { priority: 99, contributions: { panels: [panel("x", "files", true)] } });
+
+    const slots = resolvePanels([low, added, high, unapproved]);
+    expect(slots.files.replace?.extension.id).toBe("high");
+    expect(slots.files.overruled.map((r) => r.extension.id)).toEqual(["low"]);
+    expect(slots.terminal.replace).toBeNull();
+    // An unknown slot is the free one.
+    expect(slots.side.extra.map((r) => r.panel.id)).toEqual(["notes", "aide"]);
+  });
+
+  it("breaks a tie on the order the server sent", () => {
+    const a = ext("a", ["panels"], { contributions: { panels: [panel("p", "side", true)] } });
+    const b = ext("b", ["panels"], { contributions: { panels: [panel("p", "side", true)] } });
+    expect(resolvePanels([a, b]).side.replace?.extension.id).toBe("a");
+  });
+});
+
+describe("compactWithExtension (AC-07)", () => {
+  const request: CompactionRequest = { needed: true, up_to_seq: 12, messages: [{ role: "user", content: "long" }], max_tokens: 200 };
+  const summarizer = ext("resume", ["compaction"], { contributions: { compaction: true } });
+
+  function fakeApi(refuse = false) {
+    const log: string[] = [];
+    return {
+      log,
+      compaction: async () => request,
+      proposeCompaction: async (_t: string, extension: string, upTo: number, summary: string) => {
+        log.push(`propose ${extension} ${upTo} ${summary}`);
+        if (refuse) throw new ApiError(422, { code: "invalid_summary", message: "trop long" });
+      },
+    };
+  }
+
+  it("proposes the summary of the extension", async () => {
+    const api = fakeApi();
+    const host = { call: vi.fn(async () => ({ summary: "RÉSUMÉ" })) };
+    expect(await compactWithExtension(api, host, [summarizer], "t")).toBe("proposed");
+    expect(host.call).toHaveBeenCalledWith(summarizer, "compaction", { request }, expect.anything());
+    expect(api.log).toEqual(["propose resume 12 RÉSUMÉ"]);
+  });
+
+  it("does nothing more when the extension fails: the server falls back", async () => {
+    const api = fakeApi();
+    const host = {
+      call: async () => {
+        throw new Error("plantage");
+      },
+    };
+    expect(await compactWithExtension(api, host, [summarizer], "t")).toBe("extension_failed");
+    expect(await compactWithExtension(api, { call: async () => ({ summary: "  " }) }, [summarizer], "t")).toBe("extension_failed");
+    expect(api.log).toEqual([]);
+  });
+
+  it("accepts the refusal of the server", async () => {
+    const api = fakeApi(true);
+    expect(await compactWithExtension(api, { call: async () => "RÉSUMÉ" }, [summarizer], "t")).toBe("refused");
+    expect(api.log).toEqual(["propose resume 12 RÉSUMÉ"]);
+  });
+
+  it("asks nothing when no extension summarizes, or nothing is needed", async () => {
+    const host = { call: vi.fn() };
+    expect(await compactWithExtension(fakeApi(), host, [ext("qcm", ["interactions"])], "t")).toBe("none");
+    const api = { ...fakeApi(), compaction: async () => ({ needed: false }) };
+    expect(await compactWithExtension(api, host, [summarizer], "t")).toBe("not_needed");
+    expect(host.call).not.toHaveBeenCalled();
+  });
+});
+
+describe.skipIf(!haveWasm)("saveProducedFile (SRV-06, AC-06)", () => {
+  const b64 = (text: string) => Buffer.from(text).toString("base64");
+
+  it("refuses to replace a file the user changed after the agent read it, and creates a new one", async () => {
+    const worker = await NodeWorker.start(null);
+    const mutations: Record<string, any>[] = [];
+    const shell = new Shell(worker, { addMutations: (m) => m && mutations.push(m) }, {}, "/home/user");
+
+    await shell.run({ op: "write_file", path: "/home/user/rapport.pdf", content: "v1" }, "human");
+    await shell.run({ op: "read_file", path: "/home/user/rapport.pdf" }, "agent");
+    await shell.run({ op: "write_file", path: "/home/user/rapport.pdf", content: "version de l'utilisateur" }, "human");
+
+    const refused = await saveProducedFile(shell, "rapport.pdf", b64("%PDF produit"));
+    expect(refused).toMatchObject({ ok: false, refused: true });
+    expect((await shell.run({ op: "read_file", path: "/home/user/rapport.pdf" }, "human")).content).toBe("version de l'utilisateur");
+
+    const created = await saveProducedFile(shell, "rapport-2.pdf", b64("%PDF produit"));
+    expect(created).toEqual({ ok: true });
+    expect((await shell.run({ op: "read_file", path: "/home/user/rapport-2.pdf" }, "human")).content).toBe("%PDF produit");
+    expect(mutations.some((m) => m["/home/user/rapport-2.pdf"]?.origin === "plugin")).toBe(true);
+
+    // Once the agent read the current version, the file may be replaced.
+    await shell.run({ op: "read_file", path: "/home/user/rapport.pdf" }, "agent");
+    expect(await saveProducedFile(shell, "rapport.pdf", b64("%PDF v2"))).toEqual({ ok: true });
+  });
+});

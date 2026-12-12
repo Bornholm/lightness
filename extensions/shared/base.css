@@ -1,0 +1,37 @@
+/* Base styles shared by the reference extensions. Copied into each package
+   by build.sh: an extension has no access to the styles of the application,
+   and loads nothing from the network. */
+:root {
+  --ground: #f4f5f7; --surface: #ffffff; --ink: #16181d; --muted: #4a4f5a; --line: #dde0e6; --line-strong: #c5c9d2;
+  --accent: #1f4fd8; --accent-strong: #173ba3; --ok: #1d6b3a; --danger: #b3261e; --danger-ink: #7a1b15; --danger-bg: #fbeae8;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; }
+body { font-family: var(--font); font-size: 15px; line-height: 1.5; color: var(--ink); }
+main { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+h1, h2, legend { font-size: 16px; font-weight: 600; margin: 0; padding: 0; }
+p { margin: 0; }
+fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > label { min-height: 0; font-weight: 500; cursor: default; }
+input[type="text"], input[type="number"], input[type="email"], select, textarea {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; min-height: 44px; padding: 8px 10px; width: 100%;
+}
+input[type="radio"], input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex: none; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+[aria-invalid="true"] { border-color: var(--danger) !important; }
+button { font: inherit; font-weight: 600; min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; align-self: flex-start; }
+button:hover { background: var(--accent-strong); }
+button[disabled] { opacity: .6; cursor: not-allowed; }
+button.quiet { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
+.hint { font-size: 13px; color: var(--muted); }
+.error { color: var(--danger-ink); background: var(--danger-bg); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.status { font-size: 14px; color: var(--muted); }
+.status.done { color: var(--ok); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.field-error { color: var(--danger-ink); font-size: 13px; }

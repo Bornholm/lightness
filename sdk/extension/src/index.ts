@@ -1,0 +1,378 @@
+// @lightness/extension-sdk: the public SDK of the Web extensions of
+// lightness. An extension runs in a sandboxed frame without network nor
+// origin; this module speaks the protocol of its host (version 1) and is
+// all an extension needs. See README.md.
+//
+// Copyright the lightness authors, licensed under the GNU AGPL v3 or later.
+
+export const PROTOCOL = 1;
+export const SDK_VERSION = "1";
+
+export type Capability =
+  | "tools"
+  | "interactions"
+  | "compaction"
+  | "panels"
+  | "menus"
+  | "actions"
+  | "renderers"
+  | "files.read"
+  | "files.write"
+  | "conversation.read";
+
+export type InteractionStatus = "pending" | "answered" | "cancelled" | "shown";
+
+/** A request shown in the conversation. The kernel stores it; the extension renders it. */
+export interface Interaction<Request = any, Response = any> {
+  id: string;
+  turn_id: string;
+  call_id: string;
+  extension: string;
+  /** The tool as the extension names it, without the prefix the model sees. */
+  tool: string;
+  renderer_version: string;
+  blocking: boolean;
+  request: Request;
+  /** What an answer must match, for a blocking request. */
+  schema?: unknown;
+  response?: Response;
+  status: InteractionStatus;
+}
+
+export interface Slot {
+  id: string;
+  title: string;
+  slot?: string;
+  exclusive?: boolean;
+}
+
+export type Mode = "background" | "interaction" | "panel" | "renderer";
+
+/** What the host told the frame when it connected. */
+export interface Context {
+  extension: string;
+  version: string;
+  sdk: string;
+  capabilities: Capability[];
+  mode: Mode;
+  interaction?: Interaction;
+  panel?: Slot;
+  renderer?: { kind: "tool" | "message"; name: string; data: unknown };
+}
+
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+  size: number;
+}
+
+export interface ConversationEntry {
+  seq: number;
+  role: string;
+  content: string;
+  tool_name?: string;
+  tool_status?: string;
+}
+
+export interface CompactionRequest {
+  needed: boolean;
+  up_to_seq: number;
+  previous?: string;
+  messages: { role: string; content: string }[];
+  /** The summary must fit in about this many tokens. */
+  max_tokens: number;
+}
+
+/** A tool result: a string, or a content with a status. */
+export type ToolResult = string | { content: string; status?: "ok" | "error" };
+
+/** An error of the host: a refused capability, a refused answer, a timeout. */
+export class LightnessError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "LightnessError";
+    this.code = code;
+  }
+}
+
+export interface InteractionView {
+  /** Set when the server refused the last answer: its message. */
+  error?: string;
+}
+
+export interface Lightness {
+  readonly context: Context;
+  /** True when the administrator approved the capability. */
+  has(capability: Capability): boolean;
+
+  /**
+   * Renders the requests of a tool of this extension. The function is
+   * called when the frame shows such a request, then again each time it
+   * changes (answered, cancelled, refused answer): it draws the whole view.
+   */
+  onInteraction<Request = any, Response = any>(tool: string, render: (interaction: Interaction<Request, Response>, view: InteractionView) => void | Promise<void>): void;
+  /** Answers the request this frame shows. Rejects with code invalid_response when the server refuses it. */
+  answer(response: unknown): Promise<void>;
+  /** Closes the request this frame shows without answering. */
+  cancel(): Promise<void>;
+
+  /** Handles a local tool of the manifest. What it returns goes to the model. */
+  registerTool(name: string, handler: (args: any) => ToolResult | Promise<ToolResult>): void;
+  /** Writes the summary of the older part of the conversation. */
+  onCompaction(handler: (request: CompactionRequest) => string | Promise<string>): void;
+  /** Renders a panel of the manifest. */
+  panel(id: string, render: (panel: Slot) => void | Promise<void>): void;
+  /** Renders a tool call (name of the tool) or a message (role) the manifest declares a renderer for. */
+  renderer(name: string, render: (data: any) => void | Promise<void>): void;
+  /** Handles an action of the action bar. What it returns as { notice } is shown to the user. */
+  onAction(id: string, handler: () => void | { notice?: string } | Promise<void | { notice?: string }>): void;
+  /** Handles an entry of the menu. */
+  onMenu(id: string, handler: () => void | { notice?: string } | Promise<void | { notice?: string }>): void;
+
+  readonly files: {
+    read(path: string): Promise<string>;
+    list(path?: string): Promise<DirEntry[]>;
+    /** Writes as a plugin: the file must be new, or read by the agent in its current version. */
+    write(path: string, content: string): Promise<void>;
+  };
+  readonly conversation: {
+    read(): Promise<ConversationEntry[]>;
+  };
+
+  /** Tells the host the height of the content, or of the document when omitted. */
+  resize(height?: number): void;
+}
+
+type Handler = (...args: any[]) => any;
+
+interface Outgoing {
+  resolve(value: any): void;
+  reject(err: Error): void;
+}
+
+class Client implements Lightness {
+  context!: Context;
+  #parent: Window;
+  #next = 0;
+  #outgoing = new Map<string, Outgoing>();
+  #tools = new Map<string, Handler>();
+  #actions = new Map<string, Handler>();
+  #menus = new Map<string, Handler>();
+  #compaction: Handler | null = null;
+  #interaction: InteractionView = {};
+  #rendered = false;
+  #lastHeight = 0;
+
+  constructor(parent: Window) {
+    this.#parent = parent;
+  }
+
+  post(message: Record<string, unknown>) {
+    // The host is the parent window. The frame has an opaque origin and
+    // does not know the host's: what it sends is meant for its host only.
+    this.#parent.postMessage({ lightness: PROTOCOL, ...message }, "*");
+  }
+
+  has(capability: Capability): boolean {
+    return this.context.capabilities.includes(capability);
+  }
+
+  request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    const id = `f${++this.#next}`;
+    return new Promise<T>((resolve, reject) => {
+      this.#outgoing.set(id, { resolve, reject });
+      this.post({ type: "request", id, method, params });
+    });
+  }
+
+  receive(data: Record<string, unknown>) {
+    switch (data.type) {
+      case "response": {
+        const outgoing = this.#outgoing.get(String(data.id));
+        if (!outgoing) return;
+        this.#outgoing.delete(String(data.id));
+        if (data.ok) outgoing.resolve(data.result);
+        else {
+          const error = (data.error ?? {}) as { code?: string; message?: string };
+          outgoing.reject(new LightnessError(error.code ?? "failed", error.message ?? "Refusé par l'hôte."));
+        }
+        return;
+      }
+      case "call":
+        void this.#call(String(data.id), String(data.method), (data.params ?? {}) as Record<string, any>);
+        return;
+      case "event":
+        if (data.name === "interaction" && this.context.interaction) {
+          this.context = { ...this.context, interaction: data.data as Interaction };
+          this.#interaction = {};
+          void this.#renderInteraction();
+        } else if (data.name === "error" && this.context.interaction) {
+          this.#interaction = { error: String((data.data as { message?: string })?.message ?? "") };
+          void this.#renderInteraction();
+        }
+        return;
+    }
+  }
+
+  async #call(id: string, method: string, params: Record<string, any>) {
+    try {
+      let handler: Handler | null | undefined;
+      let args: unknown;
+      switch (method) {
+        case "tool":
+          handler = this.#tools.get(params.name);
+          args = params.arguments;
+          break;
+        case "compaction":
+          handler = this.#compaction;
+          args = params.request;
+          break;
+        case "action":
+          handler = this.#actions.get(params.id);
+          break;
+        case "menu":
+          handler = this.#menus.get(params.id);
+          break;
+      }
+      if (!handler) throw new LightnessError("not_handled", `Rien ne traite « ${method} ${params.name ?? params.id ?? ""} » dans cette extension.`);
+      const result = await handler(args);
+      this.post({ type: "result", id, ok: true, result: result ?? null });
+    } catch (err) {
+      const code = err instanceof LightnessError ? err.code : "extension_error";
+      this.post({ type: "result", id, ok: false, error: { code, message: err instanceof Error ? err.message : String(err) } });
+    }
+  }
+
+  // ---- Shown frames ------------------------------------------------
+
+  #interactionRender: { tool: string; render: Handler } | null = null;
+
+  async #renderInteraction() {
+    const interaction = this.context.interaction;
+    const entry = this.#interactionRender;
+    if (!interaction || !entry || entry.tool !== interaction.tool) return;
+    await entry.render(interaction, this.#interaction);
+    this.#shown();
+  }
+
+  #shown() {
+    if (!this.#rendered) {
+      this.#rendered = true;
+      this.post({ type: "ready" });
+    }
+    this.resize();
+  }
+
+  onInteraction(tool: string, render: Handler) {
+    this.#interactionRender = { tool, render };
+    if (this.context.mode === "interaction" && this.context.interaction?.tool === tool) void this.#renderInteraction();
+  }
+
+  async answer(response: unknown): Promise<void> {
+    try {
+      await this.request("interaction.answer", { response });
+    } catch (err) {
+      if (err instanceof LightnessError && err.code === "invalid_response") {
+        this.#interaction = { error: err.message };
+      }
+      throw err;
+    }
+  }
+
+  async cancel(): Promise<void> {
+    await this.request("interaction.cancel");
+  }
+
+  registerTool(name: string, handler: Handler) {
+    this.#tools.set(name, handler);
+  }
+
+  onCompaction(handler: Handler) {
+    this.#compaction = handler;
+  }
+
+  panel(id: string, render: Handler) {
+    if (this.context.mode !== "panel" || this.context.panel?.id !== id) return;
+    void Promise.resolve(render(this.context.panel)).then(() => this.#shown());
+  }
+
+  renderer(name: string, render: Handler) {
+    if (this.context.mode !== "renderer" || this.context.renderer?.name !== name) return;
+    void Promise.resolve(render(this.context.renderer.data)).then(() => this.#shown());
+  }
+
+  onAction(id: string, handler: Handler) {
+    this.#actions.set(id, handler);
+  }
+
+  onMenu(id: string, handler: Handler) {
+    this.#menus.set(id, handler);
+  }
+
+  files = {
+    read: (path: string) => this.request<string>("files.read", { path }),
+    list: (path = "") => this.request<DirEntry[]>("files.list", { path }),
+    write: async (path: string, content: string) => {
+      await this.request("files.write", { path, content });
+    },
+  };
+
+  conversation = {
+    read: () => this.request<ConversationEntry[]>("conversation.read"),
+  };
+
+  resize(height?: number) {
+    if (this.context.mode === "background") return;
+    const value = Math.ceil(height ?? document.documentElement.scrollHeight);
+    if (value === this.#lastHeight) return;
+    this.#lastHeight = value;
+    this.post({ type: "resize", height: value });
+  }
+
+  watchSize() {
+    if (this.context.mode === "background" || typeof ResizeObserver !== "function") return;
+    new ResizeObserver(() => this.resize()).observe(document.documentElement);
+  }
+}
+
+let connecting: Promise<Lightness> | null = null;
+
+/**
+ * Connects to the host. Resolves once the host sent the context of this
+ * frame; rejects when the page is not in a lightness frame.
+ */
+export function connect(options: { timeoutMs?: number } = {}): Promise<Lightness> {
+  if (connecting) return connecting;
+  connecting = new Promise<Lightness>((resolve, reject) => {
+    if (typeof window === "undefined" || window.parent === window) {
+      reject(new LightnessError("no_host", "Cette page doit s'ouvrir dans lightness."));
+      return;
+    }
+    const client = new Client(window.parent);
+    let welcomed = false;
+    const timer = setTimeout(() => {
+      if (!welcomed) reject(new LightnessError("timeout", "L'hôte n'a pas répondu."));
+    }, options.timeoutMs ?? 10_000);
+
+    window.addEventListener("message", (event: MessageEvent) => {
+      // Only the host speaks to the frame.
+      if (event.source !== window.parent) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== "object" || data.lightness !== PROTOCOL) return;
+      if (data.type === "welcome") {
+        client.context = data.context as Context;
+        if (!welcomed) {
+          welcomed = true;
+          clearTimeout(timer);
+          client.watchSize();
+          resolve(client);
+        }
+        return;
+      }
+      if (welcomed) client.receive(data);
+    });
+    client.post({ type: "hello", sdk: SDK_VERSION });
+  });
+  return connecting;
+}

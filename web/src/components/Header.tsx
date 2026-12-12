@@ -1,4 +1,5 @@
 import { useController } from "../app/hooks";
+import { ExtensionMenu } from "./Extensions";
 
 function initials(name: string): string {
   const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
@@ -91,8 +92,9 @@ export function Header() {
         </select>
       </label>
       <div class="spacer" />
+      <ExtensionMenu />
       <SaveStatus />
-      <button type="button" class="btn danger" onClick={() => void c.stop()} disabled={!c.sending || c.stopping} aria-describedby="stop-hint">
+      <button type="button" class="btn danger" onClick={() => void c.stop()} disabled={!c.canStop || c.stopping} aria-describedby="stop-hint">
         {c.stopping ? "Arrêt…" : "Stop"}
       </button>
       <span id="stop-hint" class="sr-only">

@@ -52,7 +52,7 @@ func realPlugins(t *testing.T, binaries map[string]string) *supervisor.Superviso
 
 	// The socket of a plugin lives under this directory and its path is
 	// bounded: the directory of the test would be too long.
-	short, err := os.MkdirTemp("", "lt")
+	short, err := os.MkdirTemp("", "p")
 	if err != nil {
 		t.Fatalf("%+v", err)
 	}

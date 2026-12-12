@@ -1,6 +1,9 @@
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { useController, useMediaQuery } from "../app/hooks";
+import { resolvePanels } from "../lib/extensions";
 import { Composer, Disclosure, Messages } from "./Chat";
+import { BackgroundFrames, ExtensionPanel } from "./Extensions";
 import { Files } from "./Files";
 import { Header } from "./Header";
 import { Terminal } from "./Terminal";
@@ -100,6 +103,19 @@ export function App() {
     );
   }
 
+  // Panels of the extensions: in place of a panel of the kernel, or added
+  // to a slot. The kernel's panel comes back if the extension fails.
+  const slots = resolvePanels(c.extensions);
+  const slot = (name: "files" | "terminal", core: ComponentChildren) => (
+    <>
+      {slots[name].replace ? <ExtensionPanel entry={slots[name].replace} fallback={core} /> : core}
+      {slots[name].extra.map((entry) => (
+        <ExtensionPanel key={`${entry.extension.id}/${entry.panel.id}`} entry={entry} />
+      ))}
+    </>
+  );
+  const side = [...(slots.side.replace ? [slots.side.replace] : []), ...slots.side.extra];
+
   const panel = (id: View) =>
     narrow
       ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}`, hidden: view !== id }
@@ -123,13 +139,21 @@ export function App() {
         </div>
         <aside class="ws-side" aria-label="Fichiers et terminal" hidden={narrow && view === "chat"}>
           <div class="ws-side-files" {...panel("files")}>
-            <Files />
+            {slot("files", <Files />)}
           </div>
           <div class="ws-side-terminal" {...panel("terminal")}>
-            <Terminal />
+            {slot("terminal", <Terminal />)}
           </div>
+          {side.length > 0 && (
+            <div class="ws-side-extensions">
+              {side.map((entry) => (
+                <ExtensionPanel key={`${entry.extension.id}/${entry.panel.id}`} entry={entry} />
+              ))}
+            </div>
+          )}
         </aside>
       </div>
+      <BackgroundFrames />
     </div>
   );
 }

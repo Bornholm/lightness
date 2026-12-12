@@ -1,0 +1,38 @@
+{
+  "id": "rating",
+  "name": "Échelle de notation",
+  "description": "Exemple d'extension tierce : demande une note de 1 à 5 et un commentaire facultatif.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": ["interactions"],
+  "contributions": {
+    "tools": [
+      {
+        "name": "ask",
+        "kind": "interaction",
+        "blocking": true,
+        "description": "Ask the user to rate something on a scale from 1 to 5, with an optional comment, and wait for the answer. The answer is {\"score\": 1 to 5, \"comment\": optional text}.",
+        "parameters": {
+          "type": "object",
+          "required": ["question"],
+          "additionalProperties": false,
+          "properties": {
+            "question": { "type": "string", "minLength": 1, "maxLength": 300 },
+            "low": { "type": "string", "maxLength": 40, "description": "What 1 means, for example \"Pas du tout\"." },
+            "high": { "type": "string", "maxLength": 40, "description": "What 5 means, for example \"Tout à fait\"." }
+          }
+        },
+        "response_schema": {
+          "type": "object",
+          "required": ["score"],
+          "additionalProperties": false,
+          "properties": {
+            "score": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "comment": { "type": "string", "maxLength": 500 }
+          }
+        }
+      }
+    ]
+  }
+}

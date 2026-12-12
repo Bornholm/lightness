@@ -1,0 +1,58 @@
+{
+  "id": "diagram",
+  "name": "Diagramme",
+  "description": "Affiche dans la conversation un graphe (nœuds et liens) ou un diagramme en barres, avec sa version texte.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": ["interactions"],
+  "contributions": {
+    "tools": [
+      {
+        "name": "show",
+        "kind": "interaction",
+        "description": "Show a diagram to the user, without waiting for an answer. Use kind \"graph\" with nodes and edges for a flow, a process or relations, or kind \"bars\" with series for compared values. Keep labels short.",
+        "parameters": {
+          "type": "object",
+          "required": ["kind", "title"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "enum": ["graph", "bars"] },
+            "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "nodes": {
+              "type": "array",
+              "maxItems": 40,
+              "items": {
+                "type": "object",
+                "required": ["id", "label"],
+                "additionalProperties": false,
+                "properties": { "id": { "type": "string", "minLength": 1 }, "label": { "type": "string", "maxLength": 60 } }
+              }
+            },
+            "edges": {
+              "type": "array",
+              "maxItems": 80,
+              "items": {
+                "type": "object",
+                "required": ["from", "to"],
+                "additionalProperties": false,
+                "properties": { "from": { "type": "string" }, "to": { "type": "string" }, "label": { "type": "string", "maxLength": 40 } }
+              }
+            },
+            "series": {
+              "type": "array",
+              "maxItems": 30,
+              "items": {
+                "type": "object",
+                "required": ["label", "value"],
+                "additionalProperties": false,
+                "properties": { "label": { "type": "string", "maxLength": 60 }, "value": { "type": "number" } }
+              }
+            },
+            "unit": { "type": "string", "maxLength": 20 }
+          }
+        }
+      }
+    ]
+  }
+}

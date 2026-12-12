@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
+import { rendererFor } from "../lib/extensions";
 import type { Message, ToolCall, ToolStatus, Turn } from "../lib/types";
+import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Markdown } from "./Markdown";
 
 const STATUS_LABEL: Record<ToolStatus, string> = {
@@ -45,7 +48,129 @@ function CallArguments({ call }: { call: ToolCall }) {
   return <pre class="tool-pre">{JSON.stringify(args, null, 2)}</pre>;
 }
 
+const EFFECT_LABEL: Record<string, string> = {
+  read: "Lit des données",
+  transmit: "Transmet des données hors de l'instance",
+  modify_external: "Modifie quelque chose hors de l'instance",
+};
+
+function formatBytes(n: number): string {
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1).replace(".", ",")} Mio`;
+  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1).replace(".", ",")} Kio`;
+  return `${n} o`;
+}
+
+/** A server action that waits for the user's decision (SRV-04). */
+function ConfirmCard({ pending }: { pending: PendingConfirmation }) {
+  const c = useController();
+  const { call, tool, retry } = pending;
+  const remote = tool.remote;
+  const id = `confirm-${call.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+  return (
+    <section class="confirm" aria-labelledby={id} data-confirm={call.name}>
+      <h3 id={id}>Autoriser l'action « {call.name} » ?</h3>
+      {retry && (
+        <p class="notice warn" role="alert">
+          La connexion a été coupée pendant la tentative précédente : on ne sait pas si l'action a eu lieu. Elle n'a pas été relancée. Si vous
+          autorisez de nouveau, le serveur ne la relance pas et indique que son état est inconnu.
+        </p>
+      )}
+      <p>
+        Cet outil{remote ? ` du plugin « ${remote.plugin} »` : ""} agit à l'extérieur de l'instance. Il ne s'exécute qu'avec votre accord.
+      </p>
+      <dl class="confirm-facts">
+        <dt>Effets déclarés</dt>
+        <dd>{(remote?.effects ?? []).length ? (remote?.effects ?? []).map((e) => EFFECT_LABEL[e] ?? e).join(" ; ") : "aucun"}</dd>
+        <dt>Destinations approuvées</dt>
+        <dd>{(remote?.destinations ?? []).length ? (remote?.destinations ?? []).join(", ") : "aucune"}</dd>
+      </dl>
+      <p class="tool-line muted">Arguments</p>
+      <CallArguments call={call} />
+      <div class="row tight">
+        <button type="button" class="btn primary" onClick={() => c.decide(call.id, "allow")}>
+          Autoriser
+        </button>
+        <button type="button" class="btn quiet" onClick={() => c.decide(call.id, "decline")}>
+          Refuser
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** A file a server tool returned: it lives in the tab until the user saves it (SRV-06). */
+function OfferedFileCard({ offered }: { offered: OfferedFile }) {
+  const c = useController();
+  const [path, setPath] = useState(() => c.defaultPath(offered.file));
+  const id = `offered-${offered.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+  const size = Math.floor((offered.file.data.length * 3) / 4);
+
+  const download = () => {
+    const bytes = c.offeredBytes(offered.key);
+    if (!bytes) return;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: offered.file.media_type || "application/octet-stream" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = offered.file.name.replace(/^.*[\\/]/, "") || "fichier";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+
+  return (
+    <section class="offered" aria-labelledby={id} data-offered={offered.file.name}>
+      <h3 id={id}>
+        Fichier produit : <code>{offered.file.name}</code>
+      </h3>
+      <p class="hint">
+        {offered.file.media_type}, {formatBytes(size)}.{" "}
+        {offered.savedAt ? "" : "Ce fichier n'existe que dans cet onglet tant qu'il n'est pas enregistré dans le workspace."}
+      </p>
+      <form
+        class="offered-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void c.saveOffered(offered.key, path.trim());
+        }}
+      >
+        <label>
+          Chemin dans le workspace
+          <input
+            type="text"
+            value={path}
+            spellcheck={false}
+            autocomplete="off"
+            aria-invalid={offered.error ? "true" : undefined}
+            aria-describedby={offered.error ? `${id}-error` : undefined}
+            onInput={(e) => setPath((e.target as HTMLInputElement).value)}
+          />
+        </label>
+        <div class="row tight">
+          <button type="submit" class="btn primary" disabled={offered.busy || !path.trim() || !c.writer}>
+            Enregistrer dans le workspace
+          </button>
+          <button type="button" class="btn quiet" onClick={download}>
+            Télécharger
+          </button>
+        </div>
+      </form>
+      {offered.error && (
+        <p class="field-error" id={`${id}-error`} role="alert">
+          {offered.error}
+        </p>
+      )}
+      {offered.savedAt && (
+        <p class="save-ok" role="status">
+          Enregistré dans {offered.savedAt}.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?: Message; turn: Turn | null; running: boolean }) {
+  const c = useController();
   let status: string;
   let tone: string;
   if (result?.tool_status) {
@@ -54,8 +179,8 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
   } else if (running) {
     status = "en cours…";
     tone = "running";
-  } else if (turn?.status === "running") {
-    status = "en attente";
+  } else if (turn?.status === "running" || turn?.status === "waiting_interaction") {
+    status = c.confirmations[call.id] ? "à confirmer" : "en attente";
     tone = "running";
   } else {
     // The turn closed before the call got a result.
@@ -66,16 +191,27 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
   return (
     <details class={`tool tool-${tone}`}>
       <summary>
-        <span class={call.side === "server" ? "tag server" : "tag"}>{call.side === "server" ? "Serveur" : "Local"}</span>
+        <span class={call.side === "server" ? "tag server" : call.extension ? "tag ext" : "tag"}>
+          {call.side === "server" ? "Serveur" : call.extension ? "Extension" : "Local"}
+        </span>
         <span class="tool-name">{call.name}</span>
         <span class="tool-status">{status}</span>
       </summary>
       <div class="tool-body">
         <CallArguments call={call} />
+        {result?.tool_status === "unknown" && (
+          <p class="tool-line">L'action a pu avoir lieu ou non. Elle n'a pas été relancée.</p>
+        )}
         {result && (
           <>
             <p class="tool-line muted">Résultat</p>
-            <pre class="tool-pre">{result.content}</pre>
+            <Rendered
+              extension={rendererFor(c.extensions, { tool: call.name })}
+              context={{ mode: "renderer", renderer: { kind: "tool", name: call.name, data: { call, result: { content: result.content, status: result.tool_status } } } }}
+              title={`Rendu du résultat de ${call.name}`}
+            >
+              <pre class="tool-pre">{result.content}</pre>
+            </Rendered>
           </>
         )}
       </div>
@@ -84,18 +220,40 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
 }
 
 function AssistantMessage({ message, results, turn, runningCall }: { message: Message; results: Map<string, Message>; turn: Turn | null; runningCall: string | null }) {
+  const c = useController();
   return (
     <article class="msg msg-assistant" aria-label="Réponse de l'agent">
-      {message.content && <Markdown source={message.content} />}
-      {(message.tool_calls ?? []).map((call) => (
-        <ToolCallCard
-          key={call.id}
-          call={call}
-          result={results.get(`${message.turn_id}/${call.id}`)}
-          turn={turn && turn.id === message.turn_id ? turn : null}
-          running={runningCall === call.id}
-        />
-      ))}
+      {message.content && (
+        <Rendered
+          extension={rendererFor(c.extensions, { role: "assistant" })}
+          context={{ mode: "renderer", renderer: { kind: "message", name: "assistant", data: { content: message.content } } }}
+          title="Rendu de la réponse de l'agent"
+        >
+          <Markdown source={message.content} />
+        </Rendered>
+      )}
+      {(message.tool_calls ?? []).map((call) => {
+        const interaction = call.side === "interaction" ? c.interactionFor(message.turn_id, call.id) : undefined;
+        // A request is shown in place of the result of its call.
+        if (interaction) return <InteractionBlock key={call.id} interaction={interaction} />;
+        const confirmation = c.confirmations[call.id];
+        return (
+          <div key={call.id} class="call">
+            <ToolCallCard
+              call={call}
+              result={results.get(`${message.turn_id}/${call.id}`)}
+              turn={turn && turn.id === message.turn_id ? turn : null}
+              running={runningCall === call.id}
+            />
+            {confirmation && <ConfirmCard pending={confirmation} />}
+            {c.offered
+              .filter((o) => o.turnID === message.turn_id && o.callID === call.id)
+              .map((o) => (
+                <OfferedFileCard key={o.key} offered={o} />
+              ))}
+          </div>
+        );
+      })}
     </article>
   );
 }
@@ -104,6 +262,12 @@ function TurnState({ turn }: { turn: Turn | null }) {
   if (!turn) return null;
   if (turn.status === "failed") return <p class="notice danger">{turn.error || "Ce tour a échoué."}</p>;
   if (turn.status === "interrupted") return <p class="notice">Ce tour a été interrompu.</p>;
+  if (turn.status === "waiting_interaction")
+    return (
+      <p class="notice" role="status">
+        L'agent attend votre réponse à la demande ci-dessus. Vous pouvez aussi l'annuler, ou arrêter le tour.
+      </p>
+    );
   return null;
 }
 
@@ -115,7 +279,7 @@ export function Messages() {
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [c.messages.length, c.draft]);
+  }, [c.messages.length, c.draft, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length]);
 
   const lastTurn = c.turn;
 
@@ -153,7 +317,7 @@ export function Composer() {
   const c = useController();
   const [text, setText] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
-  const disabled = !c.writer || c.sending;
+  const disabled = !c.writer || c.sending || c.waiting;
 
   const submit = async (event?: Event) => {
     event?.preventDefault();
@@ -168,8 +332,11 @@ export function Composer() {
   let hint = "Entrée pour envoyer, Maj+Entrée pour aller à la ligne.";
   if (!c.writer) hint = "Lecture seule : reprenez l'écriture dans cet onglet pour envoyer un message.";
   else if (c.sending) hint = "L'agent travaille. Stop arrête le tour.";
+  else if (c.waiting) hint = "L'agent attend votre réponse à une demande de la conversation.";
 
   return (
+    <>
+    <ExtensionActions />
     <form class="composer" onSubmit={submit} id="composer">
       <label class="composer-field">
         Message
@@ -193,6 +360,7 @@ export function Composer() {
         Envoyer
       </button>
     </form>
+    </>
   );
 }
 

@@ -147,3 +147,32 @@ button.file-name:hover { text-decoration: underline; }
   .ws-chat, .ws-side { flex-basis: 100%; }
   .composer { flex-direction: column; align-items: stretch; }
 }
+
+/* Extensions (EXT-02 to EXT-05) */
+.tag.ext { background: var(--accent-soft); color: var(--accent-strong); }
+.tool-unknown .tool-status { color: var(--warn-ink); font-weight: 600; }
+.ext-frame { display: block; width: 100%; border: 0; background: transparent; }
+.ext-loading { font-size: 13px; padding: 8px 16px 0; }
+.ext-background { display: none; }
+.interaction { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; }
+.interaction-pending { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.interaction-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 44px; padding: 8px 16px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.interaction-status { color: #555b68; }
+.interaction-pending .interaction-status { color: var(--accent-strong); font-weight: 600; }
+.interaction-fallback, .interaction-actions { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; }
+.interaction-actions { flex-direction: row; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 8px; }
+.interaction-summary { font-weight: 600; }
+.interaction-answer { display: flex; flex-direction: column; gap: 8px; }
+.interaction-answer textarea { font-family: var(--mono); font-size: 13px; }
+.interaction-error { margin: 0 16px 12px; }
+.ext-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ext-panel { border-top: 1px solid var(--line); }
+.ws-side-extensions { display: flex; flex-direction: column; }
+.call { display: flex; flex-direction: column; gap: 8px; }
+.confirm, .offered { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.confirm { border-color: #b07a1f; box-shadow: 0 0 0 1px #b07a1f; }
+.confirm h3, .offered h3 { font-family: var(--font); font-size: 15px; font-weight: 600; margin: 0; }
+.confirm-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.confirm-facts dt { font-weight: 600; }
+.confirm-facts dd { margin: 0; }
+.offered-form { display: flex; flex-direction: column; gap: 8px; }
