@@ -78,6 +78,32 @@ describe("ExtensionHost", () => {
     });
   });
 
+  it("answers a hello that came before the frame was registered (a cached page loads first)", () => {
+    const host = new ExtensionHost(services());
+    const frame = new FakeFrame();
+    // The page of the frame says hello before the component registers it.
+    send(host, frame, { type: "hello", sdk: "1" });
+    expect(frame.posted).toEqual([]);
+    host.register(frame, ext("probe", ["interactions"]), { mode: "interaction" });
+    expect(frame.last("welcome")).toMatchObject({ context: { extension: "probe", mode: "interaction" } });
+  });
+
+  it("keeps nothing but the hello of an unknown window, and answers it only when that window is registered", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const stranger = new FakeFrame();
+    const frame = new FakeFrame();
+    send(host, stranger, { type: "hello" });
+    send(host, stranger, { type: "request", id: "1", method: "files.read", params: { path: "a.txt" } });
+    // A hello of another origin is not kept.
+    send(host, frame, { type: "hello" }, "https://ailleurs.exemple");
+    host.register(frame, ext("notes", ["files.read"]), { mode: "background" });
+    await settle();
+    expect(stranger.posted).toEqual([]);
+    expect(frame.posted).toEqual([]);
+    expect(s.log).toEqual([]);
+  });
+
   it("names the tool of a request the way the extension does", () => {
     const host = new ExtensionHost(services());
     const frame = new FakeFrame();

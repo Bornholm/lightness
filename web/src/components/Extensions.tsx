@@ -2,7 +2,7 @@
 // extension is missing or does not answer (EXT-03, EXT-05). See
 // lib/extensions.ts for the protocol and the choice of frames.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { useController } from "../app/hooks";
 import { entries, localTool, needsBackground, type FrameContext, type FrameHandle, type PanelRef } from "../lib/extensions";
@@ -28,7 +28,10 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
   const [height, setHeight] = useState(context.mode === "background" ? 0 : 80);
   const [shown, setShown] = useState(false);
 
-  useEffect(() => {
+  // Registered while the frame is inserted, before any message of its page
+  // can be handled: a deferred effect would let a cached page say hello
+  // to a host that does not know it yet.
+  useLayoutEffect(() => {
     const win = frame.current?.contentWindow;
     if (!win) return;
     const registered = c.host.register(win, extension, context, {

@@ -202,6 +202,13 @@ function framePath(input: unknown, allowRoot = false): string {
 export class ExtensionHost {
   #services: HostServices;
   #frames = new Map<FrameWindow, FrameRecord>();
+  /**
+   * Windows that said hello before their frame was registered. A frame
+   * inserted in the page starts loading at once, and a cached page can say
+   * hello before the component that holds it registers it: the hello is
+   * kept, and answered when the frame is registered.
+   */
+  #early = new WeakSet<object>();
   #background = new Map<string, FrameRecord>();
   #pending = new Map<string, PendingCall>();
   #next = 0;
@@ -236,6 +243,10 @@ export class ExtensionHost {
       }, this.readyTimeoutMs);
     }
     if (context.mode === "background") this.#background.set(extension.id, record);
+    if (this.#early.has(window)) {
+      this.#early.delete(window);
+      this.#welcome(record);
+    }
 
     return {
       event: (name, data) => {
@@ -268,28 +279,21 @@ export class ExtensionHost {
 
   /** Handles a message event. Anything that is not from a registered frame is ignored. */
   handle(event: { source: unknown; origin?: string; data: unknown }): void {
-    const record = this.#frames.get(event.source as FrameWindow);
-    if (!record) return;
     // A sandboxed frame without allow-same-origin has the origin "null".
     if (event.origin !== undefined && event.origin !== "null") return;
     const data = event.data as Record<string, unknown> | null;
     if (!data || typeof data !== "object" || data.lightness !== PROTOCOL || typeof data.type !== "string") return;
+    const record = this.#frames.get(event.source as FrameWindow);
+    if (!record) {
+      // Only a hello is kept, and only its source: nothing is answered
+      // until the application registers that very window.
+      if (data.type === "hello" && event.source && typeof event.source === "object") this.#early.add(event.source);
+      return;
+    }
 
     switch (data.type) {
       case "hello":
-        record.welcomed = true;
-        this.#post(record, {
-          type: "welcome",
-          context: {
-            extension: record.extension.id,
-            version: record.extension.version,
-            sdk: SDK_VERSION,
-            capabilities: record.extension.capabilities ?? [],
-            ...record.context,
-            interaction: record.context.interaction ? forFrame(record.context.interaction) : undefined,
-          },
-        });
-        for (const waiter of record.waiters.splice(0)) waiter();
+        this.#welcome(record);
         return;
       case "ready":
         if (!record.welcomed || record.ready) return;
@@ -323,6 +327,22 @@ export class ExtensionHost {
         void this.#answer(record, data);
         return;
     }
+  }
+
+  #welcome(record: FrameRecord) {
+    record.welcomed = true;
+    this.#post(record, {
+      type: "welcome",
+      context: {
+        extension: record.extension.id,
+        version: record.extension.version,
+        sdk: SDK_VERSION,
+        capabilities: record.extension.capabilities ?? [],
+        ...record.context,
+        interaction: record.context.interaction ? forFrame(record.context.interaction) : undefined,
+      },
+    });
+    for (const waiter of record.waiters.splice(0)) waiter();
   }
 
   async #answer(record: FrameRecord, data: Record<string, unknown>) {

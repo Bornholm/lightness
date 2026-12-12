@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileRow } from "../app/controller";
 import { useController } from "../app/hooks";
 import { checkPath } from "../lib/files";
@@ -100,7 +100,9 @@ function Editor({ path, onClose }: { path: string; onClose: () => void }) {
     };
   }, [path]);
 
-  useEffect(() => {
+  // Focus moves to the text with the commit that shows it. A deferred
+  // effect could take the focus from wherever the user went meanwhile.
+  useLayoutEffect(() => {
     if (content !== null) area.current?.focus();
   }, [content === null]);
 

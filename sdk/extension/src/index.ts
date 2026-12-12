@@ -351,8 +351,11 @@ export function connect(options: { timeoutMs?: number } = {}): Promise<Lightness
     }
     const client = new Client(window.parent);
     let welcomed = false;
+    let retry: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
-      if (!welcomed) reject(new LightnessError("timeout", "L'hôte n'a pas répondu."));
+      if (welcomed) return;
+      if (retry) clearTimeout(retry);
+      reject(new LightnessError("timeout", "L'hôte n'a pas répondu."));
     }, options.timeoutMs ?? 10_000);
 
     window.addEventListener("message", (event: MessageEvent) => {
@@ -361,18 +364,29 @@ export function connect(options: { timeoutMs?: number } = {}): Promise<Lightness
       const data = event.data as Record<string, unknown> | null;
       if (!data || typeof data !== "object" || data.lightness !== PROTOCOL) return;
       if (data.type === "welcome") {
+        // The first welcome counts: a later one answers a repeated hello.
+        if (welcomed) return;
+        welcomed = true;
         client.context = data.context as Context;
-        if (!welcomed) {
-          welcomed = true;
-          clearTimeout(timer);
-          client.watchSize();
-          resolve(client);
-        }
+        clearTimeout(timer);
+        if (retry) clearTimeout(retry);
+        client.watchSize();
+        resolve(client);
         return;
       }
       if (welcomed) client.receive(data);
     });
-    client.post({ type: "hello", sdk: SDK_VERSION });
+
+    // The hello is said again until the host answers: the host may not know
+    // this frame yet when the page has loaded.
+    let delay = 50;
+    const hello = () => {
+      if (welcomed) return;
+      client.post({ type: "hello", sdk: SDK_VERSION });
+      retry = setTimeout(hello, delay);
+      delay = Math.min(delay * 2, 1000);
+    };
+    hello();
   });
   return connecting;
 }

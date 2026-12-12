@@ -6,8 +6,8 @@ form { display: flex; flex-direction: column; gap: 12px; }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { font-weight: 600; margin-bottom: 8px; }
 .scale { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.scale label { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border: 1px solid #c5c9d2; border-radius: 8px; cursor: pointer; font-weight: 600; }
-.scale input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.scale label { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border: 1px solid #c5c9d2; border-radius: 8px; cursor: pointer; font-weight: 600; }
+.scale input { position: absolute; inset: 0; margin: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .scale input:checked + span { color: #fff; }
 .scale label:has(input:checked) { background: #1f4fd8; border-color: #1f4fd8; color: #fff; }
 .scale label:has(input:focus-visible) { outline: 3px solid #1f4fd8; outline-offset: 2px; }
