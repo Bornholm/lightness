@@ -30,6 +30,10 @@ func (s *Server) handleCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// This relay is not tied to a workspace, so no template restriction
+	// applies: it is bounded by what the role allows, which a template can
+	// only narrow inside its own workspaces. The turns of a workspace go
+	// through Conversations.Step, which applies the restriction.
 	resolved, err := s.LLM.Resolve(r.Context(), PrincipalFrom(r.Context()), req.Model, nil)
 	if err != nil {
 		s.WriteError(w, r, err)

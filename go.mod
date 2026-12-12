@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/bornholm/genai v0.50.0
-	github.com/bornholm/hardness v0.0.0
+	github.com/bornholm/hardness v0.1.1
 	github.com/caarlos0/env/v11 v11.3.1
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.8
@@ -65,5 +65,3 @@ require (
 	golang.org/x/tools v0.53.0 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )
-
-replace github.com/bornholm/hardness => ../leash2

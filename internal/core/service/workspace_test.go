@@ -292,7 +292,10 @@ func TestAC05_PublicationAndConcurrency(t *testing.T) {
 	}
 }
 
-func TestCommit_FailureWhilePublishingManifestLeavesPreviousRevision(t *testing.T) {
+// The manifest copy next to the objects is a convenience: the database says
+// which revision is published, so a copy that cannot be written does not
+// undo a publication.
+func TestCommit_ManifestCopyDoesNotDecide(t *testing.T) {
 	f := newWorkspaces(t)
 	ctx := context.Background()
 
@@ -303,12 +306,74 @@ func TestCommit_FailureWhilePublishingManifestLeavesPreviousRevision(t *testing.
 	f.faulty.SetFail(func(op, key string) bool { return op == "write" && strings.Contains(key, "/revisions/") })
 
 	batch := model.Batch{OperationID: "op1", BaseRevision: 1, LeaseEpoch: lease.Epoch, Upserts: []model.Upsert{a}}
-	if _, err := f.service.Commit(ctx, f.alice, workspace.ID, batch); err == nil {
-		t.Fatalf("expected a failure")
+	if _, err := f.service.Commit(ctx, f.alice, workspace.ID, batch); err != nil {
+		t.Fatalf("%+v", err)
 	}
 
-	if current, _ := f.service.Get(ctx, f.alice, workspace.ID); current.Revision != 1 {
-		t.Errorf("the revision pointer moved: %d", current.Revision)
+	if current, _ := f.service.Get(ctx, f.alice, workspace.ID); current.Revision != 2 {
+		t.Errorf("expected revision 2, got %d", current.Revision)
+	}
+
+	if keys, _ := f.faulty.List(ctx, "ws/"+workspace.ID+"/revisions/"); len(keys) != 1 {
+		t.Errorf("only the copy of the first revision should exist: %v", keys)
+	}
+
+	// A batch that loses the race leaves no copy of a revision that was
+	// never published.
+	f.faulty.SetFail(nil)
+
+	b := f.upload(f.alice, workspace.ID, "b.txt", "bbb", model.OriginHuman)
+	stale := model.Batch{OperationID: "op2", BaseRevision: 1, LeaseEpoch: lease.Epoch, Upserts: []model.Upsert{b}}
+
+	if _, err := f.service.Commit(ctx, f.alice, workspace.ID, stale); commitCode(err) != service.CommitRevisionConflict {
+		t.Fatalf("expected revision_conflict, got %v", err)
+	}
+
+	if keys, _ := f.faulty.List(ctx, "ws/"+workspace.ID+"/revisions/"); len(keys) != 1 {
+		t.Errorf("a refused batch left a manifest copy: %v", keys)
+	}
+}
+
+func TestCommit_OriginAndSizesAreChecked(t *testing.T) {
+	f := newWorkspaces(t)
+	ctx := context.Background()
+
+	workspace := f.create(f.alice, "Ventes")
+	lease := f.lease(f.alice, workspace.ID, "tab", false)
+	a := f.upload(f.alice, workspace.ID, "a.txt", "aaa", model.OriginHuman)
+
+	try := func(op string, base int, upserts ...model.Upsert) error {
+		_, err := f.service.Commit(ctx, f.alice, workspace.ID, model.Batch{OperationID: op, BaseRevision: base, LeaseEpoch: lease.Epoch, Upserts: upserts})
+
+		return err
+	}
+
+	// An origin the client may not speak for is not read as "no read
+	// needed".
+	for _, origin := range []model.Origin{"", "system", "admin"} {
+		forged := a
+		forged.Origin = origin
+
+		if err := try("forged-"+string(origin), 1, forged); commitCode(err) != service.CommitInvalid {
+			t.Errorf("origin %q: expected invalid_batch, got %v", origin, err)
+		}
+	}
+
+	// One digest has one size, within a batch and against what is
+	// published.
+	wrong := a
+	wrong.Path, wrong.Size = "b.txt", 4
+
+	if err := try("sizes", 1, a, wrong); commitCode(err) != service.CommitInvalid {
+		t.Errorf("two sizes for one digest: expected invalid_batch, got %v", err)
+	}
+
+	if err := try("ok", 1, a); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := try("known", 2, wrong); commitCode(err) != service.CommitInvalid {
+		t.Errorf("a wrong size for a published digest: expected invalid_batch, got %v", err)
 	}
 }
 

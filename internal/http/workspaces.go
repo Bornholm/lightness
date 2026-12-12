@@ -215,6 +215,17 @@ func (s *Server) handleWorkspacePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Both changes are checked before either is written: a refused model
+	// must not leave the workspace renamed behind an error.
+	if req.ModelID != nil && req.Name != nil {
+		decision := principal.Policies.Evaluate(model.ResourceModel, *req.ModelID, service.Restriction(workspace))
+		if !decision.Allowed {
+			s.WriteError(w, r, &service.ModelNotAllowedError{ModelID: *req.ModelID, Decision: decision})
+
+			return
+		}
+	}
+
 	if req.Name != nil {
 		if workspace, err = s.Workspaces.Rename(r.Context(), principal, id, *req.Name); err != nil {
 			s.WriteError(w, r, err)

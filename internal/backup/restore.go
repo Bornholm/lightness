@@ -72,6 +72,15 @@ func Restore(ctx context.Context, store port.BackupStore, factory port.Connector
 		}
 	}
 
+	// An export always lists every table. An archive that lists fewer was
+	// cut or altered, and with Force it would empty the tables it leaves
+	// out.
+	for _, table := range known {
+		if !slices.Contains(header.Tables, table) {
+			return errors.Wrapf(ErrInvalidArchive, "the archive does not hold the table %q", table)
+		}
+	}
+
 	err = store.LoadTables(ctx, opts.Force, func(loader port.TableLoader) error {
 		restorer := &restorer{
 			loader: loader, tables: header.Tables, refs: newReferences(),

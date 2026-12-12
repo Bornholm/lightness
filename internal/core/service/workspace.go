@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"sort"
 	"strings"
@@ -333,7 +334,31 @@ func (w *Workspaces) Commit(ctx context.Context, principal *Principal, workspace
 		return nil, err
 	}
 
+	// The origin decides whether a read is required, so only the origins a
+	// client may speak for are accepted. An unknown one would otherwise be
+	// read as "no read needed".
+	//
+	// The origin itself is the browser's word: the sandbox that knows who
+	// wrote a file runs there. This check is the second line, after the
+	// guard of the sandbox, and it is what holds a server tool's output,
+	// whose origin the server sets itself.
+	for _, upsert := range batch.Upserts {
+		if !clientOrigin(upsert.Origin) {
+			return nil, errors.WithStack(&CommitError{Code: CommitInvalid, Path: upsert.Path})
+		}
+	}
+
+	for _, removal := range batch.Removed {
+		if !clientOrigin(removal.Origin) {
+			return nil, errors.WithStack(&CommitError{Code: CommitInvalid, Path: removal.Path})
+		}
+	}
+
 	return w.commit(ctx, workspace, batch, principal.Policies.Limits(), false)
+}
+
+func clientOrigin(origin model.Origin) bool {
+	return origin == model.OriginHuman || origin == model.OriginAgent || origin == model.OriginPlugin
 }
 
 func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, batch model.Batch, limits model.Limits, activate bool) (*Committed, error) {
@@ -423,22 +448,6 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 		CreatedAt:   w.now(),
 	}
 
-	// A copy of the manifest goes next to the objects, so the connector
-	// alone can tell what a revision was. The database stays the authority
-	// on which revision is visible.
-	encoded, err := json.Marshal(revision.Manifest)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	manifestKey := revisionKey(workspace.ID, revision.Number)
-	if err := connector.WriteProvisional(ctx, manifestKey+".tmp", bytes.NewReader(encoded)); err != nil {
-		return nil, errors.WithStack(err)
-	}
-	if err := connector.Commit(ctx, manifestKey+".tmp", manifestKey); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
 	err = w.Store.PublishRevision(ctx, revision, batch.BaseRevision, batch.LeaseEpoch, activate)
 	if errors.Is(err, port.ErrConflict) {
 		// Somebody moved between the check and the publication. Tell
@@ -454,11 +463,40 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 		return nil, errors.WithStack(err)
 	}
 
+	// A copy of the manifest goes next to the objects, so the connector
+	// alone can tell what a revision was. It is written once the revision
+	// is published: before, a batch that loses the race would leave the
+	// copy of a revision that never existed. The database is the
+	// authority, so a copy that cannot be written does not undo the
+	// publication; lightness verify and a restore write it again.
+	w.writeManifestCopy(context.WithoutCancel(ctx), connector, revision)
+
 	if workspace.LeaseHolder != "" {
 		_ = w.Store.TouchLease(ctx, workspace.ID, workspace.LeaseHolder, w.now())
 	}
 
 	return &Committed{Revision: revision}, nil
+}
+
+func (w *Workspaces) writeManifestCopy(ctx context.Context, connector port.Connector, revision *model.Revision) {
+	encoded, err := json.Marshal(revision.Manifest)
+	if err != nil {
+		return
+	}
+
+	key := revisionKey(revision.WorkspaceID, revision.Number)
+
+	err = connector.WriteProvisional(ctx, key+".tmp", bytes.NewReader(encoded))
+	if err == nil {
+		err = connector.Commit(ctx, key+".tmp", key)
+	}
+
+	if err != nil {
+		_ = connector.Delete(ctx, key+".tmp")
+
+		slog.WarnContext(ctx, "could not write the manifest copy of a revision",
+			slog.String("workspace", revision.WorkspaceID), slog.Int("revision", revision.Number), slog.String("error", err.Error()))
+	}
 }
 
 // applyBatch computes the manifest a batch produces from a base, checking
@@ -467,11 +505,16 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 func applyBatch(base model.Manifest, batch model.Batch, limits model.Limits) (model.Manifest, map[string]model.Upsert, error) {
 	next := make(model.Manifest, len(base)+len(batch.Upserts))
 	known := map[string]bool{}
+	// sizes holds the one size a digest may have: the published one, or
+	// the first a batch announces. The stored object is checked against
+	// it, so every entry of the manifest is.
+	sizes := map[string]int64{}
 
 	for p, entry := range base {
 		next[p] = entry
 		if !entry.Dir {
 			known[entry.SHA256] = true
+			sizes[entry.SHA256] = entry.Size
 		}
 	}
 
@@ -542,6 +585,11 @@ func applyBatch(base model.Manifest, batch model.Batch, limits model.Limits) (mo
 		case limits.MaxFileBytes > 0 && upsert.Size > limits.MaxFileBytes:
 			return nil, nil, &CommitError{Code: CommitQuota, Path: target, Limit: "max_file_bytes"}
 		}
+
+		if size, seen := sizes[upsert.SHA256]; seen && size != upsert.Size {
+			return nil, nil, &CommitError{Code: CommitInvalid, Path: target}
+		}
+		sizes[upsert.SHA256] = upsert.Size
 
 		next[target] = model.FileEntry{SHA256: upsert.SHA256, Size: upsert.Size, Mode: upsert.Mode}
 

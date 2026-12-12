@@ -179,6 +179,11 @@ func (s *Store) AcquireLease(ctx context.Context, workspaceID, holder string, ta
 			return err
 		}
 
+		// What was read decides, and the update below only applies if
+		// it is still true: two tabs asking at once must not both be
+		// told they hold the lease.
+		seenEpoch, seenHolder := workspace.LeaseEpoch, workspace.LeaseHolder
+
 		free := workspace.LeaseHolder == "" || workspace.LeaseSeenAt.Before(staleBefore)
 
 		switch {
@@ -194,11 +199,24 @@ func (s *Store) AcquireLease(ctx context.Context, workspaceID, holder string, ta
 			return nil
 		}
 
-		return tx.Model(&model.Workspace{}).Where("id = ?", workspaceID).Updates(map[string]any{
-			"lease_epoch":   workspace.LeaseEpoch,
-			"lease_holder":  workspace.LeaseHolder,
-			"lease_seen_at": workspace.LeaseSeenAt,
-		}).Error
+		result := tx.Model(&model.Workspace{}).
+			Where("id = ? AND lease_epoch = ? AND lease_holder = ?", workspaceID, seenEpoch, seenHolder).
+			Updates(map[string]any{
+				"lease_epoch":   workspace.LeaseEpoch,
+				"lease_holder":  workspace.LeaseHolder,
+				"lease_seen_at": workspace.LeaseSeenAt,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+
+		if result.RowsAffected == 0 {
+			// Somebody else got there first: answer with what is true
+			// now, and the caller sees it does not hold the lease.
+			return tx.First(&workspace, "id = ?", workspaceID).Error
+		}
+
+		return nil
 	})
 	if err != nil {
 		return nil, translate(err)
