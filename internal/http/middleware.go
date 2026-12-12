@@ -40,6 +40,13 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+
+		// Only over HTTPS: a browser ignores it otherwise, and a
+		// development instance on plain HTTP must not pin anything.
+		if s.secure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 
 		next.ServeHTTP(w, r)
 	})
@@ -100,7 +107,7 @@ func (s *Server) Authenticated(next http.HandlerFunc) http.Handler {
 		}
 
 		if !safeMethod(r.Method) {
-			if err := s.checkCSRF(r, principal); err != nil {
+			if err := s.checkCSRF(w, r, principal); err != nil {
 				if wantsJSON(r) {
 					writeAPIError(w, http.StatusForbidden, apiError{Code: "csrf", Message: "Jeton de formulaire invalide. Rechargez la page."})
 				} else {
@@ -154,15 +161,22 @@ func safeMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
 
+// maxFormBytes bounds the body of a page form. The largest is the upload
+// of an extension package, 16 MiB, with the room its envelope takes.
+const maxFormBytes = 17 << 20
+
 // checkCSRF requires the session's token, in a header for the API or a form
 // field for pages, and refuses a request another site initiated.
-func (s *Server) checkCSRF(r *http.Request, principal *service.Principal) error {
+func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, principal *service.Principal) error {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		return errors.New("cross-site request")
 	}
 
 	token := r.Header.Get("X-CSRF-Token")
 	if token == "" && !wantsJSON(r) {
+		// Reading the field parses the whole body, and a multipart one
+		// spills to disk: it is bounded before anyone is trusted with it.
+		r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		token = r.PostFormValue("_csrf")
 	}
 

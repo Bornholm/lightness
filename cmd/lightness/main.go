@@ -168,6 +168,9 @@ func serve(ctx context.Context, conf *config.Config) error {
 		Addr:              conf.HTTP.Address,
 		Handler:           app.Server,
 		ReadHeaderTimeout: 10 * time.Second,
+		// No read or write timeout: a turn streams for minutes and a file
+		// upload can be slow. An idle connection is closed, though.
+		IdleTimeout: 2 * time.Minute,
 	}
 
 	failed := make(chan error, 1)
