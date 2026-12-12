@@ -1,0 +1,51 @@
+package view
+
+type LoginProvider struct {
+	Label string
+	URL   string
+}
+
+func deniedMessage(reason string) string {
+	switch reason {
+	case "":
+		return ""
+	case "email_unverified":
+		return "Votre fournisseur d'identité n'a pas vérifié votre adresse email. Vérifiez-la chez lui, puis réessayez."
+	case "rule_disabled":
+		return "Votre accès à cette instance est désactivé. Contactez un administrateur."
+	default:
+		return "Aucune règle n'autorise votre adresse sur cette instance. Contactez un administrateur."
+	}
+}
+
+templ Login(providers []LoginProvider, denied string, failed string) {
+	@Bare("Connexion") {
+		<main class="login">
+			<div class="card">
+				<div class="stack tight">
+					<h1>lightness</h1>
+					<p class="lead">Connectez-vous avec votre compte d'organisation.</p>
+				</div>
+				if denied != "" {
+					<div class="notice danger" role="alert">{ deniedMessage(denied) }</div>
+				}
+				if failed != "" {
+					<div class="notice danger" role="alert">La connexion a échoué. Réessayez.</div>
+				}
+				if len(providers) == 0 {
+					<div class="notice warn" role="status">Aucun fournisseur d'identité n'est configuré sur cette instance.</div>
+				}
+				for _, provider := range providers {
+					<a class="btn primary" href={ templ.SafeURL(provider.URL) }>Continuer avec { provider.Label }</a>
+				}
+			</div>
+		</main>
+	}
+}
+
+templ Home(p Page) {
+	@Main(p) {
+		<h1>Mes workspaces</h1>
+		<p class="lead">Les workspaces arrivent avec la phase 2.</p>
+	}
+}

@@ -1,0 +1,134 @@
+package model
+
+import "time"
+
+// PolicyScope tells what a policy document applies to.
+type PolicyScope string
+
+const (
+	// ScopeInstance applies to everybody. It can only forbid and cap.
+	ScopeInstance PolicyScope = "instance"
+	// ScopeRole applies to the holders of one role. It grants, within what
+	// the instance leaves open.
+	ScopeRole PolicyScope = "role"
+)
+
+// ResourceKind names a family of things a policy rules on.
+type ResourceKind string
+
+const (
+	ResourceModel           ResourceKind = "model"
+	ResourceStorage         ResourceKind = "storage"
+	ResourceTool            ResourceKind = "tool"
+	ResourceShellCommand    ResourceKind = "shell_command"
+	ResourceExtension       ResourceKind = "extension"
+	ResourceServerToolAgent ResourceKind = "server_tool_agent"
+	ResourceServerToolShell ResourceKind = "server_tool_shell"
+	ResourceTemplate        ResourceKind = "template"
+)
+
+// Wildcard in an allow list grants every resource of the kind.
+const Wildcard = "*"
+
+// ListRule is an allow list and a deny list of resource identifiers. Deny
+// always wins. In an instance policy only Deny is read.
+type ListRule struct {
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+}
+
+// Limits bounds what a script and a workspace may use. A zero field means
+// "not set here": the role inherits the default, the instance sets no cap.
+type Limits struct {
+	ScriptTimeoutMs   int   `json:"script_timeout_ms,omitempty"`
+	MaxCommands       int   `json:"max_commands,omitempty"`
+	MaxOutputBytes    int   `json:"max_output_bytes,omitempty"`
+	MaxFileBytes      int64 `json:"max_file_bytes,omitempty"`
+	MaxFiles          int   `json:"max_files,omitempty"`
+	MaxWorkspaceBytes int64 `json:"max_workspace_bytes,omitempty"`
+}
+
+// DefaultLimits are the values proposed when neither the role nor the
+// instance says anything. The 10 seconds come from the prototype.
+func DefaultLimits() Limits {
+	return Limits{
+		ScriptTimeoutMs:   10_000,
+		MaxCommands:       1_000,
+		MaxOutputBytes:    256 << 10,
+		MaxFileBytes:      16 << 20,
+		MaxFiles:          5_000,
+		MaxWorkspaceBytes: 256 << 20,
+	}
+}
+
+// PolicyDocument is the content of one policy version.
+type PolicyDocument struct {
+	Models           ListRule `json:"models"`
+	Storages         ListRule `json:"storages"`
+	Tools            ListRule `json:"tools"`
+	ShellCommands    ListRule `json:"shell_commands"`
+	Extensions       ListRule `json:"extensions"`
+	ServerToolsAgent ListRule `json:"server_tools_agent"`
+	ServerToolsShell ListRule `json:"server_tools_shell"`
+	Templates        ListRule `json:"templates"`
+	Limits           Limits   `json:"limits"`
+}
+
+// Rule returns the list rule of a resource kind.
+func (d PolicyDocument) Rule(kind ResourceKind) ListRule {
+	switch kind {
+	case ResourceModel:
+		return d.Models
+	case ResourceStorage:
+		return d.Storages
+	case ResourceTool:
+		return d.Tools
+	case ResourceShellCommand:
+		return d.ShellCommands
+	case ResourceExtension:
+		return d.Extensions
+	case ResourceServerToolAgent:
+		return d.ServerToolsAgent
+	case ResourceServerToolShell:
+		return d.ServerToolsShell
+	case ResourceTemplate:
+		return d.Templates
+	default:
+		return ListRule{}
+	}
+}
+
+// Policy is one version of a policy document, for the instance or a role.
+type Policy struct {
+	ID          string         `gorm:"primaryKey"`
+	Scope       PolicyScope    `gorm:"uniqueIndex:idx_policies_version;not null"`
+	Role        string         `gorm:"uniqueIndex:idx_policies_version"`
+	Version     int            `gorm:"uniqueIndex:idx_policies_version;not null"`
+	Status      RuleSetStatus  `gorm:"index;not null"`
+	Document    PolicyDocument `gorm:"serializer:json"`
+	UpdatedAt   time.Time
+	PublishedAt *time.Time
+	PublishedBy string
+}
+
+// DecisionReason is a stable code explaining an authorization decision. The
+// interface turns it into a sentence; it never carries configuration.
+type DecisionReason string
+
+const (
+	DecisionAllowed            DecisionReason = "allowed"
+	DecisionInstanceDeny       DecisionReason = "instance_deny"
+	DecisionRoleDeny           DecisionReason = "role_deny"
+	DecisionRoleNotAllowed     DecisionReason = "role_not_allowed"
+	DecisionTemplateRestricted DecisionReason = "template_restricted"
+	DecisionNoRole             DecisionReason = "no_role"
+)
+
+// Decision is the outcome of evaluating the policies for one resource.
+type Decision struct {
+	Allowed bool           `json:"allowed"`
+	Reason  DecisionReason `json:"reason"`
+	// Rule points at the policy that decided, as "instance@3" or
+	// "role:analyst@7", so an administrator can find it.
+	Rule string `json:"rule,omitempty"`
+}

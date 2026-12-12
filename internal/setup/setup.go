@@ -1,0 +1,128 @@
+// Package setup wires the configuration to concrete implementations.
+package setup
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"strings"
+
+	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
+	"github.com/bornholm/lightness/internal/adapter/identity"
+	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
+	"github.com/bornholm/lightness/internal/adapter/secret"
+	"github.com/bornholm/lightness/internal/config"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/bornholm/lightness/internal/core/service"
+	httpserver "github.com/bornholm/lightness/internal/http"
+	"github.com/pkg/errors"
+)
+
+// App is the assembled application.
+type App struct {
+	Store  *gormstore.Store
+	Server *httpserver.Server
+}
+
+// Close releases what the application holds.
+func (a *App) Close() error {
+	return errors.WithStack(a.Store.Close())
+}
+
+// Logger installs the default logger the configuration asks for.
+func Logger(conf config.Logger) {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(conf.Level)); err != nil {
+		level = slog.LevelInfo
+	}
+
+	opts := &slog.HandlerOptions{Level: level}
+
+	var handler slog.Handler = slog.NewTextHandler(os.Stderr, opts)
+	if strings.EqualFold(conf.Format, "json") {
+		handler = slog.NewJSONHandler(os.Stderr, opts)
+	}
+
+	slog.SetDefault(slog.New(handler))
+}
+
+// IdentityProviders builds the sign-in providers of the configuration.
+func IdentityProviders(ctx context.Context, conf *config.Config, secrets port.SecretResolver) ([]port.IdentityProvider, error) {
+	providers := make([]port.IdentityProvider, 0, len(conf.IdentityProviders))
+
+	for _, idp := range conf.IdentityProviders {
+		var clientSecret string
+		if idp.ClientSecretRef != "" {
+			value, err := secrets.Resolve(ctx, idp.ClientSecretRef)
+			if err != nil {
+				return nil, errors.Wrapf(err, "identity provider %q", idp.Name)
+			}
+			clientSecret = value
+		}
+
+		switch idp.Type {
+		case "github":
+			providers = append(providers, identity.NewGitHub(identity.GitHubOptions{
+				Name: idp.Name, Label: idp.Label, ClientID: idp.ClientID, ClientSecret: clientSecret,
+			}))
+		default:
+			providers = append(providers, identity.NewOIDC(identity.OIDCOptions{
+				Name: idp.Name, Label: idp.Label, Issuer: idp.Issuer,
+				ClientID: idp.ClientID, ClientSecret: clientSecret, Scopes: idp.Scopes,
+			}))
+		}
+	}
+
+	return providers, nil
+}
+
+// New assembles the application from its configuration.
+func New(ctx context.Context, conf *config.Config) (*App, error) {
+	store, err := gormstore.Open(conf.Storage.DatabaseDSN)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	secrets := secret.Resolver{}
+
+	idps, err := IdentityProviders(ctx, conf, secrets)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	opts := Options(conf, store, secrets, idps)
+
+	server, err := httpserver.New(opts)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return &App{Store: store, Server: server}, nil
+}
+
+// Options builds the server options on a store. Tests call it with their own
+// identity providers.
+func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretResolver, idps []port.IdentityProvider) httpserver.Options {
+	access := &service.Access{
+		Identities:      store,
+		Policies:        store,
+		BootstrapAdmins: conf.BootstrapAdmins,
+		SessionTTL:      conf.Session.TTL,
+	}
+
+	tokens := &llmadapter.UserTokens{Store: store, Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef}
+
+	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}}
+
+	return httpserver.Options{
+		BaseURL:           conf.HTTP.BaseURL,
+		Access:            access,
+		LLM:               llm,
+		Policies:          store,
+		LLMStore:          store,
+		Audit:             store,
+		Tokens:            tokens,
+		IdentityProviders: idps,
+		Ping:              store.Ping,
+	}
+}

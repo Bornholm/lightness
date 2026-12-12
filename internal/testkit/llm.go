@@ -1,0 +1,159 @@
+package testkit
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+)
+
+// LLMCall is a request the fake provider received.
+type LLMCall struct {
+	Authorization string
+	Model         string
+	Body          map[string]any
+}
+
+// Reply is what the fake provider answers to one request.
+type Reply struct {
+	Content string
+	// ToolCalls are emitted after the content.
+	ToolCalls []ReplyToolCall
+	// Status, when set, makes the provider fail with this HTTP status.
+	Status int
+	// RedirectTo, when set, makes the provider redirect there.
+	RedirectTo string
+}
+
+type ReplyToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
+
+// LLM is an OpenAI-compatible provider that streams scripted replies and
+// records what it received.
+type LLM struct {
+	Server *httptest.Server
+
+	mu      sync.Mutex
+	calls   []LLMCall
+	replies []Reply
+	// Default is answered when the script is exhausted.
+	Default Reply
+}
+
+// NewLLM starts a fake provider, stopped when the test ends.
+func NewLLM(t *testing.T) *LLM {
+	t.Helper()
+
+	fake := &LLM{Default: Reply{Content: "ok"}}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/chat/completions", fake.completions)
+
+	fake.Server = httptest.NewServer(mux)
+	t.Cleanup(fake.Server.Close)
+
+	return fake
+}
+
+// BaseURL is what to configure as the provider base URL.
+func (l *LLM) BaseURL() string { return l.Server.URL + "/v1" }
+
+// Script queues replies, answered in order.
+func (l *LLM) Script(replies ...Reply) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.replies = append(l.replies, replies...)
+}
+
+// Calls returns the requests received so far.
+func (l *LLM) Calls() []LLMCall {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return append([]LLMCall(nil), l.calls...)
+}
+
+func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+
+	var body map[string]any
+	_ = json.Unmarshal(raw, &body)
+
+	model, _ := body["model"].(string)
+
+	l.mu.Lock()
+	l.calls = append(l.calls, LLMCall{Authorization: r.Header.Get("Authorization"), Model: model, Body: body})
+
+	reply := l.Default
+	if len(l.replies) > 0 {
+		reply, l.replies = l.replies[0], l.replies[1:]
+	}
+	l.mu.Unlock()
+
+	if reply.RedirectTo != "" {
+		http.Redirect(w, r, reply.RedirectTo, http.StatusTemporaryRedirect)
+
+		return
+	}
+
+	if reply.Status != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.Status)
+		_, _ = fmt.Fprint(w, `{"error":{"message":"scripted failure","type":"test"}}`)
+
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	flusher, _ := w.(http.Flusher)
+
+	send := func(delta map[string]any, finish any) {
+		chunk := map[string]any{
+			"id": "chatcmpl-test", "object": "chat.completion.chunk", "created": 1, "model": model,
+			"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
+		}
+		encoded, _ := json.Marshal(chunk)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", encoded)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	send(map[string]any{"role": "assistant", "content": ""}, nil)
+
+	// Two chunks, so a test sees real streaming.
+	if reply.Content != "" {
+		half := len(reply.Content) / 2
+		for _, part := range []string{reply.Content[:half], reply.Content[half:]} {
+			if part != "" {
+				send(map[string]any{"content": part}, nil)
+			}
+		}
+	}
+
+	for index, call := range reply.ToolCalls {
+		send(map[string]any{"tool_calls": []any{map[string]any{
+			"index": index, "id": call.ID, "type": "function",
+			"function": map[string]any{"name": call.Name, "arguments": call.Arguments},
+		}}}, nil)
+	}
+
+	finish := "stop"
+	if len(reply.ToolCalls) > 0 {
+		finish = "tool_calls"
+	}
+	send(map[string]any{}, finish)
+
+	usage, _ := json.Marshal(map[string]any{
+		"id": "chatcmpl-test", "object": "chat.completion.chunk", "created": 1, "model": model, "choices": []any{},
+		"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+	})
+	_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", usage)
+}

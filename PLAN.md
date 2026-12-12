@@ -22,7 +22,7 @@ Je reprends les conventions de `xolo` et de `genai` pour que le code se lise com
 | Configuration | Variables d'environnement préfixées `LIGHTNESS_`, lues avec `caarlos0/env` |
 | Stockage applicatif | GORM, SQLite (`ncruces/go-sqlite3`) par défaut, PostgreSQL en option. Les tests de store tournent sur les deux |
 | Erreurs et journaux | `github.com/pkg/errors` avec `WithStack`, `log/slog` avec attributs typés |
-| Pages serveur | `templ` et Tailwind pour la connexion, la liste des workspaces et l'administration |
+| Pages serveur | `templ` et une feuille CSS écrite à la main pour la connexion, la liste des workspaces et l'administration. Pas de Tailwind, pour éviter une étape de build de plus |
 | Application workspace | TypeScript, Vite, Preact. Elle porte le chat, les fichiers, le terminal et l'hôte d'extensions |
 | Worker | Module WASM propre à `lightness`, compilé avec TinyGo 0.43.0 à partir des paquets `vfs`, `shell`, `commands` et `api` de hardness |
 | Plugins serveur | `hashicorp/go-plugin` en gRPC, contrat protobuf `lightness.plugin.v1` |
@@ -169,7 +169,7 @@ docs/                     exploitation, sécurité, SDK
 1. Dépôt, licence, `go.mod`, `Makefile` (`build`, `generate`, `test`, `lint`, `build-wasm`, `web`), `.gitignore`.
 2. Configuration, journalisation, serveur HTTP, page d'état `/healthz`.
 3. Connexion à la base, migrations, aide de test `eachBackend`.
-4. Chaîne `templ` et Tailwind, gabarit de page, jetons de design tirés des maquettes.
+4. Chaîne `templ`, feuille de styles, gabarit de page, jetons de design tirés des maquettes.
 5. Squelette Vite de l'application workspace, embarqué dans le binaire par `go:embed`.
 
 Terminé quand `make build test` passe et que le binaire sert une page.

@@ -1,0 +1,116 @@
+package view
+
+// Page is what every signed-in page needs to draw its frame.
+type Page struct {
+	Title     string
+	UserName  string
+	Role      string
+	Admin     bool
+	CSRFToken string
+	// Active is the administration section being shown, "" outside of it.
+	Active string
+}
+
+type navItem struct {
+	Key   string
+	Label string
+	URL   string
+}
+
+var adminNav = []navItem{
+	{"affiliations", "Affiliations", "/admin/affiliations"},
+	{"policies", "Rôles et politiques", "/admin/policies"},
+	{"llm", "Fournisseurs et modèles LLM", "/admin/llm"},
+	{"storages", "Emplacements de stockage", "/admin/storages"},
+	{"templates", "Modèles de workspace", "/admin/templates"},
+	{"extensions", "Extensions Web", "/admin/extensions"},
+	{"tools", "Outils serveur", "/admin/tools"},
+	{"audit", "Journal d'audit", "/admin/audit"},
+}
+
+templ head(title string) {
+	<head>
+		<meta charset="utf-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1"/>
+		<title>{ title } · lightness</title>
+		<link rel="stylesheet" href="/assets/app.css"/>
+	</head>
+}
+
+templ topbar(p Page) {
+	<header class="topbar">
+		<a class="brand" href="/">lightness</a>
+		<div class="spacer"></div>
+		if p.Admin {
+			<a href="/admin/affiliations">Administration</a>
+		}
+		<span class="who">{ p.UserName } · rôle { p.Role }</span>
+		<form method="post" action="/logout">
+			<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
+			<button class="btn quiet" type="submit">Se déconnecter</button>
+		</form>
+	</header>
+}
+
+// Bare is a page without navigation: sign-in and errors.
+templ Bare(title string) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		@head(title)
+		<body>
+			{ children... }
+		</body>
+	</html>
+}
+
+// Main is a page of the application, outside the administration.
+templ Main(p Page) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		@head(p.Title)
+		<body>
+			<a class="skip" href="#contenu">Aller au contenu</a>
+			@topbar(p)
+			<main id="contenu" class="narrow">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+// Admin is a page of the administration.
+templ Admin(p Page) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		@head(p.Title)
+		<body>
+			<a class="skip" href="#contenu">Aller au contenu</a>
+			@topbar(p)
+			<div class="shell">
+				<nav class="sidenav" aria-label="Administration">
+					for _, item := range adminNav {
+						if item.Key == p.Active {
+							<a href={ templ.SafeURL(item.URL) } aria-current="page">{ item.Label }</a>
+						} else {
+							<a href={ templ.SafeURL(item.URL) }>{ item.Label }</a>
+						}
+					}
+				</nav>
+				<main id="contenu" class="content">
+					{ children... }
+				</main>
+			</div>
+		</body>
+	</html>
+}
+
+templ csrf(p Page) {
+	<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
+}
+
+// Flash shows the outcome of the last action.
+templ Flash(kind, message string) {
+	if message != "" {
+		<div class={ "notice", kind } role="status">{ message }</div>
+	}
+}

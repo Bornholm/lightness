@@ -1,0 +1,511 @@
+package view
+
+import (
+	"fmt"
+	"github.com/bornholm/lightness/internal/core/model"
+	"strconv"
+	"strings"
+)
+
+// Simulation is the outcome of trying an address against the rules shown.
+type Simulation struct {
+	Email   string
+	Allowed bool
+	Message string
+}
+
+type AffiliationsData struct {
+	Page
+	PublishedVersion int
+	DraftVersion     int
+	HasDraft         bool
+	Rules            []model.AffiliationRule
+	Roles            []string
+	Simulation       *Simulation
+	FlashKind        string
+	Flash            string
+}
+
+func idx(prefix string, i int) string {
+	return prefix + ":" + strconv.Itoa(i)
+}
+
+templ Affiliations(d AffiliationsData) {
+	@Admin(d.Page) {
+		<div class="row between end">
+			<div class="stack tight">
+				<h1>Affiliations</h1>
+				<p class="lead">La première règle qui correspond gagne. Sans correspondance, l'accès est refusé.</p>
+			</div>
+			<span class="muted">
+				if d.HasDraft {
+					<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
+				}
+				if d.PublishedVersion > 0 {
+					Version publiée : { strconv.Itoa(d.PublishedVersion) }
+				} else {
+					Aucune version publiée
+				}
+			</span>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<form method="post" action="/admin/affiliations" class="stack">
+			@csrf(d.Page)
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr><th>Ordre</th><th>Type</th><th>Sélecteur</th><th>Décision</th><th>Rôle</th><th>Actions</th></tr>
+					</thead>
+					<tbody>
+						for i, rule := range d.Rules {
+							<tr class={ templ.KV("refuse", !rule.Enabled) }>
+								<td>{ strconv.Itoa(i + 1) }</td>
+								<td>
+									<select name="kind" aria-label={ fmt.Sprintf("Type de la règle %d", i+1) }>
+										<option value="email" selected?={ rule.Kind == model.SelectorEmail }>Email exact</option>
+										<option value="domain" selected?={ rule.Kind == model.SelectorDomain }>Domaine exact</option>
+									</select>
+								</td>
+								<td><input type="text" name="value" value={ rule.Value } aria-label={ fmt.Sprintf("Sélecteur de la règle %d", i+1) }/></td>
+								<td>
+									<select name="enabled" aria-label={ fmt.Sprintf("Décision de la règle %d", i+1) }>
+										<option value="true" selected?={ rule.Enabled }>Activé</option>
+										<option value="false" selected?={ !rule.Enabled }>Désactivé</option>
+									</select>
+								</td>
+								<td>
+									<select name="role" aria-label={ fmt.Sprintf("Rôle de la règle %d", i+1) }>
+										<option value="">aucun</option>
+										for _, role := range d.Roles {
+											<option value={ role } selected?={ rule.Role == role }>{ role }</option>
+										}
+									</select>
+								</td>
+								<td>
+									<div class="row">
+										<button class="btn quiet icon" name="action" value={ idx("up", i) } aria-label={ fmt.Sprintf("Monter la règle %d", i+1) }>↑</button>
+										<button class="btn quiet icon" name="action" value={ idx("down", i) } aria-label={ fmt.Sprintf("Descendre la règle %d", i+1) }>↓</button>
+										<button class="btn quiet" name="action" value={ idx("remove", i) }>Retirer</button>
+									</div>
+								</td>
+							</tr>
+						}
+						if len(d.Rules) == 0 {
+							<tr><td colspan="6" class="muted">Aucune règle. Seuls les administrateurs d'amorçage peuvent se connecter.</td></tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			<div class="row">
+				<button class="btn" name="action" value="add">Ajouter une règle</button>
+				<button class="btn" name="action" value="save">Enregistrer le brouillon</button>
+				<button class="btn primary" name="action" value="publish">Publier</button>
+			</div>
+			<section class="card">
+				<h2>Simuler avant de publier</h2>
+				<div class="row end">
+					<label style="flex: 1 1 280px">
+						Adresse vérifiée
+						<input type="email" name="sim_email" value={ simEmail(d.Simulation) }/>
+					</label>
+					<button class="btn" name="action" value="simulate">Simuler</button>
+				</div>
+				if d.Simulation != nil {
+					<div class={ "notice", templ.KV("ok", d.Simulation.Allowed), templ.KV("danger", !d.Simulation.Allowed) } role="status">{ d.Simulation.Message }</div>
+				}
+			</section>
+		</form>
+	}
+}
+
+func simEmail(s *Simulation) string {
+	if s == nil {
+		return ""
+	}
+	return s.Email
+}
+
+type PolicyIndexData struct {
+	Page
+	Roles     []model.Role
+	FlashKind string
+	Flash     string
+}
+
+templ PolicyIndex(d PolicyIndexData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Rôles et politiques</h1>
+			<p class="lead">La politique d'instance interdit et plafonne. La politique d'un rôle accorde, dans ce que l'instance laisse ouvert.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<a class="card card-link" href="/admin/policies/instance">
+			<strong>Politique d'instance</strong>
+			<span class="muted">S'applique à tout le monde.</span>
+		</a>
+		for _, role := range d.Roles {
+			<div class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<strong>{ role.Name }</strong>
+						<span class="muted">{ role.Description }</span>
+					</div>
+					<div class="row">
+						<a class="btn" href={ templ.SafeURL("/admin/policies/role/" + role.Name) }>Politique</a>
+						if role.Name != model.RoleAdmin {
+							<form method="post" action="/admin/roles/delete">
+								@csrf(d.Page)
+								<input type="hidden" name="name" value={ role.Name }/>
+								<button class="btn danger">Supprimer</button>
+							</form>
+						}
+					</div>
+				</div>
+			</div>
+		}
+		<form method="post" action="/admin/roles" class="card">
+			@csrf(d.Page)
+			<h2>Nouveau rôle</h2>
+			<div class="grid">
+				<label>Identifiant<input type="text" name="name" required pattern="[a-z0-9][a-z0-9_-]{0,62}"/><span class="hint">Minuscules, chiffres, tirets.</span></label>
+				<label>Description<input type="text" name="description"/></label>
+			</div>
+			<div><button class="btn primary">Créer le rôle</button></div>
+		</form>
+	}
+}
+
+// PolicyKind is one family of resources in the policy form.
+type PolicyKind struct {
+	Key   string
+	Label string
+	Hint  string
+	Rule  model.ListRule
+	// Known lists the identifiers that exist, to tick instead of type.
+	Known []KnownResource
+}
+
+type KnownResource struct {
+	ID    string
+	Label string
+}
+
+type PolicyData struct {
+	Page
+	Scope            model.PolicyScope
+	Role             string
+	PublishedVersion int
+	DraftVersion     int
+	HasDraft         bool
+	Kinds            []PolicyKind
+	Limits           model.Limits
+	FlashKind        string
+	Flash            string
+}
+
+func (d PolicyData) action() templ.SafeURL {
+	if d.Scope == model.ScopeInstance {
+		return "/admin/policies/instance"
+	}
+	return templ.SafeURL("/admin/policies/role/" + d.Role)
+}
+
+func (d PolicyData) title() string {
+	if d.Scope == model.ScopeInstance {
+		return "Politique d'instance"
+	}
+	return "Politique du rôle " + d.Role
+}
+
+func lines(values []string) string {
+	return strings.Join(values, "\n")
+}
+
+func contains(values []string, value string) bool {
+	for _, v := range values {
+		if v == value {
+			return true
+		}
+	}
+	return false
+}
+
+func num[T int | int64](v T) string {
+	if v == 0 {
+		return ""
+	}
+	return strconv.FormatInt(int64(v), 10)
+}
+
+templ Policy(d PolicyData) {
+	@Admin(d.Page) {
+		<div class="row between end">
+			<div class="stack tight">
+				<h1>{ d.title() }</h1>
+				if d.Scope == model.ScopeInstance {
+					<p class="lead">Une interdiction posée ici prime sur toutes les politiques de rôle. Les limites sont des plafonds.</p>
+				} else {
+					<p class="lead">Une ressource absente de la liste d'autorisation est refusée. <code>*</code> autorise toute la famille.</p>
+				}
+			</div>
+			<span class="muted">
+				if d.HasDraft {
+					<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
+				}
+				if d.PublishedVersion > 0 {
+					Version publiée : { strconv.Itoa(d.PublishedVersion) }
+				} else {
+					Aucune version publiée
+				}
+			</span>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<form method="post" action={ d.action() } class="stack">
+			@csrf(d.Page)
+			for _, kind := range d.Kinds {
+				<section class="card">
+					<div class="stack tight">
+						<h2>{ kind.Label }</h2>
+						<span class="hint">{ kind.Hint }</span>
+					</div>
+					if len(kind.Known) > 0 && d.Scope == model.ScopeRole {
+						<fieldset>
+							<legend>Autoriser</legend>
+							<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value="*" checked?={ contains(kind.Rule.Allow, "*") }/> Tout (<code>*</code>)</label>
+							for _, known := range kind.Known {
+								<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value={ known.ID } checked?={ contains(kind.Rule.Allow, known.ID) }/> { known.Label }</label>
+							}
+						</fieldset>
+					} else if d.Scope == model.ScopeRole {
+						<label>Autoriser<textarea name={ kind.Key + "_allow" } spellcheck="false">{ lines(kind.Rule.Allow) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
+					}
+					if len(kind.Known) > 0 {
+						<fieldset>
+							<legend>Interdire</legend>
+							for _, known := range kind.Known {
+								<label class="inline"><input type="checkbox" name={ kind.Key + "_deny_known" } value={ known.ID } checked?={ contains(kind.Rule.Deny, known.ID) }/> { known.Label }</label>
+							}
+						</fieldset>
+					} else {
+						<label>Interdire<textarea name={ kind.Key + "_deny" } spellcheck="false">{ lines(kind.Rule.Deny) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
+					}
+				</section>
+			}
+			<section class="card">
+				<div class="stack tight">
+					<h2>Limites d'exécution</h2>
+					<span class="hint">Vide : valeur par défaut pour un rôle, pas de plafond pour l'instance.</span>
+				</div>
+				<div class="grid">
+					<label>Délai d'un script (ms)<input type="number" min="0" name="script_timeout_ms" value={ num(d.Limits.ScriptTimeoutMs) }/></label>
+					<label>Commandes par script<input type="number" min="0" name="max_commands" value={ num(d.Limits.MaxCommands) }/></label>
+					<label>Sortie par flux (octets)<input type="number" min="0" name="max_output_bytes" value={ num(d.Limits.MaxOutputBytes) }/></label>
+					<label>Taille d'un fichier (octets)<input type="number" min="0" name="max_file_bytes" value={ num(d.Limits.MaxFileBytes) }/></label>
+					<label>Nombre de fichiers<input type="number" min="0" name="max_files" value={ num(d.Limits.MaxFiles) }/></label>
+					<label>Taille d'un workspace (octets)<input type="number" min="0" name="max_workspace_bytes" value={ num(d.Limits.MaxWorkspaceBytes) }/></label>
+				</div>
+			</section>
+			<div class="row">
+				<button class="btn" name="action" value="save">Enregistrer le brouillon</button>
+				<button class="btn primary" name="action" value="publish">Publier</button>
+				<a class="btn quiet" href="/admin/policies">Retour</a>
+			</div>
+		</form>
+	}
+}
+
+type LLMData struct {
+	Page
+	Providers []model.LLMProvider
+	Models    map[string][]model.LLMModel
+	Kinds     []string
+	FlashKind string
+	Flash     string
+}
+
+templ providerFields(p model.LLMProvider, kinds []string) {
+	<div class="grid">
+		<label>Nom<input type="text" name="name" value={ p.Name } required/></label>
+		<label>
+			Type
+			<select name="kind">
+				for _, kind := range kinds {
+					<option value={ kind } selected?={ p.Kind == kind }>{ kind }</option>
+				}
+			</select>
+		</label>
+		<label>URL de base<input type="url" name="base_url" value={ p.BaseURL } required/></label>
+		<label>
+			Authentification
+			<select name="auth_mode">
+				<option value="api_key" selected?={ p.AuthMode != model.AuthUserToken }>Clé d'API de l'instance</option>
+				<option value="user_token" selected?={ p.AuthMode == model.AuthUserToken }>Jeton de l'utilisateur (OAuth2)</option>
+			</select>
+		</label>
+		<label>Référence de la clé<input type="text" name="secret_ref" value={ p.SecretRef } placeholder="env:MISTRAL_API_KEY"/><span class="hint">Mode clé d'API. <code>env:NOM</code> ou <code>file:/chemin</code>, jamais la clé.</span></label>
+	</div>
+	<details open?={ p.AuthMode == model.AuthUserToken }>
+		<summary>Client OAuth2 du mode jeton utilisateur</summary>
+		<div class="grid" style="margin-top: 12px">
+			<label>Émetteur (découverte)<input type="url" name="oauth_issuer" value={ p.OAuth.Issuer }/></label>
+			<label>URL d'autorisation<input type="url" name="oauth_auth_url" value={ p.OAuth.AuthURL }/></label>
+			<label>URL de jeton<input type="url" name="oauth_token_url" value={ p.OAuth.TokenURL }/></label>
+			<label>Client ID<input type="text" name="oauth_client_id" value={ p.OAuth.ClientID }/></label>
+			<label>Référence du secret client<input type="text" name="oauth_client_secret_ref" value={ p.OAuth.ClientSecretRef }/></label>
+			<label>Audience<input type="text" name="oauth_audience" value={ p.OAuth.Audience }/></label>
+			<label>Scopes<input type="text" name="oauth_scopes" value={ strings.Join(p.OAuth.Scopes, " ") }/><span class="hint">Séparés par des espaces.</span></label>
+		</div>
+	</details>
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ p.Enabled }/> Fournisseur activé</label>
+}
+
+templ LLM(d LLMData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Fournisseurs et modèles LLM</h1>
+			<p class="lead">Un modèle n'apparaît chez un utilisateur que si la politique de son rôle l'autorise. Le catalogue ne contient aucun secret, seulement des références.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, provider := range d.Providers {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ provider.Name }</h2>
+						<span class="muted">{ provider.Kind } · { provider.BaseURL } · <code>{ provider.ID }</code></span>
+					</div>
+					if provider.Enabled {
+						<span class="yes">Activé</span>
+					} else {
+						<span class="no">Désactivé</span>
+					}
+				</div>
+				<div class="table-wrap">
+					<table>
+						<thead><tr><th>Modèle</th><th>Nom chez le fournisseur</th><th>Contexte</th><th>Sortie max.</th><th>État</th><th>Identifiant</th><th></th></tr></thead>
+						<tbody>
+							for _, m := range d.Models[provider.ID] {
+								<tr>
+									<td>{ m.Label }</td>
+									<td class="mono">{ m.Name }</td>
+									<td>{ strconv.Itoa(m.ContextWindow) }</td>
+									<td>{ strconv.Itoa(m.MaxOutputTokens) }</td>
+									<td>
+										if m.Enabled {
+											<span class="yes">Activé</span>
+										} else {
+											<span class="no">Désactivé</span>
+										}
+									</td>
+									<td class="mono">{ m.ID }</td>
+									<td>
+										<div class="row">
+											<form method="post" action="/admin/llm/models/toggle">
+												@csrf(d.Page)
+												<input type="hidden" name="id" value={ m.ID }/>
+												<button class="btn quiet">
+													if m.Enabled {
+														Désactiver
+													} else {
+														Activer
+													}
+												</button>
+											</form>
+											<form method="post" action="/admin/llm/models/delete">
+												@csrf(d.Page)
+												<input type="hidden" name="id" value={ m.ID }/>
+												<button class="btn danger">Supprimer</button>
+											</form>
+										</div>
+									</td>
+								</tr>
+							}
+							if len(d.Models[provider.ID]) == 0 {
+								<tr><td colspan="7" class="muted">Aucun modèle exposé.</td></tr>
+							}
+						</tbody>
+					</table>
+				</div>
+				<details>
+					<summary>Ajouter un modèle</summary>
+					<form method="post" action="/admin/llm/models" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="provider_id" value={ provider.ID }/>
+						<div class="grid">
+							<label>Nom chez le fournisseur<input type="text" name="name" required/></label>
+							<label>Libellé<input type="text" name="label"/></label>
+							<label>Fenêtre de contexte (tokens)<input type="number" min="1" name="context_window" value="128000" required/></label>
+							<label>Sortie maximale (tokens)<input type="number" min="1" name="max_output_tokens" value="4096" required/></label>
+						</div>
+						<div><button class="btn primary">Ajouter le modèle</button></div>
+					</form>
+				</details>
+				<details>
+					<summary>Modifier le fournisseur</summary>
+					<form method="post" action="/admin/llm/providers" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ provider.ID }/>
+						@providerFields(provider, d.Kinds)
+						<div class="row">
+							<button class="btn primary">Enregistrer</button>
+						</div>
+					</form>
+					<form method="post" action="/admin/llm/providers/delete" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ provider.ID }/>
+						<button class="btn danger">Supprimer le fournisseur et ses modèles</button>
+					</form>
+				</details>
+			</section>
+		}
+		<form method="post" action="/admin/llm/providers" class="card">
+			@csrf(d.Page)
+			<h2>Nouveau fournisseur</h2>
+			@providerFields(model.LLMProvider{Enabled: true}, d.Kinds)
+			<div><button class="btn primary">Créer le fournisseur</button></div>
+		</form>
+	}
+}
+
+type AuditData struct {
+	Page
+	Entries []model.AuditEntry
+}
+
+templ Audit(d AuditData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Journal d'audit</h1>
+			<p class="lead">Décisions et invocations. Ni jeton, ni secret, ni contenu métier.</p>
+		</div>
+		<div class="table-wrap">
+			<table>
+				<thead><tr><th>Date</th><th>Acteur</th><th>Action</th><th>Cible</th><th>Décision</th><th>Statut</th><th>Durée</th><th>Corrélation</th></tr></thead>
+				<tbody>
+					for _, e := range d.Entries {
+						<tr>
+							<td>{ e.StartedAt.Format("2006-01-02 15:04:05") }</td>
+							<td class="mono">{ e.Actor }</td>
+							<td>{ e.Action }</td>
+							<td class="mono">{ e.Target }</td>
+							<td>{ e.Decision }</td>
+							<td>{ e.Status }</td>
+							<td>{ strconv.FormatInt(e.DurationMs, 10) } ms</td>
+							<td class="mono">{ e.CorrelationID }</td>
+						</tr>
+					}
+					if len(d.Entries) == 0 {
+						<tr><td colspan="8" class="muted">Aucune entrée.</td></tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+// Pending is the page of a section a later phase delivers.
+templ Pending(p Page, title string) {
+	@Admin(p) {
+		<h1>{ title }</h1>
+		<p class="lead">Cette section n'est pas encore livrée.</p>
+	}
+}

@@ -1,0 +1,202 @@
+// Package http is the web server: pages, API and the authorization boundary.
+package http
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"net/http"
+
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/http/view"
+	"github.com/pkg/errors"
+)
+
+//go:embed assets
+var assetsFS embed.FS
+
+// Options is everything the server needs. The composition root fills it.
+type Options struct {
+	BaseURL string
+
+	Access *service.Access
+	LLM    *service.LLM
+
+	Policies port.PolicyStore
+	LLMStore port.LLMStore
+	Audit    port.AuditStore
+	Tokens   port.UserTokens
+
+	IdentityProviders []port.IdentityProvider
+
+	// Ping reports whether the application storage answers.
+	Ping func(ctx context.Context) error
+
+	// KnownStorages and KnownTemplates enumerate resources for the policy
+	// form. Nil until the phase that owns them is wired.
+	KnownStorages  func(r *http.Request) ([]view.KnownResource, error)
+	KnownTemplates func(r *http.Request) ([]view.KnownResource, error)
+
+	// Home serves "/". Nil shows a placeholder.
+	Home http.HandlerFunc
+
+	// Extra lets later phases mount their routes without this package
+	// knowing them. Each function receives the server to use its
+	// middlewares.
+	Extra []func(s *Server)
+}
+
+// Server routes requests. Every protected route goes through authenticated or
+// admin, and every decision is taken here, never in the interface.
+type Server struct {
+	Options
+
+	mux     *http.ServeMux
+	idps    map[string]port.IdentityProvider
+	secure  bool
+	handler http.Handler
+}
+
+// New builds the server and its routes.
+func New(opts Options) (*Server, error) {
+	s := &Server{
+		Options: opts,
+		mux:     http.NewServeMux(),
+		idps:    map[string]port.IdentityProvider{},
+		secure:  len(opts.BaseURL) >= 8 && opts.BaseURL[:8] == "https://",
+	}
+
+	for _, idp := range opts.IdentityProviders {
+		s.idps[idp.Name()] = idp
+	}
+
+	assets, err := fs.Sub(assetsFS, "assets")
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+
+	home := opts.Home
+	if home == nil {
+		home = func(w http.ResponseWriter, r *http.Request) {
+			render(w, r, http.StatusOK, view.Home(s.Page(r, "Mes workspaces", "")))
+		}
+	}
+	s.mux.Handle("GET /{$}", s.Authenticated(home))
+
+	s.mountAuth()
+	s.mountAPI()
+	s.mountAdmin()
+
+	for _, mount := range opts.Extra {
+		mount(s)
+	}
+
+	s.handler = s.securityHeaders(s.recoverer(s.mux))
+
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handler.ServeHTTP(w, r)
+}
+
+// Handle registers a route. Later phases use it from Options.Extra.
+func (s *Server) Handle(pattern string, handler http.Handler) {
+	s.mux.Handle(pattern, handler)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.Ping != nil {
+		if err := s.Ping(r.Context()); err != nil {
+			slog.ErrorContext(r.Context(), "health check failed", slog.Any("error", err))
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+// apiError is the body of every API error.
+type apiError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// Rule names the policy that decided, for the administrator. It never
+	// carries the content of the policy.
+	Rule string `json:"rule,omitempty"`
+	// Reason is the stable code behind a refusal.
+	Reason string `json:"reason,omitempty"`
+	// ProviderID is set by reauth_required.
+	ProviderID string `json:"provider_id,omitempty"`
+}
+
+// WriteJSON writes a JSON response.
+func WriteJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeAPIError(w http.ResponseWriter, status int, e apiError) {
+	WriteJSON(w, status, map[string]apiError{"error": e})
+}
+
+// WriteError maps an error to an API response. Unknown errors are logged and
+// answered with a generic 500: an internal message must not reach the client.
+func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	var (
+		modelErr  *service.ModelNotAllowedError
+		reauthErr *service.ReauthRequiredError
+		deniedErr *service.AccessDeniedError
+		policyErr *service.ForbiddenError
+	)
+
+	switch {
+	case errors.As(err, &modelErr):
+		writeAPIError(w, http.StatusForbidden, apiError{
+			Code:    "model_not_allowed",
+			Message: "Ce modèle n'est plus disponible pour vous. Choisissez-en un autre.",
+			Rule:    modelErr.Decision.Rule,
+			Reason:  string(modelErr.Decision.Reason),
+		})
+	case errors.As(err, &reauthErr):
+		writeAPIError(w, http.StatusConflict, apiError{
+			Code:       "reauth_required",
+			Message:    "Reliez de nouveau votre compte à ce fournisseur.",
+			ProviderID: reauthErr.ProviderID,
+		})
+	case errors.As(err, &policyErr):
+		writeAPIError(w, http.StatusForbidden, apiError{
+			Code:    "forbidden",
+			Message: policyErr.Message(),
+			Rule:    policyErr.Decision.Rule,
+			Reason:  string(policyErr.Decision.Reason),
+		})
+	case errors.As(err, &deniedErr):
+		writeAPIError(w, http.StatusForbidden, apiError{
+			Code:    "access_denied",
+			Message: "Votre accès à cette instance a été retiré.",
+			Reason:  string(deniedErr.Affiliation.Reason),
+		})
+	case errors.Is(err, service.ErrUnauthenticated):
+		writeAPIError(w, http.StatusUnauthorized, apiError{Code: "unauthenticated", Message: "Connectez-vous."})
+	case errors.Is(err, port.ErrNotFound):
+		writeAPIError(w, http.StatusNotFound, apiError{Code: "not_found", Message: "Introuvable."})
+	case errors.Is(err, port.ErrConflict):
+		writeAPIError(w, http.StatusConflict, apiError{Code: "conflict", Message: "L'état a changé entre-temps. Rechargez."})
+	case errors.Is(err, port.ErrInvalid):
+		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid", Message: "Requête invalide."})
+	default:
+		slog.ErrorContext(r.Context(), "request failed", slog.String("path", r.URL.Path), slog.Any("error", err))
+		writeAPIError(w, http.StatusInternalServerError, apiError{Code: "internal", Message: "Erreur interne."})
+	}
+}
