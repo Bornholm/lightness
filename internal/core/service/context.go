@@ -183,15 +183,20 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 			MaxTokens: max(budget/4, 256), Resolved: resolved,
 		})
 
-		if err := c.Store.SaveCompaction(ctx, next); err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		if err := c.Store.SetTurnCompaction(ctx, turn.ID, next.ID); err != nil {
-			return nil, errors.WithStack(err)
-		}
-
 		view = buildView(system, next.Summary, messages[cut:])
+
+		// The compaction is kept only if it lets the request through: a
+		// turn that is blocked anyway must not cost the next ones the
+		// history it summarized.
+		if viewTokens(view) <= budget {
+			if err := c.Store.SaveCompaction(ctx, next); err != nil {
+				return nil, errors.WithStack(err)
+			}
+
+			if err := c.Store.SetTurnCompaction(ctx, turn.ID, next.ID); err != nil {
+				return nil, errors.WithStack(err)
+			}
+		}
 	}
 
 	if viewTokens(view) > budget {

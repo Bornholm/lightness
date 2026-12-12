@@ -1014,9 +1014,15 @@ func (w *Workspaces) ReadPublished(ctx context.Context, workspace *model.Workspa
 	}
 	defer reader.Close()
 
-	data, err := io.ReadAll(io.LimitReader(reader, max))
+	data, err := io.ReadAll(io.LimitReader(reader, max+1))
 	if err != nil {
 		return "", errors.WithStack(err)
+	}
+
+	if int64(len(data)) > max {
+		// Say so: instructions that stop in the middle of a sentence
+		// would otherwise be read as complete.
+		return strings.ToValidUTF8(string(data[:max]), "") + "\n[cut here: the file is larger than what is loaded]", nil
 	}
 
 	return strings.ToValidUTF8(string(data), "�"), nil

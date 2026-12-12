@@ -26,6 +26,11 @@ type ConversationStore interface {
 	// workspace. It returns ErrConflict when a message with this
 	// identifier exists: the caller reads it instead.
 	AppendMessage(ctx context.Context, message *model.Message) error
+	// AppendAnswer appends the answer of a step, if and only if its turn
+	// is still running and nothing was appended to the workspace after
+	// afterSeq. It returns ErrConflict otherwise: the turn was stopped, or
+	// another step answered first.
+	AppendAnswer(ctx context.Context, message *model.Message, afterSeq int) error
 	GetMessage(ctx context.Context, id string) (*model.Message, error)
 	// ListMessages returns the messages after a sequence number, in order.
 	ListMessages(ctx context.Context, workspaceID string, afterSeq int) ([]model.Message, error)

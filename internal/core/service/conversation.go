@@ -248,6 +248,11 @@ func (c *Conversations) appendResult(ctx context.Context, turn *model.Turn, p pe
 	err := c.Store.AppendMessage(ctx, message)
 	if errors.Is(err, port.ErrConflict) {
 		existing, getErr := c.Store.GetMessage(ctx, message.ID)
+		if errors.Is(getErr, port.ErrNotFound) {
+			// The conflict was on the order of messages, not on this
+			// result: it is not recorded yet, so it is appended again.
+			return message, false, errors.WithStack(c.Store.AppendMessage(ctx, message))
+		}
 
 		return existing, true, errors.WithStack(getErr)
 	}
@@ -363,12 +368,6 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 		return nil, errors.WithStack(&UpstreamFailure{Err: err})
 	}
 
-	// A stop may have landed while the model was answering. A late answer
-	// is dropped, not recorded.
-	if current, err := c.Store.GetTurn(ctx, workspaceID, turnID); err != nil || current.Status != model.TurnRunning {
-		return nil, errors.WithStack(notRunning)
-	}
-
 	message := &model.Message{
 		WorkspaceID: workspaceID, TurnID: turn.ID, Role: model.RoleAssistant, Content: completion.Message.Content,
 		PromptTokens: completion.Usage.PromptTokens, CompletionTokens: completion.Usage.CompletionTokens, CreatedAt: c.now(),
@@ -396,7 +395,15 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 		message.ToolCalls = append(message.ToolCalls, record)
 	}
 
-	if err := c.Store.AppendMessage(ctx, message); err != nil {
+	// The answer is recorded only if the turn is still running and is
+	// where this step found it. A stop that landed while the model was
+	// answering, or a second step sent at the same time, makes this a late
+	// answer: it is dropped.
+	err = c.Store.AppendAnswer(ctx, message, messages[len(messages)-1].Seq)
+	if errors.Is(err, port.ErrConflict) {
+		return nil, errors.WithStack(notRunning)
+	}
+	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 

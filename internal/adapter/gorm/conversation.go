@@ -10,6 +10,15 @@ import (
 	"gorm.io/gorm"
 )
 
+// lockWorkspace makes the transaction the only one writing to the
+// conversation of a workspace until it ends. On PostgreSQL the update takes
+// the row lock of the workspace; SQLite has one writer at a time anyway. The
+// rules "one open turn" and "one answer per step" are checked by reading,
+// and a read alone does not hold under concurrent transactions.
+func lockWorkspace(tx *gorm.DB, workspaceID string) error {
+	return tx.Model(&model.Workspace{}).Where("id = ?", workspaceID).UpdateColumn("id", workspaceID).Error
+}
+
 // nextSeq returns the next sequence number of a workspace's messages. The
 // unique index on (workspace_id, seq) turns a race into a failed insert.
 func nextSeq(tx *gorm.DB, workspaceID string) (int, error) {
@@ -23,6 +32,10 @@ func nextSeq(tx *gorm.DB, workspaceID string) (int, error) {
 
 func (s *Store) CreateTurn(ctx context.Context, turn *model.Turn, first *model.Message) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, turn.WorkspaceID); err != nil {
+			return err
+		}
+
 		var open int64
 
 		err := tx.Model(&model.Turn{}).
@@ -90,15 +103,31 @@ func (s *Store) MoveTurn(ctx context.Context, turnID string, from []model.TurnSt
 		updates["ended_at"] = now
 	}
 
-	result := s.db.WithContext(ctx).Model(&model.Turn{}).Where("id = ? AND status IN ?", turnID, from).Updates(updates)
-	if result.Error != nil {
-		return translate(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return port.ErrConflict
-	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var turn model.Turn
+		if err := tx.Select("workspace_id").First(&turn, "id = ?", turnID).Error; err != nil {
+			return err
+		}
 
-	return nil
+		// A turn closes under the same lock a step answers under: a
+		// stop either lands before the answer, which is then refused,
+		// or after it, and then sees its calls.
+		if err := lockWorkspace(tx, turn.WorkspaceID); err != nil {
+			return err
+		}
+
+		result := tx.Model(&model.Turn{}).Where("id = ? AND status IN ?", turnID, from).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return port.ErrConflict
+		}
+
+		return nil
+	})
+
+	return translate(err)
 }
 
 func (s *Store) SetTurnCompaction(ctx context.Context, turnID, compactionID string) error {
@@ -111,6 +140,10 @@ func (s *Store) AppendMessage(ctx context.Context, message *model.Message) error
 	}
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, message.WorkspaceID); err != nil {
+			return err
+		}
+
 		var existing int64
 		if err := tx.Model(&model.Message{}).Where("id = ?", message.ID).Count(&existing).Error; err != nil {
 			return err
@@ -122,6 +155,38 @@ func (s *Store) AppendMessage(ctx context.Context, message *model.Message) error
 		seq, err := nextSeq(tx, message.WorkspaceID)
 		if err != nil {
 			return err
+		}
+
+		message.Seq = seq
+
+		return tx.Create(message).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) AppendAnswer(ctx context.Context, message *model.Message, afterSeq int) error {
+	if message.ID == "" {
+		message.ID = uuid.NewString()
+	}
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, message.WorkspaceID); err != nil {
+			return err
+		}
+
+		var running int64
+		if err := tx.Model(&model.Turn{}).Where("id = ? AND status = ?", message.TurnID, model.TurnRunning).Count(&running).Error; err != nil {
+			return err
+		}
+
+		seq, err := nextSeq(tx, message.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		if running == 0 || seq != afterSeq+1 {
+			return port.ErrConflict
 		}
 
 		message.Seq = seq
