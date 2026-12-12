@@ -60,6 +60,11 @@ func (a *Access) now() time.Time {
 	return time.Now()
 }
 
+// Clock returns the current time of the service.
+func (a *Access) Clock() time.Time {
+	return a.now()
+}
+
 // Affiliate evaluates the published rules for an email. Bootstrap
 // administrators are checked first: they exist to recover from a rule set
 // that locks everybody out, so no rule may override them.

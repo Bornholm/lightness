@@ -27,6 +27,20 @@ const (
 	ResourceTemplate        ResourceKind = "template"
 )
 
+// CoreTools are the tools of the kernel, present on every instance.
+var CoreTools = []string{"shell_exec", "read_file", "write_file", "list_dir", "load_skill"}
+
+// ValidResourceKind tells whether kind is one of the known families.
+func ValidResourceKind(kind ResourceKind) bool {
+	switch kind {
+	case ResourceModel, ResourceStorage, ResourceTool, ResourceShellCommand, ResourceExtension,
+		ResourceServerToolAgent, ResourceServerToolShell, ResourceTemplate:
+		return true
+	default:
+		return false
+	}
+}
+
 // Wildcard in an allow list grants every resource of the kind.
 const Wildcard = "*"
 

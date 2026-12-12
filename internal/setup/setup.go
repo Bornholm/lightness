@@ -5,13 +5,19 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/adapter/identity"
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
 	"github.com/bornholm/lightness/internal/adapter/secret"
+	"github.com/bornholm/lightness/internal/adapter/storage"
+	"github.com/bornholm/lightness/internal/adapter/storage/local"
+	"github.com/bornholm/lightness/internal/adapter/storage/s3"
+	"github.com/bornholm/lightness/internal/adapter/storage/webdav"
 	"github.com/bornholm/lightness/internal/config"
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	httpserver "github.com/bornholm/lightness/internal/http"
@@ -114,7 +120,35 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}}
 
+	storages := storage.NewFactory(secrets, local.Definition(), s3.Definition(), webdav.Definition())
+
+	workspaces := &service.Workspaces{
+		Store:      store,
+		Connectors: storages,
+		Dependencies: map[model.ResourceKind]service.DependencyChecker{
+			model.ResourceModel: func(ctx context.Context, _ *service.Principal, id string) (bool, error) {
+				m, err := store.GetModel(ctx, id)
+				if errors.Is(err, port.ErrNotFound) {
+					return false, nil
+				}
+				if err != nil {
+					return false, errors.WithStack(err)
+				}
+
+				return m.Enabled, nil
+			},
+			// The core tools always exist. Extension and server tools
+			// join this check with the phase that brings them.
+			model.ResourceTool: func(_ context.Context, _ *service.Principal, id string) (bool, error) {
+				return slices.Contains(model.CoreTools, id), nil
+			},
+		},
+	}
+
 	return httpserver.Options{
+		Workspaces:        workspaces,
+		WorkspaceStore:    store,
+		Storages:          storages,
 		BaseURL:           conf.HTTP.BaseURL,
 		Access:            access,
 		LLM:               llm,

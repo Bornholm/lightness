@@ -1,0 +1,935 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/policy"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/google/uuid"
+	"github.com/pkg/errors"
+)
+
+// CommitCode names why a batch was refused.
+type CommitCode string
+
+const (
+	CommitLeaseLost        CommitCode = "lease_lost"
+	CommitRevisionConflict CommitCode = "revision_conflict"
+	CommitStaleRead        CommitCode = "stale_read"
+	CommitQuota            CommitCode = "quota_exceeded"
+	CommitInvalidPath      CommitCode = "invalid_path"
+	CommitMissingBlob      CommitCode = "missing_blob"
+	CommitInvalid          CommitCode = "invalid_batch"
+)
+
+// CommitError is a refused batch. Nothing of it was published.
+type CommitError struct {
+	Code CommitCode
+	// Path is the file at fault, when there is one.
+	Path string
+	// Limit names the limit that was hit, for quota errors.
+	Limit string
+}
+
+func (e *CommitError) Error() string {
+	return fmt.Sprintf("batch refused: %s %s %s", e.Code, e.Path, e.Limit)
+}
+
+// UnavailableError means the storage location of a workspace cannot be used
+// right now: disabled, or its backend does not answer.
+type UnavailableError struct {
+	Reason string
+}
+
+func (e *UnavailableError) Error() string { return "storage unavailable: " + e.Reason }
+
+// DependencyError means a template needs something that is missing or not
+// allowed, and says what.
+type DependencyError struct {
+	Kind model.ResourceKind
+	ID   string
+}
+
+func (e *DependencyError) Error() string {
+	return fmt.Sprintf("missing required dependency %s %s", e.Kind, e.ID)
+}
+
+// DependencyChecker tells whether a resource exists and works, policies
+// aside.
+type DependencyChecker func(ctx context.Context, principal *Principal, id string) (bool, error)
+
+// DefaultLeaseTTL is how long a write lease survives without a sign of life
+// from its holder.
+const DefaultLeaseTTL = 2 * time.Minute
+
+// Workspaces creates workspaces and publishes their revisions.
+type Workspaces struct {
+	Store      port.WorkspaceStore
+	Connectors port.ConnectorFactory
+	// Dependencies says, per kind, whether a resource a template names is
+	// available. A kind without a checker is never available.
+	Dependencies map[model.ResourceKind]DependencyChecker
+	LeaseTTL     time.Duration
+	Now          func() time.Time
+}
+
+func (w *Workspaces) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+
+	return time.Now()
+}
+
+func (w *Workspaces) leaseTTL() time.Duration {
+	if w.LeaseTTL > 0 {
+		return w.LeaseTTL
+	}
+
+	return DefaultLeaseTTL
+}
+
+func objectKey(workspaceID, sha string) string {
+	return "ws/" + workspaceID + "/objects/" + sha
+}
+
+func stagingKey(workspaceID, sha string) string {
+	return "ws/" + workspaceID + "/staging/" + sha
+}
+
+func revisionKey(workspaceID string, number int) string {
+	return fmt.Sprintf("ws/%s/revisions/%d.json", workspaceID, number)
+}
+
+func workspacePrefix(workspaceID string) string {
+	return "ws/" + workspaceID + "/"
+}
+
+// NormalizePath validates a workspace path. Paths are relative to the
+// workspace root, slash-separated and already clean: anything that would
+// need cleaning, or that leaves the root, is refused instead of fixed.
+func NormalizePath(p string) (string, error) {
+	invalid := &CommitError{Code: CommitInvalidPath, Path: p}
+
+	if p == "" || len(p) > 1024 || !utf8.ValidString(p) || strings.HasPrefix(p, "/") || path.Clean(p) != p {
+		return "", invalid
+	}
+
+	for _, segment := range strings.Split(p, "/") {
+		if segment == "" || segment == "." || segment == ".." || len(segment) > 255 {
+			return "", invalid
+		}
+
+		for _, c := range segment {
+			if c < 0x20 || c == 0x7f || c == '\\' {
+				return "", invalid
+			}
+		}
+	}
+
+	return p, nil
+}
+
+func validSHA(sha string) bool {
+	if len(sha) != sha256.Size*2 {
+		return false
+	}
+
+	_, err := hex.DecodeString(sha)
+
+	return err == nil && strings.ToLower(sha) == sha
+}
+
+// Get returns a workspace its owner may open. A workspace of somebody else
+// and a workspace that does not exist give the same ErrNotFound.
+func (w *Workspaces) Get(ctx context.Context, principal *Principal, id string) (*model.Workspace, error) {
+	workspace, err := w.Store.GetWorkspace(ctx, id)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if workspace.OwnerID != principal.User.ID || workspace.Status != model.WorkspaceActive {
+		return nil, errors.WithStack(port.ErrNotFound)
+	}
+
+	// A location withdrawn from the role closes the workspaces on it for
+	// future operations. The files stay where they are.
+	if err := principal.Require(model.ResourceStorage, workspace.StorageID); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return workspace, nil
+}
+
+// List returns the workspaces of the principal.
+func (w *Workspaces) List(ctx context.Context, principal *Principal) ([]model.Workspace, error) {
+	workspaces, err := w.Store.ListWorkspaces(ctx, principal.User.ID)
+
+	return workspaces, errors.WithStack(err)
+}
+
+// Restriction returns the template restriction of a workspace as the policy
+// engine reads it.
+func Restriction(workspace *model.Workspace) policy.Restriction {
+	if len(workspace.Restriction) == 0 {
+		return nil
+	}
+
+	return policy.Restriction(workspace.Restriction)
+}
+
+func (w *Workspaces) connector(ctx context.Context, storageID string) (port.Connector, *model.StorageLocation, error) {
+	location, err := w.Store.GetStorage(ctx, storageID)
+	if errors.Is(err, port.ErrNotFound) {
+		return nil, nil, errors.WithStack(&UnavailableError{Reason: "removed"})
+	}
+	if err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+
+	if !location.Enabled {
+		return nil, nil, errors.WithStack(&UnavailableError{Reason: "disabled"})
+	}
+
+	connector, err := w.Connectors.Open(ctx, location.Kind, location.Config)
+	if err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+
+	return connector, location, nil
+}
+
+// Manifest returns the published files of a workspace.
+func (w *Workspaces) Manifest(ctx context.Context, workspace *model.Workspace) (model.Manifest, error) {
+	if workspace.Revision == 0 {
+		return model.Manifest{}, nil
+	}
+
+	revision, err := w.Store.GetRevision(ctx, workspace.ID, workspace.Revision)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if revision.Manifest == nil {
+		return model.Manifest{}, nil
+	}
+
+	return revision.Manifest, nil
+}
+
+// PutBlob stores a content provisionally, under the digest the caller
+// announces. The digest is computed while the content streams in; a content
+// that does not match is removed and refused. Nothing is visible until a
+// batch references it.
+func (w *Workspaces) PutBlob(ctx context.Context, principal *Principal, workspaceID, sha string, content io.Reader) error {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return err
+	}
+
+	return w.putBlob(ctx, workspace, sha, content, principal.Policies.Limits().MaxFileBytes)
+}
+
+func (w *Workspaces) putBlob(ctx context.Context, workspace *model.Workspace, sha string, content io.Reader, maxBytes int64) error {
+	if !validSHA(sha) {
+		return errors.WithStack(&CommitError{Code: CommitInvalid})
+	}
+
+	connector, _, err := w.connector(ctx, workspace.StorageID)
+	if err != nil {
+		return err
+	}
+
+	hash := sha256.New()
+	limited := &io.LimitedReader{R: content, N: maxBytes + 1}
+
+	key := stagingKey(workspace.ID, sha)
+
+	if err := connector.WriteProvisional(ctx, key, io.TeeReader(limited, hash)); err != nil {
+		return errors.WithStack(err)
+	}
+
+	if limited.N <= 0 {
+		_ = connector.Delete(ctx, key)
+
+		return errors.WithStack(&CommitError{Code: CommitQuota, Limit: "max_file_bytes"})
+	}
+
+	if hex.EncodeToString(hash.Sum(nil)) != sha {
+		_ = connector.Delete(ctx, key)
+
+		return errors.WithStack(&CommitError{Code: CommitMissingBlob})
+	}
+
+	return nil
+}
+
+// OpenBlob opens a content of the published revision. A digest the current
+// manifest does not reference is not served, even when the object exists.
+func (w *Workspaces) OpenBlob(ctx context.Context, principal *Principal, workspaceID, sha string) (io.ReadCloser, int64, error) {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	manifest, err := w.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var size int64 = -1
+
+	for _, entry := range manifest {
+		if entry.SHA256 == sha && !entry.Dir {
+			size = entry.Size
+			break
+		}
+	}
+	if size < 0 {
+		return nil, 0, errors.WithStack(port.ErrNotFound)
+	}
+
+	connector, _, err := w.connector(ctx, workspace.StorageID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	reader, err := connector.Read(ctx, objectKey(workspace.ID, sha))
+	if err != nil {
+		return nil, 0, errors.WithStack(err)
+	}
+
+	return reader, size, nil
+}
+
+// Committed is the outcome of a published batch.
+type Committed struct {
+	Revision *model.Revision
+	// Replayed is true when the batch had already been applied: nothing
+	// was published this time.
+	Replayed bool
+}
+
+// Commit publishes a batch as the next revision of a workspace, or refuses
+// it whole with a *CommitError.
+func (w *Workspaces) Commit(ctx context.Context, principal *Principal, workspaceID string, batch model.Batch) (*Committed, error) {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	return w.commit(ctx, workspace, batch, principal.Policies.Limits(), false)
+}
+
+func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, batch model.Batch, limits model.Limits, activate bool) (*Committed, error) {
+	if batch.OperationID == "" || len(batch.OperationID) > 128 {
+		return nil, errors.WithStack(&CommitError{Code: CommitInvalid})
+	}
+
+	// A batch that was already applied is answered with what it produced.
+	// This comes before every other check: the lease or the revision may
+	// have moved on since, and the caller only wants to know it went in.
+	previous, err := w.Store.FindRevisionByOperation(ctx, workspace.ID, batch.OperationID)
+	if err == nil {
+		return &Committed{Revision: previous, Replayed: true}, nil
+	}
+	if !errors.Is(err, port.ErrNotFound) {
+		return nil, errors.WithStack(err)
+	}
+
+	if batch.LeaseEpoch != workspace.LeaseEpoch {
+		return nil, errors.WithStack(&CommitError{Code: CommitLeaseLost})
+	}
+
+	if batch.BaseRevision != workspace.Revision {
+		return nil, errors.WithStack(&CommitError{Code: CommitRevisionConflict})
+	}
+
+	base, err := w.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	next, fresh, err := applyBatch(base, batch, limits)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	connector, location, err := w.connector(ctx, workspace.StorageID)
+	if err != nil {
+		return nil, err
+	}
+
+	var total int64
+	files := 0
+
+	for _, entry := range next {
+		if !entry.Dir {
+			files++
+			total += entry.Size
+		}
+	}
+
+	switch {
+	case limits.MaxFiles > 0 && files > limits.MaxFiles:
+		return nil, errors.WithStack(&CommitError{Code: CommitQuota, Limit: "max_files"})
+	case limits.MaxWorkspaceBytes > 0 && total > limits.MaxWorkspaceBytes:
+		return nil, errors.WithStack(&CommitError{Code: CommitQuota, Limit: "max_workspace_bytes"})
+	case location.QuotaBytes > 0 && total > location.QuotaBytes:
+		return nil, errors.WithStack(&CommitError{Code: CommitQuota, Limit: "storage_quota"})
+	}
+
+	// Make the new contents final. They stay invisible: only a manifest
+	// gives a content a path, and the manifest is not published yet.
+	for sha, upsert := range fresh {
+		err := connector.Commit(ctx, stagingKey(workspace.ID, sha), objectKey(workspace.ID, sha))
+		if errors.Is(err, port.ErrNotFound) {
+			return nil, errors.WithStack(&CommitError{Code: CommitMissingBlob, Path: upsert.Path})
+		}
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		size, err := connector.Stat(ctx, objectKey(workspace.ID, sha))
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if size != upsert.Size {
+			return nil, errors.WithStack(&CommitError{Code: CommitMissingBlob, Path: upsert.Path})
+		}
+	}
+
+	revision := &model.Revision{
+		WorkspaceID: workspace.ID,
+		Number:      workspace.Revision + 1,
+		OperationID: batch.OperationID,
+		Manifest:    next,
+		Bytes:       total,
+		CreatedAt:   w.now(),
+	}
+
+	// A copy of the manifest goes next to the objects, so the connector
+	// alone can tell what a revision was. The database stays the authority
+	// on which revision is visible.
+	encoded, err := json.Marshal(revision.Manifest)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	manifestKey := revisionKey(workspace.ID, revision.Number)
+	if err := connector.WriteProvisional(ctx, manifestKey+".tmp", bytes.NewReader(encoded)); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if err := connector.Commit(ctx, manifestKey+".tmp", manifestKey); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	err = w.Store.PublishRevision(ctx, revision, batch.BaseRevision, batch.LeaseEpoch, activate)
+	if errors.Is(err, port.ErrConflict) {
+		// Somebody moved between the check and the publication. Tell
+		// which of the two conditions broke.
+		current, getErr := w.Store.GetWorkspace(ctx, workspace.ID)
+		if getErr == nil && current.LeaseEpoch != batch.LeaseEpoch {
+			return nil, errors.WithStack(&CommitError{Code: CommitLeaseLost})
+		}
+
+		return nil, errors.WithStack(&CommitError{Code: CommitRevisionConflict})
+	}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if workspace.LeaseHolder != "" {
+		_ = w.Store.TouchLease(ctx, workspace.ID, workspace.LeaseHolder, w.now())
+	}
+
+	return &Committed{Revision: revision}, nil
+}
+
+// applyBatch computes the manifest a batch produces from a base, checking
+// paths, the read-before-write rule and the file size limit. It returns the
+// contents the base did not have, by digest.
+func applyBatch(base model.Manifest, batch model.Batch, limits model.Limits) (model.Manifest, map[string]model.Upsert, error) {
+	next := make(model.Manifest, len(base)+len(batch.Upserts))
+	known := map[string]bool{}
+
+	for p, entry := range base {
+		next[p] = entry
+		if !entry.Dir {
+			known[entry.SHA256] = true
+		}
+	}
+
+	for _, removal := range batch.Removed {
+		target, err := NormalizePath(removal.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		for p := range next {
+			if p != target && !strings.HasPrefix(p, target+"/") {
+				continue
+			}
+
+			// Checked against the base: what the origin must have read
+			// is the published version, not one this batch wrote.
+			if published, existed := base[p]; existed && !published.Dir && removal.Origin.NeedsRead() &&
+				removal.ReadVersions[p] != published.SHA256 {
+				return nil, nil, &CommitError{Code: CommitStaleRead, Path: p}
+			}
+
+			delete(next, p)
+		}
+	}
+
+	fresh := map[string]model.Upsert{}
+
+	for _, upsert := range batch.Upserts {
+		target, err := NormalizePath(upsert.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		upsert.Path = target
+
+		// A file cannot live under a file.
+		for parent := path.Dir(target); parent != "."; parent = path.Dir(parent) {
+			if entry, ok := next[parent]; ok && !entry.Dir {
+				return nil, nil, &CommitError{Code: CommitInvalidPath, Path: target}
+			}
+		}
+
+		published, existed := base[target]
+
+		if existed && !published.Dir && upsert.Origin.NeedsRead() && upsert.ReadVersion != published.SHA256 {
+			return nil, nil, &CommitError{Code: CommitStaleRead, Path: target}
+		}
+
+		if upsert.Dir {
+			if current, ok := next[target]; ok && !current.Dir {
+				return nil, nil, &CommitError{Code: CommitInvalidPath, Path: target}
+			}
+
+			next[target] = model.FileEntry{Dir: true, Mode: upsert.Mode}
+
+			continue
+		}
+
+		// A directory with content cannot become a file.
+		for p := range next {
+			if strings.HasPrefix(p, target+"/") {
+				return nil, nil, &CommitError{Code: CommitInvalidPath, Path: target}
+			}
+		}
+
+		switch {
+		case !validSHA(upsert.SHA256) || upsert.Size < 0:
+			return nil, nil, &CommitError{Code: CommitInvalid, Path: target}
+		case limits.MaxFileBytes > 0 && upsert.Size > limits.MaxFileBytes:
+			return nil, nil, &CommitError{Code: CommitQuota, Path: target, Limit: "max_file_bytes"}
+		}
+
+		next[target] = model.FileEntry{SHA256: upsert.SHA256, Size: upsert.Size, Mode: upsert.Mode}
+
+		if !known[upsert.SHA256] {
+			fresh[upsert.SHA256] = upsert
+		}
+	}
+
+	return next, fresh, nil
+}
+
+// Lease is the answer to a lease request.
+type Lease struct {
+	// Writer tells whether the requester holds the write lease.
+	Writer   bool  `json:"writer"`
+	Epoch    int64 `json:"epoch"`
+	Revision int   `json:"revision"`
+}
+
+// AcquireLease asks for the write lease of a workspace for a tab. Without
+// takeover, a lease another live tab holds is left alone and the requester
+// reads only.
+func (w *Workspaces) AcquireLease(ctx context.Context, principal *Principal, workspaceID, holder string, takeover bool) (*Lease, error) {
+	if holder == "" || len(holder) > 128 {
+		return nil, errors.WithStack(port.ErrInvalid)
+	}
+
+	if _, err := w.Get(ctx, principal, workspaceID); err != nil {
+		return nil, err
+	}
+
+	now := w.now()
+
+	workspace, err := w.Store.AcquireLease(ctx, workspaceID, holder, takeover, now, now.Add(-w.leaseTTL()))
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return &Lease{Writer: workspace.LeaseHolder == holder, Epoch: workspace.LeaseEpoch, Revision: workspace.Revision}, nil
+}
+
+// CreateRequest describes a workspace to create.
+type CreateRequest struct {
+	Name      string
+	StorageID string
+	// TemplateKey is empty for an empty workspace.
+	TemplateKey string
+	ModelID     string
+}
+
+// Created is a new workspace, with what was left out of it.
+type Created struct {
+	Workspace *model.Workspace
+	// Omitted lists the optional dependencies of the template that were
+	// unavailable.
+	Omitted []model.TemplateDependency
+}
+
+// CheckTemplate resolves the dependencies of a template for a principal. A
+// required dependency that is missing or not allowed is a *DependencyError;
+// optional ones are returned as omitted.
+func (w *Workspaces) CheckTemplate(ctx context.Context, principal *Principal, template *model.WorkspaceTemplate) ([]model.TemplateDependency, error) {
+	var omitted []model.TemplateDependency
+
+	for _, dependency := range template.Spec.Dependencies {
+		available := principal.Policies.Evaluate(dependency.Kind, dependency.ID, nil).Allowed
+
+		if available {
+			checker, ok := w.Dependencies[dependency.Kind]
+			if !ok {
+				available = false
+			} else {
+				exists, err := checker(ctx, principal, dependency.ID)
+				if err != nil {
+					return nil, errors.WithStack(err)
+				}
+				available = exists
+			}
+		}
+
+		switch {
+		case available:
+		case dependency.Required:
+			return nil, errors.WithStack(&DependencyError{Kind: dependency.Kind, ID: dependency.ID})
+		default:
+			omitted = append(omitted, dependency)
+		}
+	}
+
+	return omitted, nil
+}
+
+// Create makes a workspace visible complete, or not at all. The workspace
+// row exists in the creating state while its first revision is published;
+// the same transaction that publishes the revision makes it active.
+func (w *Workspaces) Create(ctx context.Context, principal *Principal, req CreateRequest) (*Created, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > 120 {
+		return nil, errors.Wrap(port.ErrInvalid, "workspace name")
+	}
+
+	if err := principal.Require(model.ResourceStorage, req.StorageID); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if _, _, err := w.connector(ctx, req.StorageID); err != nil {
+		return nil, err
+	}
+
+	now := w.now()
+
+	workspace := &model.Workspace{
+		ID:        uuid.NewString(),
+		OwnerID:   principal.User.ID,
+		Name:      name,
+		StorageID: req.StorageID,
+		Status:    model.WorkspaceCreating,
+		ModelID:   req.ModelID,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+
+	created := &Created{Workspace: workspace}
+
+	var files []model.TemplateFile
+
+	if req.TemplateKey != "" {
+		if err := principal.Require(model.ResourceTemplate, req.TemplateKey); err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		template, err := w.Store.PublishedTemplate(ctx, req.TemplateKey)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		omitted, err := w.CheckTemplate(ctx, principal, template)
+		if err != nil {
+			return nil, err
+		}
+
+		created.Omitted = omitted
+		files = template.Spec.Files
+		workspace.TemplateKey = template.Key
+		workspace.TemplateVersion = template.Version
+		workspace.Restriction = template.Spec.Restrictions
+
+		if workspace.ModelID == "" {
+			workspace.ModelID = template.Spec.DefaultModel
+		}
+	}
+
+	// The model is a preference, checked again before every send. Here it
+	// only has to be one the user could pick.
+	if workspace.ModelID != "" && !principal.Policies.Evaluate(model.ResourceModel, workspace.ModelID, Restriction(workspace)).Allowed {
+		if req.ModelID != "" {
+			return nil, errors.WithStack(&ModelNotAllowedError{
+				ModelID:  req.ModelID,
+				Decision: principal.Policies.Evaluate(model.ResourceModel, req.ModelID, Restriction(workspace)),
+			})
+		}
+
+		workspace.ModelID = ""
+	}
+
+	if err := w.Store.CreateWorkspace(ctx, workspace); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if err := w.publishInitial(ctx, principal, workspace, files); err != nil {
+		// Nothing was made visible. Remove what was written.
+		w.discard(context.WithoutCancel(ctx), workspace)
+
+		return nil, err
+	}
+
+	workspace.Status = model.WorkspaceActive
+	workspace.Revision = 1
+
+	return created, nil
+}
+
+func (w *Workspaces) publishInitial(ctx context.Context, principal *Principal, workspace *model.Workspace, files []model.TemplateFile) error {
+	limits := principal.Policies.Limits()
+	batch := model.Batch{OperationID: "create:" + workspace.ID}
+
+	for _, file := range files {
+		sum := sha256.Sum256([]byte(file.Content))
+		sha := hex.EncodeToString(sum[:])
+
+		if err := w.putBlob(ctx, workspace, sha, strings.NewReader(file.Content), limits.MaxFileBytes); err != nil {
+			return err
+		}
+
+		batch.Upserts = append(batch.Upserts, model.Upsert{
+			Path: file.Path, SHA256: sha, Size: int64(len(file.Content)), Mode: 0o644, Origin: model.OriginSystem,
+		})
+	}
+
+	_, err := w.commit(ctx, workspace, batch, limits, true)
+
+	return err
+}
+
+// discard hides a workspace and removes its objects.
+func (w *Workspaces) discard(ctx context.Context, workspace *model.Workspace) {
+	now := w.now()
+
+	workspace.Status = model.WorkspaceDeleted
+	workspace.DeletedAt = &now
+	workspace.UpdatedAt = now
+
+	if err := w.Store.UpdateWorkspace(ctx, workspace); err != nil {
+		return
+	}
+
+	w.cleanup(ctx, workspace)
+}
+
+// cleanup removes the objects of a deleted workspace. On failure the
+// workspace is flagged for the administrator; it stays invisible to its
+// owner either way.
+func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) error {
+	connector, _, err := w.connector(ctx, workspace.StorageID)
+	if err == nil {
+		err = connector.DeletePrefix(ctx, workspacePrefix(workspace.ID))
+	}
+
+	status := model.WorkspaceDeleted
+	if err != nil {
+		status = model.WorkspaceCleanupFailed
+	}
+
+	if workspace.Status != status {
+		workspace.Status = status
+		workspace.UpdatedAt = w.now()
+
+		if updateErr := w.Store.UpdateWorkspace(ctx, workspace); updateErr != nil {
+			return errors.WithStack(updateErr)
+		}
+	}
+
+	return errors.WithStack(err)
+}
+
+// Rename changes the name of a workspace.
+func (w *Workspaces) Rename(ctx context.Context, principal *Principal, workspaceID, name string) (*model.Workspace, error) {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 120 {
+		return nil, errors.Wrap(port.ErrInvalid, "workspace name")
+	}
+
+	workspace.Name = name
+	workspace.UpdatedAt = w.now()
+
+	return workspace, errors.WithStack(w.Store.UpdateWorkspace(ctx, workspace))
+}
+
+// SelectModel records the model the user picked. It must be one of their
+// effective catalog; it is checked again before every send.
+func (w *Workspaces) SelectModel(ctx context.Context, principal *Principal, workspaceID, modelID string) (*model.Workspace, error) {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	decision := principal.Policies.Evaluate(model.ResourceModel, modelID, Restriction(workspace))
+	if !decision.Allowed {
+		return nil, errors.WithStack(&ModelNotAllowedError{ModelID: modelID, Decision: decision})
+	}
+
+	workspace.ModelID = modelID
+	workspace.UpdatedAt = w.now()
+
+	return workspace, errors.WithStack(w.Store.UpdateWorkspace(ctx, workspace))
+}
+
+// CleanupPendingError means a workspace was deleted for its owner but its
+// objects could not be removed.
+type CleanupPendingError struct{}
+
+func (e *CleanupPendingError) Error() string { return "workspace deleted, cleanup pending" }
+
+// Delete removes a workspace. The caller repeats its name as confirmation.
+// The workspace disappears first; its objects are removed after. When that
+// fails, a *CleanupPendingError says so, and the data does not come back.
+func (w *Workspaces) Delete(ctx context.Context, principal *Principal, workspaceID, confirmName string) error {
+	workspace, err := w.Store.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	// Deleting does not need the storage to be allowed or reachable: a
+	// user must be able to get rid of a workspace on a withdrawn location.
+	if workspace.OwnerID != principal.User.ID || workspace.Status != model.WorkspaceActive {
+		return errors.WithStack(port.ErrNotFound)
+	}
+
+	if confirmName != workspace.Name {
+		return errors.Wrap(port.ErrInvalid, "the confirmation does not match the workspace name")
+	}
+
+	now := w.now()
+	workspace.Status = model.WorkspaceDeleted
+	workspace.DeletedAt = &now
+	workspace.UpdatedAt = now
+
+	if err := w.Store.UpdateWorkspace(ctx, workspace); err != nil {
+		return errors.WithStack(err)
+	}
+
+	// The request may be cancelled once the workspace is hidden; the
+	// cleanup should still run.
+	if err := w.cleanup(context.WithoutCancel(ctx), workspace); err != nil {
+		return errors.WithStack(&CleanupPendingError{})
+	}
+
+	return nil
+}
+
+// RetryCleanup removes the objects a failed deletion left. It is an
+// administration operation.
+func (w *Workspaces) RetryCleanup(ctx context.Context, workspaceID string) error {
+	workspace, err := w.Store.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if workspace.Status != model.WorkspaceCleanupFailed {
+		return errors.WithStack(port.ErrNotFound)
+	}
+
+	return w.cleanup(ctx, workspace)
+}
+
+// SortedPaths returns the paths of a manifest in order.
+func SortedPaths(manifest model.Manifest) []string {
+	paths := make([]string, 0, len(manifest))
+	for p := range manifest {
+		paths = append(paths, p)
+	}
+
+	sort.Strings(paths)
+
+	return paths
+}
+
+// Diagnose exercises a connector in a namespace of its own: write, publish,
+// read back, delete. It names the step that failed.
+func Diagnose(ctx context.Context, connector port.Connector) error {
+	prefix := "diagnostic/" + uuid.NewString() + "/"
+	staging, final := prefix+"staging", prefix+"object"
+	payload := []byte("lightness diagnostic " + uuid.NewString())
+
+	defer func() { _ = connector.DeletePrefix(context.WithoutCancel(ctx), prefix) }()
+
+	if err := connector.WriteProvisional(ctx, staging, bytes.NewReader(payload)); err != nil {
+		return errors.Wrap(err, "write")
+	}
+
+	if err := connector.Commit(ctx, staging, final); err != nil {
+		return errors.Wrap(err, "publish")
+	}
+
+	reader, err := connector.Read(ctx, final)
+	if err != nil {
+		return errors.Wrap(err, "read")
+	}
+
+	got, err := io.ReadAll(io.LimitReader(reader, int64(len(payload))+1))
+	reader.Close()
+
+	if err != nil {
+		return errors.Wrap(err, "read")
+	}
+	if !bytes.Equal(got, payload) {
+		return errors.New("read: the content read back differs from the content written")
+	}
+
+	if err := connector.Delete(ctx, final); err != nil {
+		return errors.Wrap(err, "delete")
+	}
+
+	if _, err := connector.Stat(ctx, final); !errors.Is(err, port.ErrNotFound) {
+		return errors.New("delete: the object is still there")
+	}
+
+	return nil
+}

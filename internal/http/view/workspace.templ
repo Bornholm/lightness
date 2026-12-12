@@ -1,0 +1,383 @@
+package view
+
+import (
+	"fmt"
+	"github.com/bornholm/lightness/internal/core/model"
+	"strconv"
+)
+
+// Bytes formats a size for people.
+func Bytes(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f Mio", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f Kio", float64(n)/(1<<10))
+	default:
+		return strconv.FormatInt(n, 10) + " o"
+	}
+}
+
+type HomeData struct {
+	Page
+	Workspaces []model.Workspace
+	Storages   []model.StorageLocation
+	Templates  []model.WorkspaceTemplate
+	Models     []model.CatalogEntry
+	FlashKind  string
+	Flash      string
+}
+
+templ Home(d HomeData) {
+	@Main(d.Page) {
+		<h1>Mes workspaces</h1>
+		@Flash(d.FlashKind, d.Flash)
+		if len(d.Workspaces) == 0 {
+			<p class="lead">Vous n'avez pas encore de workspace.</p>
+		}
+		<div class="grid">
+			for _, w := range d.Workspaces {
+				<a class="card card-link" href={ templ.SafeURL("/w/" + w.ID) }>
+					<h2>{ w.Name }</h2>
+					<span class="muted">Révision { strconv.Itoa(w.Revision) } · { Bytes(w.UsedBytes) } · modifié le { w.UpdatedAt.Format("02/01/2006 15:04") }</span>
+				</a>
+			}
+		</div>
+		if len(d.Storages) == 0 {
+			<div class="notice warn" role="status">Votre rôle n'a accès à aucun emplacement de stockage. Vous ne pouvez pas créer de workspace. Adressez-vous à un administrateur.</div>
+		} else {
+			<form method="post" action="/workspaces" class="card">
+				@csrf(d.Page)
+				<h2>Nouveau workspace</h2>
+				<div class="grid">
+					<label>Nom<input type="text" name="name" maxlength="120" required/></label>
+					<label>
+						Emplacement de stockage
+						<select name="storage_id" required>
+							for _, s := range d.Storages {
+								<option value={ s.ID }>{ s.Name }</option>
+							}
+						</select>
+					</label>
+					<label>
+						Modèle de workspace
+						<select name="template_key">
+							<option value="">Workspace vide</option>
+							for _, t := range d.Templates {
+								<option value={ t.Key }>{ t.Name } (v{ strconv.Itoa(t.Version) })</option>
+							}
+						</select>
+					</label>
+					<label>
+						Modèle LLM
+						<select name="model_id">
+							<option value="">Choisir plus tard</option>
+							for _, m := range d.Models {
+								<option value={ m.ModelID }>{ m.Label } · { m.ProviderName }</option>
+							}
+						</select>
+					</label>
+				</div>
+				<div><button class="btn primary">Créer le workspace</button></div>
+			</form>
+		}
+	}
+}
+
+type FileRow struct {
+	Path   string
+	SHA256 string
+	Size   int64
+	Dir    bool
+}
+
+type WorkspaceData struct {
+	Page
+	Workspace   model.Workspace
+	StorageName string
+	Files       []FileRow
+	FlashKind   string
+	Flash       string
+}
+
+templ Workspace(d WorkspaceData) {
+	@Main(d.Page) {
+		<div class="stack tight">
+			<a href="/">Mes workspaces</a>
+			<h1>{ d.Workspace.Name }</h1>
+			<span class="muted">
+				Révision { strconv.Itoa(d.Workspace.Revision) } · { Bytes(d.Workspace.UsedBytes) } · stockage { d.StorageName }
+				if d.Workspace.TemplateKey != "" {
+					· modèle { d.Workspace.TemplateKey } v{ strconv.Itoa(d.Workspace.TemplateVersion) }
+				}
+			</span>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<section class="card">
+			<div class="row between">
+				<h2>Fichiers</h2>
+				<a class="btn quiet" href={ templ.SafeURL("/api/workspaces/" + d.Workspace.ID + "/export.zip") }>Exporter en zip</a>
+			</div>
+			<div class="table-wrap">
+				<table>
+					<thead><tr><th>Chemin</th><th>Taille</th><th></th></tr></thead>
+					<tbody>
+						for _, f := range d.Files {
+							<tr>
+								<td class="mono">{ f.Path }</td>
+								if f.Dir {
+									<td class="muted">dossier</td>
+									<td></td>
+								} else {
+									<td>{ Bytes(f.Size) }</td>
+									<td><a href={ templ.SafeURL("/api/workspaces/" + d.Workspace.ID + "/blobs/" + f.SHA256) } download={ f.Path }>Télécharger</a></td>
+								}
+							</tr>
+						}
+						if len(d.Files) == 0 {
+							<tr><td colspan="3" class="muted">Ce workspace est vide.</td></tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+		<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/rename") } class="card">
+			@csrf(d.Page)
+			<h2>Renommer</h2>
+			<div class="row end">
+				<label>Nom<input type="text" name="name" maxlength="120" value={ d.Workspace.Name } required/></label>
+				<button class="btn">Renommer</button>
+			</div>
+		</form>
+		<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/delete") } class="card danger">
+			@csrf(d.Page)
+			<h2>Supprimer ce workspace</h2>
+			<p class="lead">La suppression est définitive. Les fichiers, les conversations et l'historique disparaissent. Pour confirmer, saisissez le nom du workspace.</p>
+			<div class="row end">
+				<label>Nom du workspace<input type="text" name="confirm_name" autocomplete="off" required/></label>
+				<button class="btn danger">Supprimer définitivement</button>
+			</div>
+		</form>
+	}
+}
+
+type StorageField struct {
+	Key      string
+	Label    string
+	Secret   bool
+	Required bool
+}
+
+type StorageKind struct {
+	Name   string
+	Fields []StorageField
+}
+
+type StoragesData struct {
+	Page
+	Locations []model.StorageLocation
+	Kinds     []StorageKind
+	// Failed lists the deleted workspaces whose objects are still there.
+	Failed    []model.Workspace
+	FlashKind string
+	Flash     string
+}
+
+func (f StorageField) name() string {
+	if f.Secret {
+		return "config_" + f.Key + "_ref"
+	}
+
+	return "config_" + f.Key
+}
+
+func (f StorageField) value(config map[string]string) string {
+	if f.Secret {
+		return config[f.Key+"_ref"]
+	}
+
+	return config[f.Key]
+}
+
+templ storageFields(kind StorageKind, location model.StorageLocation) {
+	<input type="hidden" name="kind" value={ kind.Name }/>
+	<div class="grid">
+		<label>Nom affiché<input type="text" name="name" value={ location.Name } required/></label>
+		for _, f := range kind.Fields {
+			<label>
+				if f.Secret {
+					{ f.Label } (référence)
+				} else {
+					{ f.Label }
+				}
+				<input type="text" name={ f.name() } value={ f.value(location.Config) } required?={ f.Required }/>
+				if f.Secret {
+					<span class="hint"><code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span>
+				}
+			</label>
+		}
+		<label>Quota par workspace (octets)<input type="number" min="0" name="quota_bytes" value={ strconv.FormatInt(location.QuotaBytes, 10) }/><span class="hint">0 : seule la politique du rôle limite.</span></label>
+	</div>
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
+}
+
+func kindOf(kinds []StorageKind, name string) StorageKind {
+	for _, k := range kinds {
+		if k.Name == name {
+			return k
+		}
+	}
+
+	return StorageKind{Name: name}
+}
+
+templ Storages(d StoragesData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Emplacements de stockage</h1>
+			<p class="lead">Un utilisateur ne voit que les emplacements que la politique de son rôle autorise. Désactiver un emplacement rend ses workspaces indisponibles sans toucher à leur contenu.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, location := range d.Locations {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ location.Name }</h2>
+						<span class="muted">{ location.Kind } · <code>{ location.ID }</code></span>
+					</div>
+					if location.Enabled {
+						<span class="yes">Activé</span>
+					} else {
+						<span class="no">Désactivé</span>
+					}
+				</div>
+				<div class="row">
+					<form method="post" action="/admin/storages/diagnose">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						<button class="btn">Lancer le diagnostic</button>
+					</form>
+					<form method="post" action="/admin/storages/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						<button class="btn danger">Retirer l'emplacement</button>
+					</form>
+				</div>
+				<details>
+					<summary>Modifier</summary>
+					<form method="post" action="/admin/storages" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						@storageFields(kindOf(d.Kinds, location.Kind), location)
+						<div><button class="btn primary">Enregistrer</button></div>
+					</form>
+				</details>
+			</section>
+		}
+		if len(d.Locations) == 0 {
+			<p class="lead">Aucun emplacement. Sans emplacement, personne ne peut créer de workspace.</p>
+		}
+		for _, kind := range d.Kinds {
+			<details class="card">
+				<summary>Nouvel emplacement { kind.Name }</summary>
+				<form method="post" action="/admin/storages" class="stack" style="margin-top: 12px">
+					@csrf(d.Page)
+					@storageFields(kind, model.StorageLocation{Enabled: true})
+					<div><button class="btn primary">Créer l'emplacement</button></div>
+				</form>
+			</details>
+		}
+		if len(d.Failed) > 0 {
+			<section class="card danger">
+				<h2>Nettoyages en échec</h2>
+				<p class="lead">Ces workspaces sont supprimés pour leur propriétaire, mais des objets restent dans le stockage.</p>
+				<div class="table-wrap">
+					<table>
+						<thead><tr><th>Workspace</th><th>Propriétaire</th><th>Emplacement</th><th></th></tr></thead>
+						<tbody>
+							for _, w := range d.Failed {
+								<tr>
+									<td class="mono">{ w.ID }</td>
+									<td class="mono">{ w.OwnerID }</td>
+									<td class="mono">{ w.StorageID }</td>
+									<td>
+										<form method="post" action="/admin/storages/cleanup">
+											@csrf(d.Page)
+											<input type="hidden" name="id" value={ w.ID }/>
+											<button class="btn">Relancer le nettoyage</button>
+										</form>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</section>
+		}
+	}
+}
+
+type TemplatesData struct {
+	Page
+	Templates []model.WorkspaceTemplate
+	// Specs holds the JSON of each template's latest version, by key.
+	Specs     map[string]string
+	Example   string
+	FlashKind string
+	Flash     string
+}
+
+templ templateFields(key, name, spec string, existing bool) {
+	<div class="grid">
+		if existing {
+			<input type="hidden" name="key" value={ key }/>
+		} else {
+			<label>Clé<input type="text" name="key" pattern="[a-z0-9][a-z0-9_-]*" required/><span class="hint">Minuscules, chiffres, tirets. Sert dans les politiques.</span></label>
+		}
+		<label>Nom affiché<input type="text" name="name" value={ name } required/></label>
+	</div>
+	<label>
+		Contenu (JSON)
+		<textarea name="spec" rows="14" spellcheck="false" required>{ spec }</textarea>
+		<span class="hint">Fichiers initiaux, dépendances obligatoires ou facultatives, modèle par défaut, restrictions. Les restrictions réduisent les droits du rôle, elles ne les étendent jamais.</span>
+	</label>
+}
+
+templ Templates(d TemplatesData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Modèles de workspace</h1>
+			<p class="lead">Publier crée une nouvelle version. Les workspaces déjà créés gardent la leur.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, t := range d.Templates {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ t.Name }</h2>
+						<span class="muted"><code>{ t.Key }</code> · version { strconv.Itoa(t.Version) } · { strconv.Itoa(len(t.Spec.Files)) } fichier(s) · { strconv.Itoa(len(t.Spec.Dependencies)) } dépendance(s)</span>
+					</div>
+					<form method="post" action="/admin/templates/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="key" value={ t.Key }/>
+						<button class="btn danger">Supprimer</button>
+					</form>
+				</div>
+				<details>
+					<summary>Publier une nouvelle version</summary>
+					<form method="post" action="/admin/templates" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						@templateFields(t.Key, t.Name, d.Specs[t.Key], true)
+						<div><button class="btn primary">Publier la version { strconv.Itoa(t.Version + 1) }</button></div>
+					</form>
+				</details>
+			</section>
+		}
+		<form method="post" action="/admin/templates" class="card">
+			@csrf(d.Page)
+			<h2>Nouveau modèle</h2>
+			@templateFields("", "", d.Example, false)
+			<div><button class="btn primary">Publier</button></div>
+		</form>
+	}
+}

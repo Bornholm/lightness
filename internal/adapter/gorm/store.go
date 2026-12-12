@@ -81,6 +81,10 @@ var models = []any{
 	&model.LLMModel{},
 	&model.UserProviderToken{},
 	&model.AuditEntry{},
+	&model.StorageLocation{},
+	&model.Workspace{},
+	&model.Revision{},
+	&model.WorkspaceTemplate{},
 }
 
 // Close releases the database.
@@ -118,8 +122,9 @@ func translate(err error) error {
 }
 
 var (
-	_ port.IdentityStore = &Store{}
-	_ port.PolicyStore   = &Store{}
-	_ port.LLMStore      = &Store{}
-	_ port.AuditStore    = &Store{}
+	_ port.IdentityStore  = &Store{}
+	_ port.PolicyStore    = &Store{}
+	_ port.LLMStore       = &Store{}
+	_ port.AuditStore     = &Store{}
+	_ port.WorkspaceStore = &Store{}
 )

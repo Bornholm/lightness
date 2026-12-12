@@ -1,0 +1,96 @@
+package port
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"github.com/bornholm/lightness/internal/core/model"
+)
+
+// Connector keeps objects for lightness in one administered location.
+//
+// Keys are slash-separated relative paths chosen by the core, made of
+// [A-Za-z0-9._-] segments. A connector never interprets them: it maps them
+// under its configured root and refuses anything that would leave it.
+//
+// The contract is what a published revision relies on. A write is
+// provisional until Commit moves it to its final key, and Commit either
+// happens entirely or not at all from a reader's point of view. Every
+// connector passes the suite in storagetest.
+type Connector interface {
+	// Read opens an object. It returns ErrNotFound when the key is absent.
+	Read(ctx context.Context, key string) (io.ReadCloser, error)
+	// Stat returns the size of an object, or ErrNotFound.
+	Stat(ctx context.Context, key string) (int64, error)
+	// WriteProvisional stores content under a key of the caller's staging
+	// area, replacing what was there. A reader of final keys never sees it.
+	WriteProvisional(ctx context.Context, key string, content io.Reader) error
+	// Commit moves a provisional object to its final key. It is idempotent:
+	// when the provisional object is gone and the final one exists, it
+	// succeeds. It returns ErrNotFound when neither exists.
+	Commit(ctx context.Context, provisionalKey, key string) error
+	// Delete removes an object. A missing object is not an error.
+	Delete(ctx context.Context, key string) error
+	// DeletePrefix removes every object whose key starts with prefix, which
+	// ends with "/". A missing prefix is not an error.
+	DeletePrefix(ctx context.Context, prefix string) error
+	// List returns the keys starting with prefix, sorted.
+	List(ctx context.Context, prefix string) ([]string, error)
+}
+
+// ConnectorFactory opens the connector of a storage location from its kind
+// and its configuration.
+type ConnectorFactory interface {
+	Open(ctx context.Context, kind string, config map[string]string) (Connector, error)
+}
+
+// WorkspaceStore persists storage locations, workspaces, revisions and
+// templates.
+type WorkspaceStore interface {
+	ListStorages(ctx context.Context) ([]model.StorageLocation, error)
+	GetStorage(ctx context.Context, id string) (*model.StorageLocation, error)
+	SaveStorage(ctx context.Context, location *model.StorageLocation) error
+	DeleteStorage(ctx context.Context, id string) error
+
+	// CreateWorkspace inserts a workspace, usually in the creating state.
+	CreateWorkspace(ctx context.Context, workspace *model.Workspace) error
+	// GetWorkspace returns a workspace whatever its state and owner. The
+	// service decides what the caller may see.
+	GetWorkspace(ctx context.Context, id string) (*model.Workspace, error)
+	// ListWorkspaces returns the active workspaces of an owner.
+	ListWorkspaces(ctx context.Context, ownerID string) ([]model.Workspace, error)
+	// ListWorkspacesByStatus serves the administration.
+	ListWorkspacesByStatus(ctx context.Context, status model.WorkspaceStatus) ([]model.Workspace, error)
+	// UpdateWorkspace saves the mutable descriptive fields: name, model,
+	// status, deletion date.
+	UpdateWorkspace(ctx context.Context, workspace *model.Workspace) error
+
+	// PublishRevision makes a revision the current one, atomically, if and
+	// only if the workspace is still at baseRevision with leaseEpoch. With
+	// activate, a creating workspace becomes active in the same
+	// transaction. It returns ErrConflict when the condition fails.
+	PublishRevision(ctx context.Context, revision *model.Revision, baseRevision int, leaseEpoch int64, activate bool) error
+	GetRevision(ctx context.Context, workspaceID string, number int) (*model.Revision, error)
+	// FindRevisionByOperation returns the revision a batch produced, or
+	// ErrNotFound.
+	FindRevisionByOperation(ctx context.Context, workspaceID, operationID string) (*model.Revision, error)
+
+	// AcquireLease gives the write lease to holder when it is free, already
+	// held by holder, stale since before staleBefore, or when takeover is
+	// set. It returns the workspace as it is afterwards; the caller compares
+	// the holder.
+	AcquireLease(ctx context.Context, workspaceID, holder string, takeover bool, now, staleBefore time.Time) (*model.Workspace, error)
+	// TouchLease records that the holder is alive.
+	TouchLease(ctx context.Context, workspaceID, holder string, now time.Time) error
+
+	ListTemplates(ctx context.Context) ([]model.WorkspaceTemplate, error)
+	// PublishedTemplate returns the latest published version of a
+	// template, or ErrNotFound.
+	PublishedTemplate(ctx context.Context, key string) (*model.WorkspaceTemplate, error)
+	GetTemplate(ctx context.Context, key string, version int) (*model.WorkspaceTemplate, error)
+	// PublishTemplate stores a new immutable version of a template, with
+	// the next version number.
+	PublishTemplate(ctx context.Context, template *model.WorkspaceTemplate) error
+	DeleteTemplate(ctx context.Context, key string) error
+}

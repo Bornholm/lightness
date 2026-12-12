@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
-	"github.com/bornholm/lightness/internal/http/view"
 	"github.com/pkg/errors"
 )
 
@@ -25,6 +25,10 @@ type Options struct {
 	Access *service.Access
 	LLM    *service.LLM
 
+	Workspaces     *service.Workspaces
+	WorkspaceStore port.WorkspaceStore
+	Storages       *storage.Factory
+
 	Policies port.PolicyStore
 	LLMStore port.LLMStore
 	Audit    port.AuditStore
@@ -34,14 +38,6 @@ type Options struct {
 
 	// Ping reports whether the application storage answers.
 	Ping func(ctx context.Context) error
-
-	// KnownStorages and KnownTemplates enumerate resources for the policy
-	// form. Nil until the phase that owns them is wired.
-	KnownStorages  func(r *http.Request) ([]view.KnownResource, error)
-	KnownTemplates func(r *http.Request) ([]view.KnownResource, error)
-
-	// Home serves "/". Nil shows a placeholder.
-	Home http.HandlerFunc
 
 	// Extra lets later phases mount their routes without this package
 	// knowing them. Each function receives the server to use its
@@ -81,15 +77,9 @@ func New(opts Options) (*Server, error) {
 	s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 
-	home := opts.Home
-	if home == nil {
-		home = func(w http.ResponseWriter, r *http.Request) {
-			render(w, r, http.StatusOK, view.Home(s.Page(r, "Mes workspaces", "")))
-		}
-	}
-	s.mux.Handle("GET /{$}", s.Authenticated(home))
-
 	s.mountAuth()
+	s.mountWorkspaces()
+	s.mountWorkspacePages()
 	s.mountAPI()
 	s.mountAdmin()
 
@@ -136,6 +126,28 @@ type apiError struct {
 	Reason string `json:"reason,omitempty"`
 	// ProviderID is set by reauth_required.
 	ProviderID string `json:"provider_id,omitempty"`
+	// Path and Limit locate a refused batch.
+	Path  string `json:"path,omitempty"`
+	Limit string `json:"limit,omitempty"`
+}
+
+func commitMessage(e *service.CommitError) string {
+	switch e.Code {
+	case service.CommitLeaseLost:
+		return "Un autre onglet a repris l'écriture de ce workspace. Celui-ci est en lecture seule."
+	case service.CommitRevisionConflict:
+		return "Le workspace a changé entre-temps. Rechargez-le."
+	case service.CommitStaleRead:
+		return "Le fichier " + e.Path + " a changé depuis sa lecture. Il faut le relire avant de le modifier."
+	case service.CommitQuota:
+		return "Limite dépassée (" + e.Limit + "). Rien n'a été enregistré."
+	case service.CommitInvalidPath:
+		return "Chemin refusé : " + e.Path
+	case service.CommitMissingBlob:
+		return "Un contenu annoncé n'a pas été reçu intact. Rien n'a été enregistré."
+	default:
+		return "Lot refusé."
+	}
 }
 
 // WriteJSON writes a JSON response.
@@ -154,10 +166,14 @@ func writeAPIError(w http.ResponseWriter, status int, e apiError) {
 // answered with a generic 500: an internal message must not reach the client.
 func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	var (
-		modelErr  *service.ModelNotAllowedError
-		reauthErr *service.ReauthRequiredError
-		deniedErr *service.AccessDeniedError
-		policyErr *service.ForbiddenError
+		modelErr    *service.ModelNotAllowedError
+		reauthErr   *service.ReauthRequiredError
+		deniedErr   *service.AccessDeniedError
+		policyErr   *service.ForbiddenError
+		commitErr   *service.CommitError
+		unavailable *service.UnavailableError
+		dependency  *service.DependencyError
+		cleanup     *service.CleanupPendingError
 	)
 
 	switch {
@@ -173,6 +189,31 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 			Code:       "reauth_required",
 			Message:    "Reliez de nouveau votre compte à ce fournisseur.",
 			ProviderID: reauthErr.ProviderID,
+		})
+	case errors.As(err, &commitErr):
+		status := http.StatusConflict
+		if commitErr.Code == service.CommitInvalidPath || commitErr.Code == service.CommitInvalid ||
+			commitErr.Code == service.CommitQuota || commitErr.Code == service.CommitMissingBlob {
+			status = http.StatusUnprocessableEntity
+		}
+
+		writeAPIError(w, status, apiError{
+			Code: string(commitErr.Code), Message: commitMessage(commitErr), Path: commitErr.Path, Limit: commitErr.Limit,
+		})
+	case errors.As(err, &unavailable):
+		writeAPIError(w, http.StatusServiceUnavailable, apiError{
+			Code: "storage_unavailable", Message: "L'emplacement de stockage de ce workspace n'est pas disponible.", Reason: unavailable.Reason,
+		})
+	case errors.As(err, &dependency):
+		writeAPIError(w, http.StatusUnprocessableEntity, apiError{
+			Code:    "missing_dependency",
+			Message: "Ce modèle a besoin de « " + dependency.ID + " », qui n'est pas disponible pour vous.",
+			Reason:  string(dependency.Kind), Path: dependency.ID,
+		})
+	case errors.As(err, &cleanup):
+		writeAPIError(w, http.StatusAccepted, apiError{
+			Code:    "cleanup_pending",
+			Message: "Le workspace est supprimé, mais le nettoyage du stockage a échoué. Un administrateur doit le relancer.",
 		})
 	case errors.As(err, &policyErr):
 		writeAPIError(w, http.StatusForbidden, apiError{

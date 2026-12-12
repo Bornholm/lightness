@@ -439,12 +439,12 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 		{
 			Key: "storages", Label: "Emplacements de stockage", Hint: "Emplacements où créer un workspace.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Storages },
-			Known: s.KnownStorages,
+			Known: s.knownStorages,
 		},
 		{
 			Key: "templates", Label: "Modèles de workspace", Hint: "Modèles utilisables à la création.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Templates },
-			Known: s.KnownTemplates,
+			Known: s.knownTemplates,
 		},
 		{
 			Key: "tools", Label: "Outils du noyau et des extensions", Hint: "shell_exec, read_file, write_file, list_dir, load_skill et les outils d'extensions.",

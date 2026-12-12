@@ -1,0 +1,168 @@
+package webdav_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bornholm/lightness/internal/adapter/storage/storagetest"
+	"github.com/bornholm/lightness/internal/adapter/storage/webdav"
+	"github.com/bornholm/lightness/internal/core/port"
+	xwebdav "golang.org/x/net/webdav"
+)
+
+// newServer starts a WebDAV server on an empty directory, which it returns
+// with the URL of the server.
+func newServer(t *testing.T, wrap func(http.Handler) http.Handler) (string, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	var handler http.Handler = &xwebdav.Handler{
+		FileSystem: xwebdav.Dir(dir),
+		LockSystem: xwebdav.NewMemLS(),
+	}
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	return server.URL, dir
+}
+
+func basicAuth(username, password string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			u, p, ok := r.BasicAuth()
+			if !ok || u != username || p != password {
+				w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func TestConnector(t *testing.T) {
+	t.Run("at the root of the server", func(t *testing.T) {
+		serverURL, _ := newServer(t, nil)
+
+		connector, err := webdav.New(webdav.Options{URL: serverURL})
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		storagetest.Run(t, connector)
+	})
+
+	t.Run("in a collection that does not exist yet", func(t *testing.T) {
+		serverURL, dir := newServer(t, nil)
+
+		connector, err := webdav.New(webdav.Options{URL: serverURL + "/deep/nested%20root/"})
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		storagetest.Run(t, connector)
+
+		if _, err := os.Stat(filepath.Join(dir, "deep", "nested root", "ws", "a", "objects", "one")); err != nil {
+			t.Errorf("the object is not under the root collection: %v", err)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		if len(entries) != 1 {
+			t.Errorf("something was written outside the root collection: %v", entries)
+		}
+	})
+
+	t.Run("with Basic authentication", func(t *testing.T) {
+		serverURL, _ := newServer(t, basicAuth("lightness", "s3cret"))
+
+		connector, err := webdav.New(webdav.Options{URL: serverURL, Username: "lightness", Password: "s3cret"})
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		storagetest.Run(t, connector)
+
+		denied, err := webdav.New(webdav.Options{URL: serverURL, Username: "lightness", Password: "wr0ng-pass"})
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		// A refusal must not pass for a missing object, nor leak the password.
+		ctx := context.Background()
+
+		_, statErr := denied.Stat(ctx, "ws/a/objects/one")
+		_, readErr := denied.Read(ctx, "ws/a/objects/one")
+		writeErr := denied.WriteProvisional(ctx, "ws/a/staging/three", strings.NewReader("x"))
+
+		for name, err := range map[string]error{"Stat": statErr, "Read": readErr, "WriteProvisional": writeErr} {
+			if err == nil || errors.Is(err, port.ErrNotFound) {
+				t.Errorf("%s: expected a plain error, got %v", name, err)
+
+				continue
+			}
+			if strings.Contains(err.Error(), "wr0ng-pass") {
+				t.Errorf("%s: the error holds the password: %v", name, err)
+			}
+		}
+	})
+}
+
+func TestStatOfACollectionIsNotFound(t *testing.T) {
+	serverURL, _ := newServer(t, nil)
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	ctx := context.Background()
+
+	if err := connector.WriteProvisional(ctx, "ws/a/staging/one", strings.NewReader("x")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := connector.Stat(ctx, "ws/a"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("Stat: expected ErrNotFound, got %v", err)
+	}
+	if _, err := connector.Read(ctx, "ws/a"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("Read: expected ErrNotFound, got %v", err)
+	}
+
+	// Delete of a key that names a collection must leave what it holds.
+	if err := connector.Delete(ctx, "ws/a"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if _, err := connector.Stat(ctx, "ws/a/staging/one"); err != nil {
+		t.Errorf("Delete of a collection key removed its members: %v", err)
+	}
+}
+
+func TestNewRefusesBadURLs(t *testing.T) {
+	for _, raw := range []string{"", "not a url", "ftp://host/dav", "/dav", "https://user:hunter2@host/dav", "https://host/dav?x=1", "https://host/a/../b"} {
+		_, err := webdav.New(webdav.Options{URL: raw})
+		if !errors.Is(err, port.ErrInvalid) {
+			t.Errorf("New(%q): expected ErrInvalid, got %v", raw, err)
+
+			continue
+		}
+		if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("New(%q): the error holds the credentials: %v", raw, err)
+		}
+	}
+}
