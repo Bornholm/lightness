@@ -412,3 +412,65 @@ templ Templates(d TemplatesData) {
 		</form>
 	}
 }
+
+type SkillsData struct {
+	Page
+	Skills    []model.Skill
+	FlashKind string
+	Flash     string
+}
+
+templ skillFields(skill model.Skill, existing bool) {
+	<div class="grid">
+		if existing {
+			<input type="hidden" name="key" value={ skill.Key }/>
+		} else {
+			<label>Clé<input type="text" name="key" pattern="[a-z0-9][a-z0-9_-]*" required/><span class="hint">Minuscules, chiffres, tirets.</span></label>
+		}
+		<label>Nom affiché<input type="text" name="name" value={ skill.Name } required/></label>
+		<label>Description<input type="text" name="description" value={ skill.Description } maxlength="300" required/><span class="hint">Le modèle s'en sert pour décider de charger le skill.</span></label>
+	</div>
+	<label>
+		Contenu
+		<textarea name="content" rows="12" required>{ skill.Content }</textarea>
+	</label>
+}
+
+templ Skills(d SkillsData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Skills administrés</h1>
+			<p class="lead">Un skill est un texte que l'agent charge à la demande. Il guide son travail et ne lui donne aucun droit. Publier crée une version ; l'identifiant vu par l'agent porte la source et la version.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, skill := range d.Skills {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ skill.Name }</h2>
+						<span class="muted"><code>{ "admin:" + skill.Key + "@" + strconv.Itoa(skill.Version) }</code> · { skill.Description }</span>
+					</div>
+					<form method="post" action="/admin/skills/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="key" value={ skill.Key }/>
+						<button class="btn danger">Supprimer</button>
+					</form>
+				</div>
+				<details>
+					<summary>Publier une nouvelle version</summary>
+					<form method="post" action="/admin/skills" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						@skillFields(skill, true)
+						<div><button class="btn primary">Publier la version { strconv.Itoa(skill.Version + 1) }</button></div>
+					</form>
+				</details>
+			</section>
+		}
+		<form method="post" action="/admin/skills" class="card">
+			@csrf(d.Page)
+			<h2>Nouveau skill</h2>
+			@skillFields(model.Skill{}, false)
+			<div><button class="btn primary">Publier</button></div>
+		</form>
+	}
+}

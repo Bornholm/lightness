@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -601,5 +602,37 @@ func TestTurn_NeedsAModel(t *testing.T) {
 	var refused testkit.APIError
 	if status := a.client.JSON(http.MethodPost, "/api/workspaces/"+other+"/turns", map[string]string{"content": "bonjour", "holder": "tab"}, &refused); status != http.StatusUnprocessableEntity || refused.Error.Code != "model_required" {
 		t.Errorf("a turn without a model answered %d %+v", status, refused)
+	}
+}
+
+func TestAdmin_SkillsPage(t *testing.T) {
+	app := testkit.NewApp(t)
+	app.PublishRules(analystRules()...)
+
+	admin := app.Login(testkit.Verified(testkit.AdminEmail))
+
+	form := url.Values{"key": {"charte"}, "name": {"Charte"}, "description": {"Règles maison"}, "content": {"v1"}}
+	admin.Form("/admin/skills", form)
+
+	form.Set("content", "v2")
+	admin.Form("/admin/skills", form)
+
+	skills, err := app.Store.ListSkills(t.Context())
+	if err != nil || len(skills) != 1 || skills[0].Version != 2 || skills[0].Content != "v2" {
+		t.Fatalf("unexpected skills: %+v %v", skills, err)
+	}
+
+	// The first version stays loadable by its identifier.
+	if first, err := app.Store.GetSkill(t.Context(), "charte", 1); err != nil || first.Content != "v1" {
+		t.Errorf("the first version is gone: %+v %v", first, err)
+	}
+
+	if _, page := admin.Raw(http.MethodGet, "/admin/skills", nil); !strings.Contains(string(page), "admin:charte@2") {
+		t.Errorf("the page does not show the qualified identifier")
+	}
+
+	analyst := app.Login(testkit.Verified("alice@exemple.fr"))
+	if status, _ := analyst.Raw(http.MethodGet, "/admin/skills", nil); status != http.StatusNotFound {
+		t.Errorf("the skills administration answered %d to an analyst", status)
 	}
 }

@@ -31,6 +31,10 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("GET /admin/templates", s.Admin(s.handleTemplates))
 	s.mux.Handle("POST /admin/templates", s.Admin(s.handleTemplatePublish))
 	s.mux.Handle("POST /admin/templates/delete", s.Admin(s.handleTemplateDelete))
+
+	s.mux.Handle("GET /admin/skills", s.Admin(s.handleSkills))
+	s.mux.Handle("POST /admin/skills", s.Admin(s.handleSkillPublish))
+	s.mux.Handle("POST /admin/skills/delete", s.Admin(s.handleSkillDelete))
 }
 
 // userMessage turns a service error into a sentence for a page. The second
@@ -569,4 +573,67 @@ func (s *Server) knownTemplates(r *http.Request) ([]view.KnownResource, error) {
 	}
 
 	return known, nil
+}
+
+func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
+	skills, err := s.Conversations.Store.ListSkills(r.Context())
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	data := view.SkillsData{Page: s.Page(r, "Skills administrés", "skills"), Skills: skills}
+	data.FlashKind, data.Flash = flash(r)
+
+	render(w, r, http.StatusOK, view.Skills(data))
+}
+
+func (s *Server) handleSkillPublish(w http.ResponseWriter, r *http.Request) {
+	const page = "/admin/skills"
+
+	skill := &model.Skill{
+		Key:         r.PostFormValue("key"),
+		Name:        strings.TrimSpace(r.PostFormValue("name")),
+		Description: strings.TrimSpace(r.PostFormValue("description")),
+		Content:     r.PostFormValue("content"),
+		PublishedAt: time.Now(),
+	}
+
+	switch {
+	case !templateKey.MatchString(skill.Key):
+		flashRedirect(w, r, page, "danger", "La clé doit être faite de minuscules, de chiffres et de tirets.")
+
+		return
+	case skill.Name == "" || skill.Description == "" || strings.TrimSpace(skill.Content) == "":
+		flashRedirect(w, r, page, "danger", "Un skill a un nom, une description et un contenu.")
+
+		return
+	case len(skill.Content) > 64<<10 || len(skill.Description) > 600:
+		flashRedirect(w, r, page, "danger", "Le contenu dépasse 64 Kio, ou la description est trop longue.")
+
+		return
+	}
+
+	if err := s.Conversations.Store.PublishSkill(r.Context(), skill); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "skill.publish", skill.Key, "ok")
+	flashRedirect(w, r, page, "ok", "Skill « "+skill.Name+" » publié.")
+}
+
+func (s *Server) handleSkillDelete(w http.ResponseWriter, r *http.Request) {
+	key := r.PostFormValue("key")
+
+	if err := s.Conversations.Store.DeleteSkill(r.Context(), key); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "skill.delete", key, "ok")
+	flashRedirect(w, r, "/admin/skills", "ok", "Skill supprimé.")
 }
