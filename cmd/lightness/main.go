@@ -1,29 +1,145 @@
-// Command lightness runs the lightness server.
+// Command lightness runs the lightness server, and the maintenance commands
+// that back it up, restore it and verify its storage.
 package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/config"
 	"github.com/bornholm/lightness/internal/setup"
 	"github.com/pkg/errors"
 )
 
+// errUsage means the command line was wrong; the message is already shown.
+var errUsage = errors.New("usage")
+
+// errProblems means verify found something wrong; the report is already
+// shown.
+var errProblems = errors.New("problems found")
+
+const usage = `Utilisation : lightness [commande] [options]
+
+Commandes :
+  serve                      démarre le serveur (commande par défaut)
+  backup -o FICHIER          exporte la base et les objets référencés dans une archive
+  restore -i FICHIER [-force]
+                             restaure une archive dans une base vide
+  verify [-deep]             vérifie que les objets des révisions courantes sont présents
+
+La configuration est lue dans les variables d'environnement LIGHTNESS_*.
+Arrêtez le serveur avant une restauration.
+`
+
 func main() {
-	if err := run(); err != nil {
+	err := run(os.Args[1:])
+
+	switch {
+	case err == nil:
+	case errors.Is(err, errUsage):
+		os.Exit(2)
+	case errors.Is(err, errProblems):
+		os.Exit(1)
+	default:
 		fmt.Fprintf(os.Stderr, "[FATAL] %+v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
+	command := "serve"
+	if len(args) > 0 {
+		command, args = args[0], args[1:]
+	}
+
+	switch command {
+	case "serve":
+		return withConfig(args, "serve", nil, serve)
+	case "backup":
+		var output string
+
+		return withConfig(args, "backup", func(fs *flag.FlagSet) {
+			fs.StringVar(&output, "o", "", "fichier de l'archive à écrire (- pour la sortie standard)")
+		}, func(ctx context.Context, conf *config.Config) error {
+			if output == "" {
+				fmt.Fprintln(os.Stderr, "L'option -o est obligatoire.")
+
+				return errUsage
+			}
+
+			return runBackup(ctx, conf, output)
+		})
+	case "restore":
+		var (
+			input string
+			force bool
+		)
+
+		return withConfig(args, "restore", func(fs *flag.FlagSet) {
+			fs.StringVar(&input, "i", "", "fichier de l'archive à restaurer")
+			fs.BoolVar(&force, "force", false, "remplace le contenu d'une base qui contient déjà des données")
+		}, func(ctx context.Context, conf *config.Config) error {
+			if input == "" {
+				fmt.Fprintln(os.Stderr, "L'option -i est obligatoire.")
+
+				return errUsage
+			}
+
+			return runRestore(ctx, conf, input, force)
+		})
+	case "verify":
+		var deep bool
+
+		return withConfig(args, "verify", func(fs *flag.FlagSet) {
+			fs.BoolVar(&deep, "deep", false, "relit chaque objet et contrôle son empreinte SHA-256")
+		}, func(ctx context.Context, conf *config.Config) error {
+			return runVerify(ctx, conf, deep)
+		})
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(os.Stdout, usage)
+
+		return nil
+	default:
+		fmt.Fprintf(os.Stderr, "Commande inconnue : %q\n\n%s", command, usage)
+
+		return errUsage
+	}
+}
+
+// withConfig parses the flags of a command, reads the configuration,
+// installs the logger and runs the command until it ends or a signal
+// arrives.
+func withConfig(args []string, name string, flags func(*flag.FlagSet), fn func(context.Context, *config.Config) error) error {
+	fs := flag.NewFlagSet("lightness "+name, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	if flags != nil {
+		flags(fs)
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+
+		return errUsage
+	}
+
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "Argument inattendu : %q\n", fs.Arg(0))
+
+		return errUsage
+	}
+
 	conf, err := config.Parse()
 	if err != nil {
 		return errors.WithStack(err)
@@ -34,6 +150,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	return fn(ctx, conf)
+}
+
+func serve(ctx context.Context, conf *config.Config) error {
 	app, err := setup.New(ctx, conf)
 	if err != nil {
 		return errors.WithStack(err)
@@ -70,4 +190,135 @@ func run() error {
 	defer cancel()
 
 	return errors.WithStack(server.Shutdown(shutdown))
+}
+
+// runBackup writes the archive to a temporary file next to the target and
+// renames it only once complete, so a failed backup never leaves a
+// truncated archive under the expected name. The archive holds the data of
+// every user: it is created readable by its owner only.
+func runBackup(ctx context.Context, conf *config.Config, output string) error {
+	store, factory, err := setup.Maintenance(conf)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer store.Close()
+
+	if output == "-" {
+		return errors.WithStack(backup.Export(ctx, store, factory, os.Stdout))
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(output), "."+filepath.Base(output)+".*.partial")
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer os.Remove(tmp.Name())
+
+	if err := backup.Export(ctx, store, factory, tmp); err != nil {
+		tmp.Close()
+
+		return errors.WithStack(err)
+	}
+
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+
+		return errors.WithStack(err)
+	}
+
+	if err := tmp.Close(); err != nil {
+		return errors.WithStack(err)
+	}
+
+	if err := os.Rename(tmp.Name(), output); err != nil {
+		return errors.WithStack(err)
+	}
+
+	fmt.Fprintf(os.Stderr, "Sauvegarde écrite dans %s.\n", output)
+
+	return nil
+}
+
+func runRestore(ctx context.Context, conf *config.Config, input string, force bool) error {
+	file, err := os.Open(input)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer file.Close()
+
+	store, factory, err := setup.Maintenance(conf)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer store.Close()
+
+	err = backup.Restore(ctx, store, factory, file, backup.RestoreOptions{Force: force})
+	if errors.Is(err, backup.ErrNotEmpty) {
+		fmt.Fprintln(os.Stderr, "La base contient déjà des données. Relancez avec -force pour remplacer tout son contenu.")
+
+		return errProblems
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	fmt.Fprintln(os.Stderr, "Restauration terminée. Les sessions ne sont pas restaurées : chacun devra se reconnecter.")
+
+	return nil
+}
+
+func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
+	store, factory, err := setup.Maintenance(conf)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer store.Close()
+
+	report, err := backup.Verify(ctx, store, factory, backup.VerifyOptions{Deep: deep})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	printReport(os.Stdout, report, deep)
+
+	if !report.OK() {
+		return errProblems
+	}
+
+	return nil
+}
+
+func printReport(w io.Writer, report *backup.Report, deep bool) {
+	mode := "présence et taille"
+	if deep {
+		mode = "présence, taille et empreinte"
+	}
+
+	fmt.Fprintf(w, "Vérification (%s) : %d espaces de travail actifs, %d objets contrôlés.\n", mode, report.Workspaces, report.Objects)
+
+	for _, down := range report.Unreachable {
+		fmt.Fprintf(w, "Emplacement injoignable %s (%s) : %s. Espaces non vérifiés : %d.\n", down.StorageID, down.Name, down.Reason, len(down.Workspaces))
+		for _, id := range down.Workspaces {
+			fmt.Fprintf(w, "  espace %s\n", id)
+		}
+	}
+
+	for _, ws := range report.Problems {
+		fmt.Fprintf(w, "Espace %s (emplacement %s) :\n", ws.WorkspaceID, ws.StorageID)
+		if ws.Error != "" {
+			fmt.Fprintf(w, "  manifeste illisible : %s\n", ws.Error)
+		}
+		for _, p := range ws.Missing {
+			fmt.Fprintf(w, "  manquant : %s (%s)\n", p.Path, p.SHA256)
+		}
+		for _, p := range ws.Corrupt {
+			fmt.Fprintf(w, "  altéré : %s (%s) : %s\n", p.Path, p.SHA256, p.Detail)
+		}
+		for _, p := range ws.Unreadable {
+			fmt.Fprintf(w, "  illisible : %s (%s) : %s\n", p.Path, p.SHA256, p.Detail)
+		}
+	}
+
+	if report.OK() {
+		fmt.Fprintln(w, "Aucun problème détecté.")
+	}
 }

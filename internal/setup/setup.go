@@ -106,6 +106,23 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 	return &App{Store: store, Server: server}, nil
 }
 
+// Storages returns the factory of every storage connector lightness ships.
+func Storages(secrets port.SecretResolver) *storage.Factory {
+	return storage.NewFactory(secrets, local.Definition(), s3.Definition(), webdav.Definition())
+}
+
+// Maintenance opens what the maintenance commands (backup, restore, verify)
+// need, without the identity providers and the HTTP server they do not
+// use. The caller closes the store.
+func Maintenance(conf *config.Config) (*gormstore.Store, *storage.Factory, error) {
+	store, err := gormstore.Open(conf.Storage.DatabaseDSN)
+	if err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+
+	return store, Storages(secret.Resolver{}), nil
+}
+
 // Options builds the server options on a store. Tests call it with their own
 // identity providers.
 func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretResolver, idps []port.IdentityProvider) httpserver.Options {
@@ -120,7 +137,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}}
 
-	storages := storage.NewFactory(secrets, local.Definition(), s3.Definition(), webdav.Definition())
+	storages := Storages(secrets)
 
 	workspaces := &service.Workspaces{
 		Store:      store,
