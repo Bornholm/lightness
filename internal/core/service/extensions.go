@@ -151,7 +151,15 @@ func (e *Extensions) Install(ctx context.Context, archive []byte) (*model.Extens
 
 	if err == nil {
 		extension.Priority = previous.Priority
-		extension.Approved = previous.Approved
+
+		// What stays approved is what was approved and is still asked
+		// for. A capability a version gives up is gone: getting it back
+		// later is a new request.
+		for _, capability := range manifest.Capabilities {
+			if slices.Contains(previous.Approved, capability) {
+				extension.Approved = append(extension.Approved, capability)
+			}
+		}
 
 		asksMore := slices.ContainsFunc(manifest.Capabilities, func(capability string) bool {
 			return !slices.Contains(previous.Approved, capability)

@@ -110,6 +110,13 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 				continue
 			}
 
+			// A name is one tool: a plugin cannot take the name of a
+			// tool of the kernel, or of another plugin, once dots are
+			// flattened.
+			if _, taken := findTool(tools, remoteName(remote.Name)); taken {
+				continue
+			}
+
 			tools = append(tools, Tool{
 				Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: remote.Description, Parameters: remote.Input},
 				Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),

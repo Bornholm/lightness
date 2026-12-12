@@ -482,6 +482,16 @@ func TestExtension_Lifecycle(t *testing.T) {
 		}
 	}
 
+	// A version that gives a capability up loses it. Asking for it again
+	// later is a new request, not a return to what was approved once.
+	upload(pack(t, quizManifest("1.0.2", "interactions", "files.read"), nil))
+	admin.Form("/admin/extensions/approve", url.Values{"id": {"qcm"}})
+	upload(pack(t, quizManifest("1.0.3", "interactions"), nil))
+
+	if extension, err := a.Store.GetExtension(t.Context(), "qcm"); err != nil || len(extension.Approved) != 1 || extension.Approved[0] != "interactions" {
+		t.Fatalf("a capability the version gave up is still approved: %+v %v", extension, err)
+	}
+
 	// One more capability: back to pending, and out of the sessions.
 	if page := upload(pack(t, quizManifest("1.1.0", "interactions", "files.read"), nil)); !strings.Contains(page, "En attente") || !strings.Contains(page, "à approuver") {
 		t.Errorf("an update asking for a new capability should wait for approval")
