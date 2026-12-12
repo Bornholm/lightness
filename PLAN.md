@@ -256,6 +256,8 @@ Terminé quand les critères AC-07 à AC-12 passent.
 | Appel de plugin `text.word_count` | 2,0 ms | 2,8 ms |
 | Appel de plugin `documents.render_pdf`, une page | 14,5 ms | 16,8 ms |
 
+Dans le navigateur (Chromium, même poste, `LIGHTNESS_MEASURE=1 npx playwright test measure` dans `web/`), sur dix rechargements d'un workspace : la page affiche son état enregistré en 148 ms (médiane, 151 ms au plus) et le shell du Worker a répondu à une première commande 184 ms après le rechargement (191 ms au plus). Le module WebAssembly vient alors du cache du navigateur.
+
 #### Décisions prises pendant la phase 5
 
 - Un plugin ne reçoit que ses arguments validés. Le SDK prévoit des pièces jointes, le noyau n'en transmet aucune en V1.
