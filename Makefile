@@ -2,7 +2,7 @@ SHELL := /bin/bash
 TEMPL_VERSION ?= v0.3.1118
 TINYGO ?= tinygo
 
-.PHONY: build generate test test-web test-e2e lint web wasm clean watch sdk-extension extensions plugins proto proto-tools
+.PHONY: build generate measure test test-web test-e2e lint web wasm clean watch sdk-extension extensions plugins proto proto-tools
 
 DIST := internal/http/dist
 WASM := $(DIST)/lightness.wasm
@@ -54,6 +54,10 @@ generate: tools/templ/bin/templ
 # The SDK of the plugins and the plugins are modules of their own: the
 # patterns of the root module do not reach them.
 PLUGIN_MODULES := sdk/plugin plugins
+
+# The server-side timings recorded in PLAN.md.
+measure: plugins
+	LIGHTNESS_MEASURE=1 go test -count=1 -run TestMeasure -v ./internal/http/ | grep -E "median|FAIL|^ok"
 
 test:
 	go test ./...

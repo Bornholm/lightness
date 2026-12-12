@@ -242,6 +242,28 @@ Terminé quand les critères AC-07 à AC-12 passent.
 5. Vue étroite : chat, fichiers et terminal en vues distinctes.
 6. Documentation d'exploitation, de sauvegarde et des deux SDK.
 
+#### Mesures relevées
+
+`make measure` relance les mesures du serveur. Elles tournent sur SQLite et un dossier local, avec un faux modèle qui répond aussitôt, donc l'étape mesure ce que le relais ajoute. Ce sont des repères à comparer d'un changement à l'autre, relevés sur un poste de développement.
+
+| Opération | Médiane | p95 |
+|---|---|---|
+| Publication de 10 fichiers de 10 Kio, objets et lot | 6,8 ms | 7,6 ms |
+| Publication d'un fichier de 1 Kio | 1,8 ms | 2,4 ms |
+| Début de tour et une étape par le relais | 3,4 ms | 4,4 ms |
+| Session de 80 messages | 1,5 ms | 2,5 ms |
+| Manifeste de 11 fichiers | 0,4 ms | 0,7 ms |
+| Appel de plugin `text.word_count` | 2,0 ms | 2,8 ms |
+| Appel de plugin `documents.render_pdf`, une page | 14,5 ms | 16,8 ms |
+
+#### Décisions prises pendant la phase 5
+
+- Un plugin ne reçoit que ses arguments validés. Le SDK prévoit des pièces jointes, le noyau n'en transmet aucune en V1.
+- Il n'y a pas de commande `migrate`. Le schéma migre à l'ouverture de la base, par toutes les commandes. Un binaire plus récent que celui qui sert l'instance la migre donc aussi : la documentation le dit.
+- Une connexion refusée va au journal d'audit avec le fournisseur d'identité et le motif, sans l'adresse email.
+- Le corps d'un formulaire de page est borné à 17 Mio avant la lecture du jeton. HSTS ne part qu'en HTTPS.
+- Les pages déclarent une icône vide tant que le projet n'en a pas, pour que le navigateur ne demande pas `/favicon.ico`.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |
@@ -258,7 +280,7 @@ Terminé quand les critères AC-07 à AC-12 passent.
 | AC-10 Isolation et panne | 4 | Plugin qui journalise ses entrées, puis plugin qui plante |
 | AC-11 Arrêt d'un appel distant | 4 | Plugin lent à effet externe, annulation |
 | AC-12 Extensibilité | 4 | Exemple construit avec les seuls SDK |
-| AC-13 Recette | 5 | Playwright |
+| AC-13 Recette | 5 | Playwright, `web/e2e/recette.spec.ts` : parcours CSV sur deux contextes de navigateur, modèle retiré |
 
 ## 6. Décisions prises par défaut
 
@@ -293,4 +315,4 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Révision partielle visible | Objets adressés par contenu, pointeur de révision avancé en une transaction, pannes injectées dans la suite de conformité |
 | Isolation des plugins impossible sur l'hôte | Le superviseur teste les contrôles et refuse de démarrer. La documentation liste les prérequis du noyau Linux |
 | Extension Web qui sort de son bac | Iframe sans origine, CSP sans réseau, test qui tente d'atteindre `parent.document` et `fetch` |
-| Dépôt hardness sans tag | Directive `replace` locale, à remplacer par une version dès qu'un tag existe |
+| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.1.1` |
