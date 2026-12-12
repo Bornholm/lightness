@@ -130,8 +130,11 @@ func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {
 
 	// Two chunks, so a test sees real streaming.
 	if reply.Content != "" {
-		half := len(reply.Content) / 2
-		for _, part := range []string{reply.Content[:half], reply.Content[half:]} {
+		// Cut between two characters, never inside one.
+		runes := []rune(reply.Content)
+		half := len(runes) / 2
+
+		for _, part := range []string{string(runes[:half]), string(runes[half:])} {
 			if part != "" {
 				send(map[string]any{"content": part}, nil)
 			}

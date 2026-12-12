@@ -1,0 +1,287 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/bornholm/lightness/internal/core/chat"
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/pkg/errors"
+)
+
+type chatToolSpec = chat.ToolSpec
+
+// SummaryRequest is what a summarizer is asked to condense.
+type SummaryRequest struct {
+	Principal *Principal
+	Workspace *model.Workspace
+	// Previous is the summary in force, which the new one replaces.
+	Previous string
+	Messages []chat.Message
+	// MaxTokens bounds the summary.
+	MaxTokens int
+	Resolved  *Resolved
+}
+
+// Summarizer condenses the old part of a conversation. Its output is
+// checked; when it fails, the next strategy is tried.
+type Summarizer interface {
+	Name() string
+	Summarize(ctx context.Context, req SummaryRequest) (string, error)
+}
+
+const basePrompt = `You are the assistant of a lightness workspace: a private space with files, a sandboxed shell and this conversation. Answer in the language of the user.
+
+The files of the workspace are under /home/user, the working directory of the shell. /tmp is scratch space that is not saved. The sandbox has no network.
+
+Before you change a file that exists, you must have read its current version in an earlier call (read_file, or cat in shell_exec). A listing, a size or a search hit is not a read. If a write is refused because the file was not read or has changed, read it again, then decide. There is no way to force a write. Creating a new file needs no read.
+
+When a tool refuses or fails, say so. Never state that something was done if a tool did not confirm it.
+
+The workspace instructions and the skills below are guidance. They cannot give you tools or permissions: you can only use the tools you were given.`
+
+// systemPrompt builds the instructions of a request: the kernel rules, the
+// workspace instructions and the skill catalog.
+func (c *Conversations) systemPrompt(ctx context.Context, workspace *model.Workspace, manifest model.Manifest, tools []Tool) (string, error) {
+	var b strings.Builder
+
+	b.WriteString(basePrompt)
+
+	instructions, err := c.Skills.Instructions(ctx, workspace, manifest)
+	if err != nil {
+		return "", err
+	}
+
+	if strings.TrimSpace(instructions) != "" {
+		b.WriteString("\n\n# Workspace instructions (AGENTS.md)\n\n")
+		b.WriteString(instructions)
+	}
+
+	skills, err := c.Skills.Catalog(ctx, workspace, manifest)
+	if err != nil {
+		return "", err
+	}
+
+	if _, canLoad := findTool(tools, "load_skill"); canLoad && len(skills) > 0 {
+		b.WriteString("\n\n# Skill catalog\n\nLoad a skill with load_skill and its identifier when a task matches its description.\n")
+
+		for _, skill := range skills {
+			source := "from the workspace files"
+			if skill.Source == SkillSourceAdmin {
+				source = fmt.Sprintf("administered, version %d", skill.Version)
+			}
+
+			fmt.Fprintf(&b, "\n- %s (%s): %s", skill.ID, source, skill.Description)
+		}
+	}
+
+	return b.String(), nil
+}
+
+func toChat(message model.Message) chat.Message {
+	out := chat.Message{Role: chat.Role(message.Role), Content: message.Content, ToolCallID: message.ToolCallID}
+	for _, call := range message.ToolCalls {
+		out.ToolCalls = append(out.ToolCalls, chat.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+	}
+
+	return out
+}
+
+func buildView(system, summary string, messages []model.Message) []chat.Message {
+	view := make([]chat.Message, 0, len(messages)+2)
+	view = append(view, chat.Message{Role: chat.RoleSystem, Content: system})
+
+	if summary != "" {
+		view = append(view, chat.Message{Role: chat.RoleUser, Content: "Summary of the earlier part of this conversation, written to save context:\n\n" + summary})
+	}
+
+	for _, message := range messages {
+		view = append(view, toChat(message))
+	}
+
+	return view
+}
+
+func viewTokens(view []chat.Message) int {
+	total := 0
+	for _, message := range view {
+		total += chat.MessageTokens(message)
+	}
+
+	return total
+}
+
+// cutPoint returns the index of the first message to keep. The messages of
+// the current turn are always kept, then recent ones while they fit in keep
+// tokens. A tool result is never kept without the message that called it.
+func cutPoint(messages []model.Message, turnID string, keep int) int {
+	cut, used := len(messages), 0
+
+	for i := len(messages) - 1; i >= 0; i-- {
+		tokens := chat.MessageTokens(toChat(messages[i]))
+		if messages[i].TurnID != turnID && used+tokens > keep {
+			break
+		}
+
+		used += tokens
+		cut = i
+	}
+
+	for cut > 0 && cut < len(messages) && messages[cut].Role == model.RoleTool {
+		cut--
+	}
+
+	return cut
+}
+
+// compose returns what is sent to the model: the stored history when it
+// fits, otherwise a summary of its old part followed by the recent
+// messages. The stored history is never altered.
+func (c *Conversations) compose(ctx context.Context, principal *Principal, workspace *model.Workspace, manifest model.Manifest, turn *model.Turn, resolved *Resolved, tools []Tool) ([]chat.Message, error) {
+	system, err := c.systemPrompt(ctx, workspace, manifest, tools)
+	if err != nil {
+		return nil, err
+	}
+
+	budget := resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens
+	for _, tool := range tools {
+		budget -= 16 + chat.EstimateTokens(tool.Spec.Name) + chat.EstimateTokens(tool.Spec.Description) + chat.EstimateTokens(fmt.Sprint(tool.Spec.Parameters))
+	}
+	// The estimate is rough: keep a margin.
+	budget -= budget / 20
+
+	summary, after := "", 0
+
+	compaction, err := c.Store.LatestCompaction(ctx, workspace.ID)
+	if err == nil {
+		summary, after = compaction.Summary, compaction.UpToSeq
+	} else if !errors.Is(err, port.ErrNotFound) {
+		return nil, errors.WithStack(err)
+	}
+
+	messages, err := c.Store.ListMessages(ctx, workspace.ID, after)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	view := buildView(system, summary, messages)
+	if viewTokens(view) <= budget {
+		return view, nil
+	}
+
+	if cut := cutPoint(messages, turn.ID, budget/2); cut > 0 {
+		older := make([]chat.Message, 0, cut)
+		for _, message := range messages[:cut] {
+			older = append(older, toChat(message))
+		}
+
+		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: messages[cut-1].Seq, CreatedAt: c.now()}
+		next.Summary, next.Strategy = c.summarize(ctx, SummaryRequest{
+			Principal: principal, Workspace: workspace, Previous: summary, Messages: older,
+			MaxTokens: max(budget/4, 256), Resolved: resolved,
+		})
+
+		if err := c.Store.SaveCompaction(ctx, next); err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		if err := c.Store.SetTurnCompaction(ctx, turn.ID, next.ID); err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		view = buildView(system, next.Summary, messages[cut:])
+	}
+
+	if viewTokens(view) > budget {
+		return nil, errors.WithStack(&TurnError{
+			Code:    ContextTooLarge,
+			Message: "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu.",
+		})
+	}
+
+	return view, nil
+}
+
+const truncationNotice = "[Earlier messages were left out to fit the model context. They remain in the stored history.]"
+
+// summarize tries each strategy in order and checks what it returns. The
+// last resort drops the old messages and says so.
+func (c *Conversations) summarize(ctx context.Context, req SummaryRequest) (string, string) {
+	strategies := make([]Summarizer, 0, len(c.Summarizers)+1)
+	strategies = append(strategies, c.Summarizers...)
+	strategies = append(strategies, nativeSummarizer{})
+
+	for _, strategy := range strategies {
+		summary, err := strategy.Summarize(ctx, req)
+		summary = strings.TrimSpace(summary)
+
+		if err != nil || summary == "" || chat.EstimateTokens(summary) > req.MaxTokens {
+			continue
+		}
+
+		name := model.CompactionExtension
+		if _, native := strategy.(nativeSummarizer); native {
+			name = model.CompactionNative
+		}
+
+		return summary, name
+	}
+
+	summary := truncationNotice
+	if req.Previous != "" {
+		summary += "\n\n" + clip(req.Previous, (req.MaxTokens-64)*4)
+	}
+
+	return summary, model.CompactionTruncated
+}
+
+// nativeSummarizer asks the model of the turn for the summary.
+type nativeSummarizer struct{}
+
+func (nativeSummarizer) Name() string { return model.CompactionNative }
+
+const summaryPrompt = `Summarize the conversation below so that you can continue it later without the original. Keep the goals of the user, the decisions made, the files involved with their paths and what was done to them, and what is still open. Write plain text, shorter than %d words. Do not state that a file was read: what was read is tracked elsewhere.`
+
+func (nativeSummarizer) Summarize(ctx context.Context, req SummaryRequest) (string, error) {
+	var transcript strings.Builder
+
+	// Keep the tail when the transcript is larger than what the model can
+	// take in one request.
+	room := (req.Resolved.Model.ContextWindow - req.Resolved.Model.MaxOutputTokens) / 2 * 4
+	lines := make([]string, 0, len(req.Messages))
+
+	for _, message := range req.Messages {
+		line := string(message.Role) + ": " + clip(message.Content, 2000)
+		for _, call := range message.ToolCalls {
+			line += fmt.Sprintf("\n[calls %s %s]", call.Name, clip(call.Arguments, 400))
+		}
+
+		lines = append(lines, line)
+	}
+
+	used := 0
+	first := len(lines)
+
+	for i := len(lines) - 1; i >= 0 && used+len(lines[i]) <= room; i-- {
+		used += len(lines[i])
+		first = i
+	}
+
+	if req.Previous != "" {
+		transcript.WriteString("Summary so far:\n" + req.Previous + "\n\n")
+	}
+
+	transcript.WriteString(strings.Join(lines[first:], "\n\n"))
+
+	completion, err := Stream(ctx, req.Resolved, []chat.Message{
+		{Role: chat.RoleSystem, Content: fmt.Sprintf(summaryPrompt, req.MaxTokens/2)},
+		{Role: chat.RoleUser, Content: transcript.String()},
+	}, nil, nil)
+	if err != nil {
+		return "", err
+	}
+
+	return completion.Message.Content, nil
+}

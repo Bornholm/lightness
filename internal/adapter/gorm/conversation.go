@@ -1,0 +1,254 @@
+package gorm
+
+import (
+	"context"
+	"time"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// nextSeq returns the next sequence number of a workspace's messages. The
+// unique index on (workspace_id, seq) turns a race into a failed insert.
+func nextSeq(tx *gorm.DB, workspaceID string) (int, error) {
+	var last int
+
+	err := tx.Model(&model.Message{}).Where("workspace_id = ?", workspaceID).
+		Select("COALESCE(MAX(seq), 0)").Scan(&last).Error
+
+	return last + 1, err
+}
+
+func (s *Store) CreateTurn(ctx context.Context, turn *model.Turn, first *model.Message) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var open int64
+
+		err := tx.Model(&model.Turn{}).
+			Where("workspace_id = ? AND status IN ?", turn.WorkspaceID, []model.TurnStatus{model.TurnRunning, model.TurnWaitingInteraction}).
+			Count(&open).Error
+		if err != nil {
+			return err
+		}
+		if open > 0 {
+			return port.ErrConflict
+		}
+
+		var last int
+		if err := tx.Model(&model.Turn{}).Where("workspace_id = ?", turn.WorkspaceID).
+			Select("COALESCE(MAX(number), 0)").Scan(&last).Error; err != nil {
+			return err
+		}
+
+		turn.Number = last + 1
+		if turn.ID == "" {
+			turn.ID = uuid.NewString()
+		}
+
+		if err := tx.Create(turn).Error; err != nil {
+			return err
+		}
+
+		seq, err := nextSeq(tx, turn.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		first.Seq, first.TurnID, first.WorkspaceID = seq, turn.ID, turn.WorkspaceID
+		if first.ID == "" {
+			first.ID = uuid.NewString()
+		}
+
+		return tx.Create(first).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) GetTurn(ctx context.Context, workspaceID, turnID string) (*model.Turn, error) {
+	var turn model.Turn
+	if err := s.db.WithContext(ctx).First(&turn, "id = ? AND workspace_id = ?", turnID, workspaceID).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &turn, nil
+}
+
+func (s *Store) LastTurn(ctx context.Context, workspaceID string) (*model.Turn, error) {
+	var turn model.Turn
+	if err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("number DESC").First(&turn).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &turn, nil
+}
+
+func (s *Store) MoveTurn(ctx context.Context, turnID string, from []model.TurnStatus, to model.TurnStatus, reason string, now time.Time) error {
+	updates := map[string]any{"status": to, "error": reason}
+	if !to.Open() {
+		updates["ended_at"] = now
+	}
+
+	result := s.db.WithContext(ctx).Model(&model.Turn{}).Where("id = ? AND status IN ?", turnID, from).Updates(updates)
+	if result.Error != nil {
+		return translate(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return port.ErrConflict
+	}
+
+	return nil
+}
+
+func (s *Store) SetTurnCompaction(ctx context.Context, turnID, compactionID string) error {
+	return translate(s.db.WithContext(ctx).Model(&model.Turn{}).Where("id = ?", turnID).Update("compaction_id", compactionID).Error)
+}
+
+func (s *Store) AppendMessage(ctx context.Context, message *model.Message) error {
+	if message.ID == "" {
+		message.ID = uuid.NewString()
+	}
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing int64
+		if err := tx.Model(&model.Message{}).Where("id = ?", message.ID).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			return port.ErrConflict
+		}
+
+		seq, err := nextSeq(tx, message.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		message.Seq = seq
+
+		return tx.Create(message).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) GetMessage(ctx context.Context, id string) (*model.Message, error) {
+	var message model.Message
+	if err := s.db.WithContext(ctx).First(&message, "id = ?", id).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &message, nil
+}
+
+func (s *Store) ListMessages(ctx context.Context, workspaceID string, afterSeq int) ([]model.Message, error) {
+	var messages []model.Message
+
+	err := s.db.WithContext(ctx).Where("workspace_id = ? AND seq > ?", workspaceID, afterSeq).Order("seq").Find(&messages).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+
+	return messages, nil
+}
+
+func (s *Store) SaveCompaction(ctx context.Context, compaction *model.Compaction) error {
+	if compaction.ID == "" {
+		compaction.ID = uuid.NewString()
+	}
+
+	return translate(s.db.WithContext(ctx).Create(compaction).Error)
+}
+
+func (s *Store) LatestCompaction(ctx context.Context, workspaceID string) (*model.Compaction, error) {
+	var compaction model.Compaction
+
+	err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("up_to_seq DESC, created_at DESC").First(&compaction).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+
+	return &compaction, nil
+}
+
+func (s *Store) GetAgentState(ctx context.Context, workspaceID string) (*model.AgentState, error) {
+	state := model.AgentState{WorkspaceID: workspaceID}
+
+	err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Limit(1).Find(&state).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+
+	if state.Reads == nil {
+		state.Reads = map[string]string{}
+	}
+
+	return &state, nil
+}
+
+func (s *Store) SaveAgentState(ctx context.Context, state *model.AgentState) error {
+	return translate(s.db.WithContext(ctx).Save(state).Error)
+}
+
+func (s *Store) DeleteConversation(ctx context.Context, workspaceID string) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, table := range []any{&model.Message{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}} {
+			if err := tx.Where("workspace_id = ?", workspaceID).Delete(table).Error; err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+
+	return translate(err)
+}
+
+func (s *Store) ListSkills(ctx context.Context) ([]model.Skill, error) {
+	var all []model.Skill
+	if err := s.db.WithContext(ctx).Order("key, version DESC").Find(&all).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	seen := map[string]bool{}
+	latest := make([]model.Skill, 0, len(all))
+
+	for _, skill := range all {
+		if !seen[skill.Key] {
+			seen[skill.Key] = true
+			latest = append(latest, skill)
+		}
+	}
+
+	return latest, nil
+}
+
+func (s *Store) GetSkill(ctx context.Context, key string, version int) (*model.Skill, error) {
+	var skill model.Skill
+	if err := s.db.WithContext(ctx).First(&skill, "key = ? AND version = ?", key, version).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &skill, nil
+}
+
+func (s *Store) PublishSkill(ctx context.Context, skill *model.Skill) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var last int
+		if err := tx.Model(&model.Skill{}).Where("key = ?", skill.Key).Select("COALESCE(MAX(version), 0)").Scan(&last).Error; err != nil {
+			return err
+		}
+
+		skill.Version = last + 1
+
+		return tx.Create(skill).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) DeleteSkill(ctx context.Context, key string) error {
+	return translate(s.db.WithContext(ctx).Delete(&model.Skill{}, "key = ?", key).Error)
+}
+
+var _ port.ConversationStore = &Store{}

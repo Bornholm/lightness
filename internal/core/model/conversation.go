@@ -1,0 +1,135 @@
+package model
+
+import "time"
+
+// TurnStatus is where a turn stands.
+type TurnStatus string
+
+const (
+	TurnRunning            TurnStatus = "running"
+	TurnWaitingInteraction TurnStatus = "waiting_interaction"
+	TurnInterrupted        TurnStatus = "interrupted"
+	TurnFailed             TurnStatus = "failed"
+	TurnDone               TurnStatus = "done"
+)
+
+// Open tells whether the turn still expects something.
+func (s TurnStatus) Open() bool {
+	return s == TurnRunning || s == TurnWaitingInteraction
+}
+
+// Turn is one request of the user and everything the agent did to answer
+// it. A workspace has at most one open turn.
+type Turn struct {
+	ID          string `gorm:"primaryKey"`
+	WorkspaceID string `gorm:"index;not null"`
+	Number      int
+	Status      TurnStatus `gorm:"index;not null"`
+	// ModelID and ProviderID are what the turn really used. A change of
+	// model applies to the next turn.
+	ModelID    string
+	ProviderID string
+	// Holder is the tab that drives the turn.
+	Holder string
+	// Error explains a failed turn to the user.
+	Error string
+	// CompactionID is the compaction the last step of the turn relied on.
+	CompactionID string
+	StartedAt    time.Time
+	EndedAt      *time.Time
+}
+
+// ToolSide tells where a tool runs.
+type ToolSide string
+
+const (
+	// ToolLocal runs in the browser, in the workspace sandbox.
+	ToolLocal ToolSide = "local"
+	// ToolServer runs on the server.
+	ToolServer ToolSide = "server"
+)
+
+// ToolCallRecord is a call the model asked for, as it was stored.
+type ToolCallRecord struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Arguments string   `json:"arguments"`
+	Side      ToolSide `json:"side"`
+}
+
+// ToolStatus is the outcome of a tool call.
+type ToolStatus string
+
+const (
+	ToolOK          ToolStatus = "ok"
+	ToolError       ToolStatus = "error"
+	ToolRefused     ToolStatus = "refused"
+	ToolInterrupted ToolStatus = "interrupted"
+	// ToolUnknown means an external effect may or may not have happened.
+	ToolUnknown ToolStatus = "unknown"
+)
+
+// Roles of stored messages.
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
+	RoleTool      = "tool"
+)
+
+// Message is one entry of the conversation of a workspace. Messages are
+// ordered by Seq and never change once written.
+type Message struct {
+	ID          string `gorm:"primaryKey"`
+	WorkspaceID string `gorm:"uniqueIndex:idx_messages_order;not null"`
+	Seq         int    `gorm:"uniqueIndex:idx_messages_order;not null"`
+	TurnID      string `gorm:"index"`
+	Role        string `gorm:"not null"`
+	Content     string
+	// ToolCalls is set on assistant messages.
+	ToolCalls []ToolCallRecord `gorm:"serializer:json"`
+	// ToolCallID, ToolName and ToolStatus are set on tool messages.
+	ToolCallID       string
+	ToolName         string
+	ToolStatus       ToolStatus
+	PromptTokens     int64
+	CompletionTokens int64
+	CreatedAt        time.Time
+}
+
+// Compaction strategies.
+const (
+	CompactionNative    = "native"
+	CompactionTruncated = "truncated"
+	CompactionExtension = "extension"
+)
+
+// Compaction replaces, in what is sent to the model, every message up to
+// UpToSeq by a summary. The messages themselves stay stored.
+type Compaction struct {
+	ID          string `gorm:"primaryKey"`
+	WorkspaceID string `gorm:"index;not null"`
+	UpToSeq     int
+	Summary     string
+	Strategy    string
+	CreatedAt   time.Time
+}
+
+// AgentState is what the agent's sandbox knows beyond the files: the
+// versions it has read, and its working directory. It is structured data,
+// saved on its own, that no summary of the conversation can alter.
+type AgentState struct {
+	WorkspaceID string            `gorm:"primaryKey"`
+	Reads       map[string]string `gorm:"serializer:json"`
+	Dir         string
+	UpdatedAt   time.Time
+}
+
+// Skill is one immutable version of an administered skill.
+type Skill struct {
+	Key         string `gorm:"primaryKey"`
+	Version     int    `gorm:"primaryKey;autoIncrement:false"`
+	Name        string `gorm:"not null"`
+	Description string
+	Content     string
+	PublishedAt time.Time
+}

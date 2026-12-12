@@ -85,6 +85,11 @@ var models = []any{
 	&model.Workspace{},
 	&model.Revision{},
 	&model.WorkspaceTemplate{},
+	&model.Turn{},
+	&model.Message{},
+	&model.Compaction{},
+	&model.AgentState{},
+	&model.Skill{},
 }
 
 // Close releases the database.

@@ -162,7 +162,20 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		},
 	}
 
+	workspaces.OnDelete = store.DeleteConversation
+
+	skills := &service.Skills{Store: store, Workspaces: workspaces}
+
+	conversations := &service.Conversations{
+		Store:       store,
+		Workspaces:  workspaces,
+		LLM:         llm,
+		Skills:      skills,
+		ServerTools: []service.ServerTool{service.LoadSkillTool{Skills: skills}},
+	}
+
 	return httpserver.Options{
+		Conversations:     conversations,
 		Workspaces:        workspaces,
 		WorkspaceStore:    store,
 		Storages:          storages,

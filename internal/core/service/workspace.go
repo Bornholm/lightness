@@ -82,7 +82,10 @@ type Workspaces struct {
 	// available. A kind without a checker is never available.
 	Dependencies map[model.ResourceKind]DependencyChecker
 	LeaseTTL     time.Duration
-	Now          func() time.Time
+	// OnDelete removes what else belongs to a workspace, its conversation
+	// first of all, once the workspace is hidden.
+	OnDelete func(ctx context.Context, workspaceID string) error
+	Now      func() time.Time
 }
 
 func (w *Workspaces) now() time.Time {
@@ -857,7 +860,15 @@ func (w *Workspaces) Delete(ctx context.Context, principal *Principal, workspace
 
 	// The request may be cancelled once the workspace is hidden; the
 	// cleanup should still run.
-	if err := w.cleanup(context.WithoutCancel(ctx), workspace); err != nil {
+	ctx = context.WithoutCancel(ctx)
+
+	if w.OnDelete != nil {
+		if err := w.OnDelete(ctx, workspace.ID); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+
+	if err := w.cleanup(ctx, workspace); err != nil {
 		return errors.WithStack(&CleanupPendingError{})
 	}
 
@@ -932,4 +943,32 @@ func Diagnose(ctx context.Context, connector port.Connector) error {
 	}
 
 	return nil
+}
+
+// ReadPublished returns the content of a file of the published revision, or
+// ErrNotFound. Files larger than max are cut: the callers read instructions
+// and skills, which have no reason to be large.
+func (w *Workspaces) ReadPublished(ctx context.Context, workspace *model.Workspace, manifest model.Manifest, p string, max int64) (string, error) {
+	entry, ok := manifest[p]
+	if !ok || entry.Dir {
+		return "", errors.WithStack(port.ErrNotFound)
+	}
+
+	connector, _, err := w.connector(ctx, workspace.StorageID)
+	if err != nil {
+		return "", err
+	}
+
+	reader, err := connector.Read(ctx, objectKey(workspace.ID, entry.SHA256))
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	defer reader.Close()
+
+	data, err := io.ReadAll(io.LimitReader(reader, max))
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	return strings.ToValidUTF8(string(data), "�"), nil
 }

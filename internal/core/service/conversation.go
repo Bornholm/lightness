@@ -1,0 +1,610 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/google/uuid"
+	"github.com/pkg/errors"
+)
+
+// TurnCode names why an operation on a turn was refused.
+type TurnCode string
+
+const (
+	TurnInProgress      TurnCode = "turn_in_progress"
+	TurnNotRunning      TurnCode = "turn_not_running"
+	ToolResultsMissing  TurnCode = "tool_results_missing"
+	ModelRequired       TurnCode = "model_required"
+	ContextTooLarge     TurnCode = "context_too_large"
+	UnknownToolCall     TurnCode = "unknown_tool_call"
+	WrongToolSide       TurnCode = "wrong_tool_side"
+	ProviderUnavailable TurnCode = "provider_error"
+)
+
+// TurnError is a refused operation on a turn.
+type TurnError struct {
+	Code TurnCode
+	// Message explains the refusal to the user.
+	Message string
+}
+
+func (e *TurnError) Error() string { return string(e.Code) + ": " + e.Message }
+
+const (
+	maxUserMessageBytes = 256 << 10
+	maxToolResultBytes  = 96 << 10
+)
+
+// Conversations runs the turns of the workspaces. The browser drives a turn
+// step by step; the server keeps the history and decides what the model is
+// sent and which tools it may call.
+type Conversations struct {
+	Store      port.ConversationStore
+	Workspaces *Workspaces
+	LLM        *LLM
+	Skills     *Skills
+	// ServerTools are the tools that run on the server.
+	ServerTools []ServerTool
+	// Summarizers are tried in order before the native strategy.
+	Summarizers []Summarizer
+	Now         func() time.Time
+}
+
+func (c *Conversations) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+
+	return time.Now()
+}
+
+// SessionView is everything a tab needs to open a workspace.
+type SessionView struct {
+	Workspace *model.Workspace     `json:"-"`
+	Manifest  model.Manifest       `json:"manifest"`
+	Messages  []model.Message      `json:"-"`
+	Turn      *model.Turn          `json:"-"`
+	State     *model.AgentState    `json:"-"`
+	Tools     []Tool               `json:"tools"`
+	Sandbox   SandboxConfig        `json:"sandbox"`
+	Models    []model.CatalogEntry `json:"models"`
+	Skills    []SkillEntry         `json:"skills"`
+	Limits    model.Limits         `json:"limits"`
+}
+
+// Session returns the state of a workspace for a tab that opens it. A turn
+// left running by a tab that is gone becomes interrupted: the server never
+// resumes a turn on its own.
+func (c *Conversations) Session(ctx context.Context, principal *Principal, workspaceID, holder string) (*SessionView, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	manifest, err := c.Workspaces.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	view := &SessionView{
+		Workspace: workspace,
+		Manifest:  manifest,
+		Tools:     c.Tools(principal, workspace),
+		Sandbox:   Sandbox(principal.Policies, Restriction(workspace)),
+		Limits:    principal.Policies.Limits(),
+	}
+
+	turn, err := c.Store.LastTurn(ctx, workspaceID)
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
+		return nil, errors.WithStack(err)
+	}
+
+	if err == nil {
+		view.Turn = turn
+
+		alive := workspace.LeaseHolder == turn.Holder && workspace.LeaseSeenAt.After(c.now().Add(-c.Workspaces.leaseTTL()))
+		if turn.Status.Open() && (turn.Holder == holder || !alive) {
+			// The tab asking is starting up: whatever loop drove this
+			// turn is gone, even if it had the same name.
+			if err := c.interrupt(ctx, turn); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if view.Messages, err = c.Store.ListMessages(ctx, workspaceID, 0); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if view.State, err = c.Store.GetAgentState(ctx, workspaceID); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if view.Models, err = c.LLM.Catalog(ctx, principal, Restriction(workspace)); err != nil {
+		return nil, err
+	}
+
+	if view.Skills, err = c.Skills.Catalog(ctx, workspace, manifest); err != nil {
+		return nil, err
+	}
+
+	return view, nil
+}
+
+// StartTurn opens a turn with the user's message. The model is the one
+// selected in the workspace, checked now: the turn keeps it to its end.
+func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, workspaceID, holder, content string) (*model.Turn, *model.Message, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if strings.TrimSpace(content) == "" || len(content) > maxUserMessageBytes {
+		return nil, nil, errors.Wrap(port.ErrInvalid, "message")
+	}
+
+	if workspace.ModelID == "" {
+		return nil, nil, errors.WithStack(&TurnError{Code: ModelRequired, Message: "Choisissez un modèle avant d'envoyer un message."})
+	}
+
+	resolved, err := c.LLM.Resolve(ctx, principal, workspace.ModelID, Restriction(workspace))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	now := c.now()
+	turn := &model.Turn{
+		WorkspaceID: workspace.ID, Status: model.TurnRunning, ModelID: resolved.Model.ID, ProviderID: resolved.Provider.ID,
+		Holder: holder, StartedAt: now,
+	}
+	message := &model.Message{Role: model.RoleUser, Content: content, CreatedAt: now}
+
+	err = c.Store.CreateTurn(ctx, turn, message)
+	if errors.Is(err, port.ErrConflict) {
+		return nil, nil, errors.WithStack(&TurnError{Code: TurnInProgress, Message: "Un tour est déjà en cours dans ce workspace."})
+	}
+	if err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+
+	return turn, message, nil
+}
+
+// turnMessages returns the messages of a turn, in order.
+func (c *Conversations) turnMessages(ctx context.Context, turn *model.Turn) ([]model.Message, error) {
+	all, err := c.Store.ListMessages(ctx, turn.WorkspaceID, 0)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	messages := make([]model.Message, 0, 16)
+	for _, message := range all {
+		if message.TurnID == turn.ID {
+			messages = append(messages, message)
+		}
+	}
+
+	return messages, nil
+}
+
+// resultID is the identifier of the result of a call. It is derived from the
+// call, so a result can be recorded only once.
+func resultID(turnID string, assistantSeq int, callID string) string {
+	return turnID + "/" + strconv.Itoa(assistantSeq) + "/" + callID
+}
+
+// pendingCall is a call without a result yet.
+type pendingCall struct {
+	Assistant model.Message
+	Call      model.ToolCallRecord
+}
+
+// pending returns the calls of the last assistant message that have no
+// result.
+func pending(messages []model.Message) []pendingCall {
+	last := -1
+	for i, message := range messages {
+		if message.Role == model.RoleAssistant {
+			last = i
+		}
+	}
+	if last < 0 {
+		return nil
+	}
+
+	answered := map[string]bool{}
+	for _, message := range messages[last+1:] {
+		if message.Role == model.RoleTool {
+			answered[message.ToolCallID] = true
+		}
+	}
+
+	var calls []pendingCall
+	for _, call := range messages[last].ToolCalls {
+		if !answered[call.ID] {
+			calls = append(calls, pendingCall{Assistant: messages[last], Call: call})
+		}
+	}
+
+	return calls
+}
+
+func (c *Conversations) appendResult(ctx context.Context, turn *model.Turn, p pendingCall, content string, status model.ToolStatus) (*model.Message, bool, error) {
+	if len(content) > maxToolResultBytes {
+		content = strings.ToValidUTF8(content[:maxToolResultBytes], "") + "\n[output cut: it was larger than what a tool result may hold]"
+	}
+
+	message := &model.Message{
+		ID: resultID(turn.ID, p.Assistant.Seq, p.Call.ID), WorkspaceID: turn.WorkspaceID, TurnID: turn.ID,
+		Role: model.RoleTool, Content: content, ToolCallID: p.Call.ID, ToolName: p.Call.Name, ToolStatus: status, CreatedAt: c.now(),
+	}
+
+	err := c.Store.AppendMessage(ctx, message)
+	if errors.Is(err, port.ErrConflict) {
+		existing, getErr := c.Store.GetMessage(ctx, message.ID)
+
+		return existing, true, errors.WithStack(getErr)
+	}
+
+	return message, false, errors.WithStack(err)
+}
+
+// interrupt closes an open turn and answers its unresolved calls, so the
+// history stays one a provider accepts.
+func (c *Conversations) interrupt(ctx context.Context, turn *model.Turn) error {
+	err := c.Store.MoveTurn(ctx, turn.ID, []model.TurnStatus{model.TurnRunning, model.TurnWaitingInteraction}, model.TurnInterrupted, "", c.now())
+	if errors.Is(err, port.ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	turn.Status = model.TurnInterrupted
+
+	messages, err := c.turnMessages(ctx, turn)
+	if err != nil {
+		return err
+	}
+
+	for _, p := range pending(messages) {
+		if _, _, err := c.appendResult(ctx, turn, p, "The user stopped the turn before this call returned. Nothing it may have written was saved.", model.ToolInterrupted); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (c *Conversations) fail(ctx context.Context, turn *model.Turn, reason string) {
+	_ = c.Store.MoveTurn(context.WithoutCancel(ctx), turn.ID, []model.TurnStatus{model.TurnRunning}, model.TurnFailed, reason, c.now())
+}
+
+// StepResult is what one step added to the conversation.
+type StepResult struct {
+	Message *model.Message
+	// Refused holds the results the server wrote itself, for calls to
+	// tools the model may not use.
+	Refused []model.Message
+	Turn    *model.Turn
+}
+
+// Step sends the conversation to the model once and records its answer.
+func (c *Conversations) Step(ctx context.Context, principal *Principal, workspaceID, turnID string, onDelta func(Delta)) (*StepResult, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	turn, err := c.Store.GetTurn(ctx, workspaceID, turnID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	notRunning := &TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours."}
+	if turn.Status != model.TurnRunning {
+		return nil, errors.WithStack(notRunning)
+	}
+
+	messages, err := c.turnMessages(ctx, turn)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(pending(messages)) > 0 {
+		return nil, errors.WithStack(&TurnError{Code: ToolResultsMissing, Message: "Des appels d'outils attendent encore leur résultat."})
+	}
+
+	// The turn keeps its model. Whether it may still be used is checked
+	// on every step, and nothing replaces a model that was withdrawn.
+	resolved, err := c.LLM.Resolve(ctx, principal, turn.ModelID, Restriction(workspace))
+	if err != nil {
+		c.fail(ctx, turn, "Le modèle de ce tour n'est plus utilisable. Choisissez-en un autre et renvoyez votre message.")
+
+		return nil, err
+	}
+
+	manifest, err := c.Workspaces.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	tools := c.Tools(principal, workspace)
+
+	view, err := c.compose(ctx, principal, workspace, manifest, turn, resolved, tools)
+	if err != nil {
+		var tooLarge *TurnError
+		if errors.As(err, &tooLarge) {
+			c.fail(ctx, turn, tooLarge.Message)
+		}
+
+		return nil, err
+	}
+
+	specs := make([]chatToolSpec, 0, len(tools))
+	for _, tool := range tools {
+		specs = append(specs, tool.Spec)
+	}
+
+	completion, err := Stream(ctx, resolved, view, specs, onDelta)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.WithStack(ctx.Err())
+		}
+
+		c.fail(ctx, turn, "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message.")
+
+		return nil, errors.WithStack(&UpstreamFailure{Err: err})
+	}
+
+	// A stop may have landed while the model was answering. A late answer
+	// is dropped, not recorded.
+	if current, err := c.Store.GetTurn(ctx, workspaceID, turnID); err != nil || current.Status != model.TurnRunning {
+		return nil, errors.WithStack(notRunning)
+	}
+
+	message := &model.Message{
+		WorkspaceID: workspaceID, TurnID: turn.ID, Role: model.RoleAssistant, Content: completion.Message.Content,
+		PromptTokens: completion.Usage.PromptTokens, CompletionTokens: completion.Usage.CompletionTokens, CreatedAt: c.now(),
+	}
+
+	seen := map[string]bool{}
+	unknown := map[string]bool{}
+
+	for _, call := range completion.Message.ToolCalls {
+		// Results are indexed by call identifier: two calls cannot
+		// share one.
+		if call.ID == "" || seen[call.ID] {
+			call.ID = "call_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20]
+		}
+		seen[call.ID] = true
+
+		record := model.ToolCallRecord{ID: call.ID, Name: call.Name, Arguments: call.Arguments, Side: model.ToolLocal}
+
+		if tool, ok := findTool(tools, call.Name); ok {
+			record.Side = tool.Side
+		} else {
+			unknown[call.ID] = true
+		}
+
+		message.ToolCalls = append(message.ToolCalls, record)
+	}
+
+	if err := c.Store.AppendMessage(ctx, message); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	result := &StepResult{Message: message, Turn: turn}
+
+	for _, call := range message.ToolCalls {
+		if !unknown[call.ID] {
+			continue
+		}
+
+		refused, _, err := c.appendResult(ctx, turn, pendingCall{Assistant: *message, Call: call},
+			fmt.Sprintf("The tool %q does not exist or is not available to you. Use only the tools you were given.", call.Name), model.ToolRefused)
+		if err != nil {
+			return nil, err
+		}
+
+		result.Refused = append(result.Refused, *refused)
+	}
+
+	if len(message.ToolCalls) == 0 {
+		if err := c.Store.MoveTurn(ctx, turn.ID, []model.TurnStatus{model.TurnRunning}, model.TurnDone, "", c.now()); err != nil && !errors.Is(err, port.ErrConflict) {
+			return nil, errors.WithStack(err)
+		}
+
+		turn.Status = model.TurnDone
+	}
+
+	return result, nil
+}
+
+// UpstreamFailure is an error of the model provider.
+type UpstreamFailure struct {
+	Err error
+}
+
+func (e *UpstreamFailure) Error() string { return "provider failure: " + e.Err.Error() }
+func (e *UpstreamFailure) Unwrap() error { return e.Err }
+
+// locate finds a call of a turn and tells whether it already has a result.
+func (c *Conversations) locate(ctx context.Context, turn *model.Turn, callID string) (pendingCall, *model.Message, error) {
+	messages, err := c.turnMessages(ctx, turn)
+	if err != nil {
+		return pendingCall{}, nil, err
+	}
+
+	var found *pendingCall
+
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if message.Role == model.RoleAssistant && call.ID == callID {
+				found = &pendingCall{Assistant: message, Call: call}
+			}
+		}
+	}
+
+	if found == nil {
+		return pendingCall{}, nil, errors.WithStack(&TurnError{Code: UnknownToolCall, Message: "Cet appel d'outil n'existe pas dans ce tour."})
+	}
+
+	existing, err := c.Store.GetMessage(ctx, resultID(turn.ID, found.Assistant.Seq, callID))
+	if errors.Is(err, port.ErrNotFound) {
+		return *found, nil, nil
+	}
+
+	return *found, existing, errors.WithStack(err)
+}
+
+// ToolOutcome is a recorded tool result.
+type ToolOutcome struct {
+	Message *model.Message
+	// Replayed is true when the result existed already: nothing was
+	// recorded this time.
+	Replayed bool
+}
+
+// resolveCall does what posting and invoking share: find the call, answer a
+// replay, check the turn and the side, and check the policy again.
+func (c *Conversations) resolveCall(ctx context.Context, principal *Principal, workspaceID, turnID, callID string, side model.ToolSide) (*model.Workspace, *model.Turn, pendingCall, *ToolOutcome, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, nil, pendingCall{}, nil, err
+	}
+
+	turn, err := c.Store.GetTurn(ctx, workspaceID, turnID)
+	if err != nil {
+		return nil, nil, pendingCall{}, nil, errors.WithStack(err)
+	}
+
+	call, existing, err := c.locate(ctx, turn, callID)
+	if err != nil {
+		return nil, nil, pendingCall{}, nil, err
+	}
+
+	if existing != nil {
+		return workspace, turn, call, &ToolOutcome{Message: existing, Replayed: true}, nil
+	}
+
+	switch {
+	case turn.Status != model.TurnRunning:
+		return nil, nil, pendingCall{}, nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours. Le résultat n'a pas été enregistré."})
+	case call.Call.Side != side:
+		return nil, nil, pendingCall{}, nil, errors.WithStack(&TurnError{Code: WrongToolSide, Message: "Cet outil ne s'exécute pas de ce côté."})
+	}
+
+	// The tool was allowed when the model was told about it. It has to be
+	// allowed still: the policy may have changed since.
+	if _, allowed := findTool(c.Tools(principal, workspace), call.Call.Name); !allowed {
+		message, replayed, err := c.appendResult(ctx, turn, call,
+			fmt.Sprintf("The tool %q is no longer authorized. It was not run.", call.Call.Name), model.ToolRefused)
+
+		return workspace, turn, call, &ToolOutcome{Message: message, Replayed: replayed}, err
+	}
+
+	return workspace, turn, call, nil, nil
+}
+
+// PostToolResult records the result of a tool the browser ran. A result is
+// recorded once: posting it again returns the first one.
+func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal, workspaceID, turnID, callID, content string, status model.ToolStatus) (*ToolOutcome, error) {
+	if status != model.ToolOK && status != model.ToolError {
+		return nil, errors.Wrap(port.ErrInvalid, "tool status")
+	}
+
+	_, turn, call, outcome, err := c.resolveCall(ctx, principal, workspaceID, turnID, callID, model.ToolLocal)
+	if err != nil || outcome != nil {
+		return outcome, err
+	}
+
+	message, replayed, err := c.appendResult(ctx, turn, call, content, status)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ToolOutcome{Message: message, Replayed: replayed}, nil
+}
+
+// InvokeServerTool runs a server tool and records its result itself.
+func (c *Conversations) InvokeServerTool(ctx context.Context, principal *Principal, workspaceID, turnID, callID string) (*ToolOutcome, error) {
+	workspace, turn, call, outcome, err := c.resolveCall(ctx, principal, workspaceID, turnID, callID, model.ToolServer)
+	if err != nil || outcome != nil {
+		return outcome, err
+	}
+
+	tool, ok := c.serverTool(call.Call.Name)
+	if !ok {
+		return nil, errors.WithStack(&TurnError{Code: UnknownToolCall, Message: "Cet outil n'existe plus."})
+	}
+
+	manifest, err := c.Workspaces.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := tool.Invoke(ctx, ToolInvocation{Principal: principal, Workspace: workspace, Manifest: manifest, Call: call.Call})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.WithStack(ctx.Err())
+		}
+
+		result = ToolResult{Content: "The tool failed. Nothing was written.", Status: model.ToolError}
+	}
+
+	// A stop may have landed while the tool ran: a late result is dropped.
+	if current, err := c.Store.GetTurn(ctx, workspaceID, turnID); err != nil || current.Status != model.TurnRunning {
+		return nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours. Le résultat n'a pas été enregistré."})
+	}
+
+	message, replayed, err := c.appendResult(ctx, turn, call, result.Content, result.Status)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ToolOutcome{Message: message, Replayed: replayed}, nil
+}
+
+// Stop interrupts a turn. Stopping a turn that is over changes nothing.
+func (c *Conversations) Stop(ctx context.Context, principal *Principal, workspaceID, turnID string) (*model.Turn, error) {
+	if _, err := c.Workspaces.Get(ctx, principal, workspaceID); err != nil {
+		return nil, err
+	}
+
+	turn, err := c.Store.GetTurn(ctx, workspaceID, turnID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if turn.Status.Open() {
+		if err := c.interrupt(ctx, turn); err != nil {
+			return nil, err
+		}
+	}
+
+	return turn, nil
+}
+
+// SaveAgentState stores what the sandbox knows beyond the files.
+func (c *Conversations) SaveAgentState(ctx context.Context, principal *Principal, workspaceID string, reads map[string]string, dir string) error {
+	if _, err := c.Workspaces.Get(ctx, principal, workspaceID); err != nil {
+		return err
+	}
+
+	if len(reads) > 50_000 || len(dir) > 4096 {
+		return errors.Wrap(port.ErrInvalid, "agent state")
+	}
+
+	if reads == nil {
+		reads = map[string]string{}
+	}
+
+	return errors.WithStack(c.Store.SaveAgentState(ctx, &model.AgentState{WorkspaceID: workspaceID, Reads: reads, Dir: dir, UpdatedAt: c.now()}))
+}

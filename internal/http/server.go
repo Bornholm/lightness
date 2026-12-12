@@ -26,6 +26,7 @@ type Options struct {
 	LLM    *service.LLM
 
 	Workspaces     *service.Workspaces
+	Conversations  *service.Conversations
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
 
@@ -80,6 +81,7 @@ func New(opts Options) (*Server, error) {
 	s.mountAuth()
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
+	s.mountConversation()
 	s.mountAPI()
 	s.mountAdmin()
 
@@ -174,9 +176,27 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		unavailable *service.UnavailableError
 		dependency  *service.DependencyError
 		cleanup     *service.CleanupPendingError
+		turnErr     *service.TurnError
+		upstream    *service.UpstreamFailure
 	)
 
 	switch {
+	case errors.As(err, &turnErr):
+		status := http.StatusConflict
+
+		switch turnErr.Code {
+		case service.ModelRequired, service.ContextTooLarge:
+			status = http.StatusUnprocessableEntity
+		case service.UnknownToolCall:
+			status = http.StatusNotFound
+		}
+
+		writeAPIError(w, status, apiError{Code: string(turnErr.Code), Message: turnErr.Message})
+	case errors.As(err, &upstream):
+		slog.WarnContext(r.Context(), "provider failure", slog.String("error", upstream.Err.Error()))
+		writeAPIError(w, http.StatusBadGateway, apiError{
+			Code: string(service.ProviderUnavailable), Message: "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message.",
+		})
 	case errors.As(err, &modelErr):
 		writeAPIError(w, http.StatusForbidden, apiError{
 			Code:    "model_not_allowed",

@@ -128,3 +128,44 @@ func ref(p *model.Policy) string {
 
 	return fmt.Sprintf("role:%s@%d", p.Role, p.Version)
 }
+
+// NoCommand is the entry of an allow list that matches no command. The
+// shell reads an empty allow list as "everything", so a role that allows
+// nothing needs an entry that names nothing.
+const NoCommand = "\x00none"
+
+// ShellCommands returns the allow and deny lists the shell applies. An empty
+// allow list means every command but the denied ones.
+func (s Set) ShellCommands(restriction Restriction) (allow, deny []string) {
+	if s.Instance != nil {
+		deny = append(deny, s.Instance.Document.ShellCommands.Deny...)
+	}
+
+	if s.Role == nil {
+		return []string{NoCommand}, deny
+	}
+
+	rule := s.Role.Document.ShellCommands
+	deny = append(deny, rule.Deny...)
+
+	restricted, narrowed := restriction[model.ResourceShellCommand]
+
+	switch {
+	case slices.Contains(rule.Allow, model.Wildcard) && !narrowed:
+		return nil, deny
+	case slices.Contains(rule.Allow, model.Wildcard):
+		allow = slices.Clone(restricted)
+	default:
+		for _, name := range rule.Allow {
+			if !narrowed || slices.Contains(restricted, name) {
+				allow = append(allow, name)
+			}
+		}
+	}
+
+	if len(allow) == 0 {
+		allow = []string{NoCommand}
+	}
+
+	return allow, deny
+}
