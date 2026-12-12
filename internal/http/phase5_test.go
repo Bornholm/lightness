@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"bytes"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -99,5 +100,19 @@ func TestSecurity_FormBodyBounded(t *testing.T) {
 
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("a 20 MiB form was read to its end: %d", res.StatusCode)
+	}
+
+	// With the token in the header the check reads no body, and the
+	// handler does: the bound holds there too. The package is cut, so it
+	// is not installed.
+	client.CSRF = token
+	body, contentType = form(20 << 20)
+
+	res = client.Do(http.MethodPost, "/admin/extensions", contentType, body)
+	page, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+
+	if !strings.Contains(string(page), "Choisissez un paquet") {
+		t.Fatalf("a 20 MiB form with its token in the header was parsed: %d %.200s", res.StatusCode, page)
 	}
 }

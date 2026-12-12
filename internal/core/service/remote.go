@@ -137,13 +137,17 @@ const (
 // is now.
 func (c *Conversations) invokeRemote(ctx context.Context, turn *model.Turn, call pendingCall, tool Tool, confirmed bool) (*ToolOutcome, error) {
 	remote := *tool.Remote
+	// correlation stays empty until the call is handed to the plugin: a
+	// refusal that never left the kernel has nothing to correlate with.
+	correlation := ""
+
 	record := func(content string, status model.ToolStatus) (*ToolOutcome, error) {
 		message, replayed, err := c.appendResult(context.WithoutCancel(ctx), turn, call, content, status)
 		if err != nil {
 			return nil, err
 		}
 
-		return &ToolOutcome{Message: message, Replayed: replayed, Correlation: resultID(turn.ID, call.Assistant.Seq, call.Call.ID)}, nil
+		return &ToolOutcome{Message: message, Replayed: replayed, Correlation: correlation}, nil
 	}
 
 	if remote.External() {
@@ -176,6 +180,8 @@ func (c *Conversations) invokeRemote(ctx context.Context, turn *model.Turn, call
 	if strings.TrimSpace(call.Call.Arguments) == "" {
 		arguments = json.RawMessage("{}")
 	}
+
+	correlation = id
 
 	result, err := c.Remote.Invoke(ctx, remote.Name, arguments, id)
 	if err != nil {

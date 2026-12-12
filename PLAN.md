@@ -263,7 +263,7 @@ Dans le navigateur (Chromium, même poste, `LIGHTNESS_MEASURE=1 npx playwright t
 - Un plugin ne reçoit que ses arguments validés. Le SDK prévoit des pièces jointes, le noyau n'en transmet aucune en V1.
 - Il n'y a pas de commande `migrate`. Le schéma migre à l'ouverture de la base, par toutes les commandes. Un binaire plus récent que celui qui sert l'instance la migre donc aussi : la documentation le dit.
 - Une connexion refusée va au journal d'audit avec le fournisseur d'identité et le motif, sans l'adresse email.
-- Le corps d'un formulaire de page est borné à 17 Mio avant la lecture du jeton. HSTS ne part qu'en HTTPS.
+- Le corps d'un formulaire de page est borné à 9 Mio avant toute lecture, que le jeton voyage dans le corps ou dans un en-tête. HSTS ne part qu'en HTTPS.
 - Les pages déclarent une icône vide tant que le projet n'en a pas, pour que le navigateur ne demande pas `/favicon.ico`.
 
 ## 5. Couverture des critères d'acceptation

@@ -35,6 +35,9 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
   useLayoutEffect(() => {
     const win = frame.current?.contentWindow;
     if (!win) return;
+    // A new address loads the frame again: it hides and sizes like a new one.
+    setRevealed(context.mode === "background");
+    setHeight(context.mode === "background" ? 0 : 80);
     const reveal = new FrameReveal(() => setRevealed(true));
     const registered = c.host.register(win, extension, context, {
       onReady: () => {

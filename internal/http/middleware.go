@@ -162,21 +162,26 @@ func safeMethod(method string) bool {
 }
 
 // maxFormBytes bounds the body of a page form. The largest is the upload
-// of an extension package, 16 MiB, with the room its envelope takes.
-const maxFormBytes = 17 << 20
+// of an extension package, 8 MiB at most, with the room its envelope takes.
+const maxFormBytes = 9 << 20
 
 // checkCSRF requires the session's token, in a header for the API or a form
 // field for pages, and refuses a request another site initiated.
 func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, principal *service.Principal) error {
+	// A page form is parsed whole, here for its token or later by its
+	// handler, and a multipart one spills to disk: it is bounded before
+	// anything reads it, wherever the token travels. The API bounds its
+	// own bodies, which can be files.
+	if !wantsJSON(r) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	}
+
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		return errors.New("cross-site request")
 	}
 
 	token := r.Header.Get("X-CSRF-Token")
 	if token == "" && !wantsJSON(r) {
-		// Reading the field parses the whole body, and a multipart one
-		// spills to disk: it is bounded before anyone is trusted with it.
-		r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		token = r.PostFormValue("_csrf")
 	}
 

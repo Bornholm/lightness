@@ -623,6 +623,7 @@ export class FrameReveal {
   }
 
   ready() {
+    if (this.#disposed) return;
     this.#ready = true;
     this.#settle();
   }
@@ -632,14 +633,22 @@ export class FrameReveal {
     if (this.#ready) this.#settle();
   }
 
+  /** The frame is gone: nothing is revealed any more. */
   dispose() {
+    this.#disposed = true;
+    this.#stop();
+  }
+
+  #disposed = false;
+
+  #stop() {
     if (this.#pending !== null) this.#cancel(this.#pending);
     this.#pending = null;
   }
 
   #settle() {
-    if (this.#revealed) return;
-    this.dispose();
+    if (this.#revealed || this.#disposed) return;
+    this.#stop();
     this.#pending = this.#schedule(() => {
       this.#pending = this.#schedule(() => {
         this.#pending = null;

@@ -476,5 +476,12 @@ describe("FrameReveal", () => {
     clock.tick();
     clock.tick();
     expect(reveal.revealed).toBe(false);
+
+    // A late message of the frame does not start the wait again.
+    reveal.ready();
+    reveal.resized();
+    clock.tick();
+    clock.tick();
+    expect(reveal.revealed).toBe(false);
   });
 });
