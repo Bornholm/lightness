@@ -84,7 +84,8 @@ test("chat, files and terminal of a workspace", async ({ page }) => {
   const second = conversation(page).locator(".tool").nth(1);
   await expect(second.locator(".tool-status")).toHaveText("erreur");
   await second.locator("summary").click();
-  await expect(second).toContainText("changed since it was read");
+  // The agent is told to read the file again (variant "Conflit de fichier").
+  await expect(second).toContainText("changed since it was read: read it again before changing it");
   await expect(page.getByRole("button", { name: "Stop" })).toBeDisabled();
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 3/);
   expect(await published(page, id, "notes.md")).toBe("version humaine\n");
@@ -168,4 +169,27 @@ test("a second tab reads only until it takes the writing over", async ({ browser
   expect(await published(first, id, "tard.txt")).toBeNull();
 
   await context.close();
+});
+
+test("the workspace page asks for nothing that is missing, apart from the favicon of the server", async ({ page }) => {
+  // Chromium asks for /favicon.ico on its own: the server pages declare no
+  // icon and the server has none. That request does not show as a response
+  // of the page, only as a console error, hence both listeners.
+  const failed: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`);
+  });
+  page.on("console", (message) => {
+    if (message.type() === "error" && /status of 4\d\d/.test(message.text())) failed.push(`console ${message.location().url}`);
+  });
+
+  await signIn(page);
+  await createWorkspace(page, `Ressources ${Date.now()}`);
+  await send(page, "écris notes.md: bonjour");
+  await expect(fileRow(page, "notes.md")).toBeVisible();
+  await expect(saveStatus(page)).toHaveText(/Enregistré · révision 2/);
+  await page.reload();
+  await expect(fileRow(page, "notes.md")).toBeVisible();
+
+  expect(failed.filter((entry) => !entry.endsWith("/favicon.ico"))).toEqual([]);
 });
