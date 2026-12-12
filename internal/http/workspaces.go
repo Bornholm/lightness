@@ -366,7 +366,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "private, no-store")
 
 	archive := zip.NewWriter(w)
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 
 	for _, p := range service.SortedPaths(manifest) {
 		entry := manifest[p]

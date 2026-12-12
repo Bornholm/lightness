@@ -113,7 +113,7 @@ func (c *Connector) Read(ctx context.Context, key string) (io.ReadCloser, error)
 	}
 
 	if _, err := object.Stat(); err != nil {
-		object.Close()
+		_ = object.Close()
 
 		return nil, notFound(err)
 	}

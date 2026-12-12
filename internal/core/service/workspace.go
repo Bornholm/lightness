@@ -758,7 +758,8 @@ func (w *Workspaces) discard(ctx context.Context, workspace *model.Workspace) {
 		return
 	}
 
-	w.cleanup(ctx, workspace)
+	// A failed cleanup is flagged on the workspace for the administrator.
+	_ = w.cleanup(ctx, workspace)
 }
 
 // cleanup removes the objects of a deleted workspace. On failure the

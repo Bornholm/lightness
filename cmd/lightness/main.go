@@ -158,7 +158,7 @@ func serve(ctx context.Context, conf *config.Config) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	defer app.Close()
+	defer func() { _ = app.Close() }()
 
 	if len(conf.IdentityProviders) == 0 {
 		slog.Warn("no identity provider is configured: nobody can sign in", slog.String("variable", config.Prefix+"IDPS"))
@@ -201,7 +201,7 @@ func runBackup(ctx context.Context, conf *config.Config, output string) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if output == "-" {
 		return errors.WithStack(backup.Export(ctx, store, factory, os.Stdout))
@@ -249,7 +249,7 @@ func runRestore(ctx context.Context, conf *config.Config, input string, force bo
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	err = backup.Restore(ctx, store, factory, file, backup.RestoreOptions{Force: force})
 	if errors.Is(err, backup.ErrNotEmpty) {
@@ -271,7 +271,7 @@ func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	report, err := backup.Verify(ctx, store, factory, backup.VerifyOptions{Deep: deep})
 	if err != nil {

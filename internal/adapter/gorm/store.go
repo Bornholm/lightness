@@ -48,7 +48,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, errors.WithStack(err)
 	}
 
-	if db.Dialector.Name() == "sqlite" {
+	if db.Name() == "sqlite" {
 		// One writer at a time: SQLite serialises writes anyway, and a
 		// single connection keeps an in-memory database alive and shared.
 		sqlDB, err := db.DB()

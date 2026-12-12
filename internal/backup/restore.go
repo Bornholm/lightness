@@ -52,7 +52,7 @@ func Restore(ctx context.Context, store port.BackupStore, factory port.Connector
 	if err != nil {
 		return errors.Wrap(ErrInvalidArchive, err.Error())
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 
 	tr := tar.NewReader(gz)
 

@@ -435,7 +435,7 @@ func (f *file) Close() error {
 	// or reading its first lines, is not knowing its content.
 	complete := f.eof
 	if f.reading && !complete {
-		if info, err := f.File.Stat(); err == nil && f.read >= info.Size() {
+		if info, err := f.Stat(); err == nil && f.read >= info.Size() {
 			complete = true
 		}
 	}

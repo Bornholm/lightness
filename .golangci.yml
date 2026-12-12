@@ -1,0 +1,20 @@
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      # Closing a reader, removing a temporary file and printing to a terminal
+      # have no error worth acting on.
+      exclude-functions:
+        - (io.Closer).Close
+        - (io.ReadCloser).Close
+        - (*os.File).Close
+        - os.Remove
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # The exports of the WebAssembly module are only built for wasip1.
+      - path: cmd/lightness-wasm/
+        linters: [unused]
