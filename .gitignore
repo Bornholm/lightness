@@ -1,0 +1,9 @@
+SPECS.md
+/bin/
+/dist/
+node_modules/
+*.sqlite*
+.env
+go.work
+go.work.sum
+/data/

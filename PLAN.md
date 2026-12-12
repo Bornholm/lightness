@@ -1,0 +1,278 @@
+# Plan d'implémentation de `lightness` V1
+
+Ce plan découpe `SPECS.md` en six phases livrables. Chaque phase se termine par des tests verts et un ou plusieurs commits. Les identifiants entre parenthèses (IAM-01, AC-06) renvoient aux exigences et aux critères d'acceptation de la spécification.
+
+## 1. Contraintes de départ
+
+- Licence AGPL-3.0-or-later. Les SDK publics (plugin serveur, extension Web) restent dans le même dépôt sous la même licence tant qu'aucune exception n'est décidée.
+- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. Le dépôt local s'appelle aujourd'hui `../leash2`, il n'a ni remote ni tag. `go.mod` le référence par `replace github.com/bornholm/hardness => ../leash2`. Si le dossier est renommé en `../hardness`, une seule ligne change.
+- Les appels LLM passent par `github.com/bornholm/genai` (v0.50.0, tag publié). Un `go.work` local non commité pointe vers `../genai` pour développer contre la copie de travail.
+- Premier fournisseur d'identité certifié : une forge Gitea, en OIDC. L'abstraction doit accepter GitLab, Google et tout fournisseur OIDC à découverte, plus GitHub qui ne parle que OAuth2.
+- Commits au format Conventional Commits, une ligne de sujet, sans corps ni trailer.
+
+## 2. Choix d'architecture
+
+### 2.1 Pile technique
+
+Je reprends les conventions de `xolo` et de `genai` pour que le code se lise comme les autres projets du mainteneur.
+
+| Sujet | Choix |
+|---|---|
+| Serveur | Go, `net/http` et son `ServeMux`, structure hexagonale (`internal/core/{model,port,service}`, `internal/adapter`, `internal/http`, `internal/setup`) |
+| Configuration | Variables d'environnement préfixées `LIGHTNESS_`, lues avec `caarlos0/env` |
+| Stockage applicatif | GORM, SQLite (`ncruces/go-sqlite3`) par défaut, PostgreSQL en option. Les tests de store tournent sur les deux |
+| Erreurs et journaux | `github.com/pkg/errors` avec `WithStack`, `log/slog` avec attributs typés |
+| Pages serveur | `templ` et Tailwind pour la connexion, la liste des workspaces et l'administration |
+| Application workspace | TypeScript, Vite, Preact. Elle porte le chat, les fichiers, le terminal et l'hôte d'extensions |
+| Worker | Module WASM propre à `lightness`, compilé avec TinyGo 0.43.0 à partir des paquets `vfs`, `shell`, `commands` et `api` de hardness |
+| Plugins serveur | `hashicorp/go-plugin` en gRPC, contrat protobuf `lightness.plugin.v1` |
+| Tests | `testing` de la bibliothèque standard, `httptest`, un faux fournisseur LLM et un faux IdP OIDC en mémoire, Playwright pour la recette de bout en bout |
+
+### 2.2 Qui fait quoi
+
+Le navigateur orchestre le tour d'agent et exécute les outils locaux dans le Worker. Le serveur reste la source de vérité de la conversation. Le navigateur ne renvoie jamais l'historique complet. Il ajoute des événements (message utilisateur, résultat d'outil local), et le serveur compose lui-même le contexte envoyé au fournisseur. Ce choix rend possibles la compaction côté noyau (CTX-01), la revérification du modèle à chaque envoi (LLM-01) et la reprise sur un autre appareil (STO-05).
+
+```
+Navigateur                                   Serveur
+┌──────────────────────────────┐             ┌──────────────────────────────────┐
+│ App workspace (Preact)       │  HTTPS/SSE  │ Session, autorisation (politiques)│
+│  boucle de tour              │────────────▶│ Conversation, tours, interactions │
+│  hôte d'extensions (iframes) │             │ Relais LLM (genai)                │
+│ Worker lightness.wasm        │             │ Révisions, bail d'écriture        │
+│  shell + VFS + garde WAR     │             │ Connecteurs local / s3 / webdav   │
+└──────────────────────────────┘             │ Superviseur de plugins (go-plugin)│
+                                             └──────────────────────────────────┘
+```
+
+### 2.3 Identité et fournisseurs d'identité
+
+Une interface `identity.Provider` isole le protocole. Elle rend une identité normalisée : émetteur, sujet, email, drapeau « email vérifié », nom affiché.
+
+- Implémentation `oidc`, fondée sur `coreos/go-oidc` et `golang.org/x/oauth2`. Découverte, PKCE, `state`, `nonce`, vérification du jeton d'identité, lecture de `email_verified`. Elle couvre Gitea, GitLab, Google et Keycloak par simple configuration.
+- Implémentation `github`, OAuth2 pur. L'émetteur vaut `https://github.com`, le sujet est l'identifiant numérique du compte, et l'email vient de `/user/emails` en ne gardant que l'adresse principale marquée vérifiée.
+
+Plusieurs fournisseurs peuvent coexister. La configuration se fait par variables `LIGHTNESS_IDP_<NOM>_{TYPE,ISSUER,CLIENT_ID,CLIENT_SECRET_REF,SCOPES}`. L'identité interne est la paire émetteur et sujet (IAM-01). L'email ne sert qu'à l'affiliation.
+
+La session est un cookie opaque, `HttpOnly`, `Secure`, `SameSite=Lax`, dont l'état vit en base. Les requêtes d'écriture exigent un jeton CSRF. Chaque requête protégée réévalue l'affiliation et les politiques publiées, ce qui donne la révocation d'IAM-03 sans attendre l'expiration de la session.
+
+Récupération de l'accès administrateur : `LIGHTNESS_BOOTSTRAP_ADMINS` liste des emails qui obtiennent le rôle administrateur même si aucune règle ne correspond. C'est une réponse provisoire à la décision ouverte n° 4.
+
+### 2.4 Affiliations et politiques
+
+- Les règles d'affiliation sont ordonnées. Un sélecteur est un email exact ou un domaine exact. La première correspondance gagne, l'absence de correspondance refuse (IAM-02). Le jeu de règles est versionné : l'administrateur édite un brouillon, le simule sur une adresse, puis le publie.
+- Une politique est un document JSON versionné, pour l'instance ou pour un rôle. Elle porte les outils et commandes shell, les limites d'exécution, les extensions, les modèles LLM et les emplacements de stockage.
+- Le moteur `policy.Evaluate` calcule les droits effectifs. L'ordre est fixe : interdiction d'instance, interdiction de rôle, autorisation de rôle, restriction du modèle de workspace. Un modèle de workspace ne peut que restreindre (POL-01). Chaque décision porte la référence de la règle qui l'a produite, que l'interface affiche sans exposer la configuration (POL-02).
+- Tous les handlers passent par ce moteur. Aucun contrôle d'accès ne dépend de l'interface.
+
+### 2.5 Relais LLM
+
+- Le catalogue stocke fournisseurs et modèles : identifiant stable, type genai (`openai`, `anthropic`, `mistral`, etc.), URL de base, mode d'authentification, fenêtre de contexte, budget de sortie, rôles autorisés. Aucun secret brut n'y figure. Une référence de secret a la forme `env:NOM` ou `file:/chemin` et se résout côté serveur au moment de l'appel (LLM-02).
+- Mode jeton utilisateur (LLM-03). Chaque fournisseur en mode OIDC déclare un client OAuth2 distinct de celui de la connexion : émetteur ou endpoints, audience, scopes. L'utilisateur relie son compte une fois par un flux code d'autorisation avec PKCE. Le serveur chiffre le jeton d'accès et le jeton de renouvellement (AES-GCM, clé référencée par `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`) et les renouvelle avant expiration. Le jeton d'identité de connexion n'est jamais transmis.
+- L'injection passe par `provider.CommonOptions.Transport`. Un `RoundTripper` lit le jeton dans le contexte de la requête, pose `Authorization: Bearer`, refuse toute redirection vers une autre origine et masque l'en-tête dans les journaux.
+- Aucun repli. Modèle retiré, jeton absent ou non renouvelable : le serveur répond par une erreur typée (`model_not_allowed`, `reauth_required`) et l'interface demande une action à l'utilisateur (LLM-04, AC-03).
+- Le flux de réponse part vers le navigateur en SSE. Le modèle et le fournisseur réellement utilisés sont enregistrés sur le tour (LLM-05).
+
+### 2.6 Workspaces, révisions et connecteurs
+
+- Un workspace a un identifiant opaque (UUID aléatoire), un propriétaire, un emplacement et une révision courante. Toute lecture ou écriture vérifie le propriétaire côté serveur. Un workspace étranger et un workspace inexistant donnent la même réponse 404 (WS-02, AC-04).
+- Dans un emplacement, chaque workspace vit sous `ws/<id>/`. Les contenus sont adressés par leur SHA-256 dans `ws/<id>/objects/`. Un manifeste liste chemin, empreinte, taille et mode pour une révision.
+- Publication d'un lot (STO-03). Le navigateur téléverse les contenus manquants en écriture provisoire, puis envoie le lot : identifiant d'opération, révision de base, jeton de bail, suppressions, ajouts. Le serveur vérifie propriété, droits, chemins normalisés, empreintes, quotas et révision. Il promeut les objets puis publie le manifeste et avance le pointeur de révision dans une seule transaction de base. Tant que la transaction n'a pas abouti, la révision précédente reste la seule visible. Un identifiant d'opération déjà appliqué renvoie le résultat enregistré sans rien republier (AC-05).
+- Bail d'écriture (STO-04). Un onglet obtient un bail porteur d'un compteur. La reprise par un second onglet incrémente le compteur. Un lot qui présente un compteur périmé est refusé.
+- Contrat de connecteur (STO-02) : `Get`, `PutProvisional`, `Promote` avec vérification d'intégrité, `Delete`, `List` et `Diagnose`. Trois implémentations, `local-server`, `s3` (minio-go) et `webdav`. Une suite de conformité `storagetest` s'applique à toutes, avec injection de pannes pendant la publication.
+- Les modèles de workspace sont versionnés et immuables une fois publiés. La création résout les dépendances, bloque sur une dépendance obligatoire absente, signale puis omet une dépendance facultative, et publie la révision initiale par le même chemin de commit, donc tout ou rien (WS-03, WS-04).
+- Suppression (STO-06). Le workspace passe d'abord à l'état supprimé en base, ce qui le rend inaccessible. Le nettoyage du connecteur suit. Un nettoyage en échec reste visible de l'administrateur et peut être relancé.
+- Sauvegarde et restauration : une commande `lightness backup` exporte la base et la liste des objets référencés. Un test restaure les deux et vérifie la cohérence des manifestes (STO-05).
+
+### 2.7 Worker et *write after read*
+
+Hardness ne suit ni les lectures ni les versions de fichiers. Son module WASM crée toujours sa session avec le système de fichiers par défaut. `lightness` compile donc son propre module, `cmd/lightness-wasm`, qui garde l'ABI de hardness (`hardness_alloc`, `hardness_call`, etc.) pour réutiliser l'hôte JavaScript existant.
+
+- Le paquet `internal/war` contient la règle, en Go pur, compilable par TinyGo et testable sur le serveur. Une version de fichier est le SHA-256 de son contenu.
+- `guardfs` enveloppe `vfs.Memory`. Chaque requête au module porte un acteur, `agent` ou `human`, et une origine. Pour l'agent, une lecture effective (ouverture en lecture suivie d'au moins un `Read` abouti) enregistre le couple chemin et version. Toute mutation d'un fichier existant (ouverture en écriture ou en ajout, troncature, `Rename`, `Remove`, `Chmod`, `Chtimes`) exige que la version enregistrée soit la version courante. Sinon l'appel échoue avec une erreur qui demande de relire. `Stat` et `ReadDir` n'enregistrent rien (WAR-01).
+- Les redirections du shell, `sed -i`, `mv`, `rm`, `tee` et `cp` passent tous par `vfs.FileSystem`, donc par la garde. Un test paramétré parcourt chaque chemin de mutation.
+- L'acteur `human` n'a pas besoin d'avoir lu, mais chacune de ses écritures change la version et invalide les lectures de l'agent (WAR-03, AC-06).
+- Les lectures enregistrées sont des données structurées. Elles sont sérialisées avec l'état du workspace côté serveur, survivent au redémarrage du Worker et ne dépendent pas de la compaction (CTX-03).
+- Le serveur revérifie. Dans un lot, chaque fichier existant modifié par l'origine `agent` ou `plugin` déclare la version lue, et le serveur la compare au manifeste de la révision de base (WAR-02).
+- Budget (AGT-02). La politique effective produit la configuration du module : délai (10 s par défaut, plafonné par l'instance), nombre de commandes, tailles de sortie, de fichiers et de mémoire, listes de commandes admises. Le terminal humain utilise le même module et les mêmes listes.
+- Arrêt (AGT-03). `Stop` appelle `interrupt()`, qui restaure le dernier état complet. Les lots ne partent qu'après la fin d'un appel d'outil, donc un script interrompu ne publie rien.
+
+### 2.8 Tours, outils et interactions
+
+- Un tour a un état : `running`, `waiting_interaction`, `interrupted`, `failed`, `done`. Les messages sont ordonnés et immuables.
+- Chaque pas appelle `POST /api/workspaces/{id}/turns/{turn}/steps`. Le serveur revérifie le modèle, compose le contexte, appelle le fournisseur, diffuse les deltas et enregistre le message de l'assistant avec ses appels d'outils.
+- Le catalogue d'outils envoyé au modèle vient des droits effectifs : outils du noyau, outils des extensions Web actives, outils serveur exposés à l'agent. Chaque appel est étiqueté local ou serveur.
+- Un résultat d'outil local est posté une fois, indexé par l'identifiant de l'appel. Un outil serveur s'exécute par `POST .../tool-calls/{id}/invoke` et le serveur enregistre lui-même le résultat.
+- Une interaction (EXT-04) est une ligne en base : tour, propriétaire, schéma JSON, version du moteur de rendu, état. La réponse est validée contre le schéma, puis acceptée par une mise à jour conditionnelle `pending → answered`. Une seconde soumission identique reçoit le résultat de la première sans créer d'événement (AC-08).
+- À la reconnexion, un tour `running` sans onglet actif passe à `interrupted`. Le serveur ne relance rien seul et ne rejoue aucun appel à effet externe.
+
+### 2.9 Instructions, skills et compaction
+
+- Sources de skills : `AGENTS.md` du workspace, dossiers `skills/` du système de fichiers monté, skills administrés et versionnés en base. Les identifiants sont qualifiés (`workspace:nom`, `admin:nom@version`), donc un skill local ne masque jamais un skill administré (SKL-02).
+- Le catalogue part dans le prompt système. Le contenu se charge à la demande par un outil du noyau `load_skill`.
+- Compaction (CTX-01, CTX-02). Le budget vient de la fenêtre de contexte configurée pour le modèle et d'un estimateur de tokens. L'historique complet reste en base. Le contexte envoyé est une vue recalculée. La stratégie native résume les échanges anciens par un appel au même modèle, garde les instructions, les échanges récents et tout appel ou interaction non résolu, puis retombe sur la troncature de `genai/agent/loop` si le résumé échoue. Une extension autorisée peut proposer un résumé. Le noyau le valide (taille, présence des éléments protégés) et revient à la stratégie native en cas d'échec. Si le budget reste insuffisant, l'envoi est bloqué avec une explication (AC-07).
+
+### 2.10 Extensions Web
+
+- Un paquet d'extension est une archive : `manifest.json` (identifiant, version, version du SDK, capacités, contributions) et ses fichiers. L'administrateur installe une version précise. L'empreinte du paquet est enregistrée. Une mise à jour qui demande une capacité nouvelle repasse par l'approbation (EXT-01).
+- Chaque extension tourne dans une iframe `sandbox="allow-scripts"`, sans `allow-same-origin`, servie avec une CSP stricte qui interdit tout réseau. Elle ne voit ni le DOM principal, ni les cookies, ni les jetons (EXT-03).
+- La communication passe par `postMessage`. L'hôte vérifie chaque appel contre les capacités accordées. Le SDK public `@lightness/extension-sdk` enveloppe ce protocole.
+- Contributions : panneaux, menus, barre d'actions, rendu de messages et d'outils, outils, stratégie de compaction. Un emplacement exclusif disputé se résout par une priorité configurée, affichée dans l'administration (EXT-02).
+- Les écrans de connexion, de sécurité et d'administration sont des pages serveur hors de portée des extensions.
+- Les trois extensions de référence (QCM, formulaire, diagramme) vivent dans `extensions/` et n'utilisent que le SDK public. Le noyau fournit un rendu de secours textuel et un bouton d'annulation pour toute interaction dont l'extension manque (EXT-05).
+
+### 2.11 Plugins serveur
+
+- Contrat `lightness.plugin.v1` : `Describe` rend les outils (identifiant qualifié, schémas d'entrée et de sortie, budgets, effets déclarés), `Invoke` exécute un appel borné. La version du contrat fait partie de la poignée de main. Une version incompatible n'est pas activable (SRV-01, SRV-02).
+- Le SDK Go vit dans `sdk/plugin`, module Go séparé, pour qu'un plugin ne dépende pas du noyau.
+- L'opérateur dépose un fichier par plugin dans `LIGHTNESS_PLUGINS_DIR` : chemin du binaire, SHA-256, version, limites, destinations sortantes approuvées. Le superviseur vérifie l'empreinte avec `SecureConfig`. L'interface d'administration ne fait qu'activer par rôle des outils déjà déployés.
+- Isolation (SRV-05), sous Linux : utilisateur système dédié, `rlimit` CPU, mémoire, fichiers et processus, environnement vidé, répertoire de travail éphémère, espace de noms réseau sans interface. Le superviseur teste ces contrôles au démarrage. S'il ne peut pas les appliquer, il ne lance pas le plugin. Un drapeau `LIGHTNESS_PLUGINS_INSECURE_DEV` lève ce refus pour le développement et l'affiche en rouge dans l'administration.
+- Autorisation à chaque appel, indépendante du catalogue montré au modèle (SRV-04, AC-09). L'exposition à l'agent et l'exposition au shell sont deux droits distincts. Un effet de transmission ou de modification externe exige une destination approuvée et une confirmation humaine enregistrée.
+- Données (SRV-06). Le plugin reçoit les arguments validés et les pièces explicitement jointes. Un fichier produit revient au navigateur, qui le propose à l'enregistrement et l'écrit par la couche de mutation avec l'origine `plugin`.
+- Annulation et incident (SRV-07). `Stop` annule le contexte gRPC. Un résultat tardif est jeté. Un plantage marque l'outil indisponible et produit un identifiant d'incident. Si l'effet déclaré est externe et que l'appel n'a pas rendu, l'état enregistré est « État de l'action externe inconnu ».
+- Outil de référence `documents.render_pdf` dans `plugins/render-pdf` : Markdown en entrée, PDF en sortie, en Go pur, sans réseau (SRV-08).
+
+### 2.12 Audit
+
+Chaque invocation d'outil serveur, publication de politique, connexion refusée et reprise de bail écrit une ligne d'audit : identifiant de corrélation, acteur, workspace, outil, décision, statut, dates, durée. Ni jeton, ni secret, ni contenu métier.
+
+## 3. Arborescence cible
+
+```
+cmd/lightness/            serveur et sous-commandes (serve, backup, restore, migrate)
+cmd/lightness-wasm/       module WASM du Worker
+internal/core/model/      types du domaine
+internal/core/port/       interfaces des stores et des services externes
+internal/core/policy/     moteur de droits effectifs
+internal/core/service/    cas d'usage
+internal/war/             règle write after read, compilable TinyGo
+internal/guardfs/         enveloppe de vfs.FileSystem
+internal/adapter/gorm/    stores SQLite et PostgreSQL
+internal/adapter/storage/ connecteurs local, s3, webdav et suite storagetest
+internal/adapter/identity/ fournisseurs oidc et github
+internal/adapter/llm/     fabrique de clients genai, transport Bearer
+internal/plugin/          superviseur go-plugin
+internal/http/            serveur, middlewares, handlers API et pages templ
+internal/setup/           composition
+sdk/plugin/               SDK des plugins serveur (module Go séparé)
+sdk/web/                  SDK des extensions Web (paquet TypeScript)
+web/                      application workspace (Vite, Preact)
+extensions/               qcm, form, diagram
+plugins/render-pdf/       outil de référence
+test/e2e/                 recette de bout en bout
+docs/                     exploitation, sécurité, SDK
+```
+
+## 4. Phases
+
+### Phase 0 : amorçage
+
+1. Dépôt, licence, `go.mod`, `Makefile` (`build`, `generate`, `test`, `lint`, `build-wasm`, `web`), `.gitignore`.
+2. Configuration, journalisation, serveur HTTP, page d'état `/healthz`.
+3. Connexion à la base, migrations, aide de test `eachBackend`.
+4. Chaîne `templ` et Tailwind, gabarit de page, jetons de design tirés des maquettes.
+5. Squelette Vite de l'application workspace, embarqué dans le binaire par `go:embed`.
+
+Terminé quand `make build test` passe et que le binaire sert une page.
+
+### Phase 1 : socle
+
+1. `identity.Provider`, implémentations `oidc` et `github`, faux IdP de test. (IAM-01)
+2. Sessions, CSRF, middleware d'authentification.
+3. Règles d'affiliation versionnées, simulation, administrateurs d'amorçage. (IAM-02, AC-01)
+4. Documents de politique, moteur de droits effectifs, explication des refus. (POL-01, POL-02, IAM-03)
+5. Catalogue des fournisseurs et modèles, références de secrets. (LLM-01, LLM-02)
+6. Liaison de compte OAuth2 pour le mode jeton utilisateur, coffre chiffré, renouvellement. (LLM-03)
+7. Relais de complétion en SSE avec erreurs typées. (LLM-04, LLM-05, AC-02, AC-03)
+8. Pages d'administration : affiliations, rôles et politiques, fournisseurs et modèles.
+
+Terminé quand les tests AC-01, AC-02 et AC-03 passent contre le faux IdP et le faux fournisseur.
+
+### Phase 2 : workspaces
+
+1. Contrat de connecteur et suite de conformité. (STO-02)
+2. Connecteurs `local-server`, `s3`, `webdav`, diagnostic. (STO-01)
+3. Emplacements administrés, quotas, rôles autorisés.
+4. Workspaces, isolation par propriétaire. (WS-01, WS-02, AC-04)
+5. Révisions, téléversement provisoire, commit idempotent. (STO-03)
+6. Bail d'écriture et reprise. (STO-04, AC-05)
+7. Modèles de workspace versionnés, création atomique. (WS-03, WS-04)
+8. Import, renommage, téléchargement, export d'archive, suppression. (STO-06)
+9. Sauvegarde et restauration. (STO-05)
+10. Pages : liste et création de workspace, administration des emplacements et des modèles.
+
+Terminé quand la suite de conformité passe sur les trois connecteurs avec injection de pannes, et que AC-04 et AC-05 passent.
+
+### Phase 3 : agent
+
+1. `internal/war` et `internal/guardfs`, avec le test qui parcourt tous les chemins de mutation. (WAR-01, WAR-02, WAR-03)
+2. `cmd/lightness-wasm`, acteur par requête, configuration dérivée de la politique. (AGT-01, AGT-02)
+3. Application workspace : en-tête, chat, panneau fichiers, terminal, états d'enregistrement. Store qui publie vers le serveur avec bail et reprise.
+4. Tours et pas côté serveur, boucle de tour côté navigateur, outils du noyau.
+5. Arrêt, plantage du Worker, tour interrompu à la reconnexion. (AGT-03)
+6. Skills et instructions. (SKL-01, SKL-02, SKL-03)
+7. Compaction native et repli. (CTX-01, CTX-03)
+
+Terminé quand AC-06 passe pour `write_file` et la redirection shell, et qu'un tour complet contre le faux fournisseur écrit un fichier retrouvé après rechargement.
+
+### Phase 4 : extensions
+
+1. Interactions persistantes et rendu de secours. (EXT-04)
+2. Paquets d'extension, installation, approbation, activation par rôle. (EXT-01)
+3. Hôte d'iframes, protocole médié, SDK Web. (EXT-02, EXT-03)
+4. Extensions QCM, formulaire et diagramme. (EXT-05, AC-08)
+5. Point d'extension de compaction. (CTX-02, AC-07)
+6. Contrat protobuf, SDK Go, superviseur, isolation. (SRV-01, SRV-02, SRV-03, SRV-05)
+7. Autorisation par appel, confirmation humaine, annulation, incidents. (SRV-04, SRV-06, SRV-07, AC-09, AC-11)
+8. Plugin `documents.render_pdf`, enregistrement du PDF par la couche de mutation. (SRV-08, AC-10, troisième cas d'AC-06)
+9. Exemple d'un quatrième bloc et d'un second outil construits hors du noyau. (AC-12)
+10. Pages d'administration : extensions, plugins, outils par rôle, journal d'audit.
+
+Terminé quand les critères AC-07 à AC-12 passent.
+
+### Phase 5 : préproduction
+
+1. Recette de bout en bout du parcours CSV avec Playwright, deux contextes de navigateur. (AC-13)
+2. Revue de sécurité : en-têtes, CSP, échappement des contenus, isolation des plugins sur la plateforme cible.
+3. Accessibilité WCAG 2.2 AA du parcours principal : clavier, focus, annonces d'erreur, alternative textuelle des diagrammes.
+4. Mesures : démarrage du Worker, ouverture d'un workspace, publication, latence du relais et des plugins.
+5. Vue étroite : chat, fichiers et terminal en vues distinctes.
+6. Documentation d'exploitation, de sauvegarde et des deux SDK.
+
+## 5. Couverture des critères d'acceptation
+
+| Critère | Phase | Test |
+|---|---|---|
+| AC-01 Affiliation | 1 | Test de service sur l'ordre des règles, l'email non vérifié et l'absence de règle |
+| AC-02 Choix du modèle | 1 | Test HTTP : catalogue effectif, puis appel direct au modèle interdit |
+| AC-03 Authentification LLM | 1 | Faux fournisseur qui enregistre l'en-tête reçu, jeton expiré non renouvelable |
+| AC-04 Confidentialité | 2 | Deux utilisateurs, même nom de workspace, appels directs croisés |
+| AC-05 Publication et concurrence | 2 | Panne injectée dans le connecteur, lot rejoué, lot au bail périmé |
+| AC-06 Lecture préalable | 3 et 4 | `write_file`, redirection, sortie de plugin après une modification humaine |
+| AC-07 Compaction | 4 | Extension de résumé en erreur, contexte trop long |
+| AC-08 Interaction | 4 | Double soumission concurrente de la même réponse |
+| AC-09 Révocation d'un outil | 4 | Faux plugin qui compte ses appels |
+| AC-10 Isolation et panne | 4 | Plugin qui journalise ses entrées, puis plugin qui plante |
+| AC-11 Arrêt d'un appel distant | 4 | Plugin lent à effet externe, annulation |
+| AC-12 Extensibilité | 4 | Exemple construit avec les seuls SDK |
+| AC-13 Recette | 5 | Playwright |
+
+## 6. Décisions prises par défaut
+
+La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des valeurs provisoires, toutes modifiables par configuration.
+
+1. IdP certifié en premier : Gitea en OIDC. Protocole LLM : API compatible OpenAI par genai. Le jeton utilisateur s'obtient par un flux OAuth2 dédié à chaque fournisseur LLM.
+2. Quotas initiaux : 10 s par script, 1 000 commandes, 256 Kio de sortie par flux, 16 Mio par fichier, 5 000 fichiers et 256 Mio par workspace, 8 Mio d'entrée et de sortie par appel de plugin, 30 s par appel de plugin.
+3. Superviseur de plugins : même hôte Linux que le serveur. L'opérateur approuve binaires et empreintes par fichiers déposés sur le disque.
+4. Récupération administrateur : variable `LIGHTNESS_BOOTSTRAP_ADMINS`.
+5. Navigateurs de recette : Chromium et Firefox récents sur ordinateur.
+
+## 7. Risques suivis
+
+| Risque | Parade |
+|---|---|
+| Délégation OIDC vers le fournisseur LLM | Test avec un faux IdP dès la phase 1, puis essai sur un couple réel Gitea et relais compatible OpenAI |
+| Trou dans le *write after read* | La garde est sous `vfs.FileSystem`, seul chemin d'écriture du shell. Le test de couverture échoue si hardness ajoute une méthode de mutation |
+| Révision partielle visible | Objets adressés par contenu, pointeur de révision avancé en une transaction, pannes injectées dans la suite de conformité |
+| Isolation des plugins impossible sur l'hôte | Le superviseur teste les contrôles et refuse de démarrer. La documentation liste les prérequis du noyau Linux |
+| Extension Web qui sort de son bac | Iframe sans origine, CSP sans réseau, test qui tente d'atteindre `parent.document` et `fetch` |
+| Dépôt hardness sans tag | Directive `replace` locale, à remplacer par une version dès qu'un tag existe |
