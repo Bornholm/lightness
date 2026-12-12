@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/http/view"
 	"github.com/pkg/errors"
@@ -185,6 +186,11 @@ func (s *Server) handleLoginCallback(w http.ResponseWriter, r *http.Request) {
 		// decisions, not personal data beyond the actor it already knows.
 		slog.InfoContext(r.Context(), "sign-in refused",
 			slog.String("provider", idp.Name()), slog.String("reason", string(denied.Affiliation.Reason)))
+
+		_ = s.Audit.AppendAudit(r.Context(), &model.AuditEntry{
+			Action: "auth.sign_in", Target: idp.Name(), Decision: "denied",
+			Status: string(denied.Affiliation.Reason), StartedAt: s.Access.Clock(),
+		})
 		http.Redirect(w, r, "/login?denied="+url.QueryEscape(string(denied.Affiliation.Reason)), http.StatusSeeOther)
 
 		return

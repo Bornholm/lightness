@@ -5,7 +5,7 @@ Ce plan découpe `SPECS.md` en six phases livrables. Chaque phase se termine par
 ## 1. Contraintes de départ
 
 - Licence AGPL-3.0-or-later. Les SDK publics (plugin serveur, extension Web) restent dans le même dépôt sous la même licence tant qu'aucune exception n'est décidée.
-- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. Le dépôt local s'appelle aujourd'hui `../leash2`, il n'a ni remote ni tag. `go.mod` le référence par `replace github.com/bornholm/hardness => ../leash2`. Si le dossier est renommé en `../hardness`, une seule ligne change.
+- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.1.1`, sans `replace`.
 - Les appels LLM passent par `github.com/bornholm/genai` (v0.50.0, tag publié). Un `go.work` local non commité pointe vers `../genai` pour développer contre la copie de travail.
 - Premier fournisseur d'identité certifié : une forge Gitea, en OIDC. L'abstraction doit accepter GitLab, Google et tout fournisseur OIDC à découverte, plus GitHub qui ne parle que OAuth2.
 - Commits au format Conventional Commits, une ligne de sujet, sans corps ni trailer.
@@ -142,7 +142,7 @@ Chaque invocation d'outil serveur, publication de politique, connexion refusée 
 ## 3. Arborescence cible
 
 ```
-cmd/lightness/            serveur et sous-commandes (serve, backup, restore, migrate)
+cmd/lightness/            serveur et sous-commandes (serve, backup, restore, verify ; le schéma migre à l'ouverture de la base)
 cmd/lightness-wasm/       module WASM du Worker
 internal/core/model/      types du domaine
 internal/core/port/       interfaces des stores et des services externes

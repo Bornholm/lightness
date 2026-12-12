@@ -603,6 +603,9 @@ type ToolOutcome struct {
 	// Replayed is true when the result existed already: nothing was
 	// recorded this time.
 	Replayed bool
+	// Correlation is the identifier a server tool call was sent to its
+	// plugin with: the audit entry and the plugin's log share it.
+	Correlation string
 	// Files are what a server tool produced, for the tab to offer.
 	Files []ProducedFile
 }

@@ -260,6 +260,7 @@ func (s *Server) handleToolInvoke(w http.ResponseWriter, r *http.Request) {
 	default:
 		entry.Target = outcome.Message.ToolName
 		entry.Status = string(outcome.Message.ToolStatus)
+		entry.CorrelationID = outcome.Correlation
 	}
 
 	var turnErr *service.TurnError

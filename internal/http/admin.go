@@ -447,7 +447,7 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Known: s.knownTemplates,
 		},
 		{
-			Key: "tools", Label: "Outils du noyau et des extensions", Hint: "shell_exec, read_file, write_file, list_dir, load_skill et les outils d'extensions.",
+			Key: "tools", Label: "Outils du noyau", Hint: "shell_exec, read_file, write_file, list_dir, load_skill. Les outils d'une extension suivent la famille « Extensions ».",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Tools },
 		},
 		{

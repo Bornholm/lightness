@@ -117,6 +117,21 @@ func TestAC10_RealPlugins(t *testing.T) {
 		t.Fatalf("unexpected file %q of %d bytes", pdf.Name, len(pdf.Data))
 	}
 
+	// The trace of the call carries the identifier the plugin was given.
+	entries, err := a.Store.ListAudit(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	correlated := false
+	for _, entry := range entries {
+		correlated = correlated || (entry.Action == "tool.invoke" && entry.Target == "documents_render_pdf" && entry.CorrelationID != "")
+	}
+
+	if !correlated {
+		t.Fatalf("the audit entry of the call has no correlation identifier: %+v", entries)
+	}
+
 	a.llm.Script(testkit.Reply{Content: "Voilà."})
 	a.step(turn)
 

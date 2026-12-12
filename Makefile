@@ -1,7 +1,6 @@
 SHELL := /bin/bash
 TEMPL_VERSION ?= v0.3.1118
 TINYGO ?= tinygo
-HARDNESS_DIR ?= ../leash2
 
 .PHONY: build generate test test-web test-e2e lint web wasm clean watch sdk-extension extensions plugins proto proto-tools
 

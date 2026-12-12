@@ -35,7 +35,7 @@ limits:
 At its next start, lightness checks the checksum and the contract version,
 launches the plugin in its isolation and reads its tools. The tool then
 appears in the administration, disabled: an administrator enables it per role,
-for the agent, and separately for the shell. The tool declares no external
+for the agent. The tool declares no external
 effect, so no destination and no confirmation are needed.
 
 ## What the plugin sees

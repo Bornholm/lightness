@@ -43,6 +43,30 @@ func TestAC01_Affiliation(t *testing.T) {
 		}
 	}
 
+	// Each refusal leaves a trace, with its reason and without the email.
+	entries, err := app.Store.ListAudit(t.Context(), 50)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	traced := map[string]bool{}
+
+	for _, entry := range entries {
+		if entry.Action == "auth.sign_in" && entry.Decision == "denied" {
+			traced[entry.Status] = true
+		}
+
+		if strings.Contains(entry.Actor+entry.Target+entry.Status, "@") {
+			t.Errorf("the audit holds an address: %+v", entry)
+		}
+	}
+
+	for reason := range refused {
+		if !traced[reason] {
+			t.Errorf("the refusal %q left no audit entry", reason)
+		}
+	}
+
 	client := app.Login(testkit.Verified("c.morel@exemple.fr"))
 
 	var me struct {

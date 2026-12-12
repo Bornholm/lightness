@@ -20,6 +20,7 @@ import (
 	"mime"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -434,7 +435,7 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	}
 	if len(workDir)+len("/plugin-dir0000000000/plugin0000000000") > maxSocketPath {
 		_ = os.RemoveAll(workDir)
-		refuse("the temporary directory " + s.opts.TempDir + " is too deep for the Unix socket of the plugin")
+		refuse("the temporary directory " + filepath.Dir(workDir) + " is too deep for the Unix socket of the plugin")
 		return
 	}
 	if err := iso.chown(workDir); err != nil {

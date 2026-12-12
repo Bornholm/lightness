@@ -143,7 +143,7 @@ func (c *Conversations) invokeRemote(ctx context.Context, turn *model.Turn, call
 			return nil, err
 		}
 
-		return &ToolOutcome{Message: message, Replayed: replayed}, nil
+		return &ToolOutcome{Message: message, Replayed: replayed, Correlation: resultID(turn.ID, call.Assistant.Seq, call.Call.ID)}, nil
 	}
 
 	if remote.External() {
