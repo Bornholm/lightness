@@ -1,0 +1,470 @@
+// Package guardfs enforces the write-after-read rule on a filesystem of the
+// shell.
+//
+// Everything that changes a file goes through vfs.FileSystem: the tools, the
+// redirections of the shell, sed -i, mv, rm, cp, tee. Guarding that one
+// interface covers them all, with no list of commands to keep up to date.
+package guardfs
+
+import (
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bornholm/hardness/vfs"
+	"github.com/bornholm/lightness/internal/war"
+)
+
+// Mutation says who first changed a path since the last report, and which
+// version they had read. The server checks it again when the change is
+// published.
+type Mutation struct {
+	Origin war.Actor `json:"origin"`
+	// ReadVersion is the version the agent knew when the path was first
+	// changed. Empty for a human, and for a path that did not exist.
+	ReadVersion string `json:"read_version,omitempty"`
+}
+
+// FS wraps a filesystem. The actor of the request in progress decides what
+// is checked and what is recorded.
+type FS struct {
+	inner vfs.FileSystem
+
+	// mu guards the fields below. The stages of a pipeline run in
+	// separate goroutines.
+	mu    sync.Mutex
+	actor war.Actor
+	reads *war.Reads
+	// pending holds what the request in progress has read. It counts
+	// once the request is over, see EndRequest.
+	pending map[string]string
+	// versions caches the version of files. Every change goes through
+	// this type, which drops the entries it makes stale.
+	versions  map[string]string
+	mutations map[string]Mutation
+}
+
+// New guards inner. Requests are the agent's until SetActor says otherwise.
+func New(inner vfs.FileSystem) *FS {
+	return &FS{
+		inner:     inner,
+		actor:     war.Agent,
+		reads:     war.NewReads(),
+		pending:   map[string]string{},
+		versions:  map[string]string{},
+		mutations: map[string]Mutation{},
+	}
+}
+
+// SetActor names who performs the next operations.
+func (g *FS) SetActor(actor war.Actor) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.actor = actor
+}
+
+// EndRequest makes the reads of the request that just ended count.
+//
+// A script that reads a file and writes it in one go has not shown the
+// content to the agent: the agent decided to write before seeing anything.
+// That is what sed -i does, and "cat f > /dev/null; echo x > f" too. So a
+// read opens the right to write only in a later request, once its output
+// went back to the agent.
+func (g *FS) EndRequest() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	for p, version := range g.pending {
+		// Only if the file is still the one that was read: the request
+		// may have changed it afterwards.
+		if current, err := g.version(p); err == nil && current == version {
+			g.reads.Record(p, version)
+		}
+	}
+
+	g.pending = map[string]string{}
+}
+
+// Reads returns a copy of what the agent has read.
+func (g *FS) Reads() map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.reads.Export()
+}
+
+// LoadReads replaces what the agent has read, when a saved state comes back.
+func (g *FS) LoadReads(reads map[string]string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.reads.Load(reads)
+}
+
+// TakeMutations returns the mutations since the last call, and forgets them.
+func (g *FS) TakeMutations() map[string]Mutation {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	taken := g.mutations
+	g.mutations = map[string]Mutation{}
+
+	return taken
+}
+
+// version returns the version of the file at p. The caller holds mu.
+func (g *FS) version(p string) (string, error) {
+	if cached, ok := g.versions[p]; ok {
+		return cached, nil
+	}
+
+	data, err := vfs.ReadFile(g.inner, p)
+	if err != nil {
+		return "", err
+	}
+
+	version := war.VersionOf(data)
+	g.versions[p] = version
+
+	return version, nil
+}
+
+// invalidate drops the cached version of p and of everything below it. The
+// caller holds mu.
+func (g *FS) invalidate(p string) {
+	delete(g.versions, p)
+
+	prefix := strings.TrimSuffix(p, "/") + "/"
+	for cached := range g.versions {
+		if strings.HasPrefix(cached, prefix) {
+			delete(g.versions, cached)
+		}
+	}
+}
+
+// isFile tells whether p is an existing regular file.
+func (g *FS) isFile(p string) bool {
+	info, err := g.inner.Stat(p)
+
+	return err == nil && !info.IsDir()
+}
+
+// allow checks that the current actor may change the existing file p, and
+// notes the mutation. op names the operation in the error. The caller holds
+// mu.
+func (g *FS) allow(op, p string, existed bool) error {
+	if g.actor == war.System {
+		return nil
+	}
+
+	mutation := Mutation{Origin: g.actor}
+
+	if existed && g.actor.NeedsRead() {
+		current, err := g.version(p)
+		if err != nil {
+			return err
+		}
+
+		if err := g.reads.Check(p, current); err != nil {
+			return &fs.PathError{Op: op, Path: p, Err: err}
+		}
+
+		mutation.ReadVersion = current
+	}
+
+	// The first change since the last report decides: it is the one made
+	// against the published version.
+	if _, seen := g.mutations[p]; !seen {
+		g.mutations[p] = mutation
+	}
+
+	return nil
+}
+
+// files returns the regular files at or below p.
+func (g *FS) files(p string) ([]string, error) {
+	info, err := g.inner.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+
+	if !info.IsDir() {
+		return []string{p}, nil
+	}
+
+	entries, err := g.inner.ReadDir(p)
+	if err != nil {
+		return nil, err
+	}
+
+	var found []string
+
+	for _, entry := range entries {
+		below, err := g.files(path.Join(p, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+
+		found = append(found, below...)
+	}
+
+	return found, nil
+}
+
+func (g *FS) Stat(p string) (fs.FileInfo, error) { return g.inner.Stat(p) }
+
+func (g *FS) ReadDir(p string) ([]fs.DirEntry, error) { return g.inner.ReadDir(p) }
+
+func (g *FS) Mkdir(p string, perm fs.FileMode) error { return g.inner.Mkdir(p, perm) }
+
+func (g *FS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
+	p = vfs.Clean(p)
+	// The access mode is compared, not tested bit by bit: under WASI
+	// O_RDONLY is not zero and O_RDWR is O_RDONLY|O_WRONLY. The inner
+	// filesystem reads the flags the same way, and only truncates or
+	// appends through a writable file.
+	access := flag & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
+	writing := access == os.O_WRONLY || access == os.O_RDWR
+	reading := access == os.O_RDONLY || access == os.O_RDWR
+
+	g.mu.Lock()
+	actor := g.actor
+
+	if writing {
+		existed := g.isFile(p)
+
+		// A new file is free to create. Opening one that exists for
+		// writing is the start of a change, even if nothing is written:
+		// a truncation needs no Write.
+		if err := g.allow("open", p, existed); err != nil {
+			g.mu.Unlock()
+
+			return nil, err
+		}
+	}
+	g.mu.Unlock()
+
+	inner, err := g.inner.OpenFile(p, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+
+	if writing {
+		g.mu.Lock()
+		g.invalidate(p)
+		g.mu.Unlock()
+	}
+
+	return &file{File: inner, fs: g, path: p, actor: actor, reading: reading, writing: writing}, nil
+}
+
+func (g *FS) Remove(p string) error {
+	p = vfs.Clean(p)
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	existed := g.isFile(p)
+	if existed {
+		if err := g.allow("remove", p, true); err != nil {
+			return err
+		}
+	}
+
+	if err := g.inner.Remove(p); err != nil {
+		return err
+	}
+
+	g.invalidate(p)
+	g.reads.Forget(p)
+
+	return nil
+}
+
+func (g *FS) Rename(oldPath, newPath string) error {
+	oldPath, newPath = vfs.Clean(oldPath), vfs.Clean(newPath)
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	moved, err := g.files(oldPath)
+	if err != nil {
+		return err
+	}
+
+	// Moving a file takes it away from its path: it is a change of every
+	// file moved, and of the file replaced at the destination.
+	for _, p := range moved {
+		if err := g.allow("rename", p, true); err != nil {
+			return err
+		}
+	}
+
+	if g.isFile(newPath) {
+		if err := g.allow("rename", newPath, true); err != nil {
+			return err
+		}
+	}
+
+	if err := g.inner.Rename(oldPath, newPath); err != nil {
+		return err
+	}
+
+	for _, p := range moved {
+		target := newPath + strings.TrimPrefix(p, oldPath)
+
+		// The content did not change: what the agent knew of the file
+		// is still true at its new path.
+		known := g.reads.Version(p)
+		g.reads.Forget(p)
+
+		if g.actor.Records() && known != "" {
+			g.reads.Record(target, known)
+		} else if g.actor != war.System {
+			g.reads.Forget(target)
+		}
+
+		if g.actor != war.System {
+			if _, seen := g.mutations[target]; !seen {
+				g.mutations[target] = Mutation{Origin: g.actor}
+			}
+		}
+	}
+
+	g.invalidate(oldPath)
+	g.invalidate(newPath)
+
+	return nil
+}
+
+func (g *FS) Chtimes(p string, mtime time.Time) error {
+	p = vfs.Clean(p)
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.isFile(p) {
+		if err := g.allow("chtimes", p, true); err != nil {
+			return err
+		}
+	}
+
+	return g.inner.Chtimes(p, mtime)
+}
+
+func (g *FS) Chmod(p string, mode fs.FileMode) error {
+	p = vfs.Clean(p)
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.isFile(p) {
+		if err := g.allow("chmod", p, true); err != nil {
+			return err
+		}
+	}
+
+	return g.inner.Chmod(p, mode)
+}
+
+// Generation and ChangedSince pass the change tracking of the inner
+// filesystem through, so the session still reports what changed.
+func (g *FS) Generation() uint64 {
+	if tracker, ok := g.inner.(vfs.ChangeTracker); ok {
+		return tracker.Generation()
+	}
+
+	return 0
+}
+
+func (g *FS) ChangedSince(since uint64) []string {
+	if tracker, ok := g.inner.(vfs.ChangeTracker); ok {
+		return tracker.ChangedSince(since)
+	}
+
+	return nil
+}
+
+// Now passes the clock of the inner filesystem through.
+func (g *FS) Now() time.Time {
+	if clock, ok := g.inner.(vfs.Clock); ok {
+		return clock.Now()
+	}
+
+	return time.Now()
+}
+
+var (
+	_ vfs.FileSystem    = &FS{}
+	_ vfs.ChangeTracker = &FS{}
+	_ vfs.Clock         = &FS{}
+)
+
+// file watches one open file, to know whether it was read to its end and
+// whether it was written.
+type file struct {
+	vfs.File
+	fs      *FS
+	path    string
+	actor   war.Actor
+	reading bool
+	writing bool
+	// read counts the bytes read, eof tells the end was reached.
+	read int64
+	eof  bool
+}
+
+func (f *file) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	f.read += int64(n)
+
+	if err == io.EOF {
+		f.eof = true
+	}
+
+	return n, err
+}
+
+func (f *file) Close() error {
+	// A read counts when it went to the end of the file. Opening a file,
+	// or reading its first lines, is not knowing its content.
+	complete := f.eof
+	if f.reading && !complete {
+		if info, err := f.File.Stat(); err == nil && f.read >= info.Size() {
+			complete = true
+		}
+	}
+
+	err := f.File.Close()
+
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+
+	if f.writing {
+		f.fs.invalidate(f.path)
+	}
+
+	if err != nil || !f.actor.Records() {
+		return err
+	}
+
+	version, verr := f.fs.version(f.path)
+
+	switch {
+	case verr != nil:
+	case f.writing:
+		// The agent knows a version it wrote, at once: it may go on
+		// working on its own file within the same script.
+		f.fs.reads.Record(f.path, version)
+		delete(f.fs.pending, f.path)
+	case complete:
+		f.fs.pending[f.path] = version
+	}
+
+	return err
+}

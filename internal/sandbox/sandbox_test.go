@@ -1,0 +1,351 @@
+package sandbox_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/bornholm/lightness/internal/sandbox"
+)
+
+type response struct {
+	OK      bool    `json:"ok"`
+	Error   string  `json:"error"`
+	Content *string `json:"content"`
+	Result  *struct {
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+		ExitCode int    `json:"exit_code"`
+		TimedOut bool   `json:"timed_out"`
+		Commands []struct {
+			Args    []string `json:"args"`
+			Blocked bool     `json:"blocked"`
+		} `json:"commands"`
+	} `json:"result"`
+	Reads     map[string]string `json:"reads"`
+	Mutations map[string]struct {
+		Origin      string `json:"origin"`
+		ReadVersion string `json:"read_version"`
+	} `json:"mutations"`
+}
+
+type box struct {
+	t *testing.T
+	m *sandbox.Module
+}
+
+func newBox(t *testing.T, config map[string]any) *box {
+	t.Helper()
+
+	b := &box{t: t, m: &sandbox.Module{}}
+	if res := b.call(map[string]any{"op": "configure", "config": config}); !res.OK {
+		t.Fatalf("configure: %s", res.Error)
+	}
+
+	return b
+}
+
+func (b *box) call(request map[string]any) response {
+	b.t.Helper()
+
+	raw, err := json.Marshal(request)
+	if err != nil {
+		b.t.Fatalf("%+v", err)
+	}
+
+	var res response
+	if err := json.Unmarshal(b.m.Handle(raw), &res); err != nil {
+		b.t.Fatalf("%+v", err)
+	}
+
+	return res
+}
+
+// exec runs a script as an actor and returns its exit code and stderr.
+func (b *box) exec(actor, script string) (int, string) {
+	b.t.Helper()
+
+	res := b.call(map[string]any{"op": "exec", "actor": actor, "script": script})
+	if !res.OK || res.Result == nil {
+		b.t.Fatalf("exec %q: %s", script, res.Error)
+	}
+
+	return res.Result.ExitCode, res.Result.Stderr
+}
+
+func (b *box) write(actor, path, content string) response {
+	return b.call(map[string]any{"op": "write_file", "actor": actor, "path": path, "content": content})
+}
+
+func (b *box) read(actor, path string) string {
+	b.t.Helper()
+
+	res := b.call(map[string]any{"op": "read_file", "actor": actor, "path": path})
+	if !res.OK || res.Content == nil {
+		b.t.Fatalf("read %s: %s", path, res.Error)
+	}
+
+	return *res.Content
+}
+
+// mutations lists every way the agent can change an existing file. Each one
+// acts on rapport.md, in the working directory.
+var mutations = map[string]func(b *box) bool{
+	"write_file tool": func(b *box) bool { return b.write("agent", "rapport.md", "écrasé").OK },
+	"plugin output":   func(b *box) bool { return b.write("plugin", "rapport.md", "sortie de plugin").OK },
+	"remove tool": func(b *box) bool {
+		return b.call(map[string]any{"op": "remove", "actor": "agent", "path": "rapport.md"}).OK
+	},
+	"recursive remove of the parent": func(b *box) bool {
+		return b.call(map[string]any{"op": "remove", "actor": "agent", "path": "/home/user", "recursive": true}).OK
+	},
+	"redirection":                   shell("echo écrasé > rapport.md"),
+	"append":                        shell("echo ajout >> rapport.md"),
+	"truncation":                    shell(": > rapport.md"),
+	"sed in place":                  shell("sed -i s/humaine/agent/ rapport.md"),
+	"move away":                     shell("mv rapport.md ailleurs.md"),
+	"move over":                     shell("echo neuf > neuf.md && mv neuf.md rapport.md"),
+	"move of the folder":            shell("mkdir -p d && mv /home/user /home/autre"),
+	"copy over":                     shell("echo neuf > neuf.md && cp neuf.md rapport.md"),
+	"rm":                            shell("rm rapport.md"),
+	"rm -rf":                        shell("rm -rf /home/user"),
+	"tee":                           shell("echo écrasé | tee rapport.md"),
+	"tee -a":                        shell("echo ajout | tee -a rapport.md"),
+	"touch":                         shell("touch rapport.md"),
+	"chmod":                         shell("chmod 600 rapport.md"),
+	"here document":                 shell("cat > rapport.md <<FIN\nécrasé\nFIN"),
+	"subshell":                      shell("(echo écrasé > rapport.md)"),
+	"pipeline stage":                shell("echo écrasé | cat > rapport.md"),
+	"read then write in one script": shell("cat rapport.md > /dev/null; echo écrasé > rapport.md"),
+	"script file":                   shell("echo 'echo écrasé > rapport.md' > s.sh && sh s.sh"),
+}
+
+func shell(script string) func(b *box) bool {
+	return func(b *box) bool {
+		code, _ := b.exec("agent", script)
+
+		return code == 0
+	}
+}
+
+// WAR-01 and AC-06: every mutation path is refused without a read of the
+// current version, and allowed after one.
+func TestWriteAfterRead_EveryMutationPath(t *testing.T) {
+	const recent = "version humaine\n"
+
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			t.Run("never read", func(t *testing.T) {
+				b := newBox(t, nil)
+				b.write("human", "rapport.md", recent)
+
+				if mutate(b) {
+					t.Errorf("the mutation went through without a read")
+				}
+
+				if got := b.read("human", "rapport.md"); got != recent {
+					t.Errorf("the file was altered: %q", got)
+				}
+			})
+
+			t.Run("read, then changed by the user", func(t *testing.T) {
+				b := newBox(t, nil)
+				b.write("human", "rapport.md", "v1\n")
+				b.read("agent", "rapport.md")
+				b.write("human", "rapport.md", recent)
+
+				if mutate(b) {
+					t.Errorf("the mutation went through on a stale read")
+				}
+
+				if got := b.read("human", "rapport.md"); got != recent {
+					t.Errorf("the recent version was altered: %q", got)
+				}
+			})
+
+			t.Run("read in its current version", func(t *testing.T) {
+				b := newBox(t, nil)
+				b.write("human", "rapport.md", recent)
+				b.read("agent", "rapport.md")
+
+				if !mutate(b) {
+					t.Errorf("the mutation was refused after a fresh read")
+				}
+			})
+		})
+	}
+}
+
+func TestWriteAfterRead_WhatCountsAsARead(t *testing.T) {
+	big := strings.Repeat("ligne de remplissage\n", 20000)
+
+	cases := map[string]struct {
+		script string
+		counts bool
+	}{
+		"cat":                  {"cat rapport.md", true},
+		"grep":                 {"grep -c ligne rapport.md", true},
+		"input redirection":    {"cat < rapport.md", true},
+		"ls -l":                {"ls -l rapport.md", false},
+		"test -f":              {"test -f rapport.md", false},
+		"head of a large file": {"head -n 1 rapport.md", false},
+		"find":                 {"find . -name rapport.md", false},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t, nil)
+			b.write("human", "rapport.md", big)
+
+			if code, stderr := b.exec("agent", c.script+" > /dev/null"); code != 0 {
+				t.Fatalf("%s failed: %s", c.script, stderr)
+			}
+
+			allowed := b.write("agent", "rapport.md", "écrasé").OK
+			if allowed != c.counts {
+				t.Errorf("after %q, a write allowed = %v, expected %v", c.script, allowed, c.counts)
+			}
+		})
+	}
+}
+
+// WAR-03.
+func TestWriteAfterRead_CreationAndHuman(t *testing.T) {
+	b := newBox(t, nil)
+
+	// The agent creates, then keeps working on what it wrote.
+	if code, stderr := b.exec("agent", "mkdir -p out && echo a > out/neuf.txt && echo b >> out/neuf.txt && sed -i s/a/A/ out/neuf.txt"); code != 0 {
+		t.Fatalf("the agent could not create and extend its own file: %s", stderr)
+	}
+
+	if got := b.read("human", "out/neuf.txt"); got != "A\nb\n" {
+		t.Errorf("unexpected content %q", got)
+	}
+
+	// The human needs no read, whatever the path of mutation.
+	b.write("human", "rapport.md", "v1")
+
+	if code, stderr := b.exec("human", "echo v2 > rapport.md && mv rapport.md r.md && rm out/neuf.txt"); code != 0 {
+		t.Fatalf("the human terminal was held to a read: %s", stderr)
+	}
+
+	// A human read does not count for the agent.
+	b.read("human", "r.md")
+
+	if b.write("agent", "r.md", "x").OK {
+		t.Errorf("a human read counted as an agent read")
+	}
+
+	// The refusal tells the agent what to do.
+	res := b.write("agent", "r.md", "x")
+	if !strings.Contains(res.Error, "read it before changing it") {
+		t.Errorf("the refusal does not ask for a read: %q", res.Error)
+	}
+}
+
+// CTX-03: the reads are data, saved and loaded with the workspace state.
+func TestReadsSurviveARestart(t *testing.T) {
+	b := newBox(t, nil)
+	b.write("human", "rapport.md", "v1")
+	b.read("agent", "rapport.md")
+
+	snapshot := b.m.Handle([]byte(`{"op":"snapshot"}`))
+	reads := b.call(map[string]any{"op": "war_state"}).Reads
+
+	if len(reads) != 1 || reads["/home/user/rapport.md"] == "" {
+		t.Fatalf("unexpected reads: %v", reads)
+	}
+
+	var saved struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+	}
+	if err := json.Unmarshal(snapshot, &saved); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// A new module, as after a crash of the worker.
+	restarted := newBox(t, nil)
+	restore, _ := json.Marshal(map[string]any{"op": "restore", "snapshot": saved.Snapshot})
+
+	if raw := restarted.m.Handle(restore); !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("restore failed: %s", raw)
+	}
+
+	// Loading the files is not a change by anybody.
+	if taken := restarted.call(map[string]any{"op": "war_take"}).Mutations; len(taken) != 0 {
+		t.Errorf("a restore was reported as mutations: %v", taken)
+	}
+
+	if restarted.write("agent", "rapport.md", "x").OK {
+		t.Fatalf("without its reads, the agent wrote over a file")
+	}
+
+	restarted.call(map[string]any{"op": "war_load", "reads": reads})
+
+	if res := restarted.write("agent", "rapport.md", "v2"); !res.OK {
+		t.Errorf("the restored read was not honoured: %s", res.Error)
+	}
+}
+
+// The mutations tell the server who changed what, and from which version.
+func TestMutationsAreReported(t *testing.T) {
+	b := newBox(t, nil)
+	b.write("human", "a.md", "v1")
+	b.write("human", "b.md", "v1")
+	b.call(map[string]any{"op": "war_take"})
+
+	b.read("agent", "a.md")
+	b.write("agent", "a.md", "v2")
+	b.write("agent", "c.md", "neuf")
+	b.write("human", "b.md", "v2")
+	// A later change by the agent does not replace the first one.
+	b.read("agent", "b.md")
+	b.write("agent", "b.md", "v3")
+
+	taken := b.call(map[string]any{"op": "war_take"}).Mutations
+
+	a := taken["/home/user/a.md"]
+	if a.Origin != "agent" || a.ReadVersion == "" {
+		t.Errorf("a.md: %+v", a)
+	}
+
+	if c := taken["/home/user/c.md"]; c.Origin != "agent" || c.ReadVersion != "" {
+		t.Errorf("c.md: %+v", c)
+	}
+
+	if got := taken["/home/user/b.md"]; got.Origin != "human" {
+		t.Errorf("b.md: %+v", got)
+	}
+
+	if again := b.call(map[string]any{"op": "war_take"}).Mutations; len(again) != 0 {
+		t.Errorf("mutations were reported twice: %v", again)
+	}
+}
+
+// AGT-01 and AGT-02.
+func TestBudgetAndCommandPolicy(t *testing.T) {
+	b := newBox(t, map[string]any{"timeout_ms": 200, "max_commands": 20, "deny": []string{"rm"}, "max_output_bytes": 64})
+
+	res := b.call(map[string]any{"op": "exec", "actor": "agent", "script": "while true; do :; done"})
+	if res.Result == nil || res.Result.ExitCode != 124 || !res.Result.TimedOut {
+		t.Errorf("a script out of time: %+v", res.Result)
+	}
+
+	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "commande_inconnue"})
+	if res.Result == nil || res.Result.ExitCode != 127 {
+		t.Errorf("an unknown command: %+v", res.Result)
+	}
+
+	// The same policy holds for the human terminal.
+	for _, actor := range []string{"agent", "human"} {
+		res = b.call(map[string]any{"op": "exec", "actor": actor, "script": "echo x > f.txt; rm f.txt"})
+		if res.Result == nil || res.Result.ExitCode == 0 {
+			t.Errorf("%s ran a denied command: %+v", actor, res.Result)
+		}
+	}
+
+	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "seq 1 1000"})
+	if res.Result == nil || len(res.Result.Stdout) > 64 {
+		t.Errorf("the output limit was not applied: %d bytes", len(res.Result.Stdout))
+	}
+}

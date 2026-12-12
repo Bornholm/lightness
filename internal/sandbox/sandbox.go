@@ -1,0 +1,131 @@
+// Package sandbox is the shell session the browser runs: a hardness session
+// on a guarded filesystem, driven by JSON requests.
+//
+// It speaks the protocol of hardness, with two additions. Every request may
+// name its actor, and three requests give access to what the guard knows:
+// war_state, war_load and war_take. The package has no WebAssembly in it, so
+// the server tests exercise the exact code the browser runs.
+package sandbox
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/bornholm/hardness/api"
+	"github.com/bornholm/hardness/hostcmd"
+	"github.com/bornholm/hardness/vfs"
+	"github.com/bornholm/lightness/internal/guardfs"
+	"github.com/bornholm/lightness/internal/war"
+)
+
+// Module holds one session. Requests are handled one at a time.
+type Module struct {
+	// Host runs the commands the page registers. Nil outside WebAssembly.
+	Host hostcmd.Func
+
+	session *api.Session
+	guard   *guardfs.FS
+}
+
+// head is what the module reads of a request before the session does.
+type head struct {
+	Op      string            `json:"op"`
+	Version int               `json:"v"`
+	Actor   string            `json:"actor"`
+	Config  *api.Config       `json:"config"`
+	Reads   map[string]string `json:"reads"`
+}
+
+// warResponse answers the requests about the guard.
+type warResponse struct {
+	Version   int                         `json:"v"`
+	OK        bool                        `json:"ok"`
+	Reads     map[string]string           `json:"reads,omitempty"`
+	Mutations map[string]guardfs.Mutation `json:"mutations,omitempty"`
+}
+
+// Handle runs one JSON request and returns the JSON response.
+func (m *Module) Handle(raw []byte) []byte {
+	var h head
+	// A request the session cannot decode is answered by the session.
+	_ = json.Unmarshal(raw, &h)
+
+	if m.session == nil {
+		configure := h.Op == "configure"
+		if configure && h.Version != 0 && h.Version != api.ProtocolVersion {
+			return failure(fmt.Sprintf("unsupported protocol version %d: this module speaks version %d", h.Version, api.ProtocolVersion))
+		}
+
+		opts := api.Options{}
+		if configure && h.Config != nil {
+			opts = h.Config.Options()
+		}
+
+		m.guard = guardfs.New(vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes, MaxFiles: opts.MaxFiles}))
+		// The session creates its home directory and /tmp: that is the
+		// application setting up, not the agent.
+		m.guard.SetActor(war.System)
+
+		opts.FS = m.guard
+		opts.Host = m.Host
+
+		session, err := api.NewSession(opts)
+		if err != nil {
+			m.guard = nil
+
+			return failure("could not create the session: " + err.Error())
+		}
+
+		m.session = session
+
+		if configure {
+			return encode(api.Response{Version: api.ProtocolVersion, OK: true, Dir: session.Shell().Dir()})
+		}
+	}
+
+	switch h.Op {
+	case "war_state":
+		return encode(warResponse{Version: api.ProtocolVersion, OK: true, Reads: m.guard.Reads()})
+	case "war_load":
+		m.guard.LoadReads(h.Reads)
+
+		return encode(warResponse{Version: api.ProtocolVersion, OK: true})
+	case "war_take":
+		return encode(warResponse{Version: api.ProtocolVersion, OK: true, Mutations: m.guard.TakeMutations()})
+	}
+
+	m.guard.SetActor(actorOf(h))
+
+	out := m.session.HandleJSON(raw)
+	// What this request read counts from the next one on.
+	m.guard.EndRequest()
+
+	return out
+}
+
+// actorOf names who a request acts for. Requests that move the whole state
+// around are the application's; every other request is the agent's unless it
+// says otherwise, the agent being the actor with the fewest rights.
+func actorOf(h head) war.Actor {
+	switch h.Op {
+	case "restore", "snapshot", "changes", "configure", "register_commands":
+		return war.System
+	default:
+		return war.ParseActor(h.Actor)
+	}
+}
+
+func encode(v any) []byte {
+	out, err := json.Marshal(v)
+	if err != nil {
+		return failure("could not encode the response")
+	}
+
+	return out
+}
+
+func failure(message string) []byte {
+	out, _ := json.Marshal(api.Response{Version: api.ProtocolVersion, Error: message})
+
+	return out
+}

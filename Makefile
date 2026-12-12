@@ -5,8 +5,20 @@ HARDNESS_DIR ?= ../leash2
 
 .PHONY: build generate test lint web wasm clean watch
 
-build: generate
+DIST := internal/http/dist
+WASM := $(DIST)/lightness.wasm
+
+build: generate wasm
 	CGO_ENABLED=0 go build -o bin/lightness ./cmd/lightness
+
+# The WebAssembly module of the workspace. The target file caps its memory at
+# 512 MiB, and the stack size bounds how deep a script may nest: both are part
+# of what bounds a script.
+wasm: $(WASM)
+
+$(WASM): $(shell find cmd/lightness-wasm internal/sandbox internal/guardfs internal/war -name '*.go' -not -name '*_test.go') go.mod
+	mkdir -p $(DIST)
+	$(TINYGO) build -target=./cmd/lightness-wasm/target.json -buildmode=c-shared -no-debug -stack-size=2MB -o $(WASM) ./cmd/lightness-wasm
 
 generate: tools/templ/bin/templ
 	tools/templ/bin/templ generate
