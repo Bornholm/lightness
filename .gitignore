@@ -9,3 +9,6 @@ go.work.sum
 /data/
 /tools/
 .conclave.yaml
+/internal/http/dist/*
+!/internal/http/dist/README
+/web/node_modules/

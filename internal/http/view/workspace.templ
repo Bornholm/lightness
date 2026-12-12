@@ -100,10 +100,41 @@ type WorkspaceData struct {
 	Flash       string
 }
 
+// WorkspaceApp is the page of the workspace application. The script reads
+// the workspace and the CSRF token from the root element.
+templ WorkspaceApp(p Page, workspaceID string) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ p.Title } · lightness</title>
+			<link rel="stylesheet" href="/assets/app.css"/>
+			<link rel="stylesheet" href="/app/workspace.css"/>
+		</head>
+		<body class="workspace-app">
+			<div
+				id="app"
+				data-workspace={ workspaceID }
+				data-csrf={ p.CSRFToken }
+				data-user={ p.UserName }
+				data-role={ p.Role }
+				data-admin?={ p.Admin }
+			>
+				<noscript>L'espace de travail a besoin de JavaScript.</noscript>
+			</div>
+			<script type="module" src="/app/workspace.js"></script>
+		</body>
+	</html>
+}
+
 templ Workspace(d WorkspaceData) {
 	@Main(d.Page) {
 		<div class="stack tight">
-			<a href="/">Mes workspaces</a>
+			<div class="row">
+				<a href="/">Mes workspaces</a>
+				<a href={ templ.SafeURL("/w/" + d.Workspace.ID) }>Ouvrir le workspace</a>
+			</div>
 			<h1>{ d.Workspace.Name }</h1>
 			<span class="muted">
 				Révision { strconv.Itoa(d.Workspace.Revision) } · { Bytes(d.Workspace.UsedBytes) } · stockage { d.StorageName }

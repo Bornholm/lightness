@@ -44,6 +44,9 @@ type LLM struct {
 	replies []Reply
 	// Default is answered when the script is exhausted.
 	Default Reply
+	// Respond, when set, answers the requests the script does not cover,
+	// from what they hold. It makes a provider a person can talk to.
+	Respond func(call LLMCall) Reply
 }
 
 // NewLLM starts a fake provider, stopped when the test ends.
@@ -92,8 +95,12 @@ func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {
 	l.calls = append(l.calls, LLMCall{Authorization: r.Header.Get("Authorization"), Model: model, Body: body})
 
 	reply := l.Default
-	if len(l.replies) > 0 {
+
+	switch {
+	case len(l.replies) > 0:
 		reply, l.replies = l.replies[0], l.replies[1:]
+	case l.Respond != nil:
+		reply = l.Respond(l.calls[len(l.calls)-1])
 	}
 	l.mu.Unlock()
 

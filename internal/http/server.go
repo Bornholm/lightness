@@ -18,6 +18,25 @@ import (
 //go:embed assets
 var assetsFS embed.FS
 
+// distFS holds the workspace application and the WebAssembly module, built
+// by make web and make wasm. Only a placeholder is committed: without the
+// build, the server runs and the workspace page falls back to its settings.
+//
+//go:embed all:dist
+var distFS embed.FS
+
+// appBuilt tells whether the workspace application was built into the
+// binary.
+func appBuilt() bool {
+	for _, name := range []string{"dist/workspace.js", "dist/lightness.wasm"} {
+		if _, err := fs.Stat(distFS, name); err != nil {
+			return false
+		}
+	}
+
+	return true
+}
+
 // Options is everything the server needs. The composition root fills it.
 type Options struct {
 	BaseURL string
@@ -76,6 +95,13 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+
+	dist, err := fs.Sub(distFS, "dist")
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	s.mux.Handle("GET /app/", http.StripPrefix("/app/", http.FileServerFS(dist)))
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 
 	s.mountAuth()

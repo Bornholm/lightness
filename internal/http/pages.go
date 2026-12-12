@@ -17,7 +17,8 @@ import (
 func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("GET /{$}", s.Authenticated(s.handleHome))
 	s.mux.Handle("POST /workspaces", s.Authenticated(s.handleHomeCreate))
-	s.mux.Handle("GET /w/{id}", s.Authenticated(s.handleWorkspacePage))
+	s.mux.Handle("GET /w/{id}", s.Authenticated(s.handleWorkspaceApp))
+	s.mux.Handle("GET /w/{id}/settings", s.Authenticated(s.handleWorkspacePage))
 	s.mux.Handle("POST /w/{id}/rename", s.Authenticated(s.handleWorkspaceRenameForm))
 	s.mux.Handle("POST /w/{id}/delete", s.Authenticated(s.handleWorkspaceDeleteForm))
 
@@ -139,6 +140,37 @@ func (s *Server) handleHomeCreate(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, target, "ok", "Workspace créé.")
 }
 
+// handleWorkspaceApp serves the workspace application: chat, files and
+// terminal. The page only carries what the script needs to start; everything
+// else comes from the API, which checks every call.
+func (s *Server) handleWorkspaceApp(w http.ResponseWriter, r *http.Request) {
+	workspace, err := s.Workspaces.Get(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		if message, ok := userMessage(err); ok {
+			flashRedirect(w, r, "/", "danger", message)
+
+			return
+		}
+
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	if !appBuilt() {
+		target := "/w/" + workspace.ID + "/settings"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+
+		http.Redirect(w, r, target, http.StatusSeeOther)
+
+		return
+	}
+
+	render(w, r, http.StatusOK, view.WorkspaceApp(s.Page(r, workspace.Name, ""), workspace.ID))
+}
+
 func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 	workspace, err := s.Workspaces.Get(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"))
 	if err != nil {
@@ -187,12 +219,12 @@ func (s *Server) handleWorkspaceRenameForm(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		flashRedirect(w, r, "/w/"+id, "danger", message)
+		flashRedirect(w, r, "/w/"+id+"/settings", "danger", message)
 
 		return
 	}
 
-	flashRedirect(w, r, "/w/"+id, "ok", "Workspace renommé.")
+	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "Workspace renommé.")
 }
 
 func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +241,7 @@ func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Reques
 		message, _ := userMessage(err)
 		flashRedirect(w, r, "/", "warn", message)
 	case errors.Is(err, port.ErrInvalid):
-		flashRedirect(w, r, "/w/"+id, "danger", "Le nom saisi ne correspond pas. Rien n'a été supprimé.")
+		flashRedirect(w, r, "/w/"+id+"/settings", "danger", "Le nom saisi ne correspond pas. Rien n'a été supprimé.")
 	default:
 		s.pageError(w, r, err)
 	}
