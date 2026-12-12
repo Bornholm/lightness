@@ -143,6 +143,12 @@ function render(lightness, interaction) {
   if (interaction.status === "answered") status = h("p", { class: "status done" }, "Formulaire envoyé.");
   else if (interaction.status === "cancelled") status = h("p", { class: "status" }, "Formulaire fermé sans réponse.");
 
+  // What is typed and not sent yet: a new rendering keeps it.
+  const keep = () => {
+    if (pending) draft = collect(form, schema);
+  };
+  form.addEventListener("input", keep);
+  form.addEventListener("change", keep);
   onSubmit(form, send);
   mount(root, form, status);
 }

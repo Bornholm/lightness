@@ -257,11 +257,13 @@ class Client implements Lightness {
   }
 
   #shown() {
+    // The height first: the host reveals the frame once it is ready, and a
+    // frame revealed before its height would grow under the pointer.
+    this.resize();
     if (!this.#rendered) {
       this.#rendered = true;
       this.post({ type: "ready" });
     }
-    this.resize();
   }
 
   onInteraction(tool: string, render: Handler) {

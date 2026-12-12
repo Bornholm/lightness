@@ -7,11 +7,13 @@ const root = /** @type {HTMLElement} */ (document.getElementById("root"));
 
 /** @type {string | null} */
 let failure = null;
+/** The options ticked and not sent yet: a new rendering keeps them. @type {string[] | null} */
+let draft = null;
 
 function render(lightness, interaction) {
   const { question, choices, multiple } = interaction.request;
   const pending = interaction.status === "pending";
-  const chosen = new Set(interaction.response?.selected ?? []);
+  const chosen = new Set(pending && draft ? draft : (interaction.response?.selected ?? []));
   const type = multiple ? "checkbox" : "radio";
 
   const error = failure ? h("p", { class: "error", id: "qcm-error", role: "alert" }, failure) : null;
@@ -72,6 +74,9 @@ function render(lightness, interaction) {
     pending ? h("div", { class: "actions" }, submit) : null,
   );
 
+  form.addEventListener("change", () => {
+    draft = [...form.querySelectorAll("input:checked")].map((input) => /** @type {HTMLInputElement} */ (input).value);
+  });
   onSubmit(form, send);
   mount(root, form, status);
 }

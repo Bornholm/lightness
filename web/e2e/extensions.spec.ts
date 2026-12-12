@@ -176,8 +176,12 @@ test("a fourth kind of block, built with the SDK only, works like the others (AC
   const id = await open(page, "Notation");
   await send(page, "une notation");
   const rating = page.frameLocator('iframe[title="Échelle de notation : ask"]');
-  await rating.getByRole("radio", { name: "4" }).check();
+  // Sent without a score: the error shows, and what was typed stays.
   await rating.getByRole("textbox", { name: "Commentaire (facultatif)" }).fill("Clair.");
+  await rating.getByRole("button", { name: "Noter" }).click();
+  await expect(rating.getByRole("alert")).toHaveText("Choisissez une note.");
+  await expect(rating.getByRole("textbox", { name: "Commentaire (facultatif)" })).toHaveValue("Clair.");
+  await rating.getByRole("radio", { name: "4" }).check();
   await rating.getByRole("button", { name: "Noter" }).click();
   await expect(rating.getByText("Note envoyée : 4 sur 5.")).toBeVisible();
   await expect.poll(async () => (await session(page, id)).turn.status).toBe("done");

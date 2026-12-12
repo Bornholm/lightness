@@ -11,11 +11,13 @@ function el(tag, props = {}, ...children) {
 }
 
 let error = "";
+// What is chosen and typed and not sent yet: a new rendering keeps it.
+const draft = { score: undefined, comment: "" };
 
 function render(lightness, interaction) {
   const { question, low, high } = interaction.request;
   const pending = interaction.status === "pending";
-  const score = interaction.response?.score;
+  const score = pending ? draft.score : interaction.response?.score;
 
   const scale = el("div", { className: "scale" });
   for (let value = 1; value <= 5; value++) {
@@ -23,7 +25,7 @@ function render(lightness, interaction) {
     scale.append(el("label", { title: `${value} sur 5` }, input, el("span", {}, String(value))));
   }
 
-  const comment = el("textarea", { name: "comment", disabled: !pending, value: interaction.response?.comment ?? "" });
+  const comment = el("textarea", { name: "comment", disabled: !pending, value: (pending ? draft.comment : interaction.response?.comment) ?? "" });
   const send = async () => {
     const checked = form.querySelector("input[name=score]:checked");
     if (!checked) {
@@ -49,6 +51,13 @@ function render(lightness, interaction) {
     error ? el("p", { className: "error", role: "alert" }, error) : null,
     pending ? el("button", { type: "button", onclick: send }, "Noter") : el("p", { className: "done" }, interaction.status === "answered" ? `Note envoyée : ${score} sur 5.` : "Demande fermée sans réponse."),
   );
+  form.addEventListener("change", () => {
+    const checked = form.querySelector("input[name=score]:checked");
+    draft.score = checked ? Number(checked.value) : undefined;
+  });
+  comment.addEventListener("input", () => {
+    draft.comment = comment.value;
+  });
   root.replaceChildren(form);
 }
 

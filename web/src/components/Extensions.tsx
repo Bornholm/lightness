@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { useController } from "../app/hooks";
-import { entries, localTool, needsBackground, type FrameContext, type FrameHandle, type PanelRef } from "../lib/extensions";
+import { entries, FrameReveal, localTool, needsBackground, type FrameContext, type FrameHandle, type PanelRef } from "../lib/extensions";
 import type { ExtensionInfo, Interaction } from "../lib/types";
 
 interface FrameProps {
@@ -26,7 +26,8 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
   const frame = useRef<HTMLIFrameElement>(null);
   const handle = useRef<FrameHandle | null>(null);
   const [height, setHeight] = useState(context.mode === "background" ? 0 : 80);
-  const [shown, setShown] = useState(false);
+  // Hidden, though laid out, until its height settled: see FrameReveal.
+  const [revealed, setRevealed] = useState(context.mode === "background");
 
   // Registered while the frame is inserted, before any message of its page
   // can be handled: a deferred effect would let a cached page say hello
@@ -34,16 +35,21 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
   useLayoutEffect(() => {
     const win = frame.current?.contentWindow;
     if (!win) return;
+    const reveal = new FrameReveal(() => setRevealed(true));
     const registered = c.host.register(win, extension, context, {
       onReady: () => {
-        setShown(true);
+        reveal.ready();
         onReady?.();
       },
-      onResize: setHeight,
+      onResize: (value) => {
+        setHeight(value);
+        reveal.resized();
+      },
       onTimeout,
     });
     handle.current = registered;
     return () => {
+      reveal.dispose();
       registered.dispose();
       handle.current = null;
     };
@@ -74,10 +80,10 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
         title={title}
-        style={{ height: `${height}px` }}
+        style={{ height: `${height}px`, visibility: revealed ? undefined : "hidden" }}
         tabIndex={context.mode === "background" ? -1 : undefined}
       />
-      <p class="muted ext-loading" role="status" hidden={context.mode === "background" || shown}>
+      <p class="muted ext-loading" role="status" hidden={context.mode === "background" || revealed}>
         Chargement de l'extension {extension.name}…
       </p>
     </div>

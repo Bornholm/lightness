@@ -596,3 +596,56 @@ export function toolContent(result: unknown): { content: string; status: "ok" | 
   }
   return { content: JSON.stringify(result ?? null), status: "ok" };
 }
+
+/**
+ * When a shown frame may be revealed: once it said it is ready, and its
+ * height has not changed for two animation frames. A frame shown at its
+ * provisional height grows right after its first rendering; a click in
+ * that moment can miss it (Chromium gives it to the embedding page while
+ * the frame, in its own process, is resized), and the user loses it.
+ */
+export class FrameReveal {
+  #ready = false;
+  #revealed = false;
+  #pending: number | null = null;
+  readonly #schedule: (callback: () => void) => number;
+  readonly #cancel: (id: number) => void;
+  readonly #onReveal: () => void;
+
+  constructor(onReveal: () => void, schedule = (cb: () => void) => requestAnimationFrame(cb), cancel = (id: number) => cancelAnimationFrame(id)) {
+    this.#onReveal = onReveal;
+    this.#schedule = schedule;
+    this.#cancel = cancel;
+  }
+
+  get revealed(): boolean {
+    return this.#revealed;
+  }
+
+  ready() {
+    this.#ready = true;
+    this.#settle();
+  }
+
+  /** The frame asked for another height: the wait starts again. */
+  resized() {
+    if (this.#ready) this.#settle();
+  }
+
+  dispose() {
+    if (this.#pending !== null) this.#cancel(this.#pending);
+    this.#pending = null;
+  }
+
+  #settle() {
+    if (this.#revealed) return;
+    this.dispose();
+    this.#pending = this.#schedule(() => {
+      this.#pending = this.#schedule(() => {
+        this.#pending = null;
+        this.#revealed = true;
+        this.#onReveal();
+      });
+    });
+  }
+}

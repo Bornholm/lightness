@@ -3,6 +3,7 @@ import { ApiError } from "../src/lib/api";
 import {
   compactWithExtension,
   ExtensionHost,
+  FrameReveal,
   MAX_FRAME_HEIGHT,
   PROTOCOL,
   resolvePanels,
@@ -408,5 +409,72 @@ describe.skipIf(!haveWasm)("saveProducedFile (SRV-06, AC-06)", () => {
     // Once the agent read the current version, the file may be replaced.
     await shell.run({ op: "read_file", path: "/home/user/rapport.pdf" }, "agent");
     expect(await saveProducedFile(shell, "rapport.pdf", b64("%PDF v2"))).toEqual({ ok: true });
+  });
+});
+
+describe("FrameReveal", () => {
+  /** Animation frames run by hand. */
+  function frames() {
+    let queue: (() => void)[] = [];
+    let next = 1;
+    const ids = new Map<number, () => void>();
+    return {
+      schedule: (cb: () => void) => {
+        const id = next++;
+        ids.set(id, cb);
+        queue.push(cb);
+        return id;
+      },
+      cancel: (id: number) => {
+        const cb = ids.get(id);
+        queue = queue.filter((q) => q !== cb);
+      },
+      tick() {
+        const now = queue;
+        queue = [];
+        for (const cb of now) cb();
+      },
+    };
+  }
+
+  // The intermittent failure of AC-12: the frame said ready, was revealed
+  // at its provisional height, then grew; the click sent in that moment
+  // went to the page, not to the frame. A frame is now revealed once its
+  // height stayed the same for two animation frames.
+  it("waits for the height that follows ready", () => {
+    const clock = frames();
+    let revealed = 0;
+    const reveal = new FrameReveal(() => revealed++, clock.schedule, clock.cancel);
+
+    reveal.resized(); // before ready: nothing to wait for yet
+    clock.tick();
+    expect(reveal.revealed).toBe(false);
+
+    reveal.ready();
+    clock.tick();
+    reveal.resized(); // the height arrives after ready: the wait starts again
+    clock.tick();
+    expect(reveal.revealed).toBe(false);
+    clock.tick();
+    expect(reveal.revealed).toBe(true);
+    expect(revealed).toBe(1);
+
+    // Later heights do not hide it again.
+    reveal.resized();
+    clock.tick();
+    clock.tick();
+    expect(revealed).toBe(1);
+  });
+
+  it("does nothing once disposed", () => {
+    const clock = frames();
+    const reveal = new FrameReveal(() => {
+      throw new Error("revealed after dispose");
+    }, clock.schedule, clock.cancel);
+    reveal.ready();
+    reveal.dispose();
+    clock.tick();
+    clock.tick();
+    expect(reveal.revealed).toBe(false);
   });
 });

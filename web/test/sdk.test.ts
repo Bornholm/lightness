@@ -7,7 +7,9 @@ type Listener = (event: { source: unknown; data: unknown }) => void;
 describe("connect", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.resetModules();
     delete (globalThis as any).window;
+    delete (globalThis as any).document;
   });
 
   it("says hello again until the host answers", async () => {
@@ -38,5 +40,31 @@ describe("connect", () => {
     expect(posted.filter((m) => m.type === "hello")).toHaveLength(hellos);
     for (const l of listeners) l({ source: parent, data: { ...welcome, context: { extension: "other", mode: "panel", capabilities: [] } } });
     expect(lightness.context.extension).toBe("probe");
+  });
+
+  it("gives the height of a shown frame before saying it is ready", async () => {
+    const posted: any[] = [];
+    const listeners: Listener[] = [];
+    const parent = { postMessage: (message: unknown) => posted.push(message) };
+    (globalThis as any).window = { parent, addEventListener: (_: string, l: Listener) => listeners.push(l) };
+    (globalThis as any).document = { documentElement: { scrollHeight: 307 } };
+    const { connect } = await import("../../sdk/extension/src/index");
+
+    const connecting = connect({ timeoutMs: 5000 });
+    const interaction = { id: "i1", tool: "ask", status: "pending", request: {} };
+    const welcome = { lightness: 1, type: "welcome", context: { extension: "rating", mode: "interaction", capabilities: ["interactions"], interaction } };
+    for (const l of listeners) l({ source: parent, data: welcome });
+    const lightness = await connecting;
+
+    const renders: unknown[] = [];
+    lightness.onInteraction("ask", (shown) => {
+      renders.push(shown);
+    });
+    await vi.waitFor(() => expect(posted.some((m) => m.type === "ready")).toBe(true));
+
+    const order = posted.filter((m) => m.type === "resize" || m.type === "ready").map((m) => m.type);
+    expect(order).toEqual(["resize", "ready"]);
+    expect(posted.find((m) => m.type === "resize").height).toBe(307);
+    expect(renders).toHaveLength(1);
   });
 });
