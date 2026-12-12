@@ -270,6 +270,18 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 4. Récupération administrateur : variable `LIGHTNESS_BOOTSTRAP_ADMINS`.
 5. Navigateurs de recette : Chromium et Firefox récents sur ordinateur.
 
+### Décisions prises pendant la phase 4
+
+- Une interaction naît sur le serveur, quand le modèle appelle un outil qu'une extension déclare de type `interaction`. L'extension ne fait que la rendre. Sans elle, la demande reste, et le noyau l'affiche lui-même.
+- Le schéma d'une réponse se calcule sur le serveur à la création de la demande. Le manifeste donne un schéma fixe, où `{"$args": "/choices/*/id"}` reprend des valeurs des arguments de l'appel, ou désigne l'argument qui porte le schéma (`response_schema_from`). Le navigateur ne fournit donc jamais le schéma qui le contrôle.
+- Un tour qui attend une réponse survit à la reconnexion. Un tour `running` sans onglet reste interrompu, comme avant.
+- Le résumé d'une extension passe par le navigateur, puisque l'extension y tourne. L'onglet demande au serveur ce qu'il y a à résumer, l'extension propose, le serveur vérifie la coupe, la taille et le résultat. Un refus ne laisse rien : l'étape suivante applique la stratégie native.
+- Les fichiers d'une extension sont publics, à une adresse qui contient l'empreinte du paquet. Un cadre isolé n'a pas d'origine, donc il charge ses scripts sans cookie de session. Ce sont des fichiers de code approuvés par l'administrateur, sans donnée d'utilisateur.
+- Avant d'appeler un plugin, le serveur écrit une ligne d'invocation. Un appel à effet externe coupé en route, ou redemandé sans résultat enregistré, reçoit le résultat « état inconnu » et n'est jamais relancé.
+- Une « destination approuvée » est une liste que l'opérateur donne dans le descripteur du plugin. Un outil à effet externe sans destination approuvée ne s'exécute pas. La confirmation de l'utilisateur est exigée à chaque appel et tracée dans l'audit.
+- Le droit d'exposer un outil serveur au shell existe dans les politiques, mais la V1 n'expose aucun outil serveur au shell. Le droit reste donc sans effet, ce qui respecte « désactivé par défaut ».
+- Un fichier produit par un plugin revient à l'onglet, qui l'écrit avec l'acteur `plugin` par une opération `write_bytes` du module WASM. Tant que l'utilisateur ne l'enregistre pas, il n'existe que dans l'onglet.
+
 ## 7. Risques suivis
 
 | Risque | Parade |

@@ -11,6 +11,7 @@ import (
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/adapter/identity"
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
+	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/adapter/storage/local"
@@ -21,6 +22,7 @@ import (
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	httpserver "github.com/bornholm/lightness/internal/http"
+	supervisor "github.com/bornholm/lightness/internal/plugin"
 	"github.com/pkg/errors"
 )
 
@@ -28,11 +30,37 @@ import (
 type App struct {
 	Store  *gormstore.Store
 	Server *httpserver.Server
+	// Plugins is nil when no plugin directory is configured.
+	Plugins *supervisor.Supervisor
 }
 
 // Close releases what the application holds.
 func (a *App) Close() error {
+	if a.Plugins != nil {
+		_ = a.Plugins.Close()
+	}
+
 	return errors.WithStack(a.Store.Close())
+}
+
+// Plugins starts the supervisor of the server plugins. A plugin that cannot
+// be started is reported in the administration: it does not keep the server
+// from starting.
+func Plugins(ctx context.Context, conf config.Plugins) (*supervisor.Supervisor, error) {
+	if conf.Dir == "" {
+		return nil, nil
+	}
+
+	if conf.InsecureDev {
+		slog.WarnContext(ctx, "server plugins run without isolation: LIGHTNESS_PLUGINS_INSECURE_DEV is set")
+	}
+
+	plugins := supervisor.New(supervisor.Options{Dir: conf.Dir, InsecureDev: conf.InsecureDev, Logger: slog.Default()})
+	if err := plugins.Start(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return plugins, nil
 }
 
 // Logger installs the default logger the configuration asks for.
@@ -98,12 +126,21 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 
 	opts := Options(conf, store, secrets, idps)
 
+	plugins, err := Plugins(ctx, conf.Plugins)
+	if err != nil {
+		return nil, err
+	}
+
+	if plugins != nil {
+		opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
+	}
+
 	server, err := httpserver.New(opts)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
-	return &App{Store: store, Server: server}, nil
+	return &App{Store: store, Server: server, Plugins: plugins}, nil
 }
 
 // Storages returns the factory of every storage connector lightness ships.
@@ -166,16 +203,32 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	skills := &service.Skills{Store: store, Workspaces: workspaces}
 
+	extensions := &service.Extensions{Store: store}
+
+	workspaces.Dependencies[model.ResourceExtension] = func(ctx context.Context, _ *service.Principal, id string) (bool, error) {
+		extension, err := store.GetExtension(ctx, id)
+		if errors.Is(err, port.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, errors.WithStack(err)
+		}
+
+		return extension.Status == model.ExtensionApproved, nil
+	}
+
 	conversations := &service.Conversations{
 		Store:       store,
 		Workspaces:  workspaces,
 		LLM:         llm,
 		Skills:      skills,
+		Extensions:  extensions,
 		ServerTools: []service.ServerTool{service.LoadSkillTool{Skills: skills}},
 	}
 
 	return httpserver.Options{
 		Conversations:     conversations,
+		Extensions:        extensions,
 		Workspaces:        workspaces,
 		WorkspaceStore:    store,
 		Storages:          storages,

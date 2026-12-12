@@ -1,0 +1,91 @@
+// The contract between lightness and its server plugins.
+//
+// A plugin is a local binary launched by the supervisor through
+// hashicorp/go-plugin. The version of this contract is also the protocol
+// version of the go-plugin handshake: a plugin built against another version
+// is refused before any RPC is made.
+//
+// The messages carry only what a tool needs: validated arguments and the files
+// explicitly attached to the call. No token, user identifier or storage path
+// ever crosses this boundary.
+
+syntax = "proto3";
+
+package lightness.plugin.v1;
+
+option go_package = "github.com/bornholm/lightness/sdk/plugin/pluginv1;pluginv1";
+
+service Plugin {
+  // Describe lists the tools of the plugin. The supervisor knows nothing else
+  // about the plugin: an effect left out of this answer does not exist.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+
+  // Invoke runs one bounded call of one tool.
+  rpc Invoke(InvokeRequest) returns (InvokeResponse);
+}
+
+message DescribeRequest {}
+
+message DescribeResponse {
+  // The contract version the plugin was built against.
+  uint32 contract_version = 1;
+  repeated Tool tools = 2;
+}
+
+// Effect is what a tool may do outside of computing its answer.
+enum Effect {
+  EFFECT_UNSPECIFIED = 0;
+  // The tool reads data from outside the call.
+  EFFECT_READ = 1;
+  // The tool sends data outside of the server.
+  EFFECT_TRANSMIT = 2;
+  // The tool changes the state of an external system.
+  EFFECT_MODIFY_EXTERNAL = 3;
+}
+
+message Tool {
+  // Qualified identifier, such as documents.render_pdf.
+  string name = 1;
+  string description = 2;
+  // JSON Schema of the arguments, as a JSON document.
+  bytes input_schema = 3;
+  // JSON Schema of the JSON content of the result, as a JSON document. Empty
+  // when the tool answers with text.
+  bytes output_schema = 4;
+  // Time budget of one call, in milliseconds.
+  uint32 timeout_ms = 5;
+  // Size budget of the arguments and attachments of one call, in bytes.
+  uint64 max_input_bytes = 6;
+  // Size budget of the content and files of one result, in bytes.
+  uint64 max_output_bytes = 7;
+  repeated Effect effects = 8;
+}
+
+// File is a file attached to a call or produced by it.
+message File {
+  string name = 1;
+  string media_type = 2;
+  bytes content = 3;
+}
+
+message InvokeRequest {
+  string tool = 1;
+  // Arguments, a JSON document already validated against the input schema.
+  bytes arguments = 2;
+  repeated File attachments = 3;
+  // Opaque identifier the host uses to correlate the call with its logs.
+  string correlation_id = 4;
+}
+
+message InvokeResponse {
+  // What the model reads: either text or a JSON document.
+  oneof content {
+    string text = 1;
+    bytes json = 2;
+  }
+  // Files produced by the call.
+  repeated File files = 3;
+  // Set when the tool failed. The message is shown to the model, so it must
+  // not hold anything the model should not read.
+  string error = 4;
+}

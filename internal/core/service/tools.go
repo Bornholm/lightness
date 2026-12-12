@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bornholm/lightness/internal/core/chat"
 	"github.com/bornholm/lightness/internal/core/model"
@@ -12,6 +13,18 @@ import (
 type Tool struct {
 	Spec chat.ToolSpec  `json:"spec"`
 	Side model.ToolSide `json:"side"`
+	// Extension and Name are set for a tool a Web extension contributed:
+	// Name is the tool as the extension calls it.
+	Extension string `json:"extension,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Blocking  bool   `json:"blocking,omitempty"`
+	// Remote is set for a tool of a server plugin, and Confirm when the
+	// user has to agree before each call.
+	Remote  *RemoteTool `json:"remote,omitempty"`
+	Confirm bool        `json:"confirm,omitempty"`
+
+	contributed *model.ExtensionTool
+	version     string
 }
 
 // ToolResult is what a server tool returns.
@@ -72,7 +85,7 @@ var coreTools = []chat.ToolSpec{
 
 // Tools returns the tools the principal may use in a workspace: the model
 // is told about these and no other.
-func (c *Conversations) Tools(principal *Principal, workspace *model.Workspace) []Tool {
+func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]Tool, error) {
 	restriction := Restriction(workspace)
 	tools := make([]Tool, 0, len(coreTools)+len(c.ServerTools))
 
@@ -89,7 +102,52 @@ func (c *Conversations) Tools(principal *Principal, workspace *model.Workspace) 
 		}
 	}
 
-	return tools
+	if c.Remote != nil {
+		for _, remote := range c.Remote.Tools() {
+			// Being shown to the agent is a right of its own, apart
+			// from being reachable from the shell.
+			if !principal.Policies.Evaluate(model.ResourceServerToolAgent, remote.Name, restriction).Allowed {
+				continue
+			}
+
+			tools = append(tools, Tool{
+				Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: remote.Description, Parameters: remote.Input},
+				Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),
+			})
+		}
+	}
+
+	extensions, err := c.Extensions.Active(ctx, principal.Policies, restriction)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, extension := range extensions {
+		for _, contributed := range extension.Manifest.Contributions.Tools {
+			tool := Tool{
+				// The identifier of an extension has no underscore, so
+				// the prefix cannot be mistaken for another one.
+				Spec:      chat.ToolSpec{Name: extension.ID + "_" + contributed.Name, Description: contributed.Description, Parameters: contributed.Parameters},
+				Side:      model.ToolLocal,
+				Extension: extension.ID, Name: contributed.Name,
+				contributed: &contributed, version: extension.Version,
+			}
+
+			capability := model.CapabilityTools
+
+			if contributed.Kind == model.ExtensionToolInteraction {
+				tool.Side, tool.Blocking, capability = model.ToolInteraction, contributed.Blocking, model.CapabilityInteractions
+			}
+
+			// What was approved decides, not what the manifest asks.
+			// A name already taken stays with who had it first.
+			if _, taken := findTool(tools, tool.Spec.Name); !taken && slices.Contains(extension.Approved, capability) {
+				tools = append(tools, tool)
+			}
+		}
+	}
+
+	return tools, nil
 }
 
 func findTool(tools []Tool, name string) (Tool, bool) {

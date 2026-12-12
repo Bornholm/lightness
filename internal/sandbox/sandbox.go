@@ -1,15 +1,17 @@
 // Package sandbox is the shell session the browser runs: a hardness session
 // on a guarded filesystem, driven by JSON requests.
 //
-// It speaks the protocol of hardness, with two additions. Every request may
-// name its actor, and three requests give access to what the guard knows:
-// war_state, war_load and war_take. The package has no WebAssembly in it, so
+// It speaks the protocol of hardness, with three additions. Every request
+// may name its actor, three requests give access to what the guard knows
+// (war_state, war_load and war_take), and write_bytes writes a file that is
+// not text. The package has no WebAssembly in it, so
 // the server tests exercise the exact code the browser runs.
 package sandbox
 
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 
 	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/hardness/hostcmd"
@@ -34,6 +36,9 @@ type head struct {
 	Actor   string            `json:"actor"`
 	Config  *api.Config       `json:"config"`
 	Reads   map[string]string `json:"reads"`
+	// Path and Data are read for write_bytes.
+	Path string `json:"path"`
+	Data []byte `json:"data"`
 }
 
 // warResponse answers the requests about the guard.
@@ -96,11 +101,45 @@ func (m *Module) Handle(raw []byte) []byte {
 
 	m.guard.SetActor(actorOf(h))
 
+	if h.Op == "write_bytes" {
+		out := m.writeBytes(h)
+		m.guard.EndRequest()
+
+		return out
+	}
+
 	out := m.session.HandleJSON(raw)
 	// What this request read counts from the next one on.
 	m.guard.EndRequest()
 
 	return out
+}
+
+// writeBytes writes a file that is not text: a PDF a server tool rendered, a
+// picture the user dropped. It goes through the guard like any other write,
+// so the output of a plugin cannot replace a file the agent has not read in
+// its current version.
+func (m *Module) writeBytes(h head) []byte {
+	if h.Path == "" {
+		return failure("write_bytes: missing path")
+	}
+
+	target := h.Path
+	if !path.IsAbs(target) {
+		target = path.Join(m.session.Shell().Dir(), target)
+	}
+
+	target = vfs.Clean(target)
+
+	if err := vfs.MkdirAll(m.guard, path.Dir(target), 0o755); err != nil {
+		return failure(err.Error())
+	}
+
+	if err := vfs.WriteFile(m.guard, target, h.Data, 0o644); err != nil {
+		return failure(err.Error())
+	}
+
+	return encode(api.Response{Version: api.ProtocolVersion, OK: true, Dir: m.session.Shell().Dir()})
 }
 
 // actorOf names who a request acts for. Requests that move the whole state

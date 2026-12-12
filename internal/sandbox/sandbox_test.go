@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -347,5 +348,52 @@ func TestBudgetAndCommandPolicy(t *testing.T) {
 	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "seq 1 1000"})
 	if res.Result == nil || len(res.Result.Stdout) > 64 {
 		t.Errorf("the output limit was not applied: %d bytes", len(res.Result.Stdout))
+	}
+}
+
+// AC-06, third path: the output of a server tool is written as the actor
+// "plugin", through the guard. It may create a file. It may not replace one
+// the agent has not read in its current version.
+func TestWriteAfterRead_PluginOutput(t *testing.T) {
+	b := newBox(t, nil)
+	pdf := []byte("%PDF-1.7\x00\xff binary")
+
+	put := func(actor, path string, data []byte) response {
+		return b.call(map[string]any{"op": "write_bytes", "actor": actor, "path": path, "data": data})
+	}
+
+	if res := put("plugin", "out/rapport.pdf", pdf); !res.OK {
+		t.Fatalf("a plugin could not create a file: %s", res.Error)
+	}
+
+	raw := b.call(map[string]any{"op": "read_bytes", "actor": "human", "path": "out/rapport.pdf"})
+	if !raw.OK {
+		t.Fatalf("read_bytes: %s", raw.Error)
+	}
+
+	// The agent reads the report, then the user changes it.
+	b.write("human", "rapport.md", "v1")
+	b.read("agent", "rapport.md")
+	b.write("human", "rapport.md", "v2 de l'utilisateur")
+
+	if res := put("plugin", "rapport.md", pdf); res.OK || !strings.Contains(res.Error, "before changing it") {
+		t.Fatalf("the output of a plugin replaced a file changed since it was read: %+v", res)
+	}
+
+	if got := b.read("human", "rapport.md"); got != "v2 de l'utilisateur" {
+		t.Errorf("the recent version was altered: %q", got)
+	}
+
+	// Once the agent has read the current version, the output may go.
+	b.read("agent", "rapport.md")
+
+	if res := put("plugin", "rapport.md", pdf); !res.OK {
+		t.Errorf("the output of a plugin was refused after a read: %s", res.Error)
+	}
+
+	// What it wrote is reported with its origin, for the publication.
+	taken := b.call(map[string]any{"op": "war_take"})
+	if !strings.Contains(fmt.Sprint(taken.Mutations), "plugin") {
+		t.Errorf("the mutation of the plugin is not reported: %+v", taken.Mutations)
 	}
 }

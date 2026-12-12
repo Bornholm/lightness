@@ -47,6 +47,9 @@ const (
 	ToolLocal ToolSide = "local"
 	// ToolServer runs on the server.
 	ToolServer ToolSide = "server"
+	// ToolInteraction is a request shown in the conversation. The server
+	// records it when the model asks, and its answer is the result.
+	ToolInteraction ToolSide = "interaction"
 )
 
 // ToolCallRecord is a call the model asked for, as it was stored.
@@ -55,6 +58,8 @@ type ToolCallRecord struct {
 	Name      string   `json:"name"`
 	Arguments string   `json:"arguments"`
 	Side      ToolSide `json:"side"`
+	// Extension is the Web extension that contributed the tool, if any.
+	Extension string `json:"extension,omitempty"`
 }
 
 // ToolStatus is the outcome of a tool call.
@@ -94,6 +99,19 @@ type Message struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	CreatedAt        time.Time
+}
+
+// Invocation records that a server tool was called, before the call starts.
+// A call that left no result can then be told from one that never ran.
+type Invocation struct {
+	// ID is the identifier of the result of the call.
+	ID          string `gorm:"primaryKey"`
+	WorkspaceID string `gorm:"index;not null"`
+	TurnID      string `gorm:"index"`
+	Tool        string
+	// External is true when the tool may act outside the instance.
+	External  bool
+	StartedAt time.Time
 }
 
 // Compaction strategies.

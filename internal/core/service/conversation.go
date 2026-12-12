@@ -25,6 +25,18 @@ const (
 	UnknownToolCall     TurnCode = "unknown_tool_call"
 	WrongToolSide       TurnCode = "wrong_tool_side"
 	ProviderUnavailable TurnCode = "provider_error"
+	// WaitingInteraction means the turn waits for an answer of the user.
+	WaitingInteraction TurnCode = "waiting_interaction"
+	// InteractionClosed means the request was answered or cancelled
+	// already, and InvalidResponse that an answer does not match what
+	// was asked.
+	InteractionClosed TurnCode = "interaction_closed"
+	InvalidResponse   TurnCode = "invalid_response"
+	// ConfirmationRequired means the user has to agree before the tool
+	// runs.
+	ConfirmationRequired TurnCode = "confirmation_required"
+	// InvalidSummary means the summary an extension proposed was refused.
+	InvalidSummary TurnCode = "invalid_summary"
 )
 
 // TurnError is a refused operation on a turn.
@@ -49,8 +61,13 @@ type Conversations struct {
 	Workspaces *Workspaces
 	LLM        *LLM
 	Skills     *Skills
-	// ServerTools are the tools that run on the server.
+	// Extensions gives the Web extensions a principal runs. It may be
+	// nil: there are none then.
+	Extensions *Extensions
+	// ServerTools are the tools of the kernel that run on the server, and
+	// Remote the tools of the server plugins. Remote may be nil.
 	ServerTools []ServerTool
+	Remote      RemoteTools
 	// Summarizers are tried in order before the native strategy.
 	Summarizers []Summarizer
 	Now         func() time.Time
@@ -76,6 +93,10 @@ type SessionView struct {
 	Models    []model.CatalogEntry `json:"models"`
 	Skills    []SkillEntry         `json:"skills"`
 	Limits    model.Limits         `json:"limits"`
+	// Extensions are the Web extensions the tab runs, and Interactions
+	// every request shown in the conversation, answered or not.
+	Extensions   []ExtensionView     `json:"extensions"`
+	Interactions []model.Interaction `json:"-"`
 }
 
 // Session returns the state of a workspace for a tab that opens it. A turn
@@ -92,12 +113,23 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
+	tools, err := c.Tools(ctx, principal, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	extensions, err := c.Extensions.Active(ctx, principal.Policies, Restriction(workspace))
+	if err != nil {
+		return nil, err
+	}
+
 	view := &SessionView{
-		Workspace: workspace,
-		Manifest:  manifest,
-		Tools:     c.Tools(principal, workspace),
-		Sandbox:   Sandbox(principal.Policies, Restriction(workspace)),
-		Limits:    principal.Policies.Limits(),
+		Workspace:  workspace,
+		Manifest:   manifest,
+		Tools:      tools,
+		Sandbox:    Sandbox(principal.Policies, Restriction(workspace)),
+		Limits:     principal.Policies.Limits(),
+		Extensions: viewExtensions(extensions),
 	}
 
 	turn, err := c.Store.LastTurn(ctx, workspaceID)
@@ -111,11 +143,23 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		alive := workspace.LeaseHolder == turn.Holder && workspace.LeaseSeenAt.After(c.now().Add(-c.Workspaces.leaseTTL()))
 		if turn.Status.Open() && (turn.Holder == holder || !alive) {
 			// The tab asking is starting up: whatever loop drove this
-			// turn is gone, even if it had the same name.
-			if err := c.interrupt(ctx, turn); err != nil {
+			// turn is gone, even if it had the same name. A turn that
+			// waits for the user is not driven by a loop: it stays
+			// open, and only the calls its loop left behind are closed.
+			if turn.Status == model.TurnWaitingInteraction {
+				err = c.settle(ctx, turn)
+			} else {
+				err = c.interrupt(ctx, turn)
+			}
+
+			if err != nil {
 				return nil, err
 			}
 		}
+	}
+
+	if view.Interactions, err = c.Store.ListInteractions(ctx, workspaceID); err != nil {
+		return nil, errors.WithStack(err)
 	}
 
 	if view.Messages, err = c.Store.ListMessages(ctx, workspaceID, 0); err != nil {
@@ -273,13 +317,40 @@ func (c *Conversations) interrupt(ctx context.Context, turn *model.Turn) error {
 
 	turn.Status = model.TurnInterrupted
 
+	// What the turn awaited is closed with it: an answer that comes
+	// later has no turn to resume.
+	if err := c.Store.CancelInteractions(ctx, turn.ID, c.now()); err != nil {
+		return errors.WithStack(err)
+	}
+
+	return c.settle(ctx, turn)
+}
+
+// settle answers the calls of a turn whose loop is gone. A call that waits
+// for the user is left alone.
+func (c *Conversations) settle(ctx context.Context, turn *model.Turn) error {
 	messages, err := c.turnMessages(ctx, turn)
 	if err != nil {
 		return err
 	}
 
 	for _, p := range pending(messages) {
-		if _, _, err := c.appendResult(ctx, turn, p, "The user stopped the turn before this call returned. Nothing it may have written was saved.", model.ToolInterrupted); err != nil {
+		if p.Call.Side == model.ToolInteraction && turn.Status.Open() {
+			interaction, err := c.Store.GetInteraction(ctx, turn.WorkspaceID, resultID(turn.ID, p.Assistant.Seq, p.Call.ID))
+			if err == nil && interaction.Status == model.InteractionPending {
+				continue
+			}
+		}
+
+		content, status := "The user stopped the turn before this call returned. Nothing it may have written was saved.", model.ToolInterrupted
+
+		// A call that had started and may have acted outside is not
+		// said to have done nothing.
+		if invocation, err := c.Store.GetInvocation(ctx, resultID(turn.ID, p.Assistant.Seq, p.Call.ID)); err == nil && invocation.External {
+			content, status = unknownExternal, model.ToolUnknown
+		}
+
+		if _, _, err := c.appendResult(ctx, turn, p, content, status); err != nil {
 			return err
 		}
 	}
@@ -294,10 +365,12 @@ func (c *Conversations) fail(ctx context.Context, turn *model.Turn, reason strin
 // StepResult is what one step added to the conversation.
 type StepResult struct {
 	Message *model.Message
-	// Refused holds the results the server wrote itself, for calls to
-	// tools the model may not use.
+	// Refused holds the results the server wrote itself: for calls to
+	// tools the model may not use, and for requests that expect no answer.
 	Refused []model.Message
-	Turn    *model.Turn
+	// Interactions are the requests this step shows in the conversation.
+	Interactions []model.Interaction
+	Turn         *model.Turn
 }
 
 // Step sends the conversation to the model once and records its answer.
@@ -313,6 +386,11 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 	}
 
 	notRunning := &TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours."}
+
+	if turn.Status == model.TurnWaitingInteraction {
+		return nil, errors.WithStack(&TurnError{Code: WaitingInteraction, Message: "Ce tour attend votre réponse."})
+	}
+
 	if turn.Status != model.TurnRunning {
 		return nil, errors.WithStack(notRunning)
 	}
@@ -340,7 +418,10 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 		return nil, err
 	}
 
-	tools := c.Tools(principal, workspace)
+	tools, err := c.Tools(ctx, principal, workspace)
+	if err != nil {
+		return nil, err
+	}
 
 	view, err := c.compose(ctx, principal, workspace, manifest, turn, resolved, tools)
 	if err != nil {
@@ -375,6 +456,11 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 
 	seen := map[string]bool{}
 	unknown := map[string]bool{}
+	// direct holds the results the server writes itself, by call.
+	direct := map[string]directResult{}
+	afterSeq := messages[len(messages)-1].Seq
+
+	var interactions []*model.Interaction
 
 	for _, call := range completion.Message.ToolCalls {
 		// Results are indexed by call identifier: two calls cannot
@@ -386,10 +472,28 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 
 		record := model.ToolCallRecord{ID: call.ID, Name: call.Name, Arguments: call.Arguments, Side: model.ToolLocal}
 
-		if tool, ok := findTool(tools, call.Name); ok {
-			record.Side = tool.Side
-		} else {
+		tool, ok := findTool(tools, call.Name)
+
+		switch {
+		case !ok:
 			unknown[call.ID] = true
+		case tool.Side == model.ToolInteraction:
+			record.Side, record.Extension = tool.Side, tool.Extension
+
+			interaction, err := newInteraction(principal, turn, tool, record, afterSeq+1, c.now())
+			if err != nil {
+				direct[call.ID] = directResult{Content: "This request was not shown to the user: " + err.Error(), Status: model.ToolError}
+
+				break
+			}
+
+			interactions = append(interactions, interaction)
+
+			if !interaction.Blocking {
+				direct[call.ID] = directResult{Content: "Shown to the user. No answer is expected.", Status: model.ToolOK}
+			}
+		default:
+			record.Side, record.Extension = tool.Side, tool.Extension
 		}
 
 		message.ToolCalls = append(message.ToolCalls, record)
@@ -399,7 +503,7 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 	// where this step found it. A stop that landed while the model was
 	// answering, or a second step sent at the same time, makes this a late
 	// answer: it is dropped.
-	err = c.Store.AppendAnswer(ctx, message, messages[len(messages)-1].Seq)
+	err = c.Store.AppendAnswer(ctx, message, afterSeq, interactions)
 	if errors.Is(err, port.ErrConflict) {
 		return nil, errors.WithStack(notRunning)
 	}
@@ -408,6 +512,28 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 	}
 
 	result := &StepResult{Message: message, Turn: turn}
+
+	for _, interaction := range interactions {
+		result.Interactions = append(result.Interactions, *interaction)
+
+		if interaction.Blocking {
+			turn.Status = model.TurnWaitingInteraction
+		}
+	}
+
+	for _, call := range message.ToolCalls {
+		written, ok := direct[call.ID]
+		if !ok {
+			continue
+		}
+
+		recorded, _, err := c.appendResult(ctx, turn, pendingCall{Assistant: *message, Call: call}, written.Content, written.Status)
+		if err != nil {
+			return nil, err
+		}
+
+		result.Refused = append(result.Refused, *recorded)
+	}
 
 	for _, call := range message.ToolCalls {
 		if !unknown[call.ID] {
@@ -477,6 +603,8 @@ type ToolOutcome struct {
 	// Replayed is true when the result existed already: nothing was
 	// recorded this time.
 	Replayed bool
+	// Files are what a server tool produced, for the tab to offer.
+	Files []ProducedFile
 }
 
 // resolveCall does what posting and invoking share: find the call, answer a
@@ -502,7 +630,9 @@ func (c *Conversations) resolveCall(ctx context.Context, principal *Principal, w
 	}
 
 	switch {
-	case turn.Status != model.TurnRunning:
+	// A turn that waits for the user still takes the results of the
+	// other calls of the same answer.
+	case !turn.Status.Open():
 		return nil, nil, pendingCall{}, nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours. Le résultat n'a pas été enregistré."})
 	case call.Call.Side != side:
 		return nil, nil, pendingCall{}, nil, errors.WithStack(&TurnError{Code: WrongToolSide, Message: "Cet outil ne s'exécute pas de ce côté."})
@@ -510,7 +640,12 @@ func (c *Conversations) resolveCall(ctx context.Context, principal *Principal, w
 
 	// The tool was allowed when the model was told about it. It has to be
 	// allowed still: the policy may have changed since.
-	if _, allowed := findTool(c.Tools(principal, workspace), call.Call.Name); !allowed {
+	tools, err := c.Tools(ctx, principal, workspace)
+	if err != nil {
+		return nil, nil, pendingCall{}, nil, err
+	}
+
+	if _, allowed := findTool(tools, call.Call.Name); !allowed {
 		message, replayed, err := c.appendResult(ctx, turn, call,
 			fmt.Sprintf("The tool %q is no longer authorized. It was not run.", call.Call.Name), model.ToolRefused)
 
@@ -541,10 +676,19 @@ func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal
 }
 
 // InvokeServerTool runs a server tool and records its result itself.
-func (c *Conversations) InvokeServerTool(ctx context.Context, principal *Principal, workspaceID, turnID, callID string) (*ToolOutcome, error) {
+func (c *Conversations) InvokeServerTool(ctx context.Context, principal *Principal, workspaceID, turnID, callID string, confirmed bool) (*ToolOutcome, error) {
 	workspace, turn, call, outcome, err := c.resolveCall(ctx, principal, workspaceID, turnID, callID, model.ToolServer)
 	if err != nil || outcome != nil {
 		return outcome, err
+	}
+
+	tools, err := c.Tools(ctx, principal, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	if tool, _ := findTool(tools, call.Call.Name); tool.Remote != nil {
+		return c.invokeRemote(ctx, turn, call, tool, confirmed)
 	}
 
 	tool, ok := c.serverTool(call.Call.Name)
@@ -567,7 +711,7 @@ func (c *Conversations) InvokeServerTool(ctx context.Context, principal *Princip
 	}
 
 	// A stop may have landed while the tool ran: a late result is dropped.
-	if current, err := c.Store.GetTurn(ctx, workspaceID, turnID); err != nil || current.Status != model.TurnRunning {
+	if current, err := c.Store.GetTurn(ctx, workspaceID, turnID); err != nil || !current.Status.Open() {
 		return nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours. Le résultat n'a pas été enregistré."})
 	}
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
+	httpserver "github.com/bornholm/lightness/internal/http"
 	"github.com/bornholm/lightness/internal/testkit"
 )
 
@@ -34,10 +35,10 @@ func (a *agentApp) policy(tools []string, models ...string) {
 
 // newAgentApp starts an application with a workspace, a fake provider and a
 // model of the given context window selected in the workspace.
-func newAgentApp(t *testing.T, contextWindow int) *agentApp {
+func newAgentApp(t *testing.T, contextWindow int, extra ...func(opts *httpserver.Options)) *agentApp {
 	t.Helper()
 
-	a := &agentApp{storageApp: newStorageApp(t, "local-server"), llm: testkit.NewLLM(t)}
+	a := &agentApp{storageApp: newStorageApp(t, "local-server", extra...), llm: testkit.NewLLM(t)}
 	t.Setenv("LIGHTNESS_TEST_LLM_KEY", "instance-key")
 
 	provider := &model.LLMProvider{

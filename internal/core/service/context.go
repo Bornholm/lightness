@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bornholm/lightness/internal/core/chat"
 	"github.com/bornholm/lightness/internal/core/model"
@@ -136,59 +138,87 @@ func cutPoint(messages []model.Message, turnID string, keep int) int {
 	return cut
 }
 
+// contextPlan is what composing a request starts from: the stored messages
+// that are not summarized yet, the room they have, and where to cut them if
+// they do not fit.
+type contextPlan struct {
+	system   string
+	budget   int
+	previous string
+	messages []model.Message
+	// cut is the index of the first message to keep. Zero means the
+	// history fits, or cannot be cut.
+	cut int
+}
+
+func (p contextPlan) maxSummaryTokens() int { return max(p.budget/4, 256) }
+
+func (p contextPlan) older() []chat.Message {
+	older := make([]chat.Message, 0, p.cut)
+	for _, message := range p.messages[:p.cut] {
+		older = append(older, toChat(message))
+	}
+
+	return older
+}
+
+func (c *Conversations) plan(ctx context.Context, workspace *model.Workspace, manifest model.Manifest, turn *model.Turn, resolved *Resolved, tools []Tool) (contextPlan, error) {
+	system, err := c.systemPrompt(ctx, workspace, manifest, tools)
+	if err != nil {
+		return contextPlan{}, err
+	}
+
+	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens}
+	for _, tool := range tools {
+		plan.budget -= 16 + chat.EstimateTokens(tool.Spec.Name) + chat.EstimateTokens(tool.Spec.Description) + chat.EstimateTokens(fmt.Sprint(tool.Spec.Parameters))
+	}
+	// The estimate is rough: keep a margin.
+	plan.budget -= plan.budget / 20
+
+	after := 0
+
+	compaction, err := c.Store.LatestCompaction(ctx, workspace.ID)
+	if err == nil {
+		plan.previous, after = compaction.Summary, compaction.UpToSeq
+	} else if !errors.Is(err, port.ErrNotFound) {
+		return contextPlan{}, errors.WithStack(err)
+	}
+
+	if plan.messages, err = c.Store.ListMessages(ctx, workspace.ID, after); err != nil {
+		return contextPlan{}, errors.WithStack(err)
+	}
+
+	if viewTokens(buildView(system, plan.previous, plan.messages)) > plan.budget {
+		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2)
+	}
+
+	return plan, nil
+}
+
 // compose returns what is sent to the model: the stored history when it
 // fits, otherwise a summary of its old part followed by the recent
 // messages. The stored history is never altered.
 func (c *Conversations) compose(ctx context.Context, principal *Principal, workspace *model.Workspace, manifest model.Manifest, turn *model.Turn, resolved *Resolved, tools []Tool) ([]chat.Message, error) {
-	system, err := c.systemPrompt(ctx, workspace, manifest, tools)
+	plan, err := c.plan(ctx, workspace, manifest, turn, resolved, tools)
 	if err != nil {
 		return nil, err
 	}
 
-	budget := resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens
-	for _, tool := range tools {
-		budget -= 16 + chat.EstimateTokens(tool.Spec.Name) + chat.EstimateTokens(tool.Spec.Description) + chat.EstimateTokens(fmt.Sprint(tool.Spec.Parameters))
-	}
-	// The estimate is rough: keep a margin.
-	budget -= budget / 20
+	view := buildView(plan.system, plan.previous, plan.messages)
 
-	summary, after := "", 0
-
-	compaction, err := c.Store.LatestCompaction(ctx, workspace.ID)
-	if err == nil {
-		summary, after = compaction.Summary, compaction.UpToSeq
-	} else if !errors.Is(err, port.ErrNotFound) {
-		return nil, errors.WithStack(err)
-	}
-
-	messages, err := c.Store.ListMessages(ctx, workspace.ID, after)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	view := buildView(system, summary, messages)
-	if viewTokens(view) <= budget {
-		return view, nil
-	}
-
-	if cut := cutPoint(messages, turn.ID, budget/2); cut > 0 {
-		older := make([]chat.Message, 0, cut)
-		for _, message := range messages[:cut] {
-			older = append(older, toChat(message))
-		}
-
-		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: messages[cut-1].Seq, CreatedAt: c.now()}
+	if plan.cut > 0 {
+		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
 		next.Summary, next.Strategy = c.summarize(ctx, SummaryRequest{
-			Principal: principal, Workspace: workspace, Previous: summary, Messages: older,
-			MaxTokens: max(budget/4, 256), Resolved: resolved,
+			Principal: principal, Workspace: workspace, Previous: plan.previous, Messages: plan.older(),
+			MaxTokens: plan.maxSummaryTokens(), Resolved: resolved,
 		})
 
-		view = buildView(system, next.Summary, messages[cut:])
+		view = buildView(plan.system, next.Summary, plan.messages[plan.cut:])
 
 		// The compaction is kept only if it lets the request through: a
 		// turn that is blocked anyway must not cost the next ones the
 		// history it summarized.
-		if viewTokens(view) <= budget {
+		if viewTokens(view) <= plan.budget {
 			if err := c.Store.SaveCompaction(ctx, next); err != nil {
 				return nil, errors.WithStack(err)
 			}
@@ -199,7 +229,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		}
 	}
 
-	if viewTokens(view) > budget {
+	if viewTokens(view) > plan.budget {
 		return nil, errors.WithStack(&TurnError{
 			Code:    ContextTooLarge,
 			Message: "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu.",
@@ -207,6 +237,127 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 	}
 
 	return view, nil
+}
+
+// CompactionRequest is what an extension is given to summarize.
+type CompactionRequest struct {
+	// Needed is false when the next step fits as it is.
+	Needed bool `json:"needed"`
+	// UpToSeq is the last message the summary replaces. A proposal has to
+	// name it back: the cut is the kernel's, never the extension's.
+	UpToSeq   int            `json:"up_to_seq,omitempty"`
+	Previous  string         `json:"previous,omitempty"`
+	Messages  []chat.Message `json:"messages,omitempty"`
+	MaxTokens int            `json:"max_tokens,omitempty"`
+}
+
+func (c *Conversations) compactionPlan(ctx context.Context, principal *Principal, workspaceID, turnID string) (*model.Workspace, *model.Turn, contextPlan, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, nil, contextPlan{}, err
+	}
+
+	turn, err := c.Store.GetTurn(ctx, workspaceID, turnID)
+	if err != nil {
+		return nil, nil, contextPlan{}, errors.WithStack(err)
+	}
+
+	if turn.Status != model.TurnRunning {
+		return nil, nil, contextPlan{}, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours."})
+	}
+
+	resolved, err := c.LLM.Resolve(ctx, principal, turn.ModelID, Restriction(workspace))
+	if err != nil {
+		return nil, nil, contextPlan{}, err
+	}
+
+	manifest, err := c.Workspaces.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, nil, contextPlan{}, err
+	}
+
+	tools, err := c.Tools(ctx, principal, workspace)
+	if err != nil {
+		return nil, nil, contextPlan{}, err
+	}
+
+	plan, err := c.plan(ctx, workspace, manifest, turn, resolved, tools)
+
+	return workspace, turn, plan, err
+}
+
+// Compaction tells a tab whether the next step needs a summary, and what
+// there is to summarize. The cut keeps the current turn, the recent
+// exchanges and every unresolved call out of the summarized part.
+func (c *Conversations) Compaction(ctx context.Context, principal *Principal, workspaceID, turnID string) (*CompactionRequest, error) {
+	_, _, plan, err := c.compactionPlan(ctx, principal, workspaceID, turnID)
+	if err != nil {
+		return nil, err
+	}
+
+	if plan.cut == 0 {
+		return &CompactionRequest{}, nil
+	}
+
+	return &CompactionRequest{
+		Needed: true, UpToSeq: plan.messages[plan.cut-1].Seq, Previous: plan.previous,
+		Messages: plan.older(), MaxTokens: plan.maxSummaryTokens(),
+	}, nil
+}
+
+// ProposeCompaction records the summary an extension wrote, once checked.
+// A refused proposal changes nothing: the next step falls back on the
+// native strategy.
+func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Principal, workspaceID, turnID, extensionID string, upToSeq int, summary string) (*model.Compaction, error) {
+	workspace, turn, plan, err := c.compactionPlan(ctx, principal, workspaceID, turnID)
+	if err != nil {
+		return nil, err
+	}
+
+	refuse := func(why string) (*model.Compaction, error) {
+		return nil, errors.WithStack(&TurnError{Code: InvalidSummary, Message: why})
+	}
+
+	active, err := c.Extensions.Active(ctx, principal.Policies, Restriction(workspace))
+	if err != nil {
+		return nil, err
+	}
+
+	allowed := slices.ContainsFunc(active, func(extension model.Extension) bool {
+		return extension.ID == extensionID && extension.Manifest.Contributions.Compaction && slices.Contains(extension.Approved, model.CapabilityCompaction)
+	})
+
+	summary = strings.TrimSpace(summary)
+
+	switch {
+	case !allowed:
+		return refuse("Cette extension n'est pas autorisée à résumer la conversation.")
+	case plan.cut == 0:
+		return refuse("Aucun résumé n'est nécessaire.")
+	case upToSeq != plan.messages[plan.cut-1].Seq:
+		return refuse("Le résumé ne porte pas sur la partie de l'historique à résumer.")
+	case summary == "" || !utf8.ValidString(summary):
+		return refuse("Le résumé est vide ou illisible.")
+	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
+		return refuse("Le résumé est trop long.")
+	case viewTokens(buildView(plan.system, summary, plan.messages[plan.cut:])) > plan.budget:
+		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
+	}
+
+	compaction := &model.Compaction{
+		WorkspaceID: workspace.ID, UpToSeq: upToSeq, Summary: summary,
+		Strategy: model.CompactionExtension + ":" + extensionID, CreatedAt: c.now(),
+	}
+
+	if err := c.Store.SaveCompaction(ctx, compaction); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if err := c.Store.SetTurnCompaction(ctx, turn.ID, compaction.ID); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return compaction, nil
 }
 
 const truncationNotice = "[Earlier messages were left out to fit the model context. They remain in the stored history.]"

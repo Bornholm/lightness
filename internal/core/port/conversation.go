@@ -30,7 +30,10 @@ type ConversationStore interface {
 	// is still running and nothing was appended to the workspace after
 	// afterSeq. It returns ErrConflict otherwise: the turn was stopped, or
 	// another step answered first.
-	AppendAnswer(ctx context.Context, message *model.Message, afterSeq int) error
+	//
+	// The interactions the answer asks for are created with it. When one
+	// of them is blocking, the turn waits.
+	AppendAnswer(ctx context.Context, message *model.Message, afterSeq int, interactions []*model.Interaction) error
 	GetMessage(ctx context.Context, id string) (*model.Message, error)
 	// ListMessages returns the messages after a sequence number, in order.
 	ListMessages(ctx context.Context, workspaceID string, afterSeq int) ([]model.Message, error)
@@ -42,6 +45,22 @@ type ConversationStore interface {
 	// GetAgentState returns the saved state, or an empty one.
 	GetAgentState(ctx context.Context, workspaceID string) (*model.AgentState, error)
 	SaveAgentState(ctx context.Context, state *model.AgentState) error
+
+	GetInteraction(ctx context.Context, workspaceID, id string) (*model.Interaction, error)
+	ListInteractions(ctx context.Context, workspaceID string) ([]model.Interaction, error)
+	// CloseInteraction moves a pending interaction to answered or
+	// cancelled, records result as the result of its call, and lets the
+	// turn run again when nothing else is awaited, with holder as the tab
+	// that drives it. It returns ErrConflict when the interaction is no
+	// longer pending: nothing is recorded then.
+	CloseInteraction(ctx context.Context, interaction *model.Interaction, result *model.Message, holder string) error
+	// CancelInteractions closes what a turn that ended still awaited.
+	CancelInteractions(ctx context.Context, turnID string, now time.Time) error
+
+	// BeginInvocation writes down that a server tool is about to be
+	// called. It returns ErrConflict when the call was begun already.
+	BeginInvocation(ctx context.Context, invocation *model.Invocation) error
+	GetInvocation(ctx context.Context, id string) (*model.Invocation, error)
 
 	// DeleteConversation removes everything above for a workspace.
 	DeleteConversation(ctx context.Context, workspaceID string) error

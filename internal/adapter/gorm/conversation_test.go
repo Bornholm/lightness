@@ -39,12 +39,12 @@ func TestAppendAnswer_OnlyOnceAndOnlyWhileRunning(t *testing.T) {
 		return &model.Message{WorkspaceID: "w1", TurnID: "t1", Role: model.RoleAssistant, Content: "salut", CreatedAt: now}
 	}
 
-	if err := store.AppendAnswer(ctx, answer(), first.Seq); err != nil {
+	if err := store.AppendAnswer(ctx, answer(), first.Seq, nil); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
 	// The second step read the same history as the first.
-	if err := store.AppendAnswer(ctx, answer(), first.Seq); !errors.Is(err, port.ErrConflict) {
+	if err := store.AppendAnswer(ctx, answer(), first.Seq, nil); !errors.Is(err, port.ErrConflict) {
 		t.Errorf("a second answer to the same step: expected a conflict, got %v", err)
 	}
 
@@ -52,7 +52,7 @@ func TestAppendAnswer_OnlyOnceAndOnlyWhileRunning(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
-	if err := store.AppendAnswer(ctx, answer(), first.Seq+1); !errors.Is(err, port.ErrConflict) {
+	if err := store.AppendAnswer(ctx, answer(), first.Seq+1, nil); !errors.Is(err, port.ErrConflict) {
 		t.Errorf("an answer after the stop: expected a conflict, got %v", err)
 	}
 

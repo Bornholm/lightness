@@ -46,6 +46,7 @@ type Options struct {
 
 	Workspaces     *service.Workspaces
 	Conversations  *service.Conversations
+	Extensions     *service.Extensions
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
 
@@ -108,6 +109,7 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
 	s.mountConversation()
+	s.mountExtensions()
 	s.mountAPI()
 	s.mountAdmin()
 
@@ -211,7 +213,7 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		status := http.StatusConflict
 
 		switch turnErr.Code {
-		case service.ModelRequired, service.ContextTooLarge:
+		case service.ModelRequired, service.ContextTooLarge, service.InvalidResponse, service.InvalidSummary:
 			status = http.StatusUnprocessableEntity
 		case service.UnknownToolCall:
 			status = http.StatusNotFound

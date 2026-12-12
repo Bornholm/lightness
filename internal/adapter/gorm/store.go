@@ -90,6 +90,10 @@ var models = []any{
 	&model.Compaction{},
 	&model.AgentState{},
 	&model.Skill{},
+	&model.Interaction{},
+	&model.Invocation{},
+	&model.Extension{},
+	&model.ExtensionFile{},
 }
 
 // Close releases the database.

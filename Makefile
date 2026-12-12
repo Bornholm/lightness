@@ -3,7 +3,7 @@ TEMPL_VERSION ?= v0.3.1118
 TINYGO ?= tinygo
 HARDNESS_DIR ?= ../leash2
 
-.PHONY: build generate test test-web test-e2e lint web wasm clean watch
+.PHONY: build generate test test-web test-e2e lint web wasm clean watch sdk-extension extensions plugins proto proto-tools
 
 DIST := internal/http/dist
 WASM := $(DIST)/lightness.wasm
@@ -33,18 +33,64 @@ test-web: wasm
 
 # The browser test of the workspace page: it starts the development server,
 # drives Chromium through it, then stops the server.
-test-e2e: wasm web
+test-e2e: wasm web extensions
 	cd web && npx playwright test
+
+# The public SDK of the Web extensions, built with the TypeScript of the
+# workspace application into sdk/extension/dist.
+sdk-extension: web/node_modules/.bin/tsc
+	web/node_modules/.bin/tsc -p sdk/extension
+
+web/node_modules/.bin/tsc:
+	cd web && npm ci --no-audit --no-fund
+
+# One zip per Web extension in dist/extensions (the reference extensions
+# and the examples), and dist/test-extensions for the browser tests.
+extensions: sdk-extension
+	extensions/build.sh
 
 generate: tools/templ/bin/templ
 	tools/templ/bin/templ generate
 
+# The SDK of the plugins and the plugins are modules of their own: the
+# patterns of the root module do not reach them.
+PLUGIN_MODULES := sdk/plugin plugins
+
 test:
 	go test ./...
+	for m in $(PLUGIN_MODULES); do (cd $$m && go test ./...) || exit 1; done
 
 lint:
 	go vet ./...
 	golangci-lint run ./...
+	for m in $(PLUGIN_MODULES); do (cd $$m && go vet ./... && golangci-lint run --config $(CURDIR)/.golangci.yml ./...) || exit 1; done
+
+# The server plugins, static binaries in dist/plugins with their checksums,
+# for the descriptors of LIGHTNESS_PLUGINS_DIR.
+PLUGINS_DIST := dist/plugins
+PLUGIN_BINARIES := render-pdf counter crash echo escape incompatible slow wordcount
+
+plugins:
+	mkdir -p $(PLUGINS_DIST)
+	cd plugins && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(CURDIR)/$(PLUGINS_DIST)/ ./render-pdf ./examples/...
+	cd $(PLUGINS_DIST) && sha256sum $(PLUGIN_BINARIES) > SHA256SUMS
+
+# The code of the lightness.plugin.v1 contract, committed in
+# sdk/plugin/pluginv1. It needs protoc; proto-tools installs the two Go
+# generators in GOPATH/bin.
+PROTOC_GEN_GO_VERSION ?= v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.2
+GOBIN_DIR := $(shell go env GOPATH)/bin
+
+proto-tools:
+	go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+	go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
+
+proto: proto-tools
+	PATH="$(GOBIN_DIR):$$PATH" protoc -I sdk/plugin/proto \
+		--go_out=sdk/plugin --go_opt=module=github.com/bornholm/lightness/sdk/plugin \
+		--go-grpc_out=sdk/plugin --go-grpc_opt=module=github.com/bornholm/lightness/sdk/plugin \
+		lightness/plugin/v1/plugin.proto
 
 tools/templ/bin/templ:
 	mkdir -p tools/templ/bin

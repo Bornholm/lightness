@@ -1,0 +1,245 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/pkg/errors"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
+)
+
+// Effects a server tool may declare. An effect that is not declared is not
+// allowed: the tool is run under what it declared.
+const (
+	EffectRead     = "read"
+	EffectTransmit = "transmit"
+	EffectModify   = "modify_external"
+)
+
+// RemoteTool is a tool a server plugin provides. Its name is qualified and
+// is its identifier in the policies.
+type RemoteTool struct {
+	Name        string         `json:"name"`
+	Plugin      string         `json:"plugin"`
+	Description string         `json:"description"`
+	Input       map[string]any `json:"input"`
+	Effects     []string       `json:"effects"`
+	// Destinations are the places the operator approved for the plugin.
+	Destinations []string `json:"destinations"`
+}
+
+// External tells whether the tool may act outside the instance: send data
+// out, or change something there.
+func (t RemoteTool) External() bool {
+	return slices.Contains(t.Effects, EffectTransmit) || slices.Contains(t.Effects, EffectModify)
+}
+
+// ProducedFile is a file a tool returns. It goes back to the browser, which
+// writes it through the mutation layer if the user wants it.
+type ProducedFile struct {
+	Name      string `json:"name"`
+	MediaType string `json:"media_type"`
+	Data      []byte `json:"data"`
+}
+
+// RemoteResult is what a plugin returns for one call.
+type RemoteResult struct {
+	Content string
+	Files   []ProducedFile
+}
+
+// RemoteFailureKind says how a call of a plugin failed.
+type RemoteFailureKind string
+
+const (
+	// RemoteUnavailable and RemoteInvalid mean the plugin was not
+	// reached. With the other kinds it may have started to act.
+	RemoteUnavailable RemoteFailureKind = "unavailable"
+	RemoteInvalid     RemoteFailureKind = "invalid_arguments"
+	RemoteBudget      RemoteFailureKind = "budget_exceeded"
+	RemoteCancelled   RemoteFailureKind = "cancelled"
+	RemoteCrashed     RemoteFailureKind = "crashed"
+	// RemoteFailed means the tool ran to its end and reported an error.
+	RemoteFailed RemoteFailureKind = "tool_failed"
+)
+
+// RemoteFailure is the error of a call that did not return a result.
+type RemoteFailure struct {
+	Kind       RemoteFailureKind
+	IncidentID string
+	// Detail is safe to show to the model: it never holds arguments.
+	Detail string
+}
+
+func (e *RemoteFailure) Error() string {
+	return "server tool failure: " + string(e.Kind)
+}
+
+// Reached tells whether the plugin may have started to act.
+func (e *RemoteFailure) Reached() bool {
+	return e.Kind != RemoteUnavailable && e.Kind != RemoteInvalid
+}
+
+// Plugin states, as the administration shows them.
+const (
+	PluginReady       = "ready"
+	PluginUnavailable = "unavailable"
+	PluginRefused     = "refused"
+)
+
+// PluginStatus is a deployed plugin as the administrator sees it. Deploying
+// is the operator's: nothing here uploads a binary or names a command.
+type PluginStatus struct {
+	ID      string
+	Version string
+	SHA256  string
+	State   string
+	// Reason says why a plugin is not ready.
+	Reason     string
+	IncidentID string
+	// Insecure is true when the plugin runs without the isolation the
+	// supervisor is meant to apply. Development only.
+	Insecure     bool
+	Destinations []string
+	Tools        []RemoteTool
+}
+
+// RemoteTools is the supervisor of the server plugins, as the kernel sees
+// it. The loop of the agent depends on this, not on how plugins are run.
+type RemoteTools interface {
+	// Plugins lists every deployed plugin, usable or not.
+	Plugins() []PluginStatus
+	// Tools lists the tools of the plugins that are ready.
+	Tools() []RemoteTool
+	// Invoke runs one bounded call. It gives the plugin the arguments and
+	// nothing else: no token, no user, no storage.
+	Invoke(ctx context.Context, tool string, arguments json.RawMessage, correlationID string) (*RemoteResult, error)
+}
+
+// remoteName is the name of a server tool as the model sees it: providers
+// accept letters, digits, dashes and underscores only.
+func remoteName(qualified string) string {
+	return strings.ReplaceAll(qualified, ".", "_")
+}
+
+const (
+	unknownExternal = "The state of this external action is unknown: it was interrupted or failed after it started, and it may or may not have taken effect. It was not retried. Tell the user, and do not call it again unless the user asks."
+	declinedAction  = "The user declined this action. It was not run."
+)
+
+// invokeRemote runs a tool of a plugin and records its result. Whether the
+// tool may be used at all was checked just before, against the policy as it
+// is now.
+func (c *Conversations) invokeRemote(ctx context.Context, turn *model.Turn, call pendingCall, tool Tool, confirmed bool) (*ToolOutcome, error) {
+	remote := *tool.Remote
+	record := func(content string, status model.ToolStatus) (*ToolOutcome, error) {
+		message, replayed, err := c.appendResult(context.WithoutCancel(ctx), turn, call, content, status)
+		if err != nil {
+			return nil, err
+		}
+
+		return &ToolOutcome{Message: message, Replayed: replayed}, nil
+	}
+
+	if remote.External() {
+		if len(remote.Destinations) == 0 {
+			return record(fmt.Sprintf("The tool %q acts outside this instance and no destination was approved for it. It was not run.", call.Call.Name), model.ToolRefused)
+		}
+
+		if !confirmed {
+			return nil, errors.WithStack(&TurnError{Code: ConfirmationRequired, Message: "Cet outil agit à l'extérieur de l'instance. Confirmez l'action avant qu'elle soit lancée."})
+		}
+	}
+
+	id := resultID(turn.ID, call.Assistant.Seq, call.Call.ID)
+
+	// The call is written down before it starts. If it is asked again
+	// with no result recorded, the first attempt was cut short: an
+	// external action is never run twice on that account.
+	err := c.Store.BeginInvocation(ctx, &model.Invocation{
+		ID: id, WorkspaceID: turn.WorkspaceID, TurnID: turn.ID, Tool: remote.Name, External: remote.External(), StartedAt: c.now(),
+	})
+	if errors.Is(err, port.ErrConflict) && remote.External() {
+		return record(unknownExternal, model.ToolUnknown)
+	}
+
+	if err != nil && !errors.Is(err, port.ErrConflict) {
+		return nil, errors.WithStack(err)
+	}
+
+	arguments := json.RawMessage(call.Call.Arguments)
+	if strings.TrimSpace(call.Call.Arguments) == "" {
+		arguments = json.RawMessage("{}")
+	}
+
+	result, err := c.Remote.Invoke(ctx, remote.Name, arguments, id)
+	if err != nil {
+		var failure *RemoteFailure
+		if !errors.As(err, &failure) {
+			failure = &RemoteFailure{Kind: RemoteCrashed}
+
+			if ctx.Err() != nil {
+				failure.Kind = RemoteCancelled
+			}
+		}
+
+		switch {
+		case remote.External() && failure.Reached() && failure.Kind != RemoteFailed:
+			return record(unknownExternal, model.ToolUnknown)
+		case failure.Kind == RemoteCancelled:
+			// Stopping the turn answers the call itself.
+			return nil, errors.WithStack(context.Canceled)
+		case failure.Kind == RemoteFailed:
+			return record("The tool reported an error: "+failure.Detail, model.ToolError)
+		case failure.Kind == RemoteInvalid:
+			return record("The arguments were refused before the tool ran: "+failure.Detail, model.ToolError)
+		case failure.IncidentID != "":
+			return record("The tool is unavailable (incident "+failure.IncidentID+"). Nothing was written. Do not retry it now.", model.ToolError)
+		default:
+			return record("The tool is unavailable. Nothing was written.", model.ToolError)
+		}
+	}
+
+	// A stop may have landed while the tool ran: a late result is dropped.
+	if current, err := c.Store.GetTurn(ctx, turn.WorkspaceID, turn.ID); err != nil || !current.Status.Open() {
+		return nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours. Le résultat n'a pas été enregistré."})
+	}
+
+	content := result.Content
+	for _, file := range result.Files {
+		content += fmt.Sprintf("\n[The tool produced the file %q (%s, %d bytes). It was offered to the user, who decides whether to save it in the workspace.]", file.Name, file.MediaType, len(file.Data))
+	}
+
+	outcome, err := record(strings.TrimSpace(content), model.ToolOK)
+	if err != nil {
+		return nil, err
+	}
+
+	// The files go to the tab that asked, once: a replay has none.
+	if !outcome.Replayed {
+		outcome.Files = result.Files
+	}
+
+	return outcome, nil
+}
+
+// DeclineServerTool records that the user refused an action that needed a
+// confirmation. The tool is not run.
+func (c *Conversations) DeclineServerTool(ctx context.Context, principal *Principal, workspaceID, turnID, callID string) (*ToolOutcome, error) {
+	_, turn, call, outcome, err := c.resolveCall(ctx, principal, workspaceID, turnID, callID, model.ToolServer)
+	if err != nil || outcome != nil {
+		return outcome, err
+	}
+
+	message, replayed, err := c.appendResult(ctx, turn, call, declinedAction, model.ToolRefused)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ToolOutcome{Message: message, Replayed: replayed}, nil
+}

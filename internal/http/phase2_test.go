@@ -74,13 +74,17 @@ type storageApp struct {
 
 // newStorageApp starts an application whose only storage location is the
 // given connector, with failures on demand.
-func newStorageApp(t *testing.T, kind string) *storageApp {
+func newStorageApp(t *testing.T, kind string, extra ...func(opts *httpserver.Options)) *storageApp {
 	t.Helper()
 
 	faulty := &testkit.Faulty{Connector: connectors[kind](t)}
 
 	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) {
 		opts.Workspaces.Connectors = testkit.StaticFactory{Connector: faulty}
+
+		for _, customize := range extra {
+			customize(opts)
+		}
 	})
 
 	location := &model.StorageLocation{Name: "Stockage de test", Kind: kind, Enabled: true}

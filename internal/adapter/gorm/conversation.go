@@ -165,7 +165,7 @@ func (s *Store) AppendMessage(ctx context.Context, message *model.Message) error
 	return translate(err)
 }
 
-func (s *Store) AppendAnswer(ctx context.Context, message *model.Message, afterSeq int) error {
+func (s *Store) AppendAnswer(ctx context.Context, message *model.Message, afterSeq int, interactions []*model.Interaction) error {
 	if message.ID == "" {
 		message.ID = uuid.NewString()
 	}
@@ -191,10 +191,114 @@ func (s *Store) AppendAnswer(ctx context.Context, message *model.Message, afterS
 
 		message.Seq = seq
 
-		return tx.Create(message).Error
+		if err := tx.Create(message).Error; err != nil {
+			return err
+		}
+
+		waits := false
+
+		for _, interaction := range interactions {
+			if err := tx.Create(interaction).Error; err != nil {
+				return err
+			}
+
+			waits = waits || (interaction.Blocking && interaction.Status == model.InteractionPending)
+		}
+
+		if !waits {
+			return nil
+		}
+
+		return tx.Model(&model.Turn{}).Where("id = ?", message.TurnID).Update("status", model.TurnWaitingInteraction).Error
 	})
 
 	return translate(err)
+}
+
+func (s *Store) GetInteraction(ctx context.Context, workspaceID, id string) (*model.Interaction, error) {
+	var interaction model.Interaction
+	if err := s.db.WithContext(ctx).First(&interaction, "workspace_id = ? AND id = ?", workspaceID, id).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &interaction, nil
+}
+
+func (s *Store) ListInteractions(ctx context.Context, workspaceID string) ([]model.Interaction, error) {
+	var interactions []model.Interaction
+	if err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("created_at, id").Find(&interactions).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return interactions, nil
+}
+
+func (s *Store) CloseInteraction(ctx context.Context, interaction *model.Interaction, result *model.Message, holder string) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, interaction.WorkspaceID); err != nil {
+			return err
+		}
+
+		// The move from pending is what makes an answer count once:
+		// whoever comes second changes no row and records nothing.
+		moved := tx.Model(&model.Interaction{}).
+			Where("id = ? AND status = ?", interaction.ID, model.InteractionPending).
+			Updates(map[string]any{"status": interaction.Status, "response": interaction.Response, "closed_at": interaction.ClosedAt})
+		if moved.Error != nil {
+			return moved.Error
+		}
+
+		if moved.RowsAffected == 0 {
+			return port.ErrConflict
+		}
+
+		seq, err := nextSeq(tx, result.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		result.Seq = seq
+
+		if err := tx.Create(result).Error; err != nil {
+			return err
+		}
+
+		var awaited int64
+
+		err = tx.Model(&model.Interaction{}).
+			Where("turn_id = ? AND status = ? AND blocking = ?", interaction.TurnID, model.InteractionPending, true).
+			Count(&awaited).Error
+		if err != nil || awaited > 0 {
+			return err
+		}
+
+		return tx.Model(&model.Turn{}).
+			Where("id = ? AND status = ?", interaction.TurnID, model.TurnWaitingInteraction).
+			Updates(map[string]any{"status": model.TurnRunning, "holder": holder}).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) CancelInteractions(ctx context.Context, turnID string, now time.Time) error {
+	err := s.db.WithContext(ctx).Model(&model.Interaction{}).
+		Where("turn_id = ? AND status = ?", turnID, model.InteractionPending).
+		Updates(map[string]any{"status": model.InteractionCancelled, "closed_at": now}).Error
+
+	return translate(err)
+}
+
+func (s *Store) BeginInvocation(ctx context.Context, invocation *model.Invocation) error {
+	return translate(s.db.WithContext(ctx).Create(invocation).Error)
+}
+
+func (s *Store) GetInvocation(ctx context.Context, id string) (*model.Invocation, error) {
+	var invocation model.Invocation
+	if err := s.db.WithContext(ctx).First(&invocation, "id = ?", id).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &invocation, nil
 }
 
 func (s *Store) GetMessage(ctx context.Context, id string) (*model.Message, error) {
@@ -257,7 +361,7 @@ func (s *Store) SaveAgentState(ctx context.Context, state *model.AgentState) err
 
 func (s *Store) DeleteConversation(ctx context.Context, workspaceID string) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, table := range []any{&model.Message{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}} {
+		for _, table := range []any{&model.Message{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}, &model.Interaction{}, &model.Invocation{}} {
 			if err := tx.Where("workspace_id = ?", workspaceID).Delete(table).Error; err != nil {
 				return err
 			}

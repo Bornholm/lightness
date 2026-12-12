@@ -1,9 +1,12 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+
+	"github.com/pkg/errors"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/service"
@@ -16,6 +19,7 @@ func (s *Server) mountConversation() {
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/steps", s.Authenticated(s.handleTurnStep))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-results", s.Authenticated(s.handleToolResult))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-calls/{call}/invoke", s.Authenticated(s.handleToolInvoke))
+	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-calls/{call}/decline", s.Authenticated(s.handleToolDecline))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/stop", s.Authenticated(s.handleTurnStop))
 }
 
@@ -70,6 +74,11 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		messages = append(messages, toMessageJSON(&view.Messages[i]))
 	}
 
+	interactions := make([]interactionJSON, 0, len(view.Interactions))
+	for i := range view.Interactions {
+		interactions = append(interactions, toInteractionJSON(&view.Interactions[i]))
+	}
+
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"workspace": toWorkspaceJSON(view.Workspace),
 		"manifest":  view.Manifest,
@@ -81,6 +90,9 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"models":    view.Models,
 		"skills":    view.Skills,
 		"limits":    view.Limits,
+
+		"extensions":   view.Extensions,
+		"interactions": interactions,
 	})
 }
 
@@ -175,6 +187,10 @@ func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
 		_ = sse.Send("message", toMessageJSON(&result.Refused[i]))
 	}
 
+	for i := range result.Interactions {
+		_ = sse.Send("interaction", toInteractionJSON(&result.Interactions[i]))
+	}
+
 	_ = sse.Send("done", map[string]any{"turn": toTurnJSON(result.Turn)})
 }
 
@@ -185,7 +201,14 @@ func (s *Server) writeOutcome(w http.ResponseWriter, r *http.Request, outcome *s
 		return
 	}
 
-	WriteJSON(w, http.StatusOK, map[string]any{"message": toMessageJSON(outcome.Message), "replayed": outcome.Replayed})
+	body := map[string]any{"message": toMessageJSON(outcome.Message), "replayed": outcome.Replayed}
+	if len(outcome.Files) > 0 {
+		// The bytes are base64 in JSON: the tab writes them through the
+		// mutation layer if the user keeps the file.
+		body["files"] = outcome.Files
+	}
+
+	WriteJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) handleToolResult(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +231,20 @@ func (s *Server) handleToolInvoke(w http.ResponseWriter, r *http.Request) {
 	principal := PrincipalFrom(r.Context())
 	started := s.Access.Clock()
 
-	outcome, err := s.Conversations.InvokeServerTool(r.Context(), principal, r.PathValue("id"), r.PathValue("turn"), r.PathValue("call"))
+	var req struct {
+		// Confirmed says the user agreed to an action that needs it.
+		Confirmed bool `json:"confirmed"`
+	}
+
+	if r.ContentLength != 0 {
+		if err := DecodeJSON(w, r, 1<<10, &req); err != nil {
+			s.WriteError(w, r, err)
+
+			return
+		}
+	}
+
+	outcome, err := s.Conversations.InvokeServerTool(r.Context(), principal, r.PathValue("id"), r.PathValue("turn"), r.PathValue("call"), req.Confirmed)
 
 	entry := &model.AuditEntry{
 		Actor: principal.User.ID, WorkspaceID: r.PathValue("id"), Action: "tool.invoke", Target: r.PathValue("call"),
@@ -226,8 +262,32 @@ func (s *Server) handleToolInvoke(w http.ResponseWriter, r *http.Request) {
 		entry.Status = string(outcome.Message.ToolStatus)
 	}
 
+	var turnErr *service.TurnError
+	if errors.As(err, &turnErr) && turnErr.Code == service.ConfirmationRequired {
+		entry.Decision, entry.Status = "confirmation_required", "pending"
+	}
+
+	if req.Confirmed && err == nil {
+		entry.Decision = "confirmed"
+	}
+
 	if outcome == nil || !outcome.Replayed {
-		_ = s.Audit.AppendAudit(r.Context(), entry)
+		// The request may be gone: the trace is written anyway.
+		_ = s.Audit.AppendAudit(context.WithoutCancel(r.Context()), entry)
+	}
+
+	s.writeOutcome(w, r, outcome, err)
+}
+
+func (s *Server) handleToolDecline(w http.ResponseWriter, r *http.Request) {
+	principal := PrincipalFrom(r.Context())
+
+	outcome, err := s.Conversations.DeclineServerTool(r.Context(), principal, r.PathValue("id"), r.PathValue("turn"), r.PathValue("call"))
+	if err == nil && !outcome.Replayed {
+		_ = s.Audit.AppendAudit(r.Context(), &model.AuditEntry{
+			Actor: principal.User.ID, WorkspaceID: r.PathValue("id"), Action: "tool.invoke", Target: outcome.Message.ToolName,
+			Decision: "declined", Status: "refused", StartedAt: s.Access.Clock(),
+		})
 	}
 
 	s.writeOutcome(w, r, outcome, err)
