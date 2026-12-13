@@ -1,0 +1,73 @@
+# Release of lightness: static binaries and a container image. Run by
+# .github/workflows/ci.yml; locally, "goreleaser release --snapshot --clean"
+# builds everything without publishing.
+version: 2
+
+project_name: lightness
+
+# dist/ already holds the extension packages and the plugins.
+dist: release
+
+before:
+  hooks:
+    # What the binary embeds: generated pages, the WebAssembly module, the
+    # workspace application and the default extensions.
+    - make generate wasm web extensions
+
+builds:
+  - id: lightness
+    main: ./cmd/lightness
+    binary: lightness
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+
+archives:
+  - formats:
+      - tar.gz
+    files:
+      - LICENSE
+      - README.md
+      - docs/*.md
+      - .env.dist
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs"
+      - "^test"
+      - "^ci"
+
+dockers_v2:
+  - images:
+      - ghcr.io/bornholm/lightness
+    tags:
+      - "{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    annotations:
+      "org.opencontainers.image.title": "{{ .ProjectName }}"
+      "org.opencontainers.image.description": "Espace de travail conversationnel auto-hébergeable"
+      "org.opencontainers.image.source": "{{ .GitURL }}"
+      "org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "org.opencontainers.image.version": "{{ .Version }}"
+      "org.opencontainers.image.created": "{{ .Date }}"
+      "org.opencontainers.image.licenses": "AGPL-3.0-or-later"

@@ -57,6 +57,23 @@ Le premier administrateur se connecte avec l'adresse listée dans `LIGHTNESS_BOO
 
 Le rôle `admin` n'autorise lui aussi que ce que sa politique publie. Un administrateur qui veut créer des workspaces doit donc publier une politique pour le rôle `admin`. Le détail est dans [docs/exploitation.md](docs/exploitation.md).
 
+## Image Docker et binaires publiés
+
+Chaque tag `v*` publie, par GoReleaser, des binaires statiques pour Linux et macOS (amd64 et arm64) et l'image `ghcr.io/bornholm/lightness` pour Linux. L'image écoute sur le port 3000, tourne sans privilège et garde sa base SQLite dans le volume `/data`.
+
+```sh
+docker run -d --name lightness -p 3000:3000 -v lightness-data:/data \
+  -e LIGHTNESS_HTTP_BASE_URL=https://lightness.exemple.fr \
+  -e LIGHTNESS_IDPS=forge \
+  -e LIGHTNESS_IDP_FORGE_ISSUER=https://forge.exemple.fr/ \
+  -e LIGHTNESS_IDP_FORGE_CLIENT_ID=identifiant-du-client \
+  -e LIGHTNESS_IDP_FORGE_CLIENT_SECRET_REF=file:/run/secrets/forge-client-secret \
+  -e LIGHTNESS_BOOTSTRAP_ADMINS=admin@exemple.fr \
+  ghcr.io/bornholm/lightness:latest
+```
+
+Un emplacement de stockage local doit pointer dans `/data` ou dans un autre volume monté. L'image ne contient aucun plugin serveur. Pour construire les mêmes artefacts sans rien publier, lancez `goreleaser release --snapshot --clean`. Ils arrivent dans `release/`.
+
 ## Serveur de développement
 
 `internal/devserver/dev_test.go` démarre une instance complète sur des faux. Un fournisseur d'identité connecte sans rien demander, un faux modèle répond selon un script et un stockage local temporaire garde les fichiers.
