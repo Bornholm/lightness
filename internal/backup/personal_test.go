@@ -156,6 +156,32 @@ func TestPersonalLocation(t *testing.T) {
 		t.Fatalf("verify: %+v, %v", report, err)
 	}
 
+	// What is wrong on a personal location is reported apart and does not
+	// fail the verification: here the location cannot be opened, then one
+	// of its files is gone.
+	report, err = backup.Verify(ctx, dst, factory(""), backup.VerifyOptions{})
+	if err != nil || !report.OK() || report.Clean() {
+		t.Fatalf("verify without the key: %+v, %v", report, err)
+	}
+
+	if down := report.Personal.Unreachable; len(down) != 1 || down[0].StorageID != location.ID || down[0].OwnerID != user.ID {
+		t.Fatalf("personal unreachable: %+v", report.Personal)
+	}
+
+	connector, err := same.Open(ctx, restored)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := connector.Delete(ctx, objectKey(created.Workspace.ID, digest(content))); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	report, err = backup.Verify(ctx, dst, same, backup.VerifyOptions{})
+	if err != nil || !report.OK() || len(report.Personal.Problems) != 1 || len(report.Personal.Problems[0].Missing) != 1 {
+		t.Fatalf("verify with a missing file: %+v, %v", report, err)
+	}
+
 	// A workspace of somebody else that points at the location, which only
 	// an altered database holds, is reported, not read.
 	intruder := &model.Workspace{ID: "intrus", OwnerID: "bob", Name: "Intrus", StorageID: location.ID, Status: model.WorkspaceActive, Revision: 2}

@@ -316,14 +316,35 @@ func printReport(w io.Writer, report *backup.Report, deep bool) {
 
 	fmt.Fprintf(w, "Vérification (%s) : %d espaces de travail actifs, %d objets contrôlés.\n", mode, report.Workspaces, report.Objects)
 
-	for _, down := range report.Unreachable {
-		fmt.Fprintf(w, "Emplacement injoignable %s (%s) : %s. Espaces non vérifiés : %d.\n", down.StorageID, down.Name, down.Reason, len(down.Workspaces))
+	printFindings(w, report.Unreachable, report.Problems)
+
+	if !report.Personal.Empty() {
+		fmt.Fprintln(w, "Emplacements personnels (à la charge de leurs propriétaires, sans effet sur le code de sortie) :")
+		printFindings(w, report.Personal.Unreachable, report.Personal.Problems)
+	}
+
+	switch {
+	case report.Clean():
+		fmt.Fprintln(w, "Aucun problème détecté.")
+	case report.OK():
+		fmt.Fprintln(w, "Aucun problème détecté sur les emplacements de l'instance.")
+	}
+}
+
+func printFindings(w io.Writer, unreachable []backup.UnreachableLocation, problems []backup.WorkspaceProblems) {
+	for _, down := range unreachable {
+		owner := ""
+		if down.OwnerID != "" {
+			owner = ", propriétaire " + down.OwnerID
+		}
+
+		fmt.Fprintf(w, "Emplacement injoignable %s (%s%s) : %s. Espaces non vérifiés : %d.\n", down.StorageID, down.Name, owner, down.Reason, len(down.Workspaces))
 		for _, id := range down.Workspaces {
 			fmt.Fprintf(w, "  espace %s\n", id)
 		}
 	}
 
-	for _, ws := range report.Problems {
+	for _, ws := range problems {
 		fmt.Fprintf(w, "Espace %s (emplacement %s) :\n", ws.WorkspaceID, ws.StorageID)
 		if ws.Error != "" {
 			fmt.Fprintf(w, "  manifeste illisible : %s\n", ws.Error)
@@ -337,9 +358,5 @@ func printReport(w io.Writer, report *backup.Report, deep bool) {
 		for _, p := range ws.Unreadable {
 			fmt.Fprintf(w, "  illisible : %s (%s) : %s\n", p.Path, p.SHA256, p.Detail)
 		}
-	}
-
-	if report.OK() {
-		fmt.Fprintln(w, "Aucun problème détecté.")
 	}
 }

@@ -465,7 +465,7 @@ Un utilisateur déclare son propre stockage distant et choisit, à la création 
 - L'administrateur ne voit pas les emplacements personnels. Aucune page ne les montrait naturellement, donc il n'y a pas de compte par utilisateur. Il en voit seulement l'identifiant dans le journal d'audit et dans les nettoyages en échec.
 - La version de schéma des sauvegardes passe à 4.
 - Comme pour un emplacement de l'administrateur, la création d'un workspace vide sur un service injoignable réussit. Seules les écritures échouent, et rien n'atteint le service refusé.
-- `backup` ne lit jamais un emplacement personnel. L'archive garde la ligne de l'emplacement, avec ses secrets toujours chiffrés, et aucun de ses fichiers, qui restent sur le service de l'utilisateur. La commande liste les workspaces concernés. `restore` recharge les lignes sans ouvrir l'emplacement, donc sans sa clé ni son service. `verify` contrôle les fichiers chez l'utilisateur. Un workspace qui pointe vers l'emplacement personnel d'un autre est signalé et jamais lu.
+- `backup` ne lit jamais un emplacement personnel. L'archive garde la ligne de l'emplacement, avec ses secrets toujours chiffrés, et aucun de ses fichiers, qui restent sur le service de l'utilisateur. La commande liste les workspaces concernés. `restore` recharge les lignes sans ouvrir l'emplacement, donc sans sa clé ni son service. `verify` contrôle les fichiers chez l'utilisateur et range ses constats dans une section à part, qui ne change pas le code de sortie. Un workspace qui pointe vers l'emplacement personnel d'un autre est signalé parmi les problèmes de l'instance et jamais lu.
 
 #### Décisions à confirmer
 

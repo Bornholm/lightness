@@ -37,7 +37,7 @@ The files of a workspace on a personal location stay on the storage service of i
 
 - `backup` puts the row of the location in the archive, with its secrets still encrypted, and none of its files. It lists on the standard error the workspaces it left out. Backing up those files is up to their owner.
 - `restore` loads the rows as they are. The workspaces find their files where they were, on the service of the user. With another encryption key, the owner enters the secrets of the location again.
-- `verify` checks the files on the service of the user, through the network guard. An unreachable service shows in the list of unreachable locations. A workspace that points at the personal location of another user is reported as a problem and not read.
+- `verify` checks the files on the service of the user, through the network guard. It lists what it finds there in a section of its own, with the owner of each unreachable location, and these findings do not change the exit code: the operator runs neither that service nor its backups. A workspace that points at the personal location of another user is a fault of the database. `verify` reports it with the problems of the instance, does not read it, and exits with code 1.
 
 ### Personal MCP credentials
 
@@ -77,7 +77,7 @@ The command opens the database and updates its schema like the server does. Run 
 lightness verify -deep
 ```
 
-The report goes to standard output. It lists the unreachable locations and the workspaces they prevent from being checked. Then, for each failing workspace, it lists the missing, altered or unreadable files. It ends with "Aucun problème détecté." ("No problem found.") when all is well, with exit code 0. The code is 1 as soon as a problem is found.
+The report goes to standard output. It lists the unreachable locations and the workspaces they prevent from being checked. Then, for each failing workspace, it lists the missing, altered or unreadable files. A section on personal storage locations follows when one of them has a finding. The report ends with "Aucun problème détecté." ("No problem found.") when all is well, with exit code 0. The code is 1 as soon as a location of the instance has a problem. A finding on a personal location alone leaves the code at 0.
 
 Run `verify` after a restore, after an upgrade, and from time to time to detect a loss in a location.
 

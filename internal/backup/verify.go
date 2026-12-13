@@ -29,17 +29,40 @@ type Report struct {
 	Unreachable []UnreachableLocation
 	// Workspaces with at least one problem, sorted by identifier.
 	Problems []WorkspaceProblems
+	// Personal holds what is wrong on the personal storage locations of
+	// users. The operator runs neither these services nor their backups,
+	// so these findings do not make the verification fail.
+	Personal PersonalReport
 }
 
-// OK reports whether nothing is wrong.
+// PersonalReport lists the findings on personal storage locations.
+type PersonalReport struct {
+	Unreachable []UnreachableLocation
+	Problems    []WorkspaceProblems
+}
+
+// Empty reports whether no personal location has a finding.
+func (p *PersonalReport) Empty() bool {
+	return len(p.Unreachable) == 0 && len(p.Problems) == 0
+}
+
+// OK reports whether nothing is wrong on the storage locations of the
+// instance. Findings on personal locations do not count.
 func (r *Report) OK() bool {
 	return len(r.Unreachable) == 0 && len(r.Problems) == 0
+}
+
+// Clean reports whether nothing is wrong anywhere, personal locations
+// included.
+func (r *Report) Clean() bool {
+	return r.OK() && r.Personal.Empty()
 }
 
 // UnreachableLocation is a storage location Verify could not use.
 type UnreachableLocation struct {
 	StorageID  string
 	Name       string
+	OwnerID    string
 	Reason     string
 	Workspaces []string
 }
@@ -79,6 +102,10 @@ type location struct {
 	reason    string
 }
 
+func (l *location) personal() bool {
+	return l.model != nil && l.model.Personal()
+}
+
 type objectState int
 
 const (
@@ -93,6 +120,9 @@ const (
 // workspace exists in its storage location with the right size and, in
 // deep mode, the right digest. It only returns an error when the database
 // cannot be read; everything wrong with the storage ends up in the report.
+// What is wrong on a personal location goes to Report.Personal, except a
+// workspace that points at the location of another user: that one is a
+// fault of the database and counts as a problem of the instance.
 func Verify(ctx context.Context, store port.WorkspaceStore, factory port.ConnectorFactory, opts VerifyOptions) (*Report, error) {
 	workspaces, err := store.ListWorkspacesByStatus(ctx, model.WorkspaceActive)
 	if err != nil {
@@ -108,11 +138,12 @@ func Verify(ctx context.Context, store port.WorkspaceStore, factory port.Connect
 	markDown := func(loc *location, storageID, workspaceID string) {
 		down, ok := unreachable[storageID]
 		if !ok {
-			name := ""
+			down = &UnreachableLocation{StorageID: storageID, Reason: loc.reason}
 			if loc.model != nil {
-				name = loc.model.Name
+				down.Name = loc.model.Name
+				down.OwnerID = loc.model.OwnerID
 			}
-			down = &UnreachableLocation{StorageID: storageID, Name: name, Reason: loc.reason}
+
 			unreachable[storageID] = down
 		}
 		down.Workspaces = append(down.Workspaces, workspaceID)
@@ -154,17 +185,26 @@ func Verify(ctx context.Context, store port.WorkspaceStore, factory port.Connect
 			}
 		}
 
-		if !problems.empty() {
+		switch {
+		case problems.empty():
+		case loc.personal():
+			report.Personal.Problems = append(report.Personal.Problems, problems)
+		default:
 			report.Problems = append(report.Problems, problems)
 		}
 	}
 
-	for _, down := range unreachable {
-		report.Unreachable = append(report.Unreachable, *down)
+	for storageID, down := range unreachable {
+		if locations[storageID].personal() {
+			report.Personal.Unreachable = append(report.Personal.Unreachable, *down)
+		} else {
+			report.Unreachable = append(report.Unreachable, *down)
+		}
 	}
-	sort.Slice(report.Unreachable, func(i, j int) bool {
-		return report.Unreachable[i].StorageID < report.Unreachable[j].StorageID
-	})
+
+	for _, list := range [][]UnreachableLocation{report.Unreachable, report.Personal.Unreachable} {
+		sort.Slice(list, func(i, j int) bool { return list[i].StorageID < list[j].StorageID })
+	}
 
 	return report, nil
 }
