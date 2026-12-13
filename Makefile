@@ -107,7 +107,7 @@ proto: proto-tools
 
 tools/templ/bin/templ:
 	mkdir -p tools/templ/bin
-	GOBIN=$(PWD)/tools/templ/bin go install github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION)
+	GOBIN=$(CURDIR)/tools/templ/bin go install github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION)
 
 clean:
 	rm -rf bin dist
