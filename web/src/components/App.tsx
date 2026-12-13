@@ -1,19 +1,21 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { useController, useMediaQuery } from "../app/hooks";
 import { resolvePanels } from "../lib/extensions";
-import { Composer, Disclosure, Messages } from "./Chat";
-import { BackgroundFrames, ExtensionPanel } from "./Extensions";
-import { Files } from "./Files";
-import { Header } from "./Header";
+import { Composer, Messages } from "./Chat";
+import { BackgroundFrames, ExtensionPanel, ExtensionsView } from "./Extensions";
+import { Editors, Files } from "./Files";
+import { Header, StatusBar } from "./Header";
+import { Icon, type IconName } from "./Icon";
 import { Terminal } from "./Terminal";
 
-type View = "chat" | "files" | "terminal";
+type View = "chat" | "files" | "terminal" | "extensions";
 
-const VIEWS: { id: View; label: string }[] = [
-  { id: "chat", label: "Conversation" },
-  { id: "files", label: "Fichiers" },
-  { id: "terminal", label: "Terminal" },
+const VIEWS: { id: View; label: string; icon: IconName }[] = [
+  { id: "chat", label: "Conversation", icon: "chat" },
+  { id: "files", label: "Fichiers", icon: "files" },
+  { id: "terminal", label: "Terminal", icon: "terminal" },
+  { id: "extensions", label: "Extensions", icon: "extensions" },
 ];
 
 function Notice() {
@@ -37,14 +39,14 @@ function Notice() {
           </button>
         </>
       )}
-      <button type="button" class="btn quiet small notice-close" onClick={() => c.dismissNotice()} aria-label="Fermer le message">
-        ×
+      <button type="button" class="btn ghost icon notice-close" onClick={() => c.dismissNotice()} aria-label="Fermer le message">
+        <Icon name="close" />
       </button>
     </div>
   );
 }
 
-/** Tabs of the narrow view: one panel at a time. */
+/** Tabs of the narrow view, under the content: one view at a time. */
 function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
   const move = (event: KeyboardEvent) => {
     const index = VIEWS.findIndex((v) => v.id === view);
@@ -59,11 +61,12 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
     document.getElementById(`tab-${VIEWS[next].id}`)?.focus();
   };
   return (
-    <div class="ws-tabs" role="tablist" aria-label="Vues du workspace" onKeyDown={move}>
+    <div class="activity ws-tabs" role="tablist" aria-label="Vues du workspace" onKeyDown={move}>
       {VIEWS.map((v) => (
         <button
           key={v.id}
           id={`tab-${v.id}`}
+          class="activity-item"
           type="button"
           role="tab"
           aria-selected={view === v.id}
@@ -71,10 +74,48 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
           tabIndex={view === v.id ? 0 : -1}
           onClick={() => setView(v.id)}
         >
-          {v.label}
+          <Icon name={v.icon} size={22} />
+          <span class="activity-label">{v.label}</span>
         </button>
       ))}
     </div>
+  );
+}
+
+/** What the wide view shows: a side bar or none, the terminal, the conversation. */
+interface Shown {
+  side: "files" | "extensions" | null;
+  terminal: boolean;
+  chat: boolean;
+}
+
+/** The activity bar of the wide view: each button shows or hides a part. */
+function Activity({ shown, toggle }: { shown: Shown; toggle: (view: View) => void }) {
+  const c = useController();
+  const pressed = (view: View) => (view === "chat" ? shown.chat : view === "terminal" ? shown.terminal : shown.side === view);
+  return (
+    <nav class="activity ws-activity" aria-label="Vues du workspace">
+      <div class="activity-group">
+        {VIEWS.map((v) => (
+          <button key={v.id} type="button" class="activity-item" aria-pressed={pressed(v.id)} title={v.label} onClick={() => toggle(v.id)}>
+            <Icon name={v.icon} size={22} />
+            <span class="activity-label">{v.label}</span>
+          </button>
+        ))}
+      </div>
+      <div class="activity-group">
+        {c.config.admin && (
+          <a class="activity-item" href="/admin/affiliations" title="Administration">
+            <Icon name="gear" size={22} />
+            <span class="activity-label">Administration</span>
+          </a>
+        )}
+        <a class="activity-item" href="/" title="Mes workspaces">
+          <Icon name="home" size={22} />
+          <span class="activity-label">Mes workspaces</span>
+        </a>
+      </div>
+    </nav>
   );
 }
 
@@ -82,6 +123,22 @@ export function App() {
   const c = useController();
   const narrow = useMediaQuery("(max-width: 720px)");
   const [view, setView] = useState<View>("chat");
+  // The side bar opens on its own only where it leaves room for the rest.
+  const [shown, setShown] = useState<Shown>(() => ({
+    side: typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches ? "files" : null,
+    terminal: true,
+    chat: true,
+  }));
+  const [open, setOpen] = useState<string[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+
+  // A file that is gone, renamed or removed, closes its tab.
+  const paths = c.phase === "ready" ? c.files().filter((f) => !f.dir).map((f) => f.path).join("\n") : "";
+  useEffect(() => {
+    const known = new Set(paths.split("\n"));
+    setOpen((list) => (list.every((p) => known.has(p)) ? list : list.filter((p) => known.has(p))));
+    setActive((path) => (path && !known.has(path) ? null : path));
+  }, [paths]);
 
   if (c.phase === "loading") {
     return (
@@ -103,6 +160,29 @@ export function App() {
     );
   }
 
+  const openFile = (path: string) => {
+    setOpen((list) => (list.includes(path) ? list : [...list, path]));
+    setActive(path);
+  };
+  const closeFile = (path: string) => {
+    const rest = open.filter((p) => p !== path);
+    setOpen(rest);
+    if (active === path) setActive(narrow ? null : (rest[rest.length - 1] ?? null));
+  };
+  // In the wide view an open file is always shown; in the narrow one the
+  // list of the files comes back until a file is picked again.
+  const file = active ?? (narrow ? null : (open[open.length - 1] ?? null));
+
+  const toggle = (id: View) =>
+    setShown((s) => {
+      if (id === "files" || id === "extensions") return { ...s, side: s.side === id ? null : id };
+      const next = id === "terminal" ? { ...s, terminal: !s.terminal } : { ...s, chat: !s.chat };
+      // Something stays in the middle: the conversation comes back when
+      // nothing else is left, and the terminal when the conversation goes.
+      if (!next.chat && !next.terminal && open.length === 0) return id === "chat" ? { ...next, terminal: true } : { ...next, chat: true };
+      return next;
+    });
+
   // Panels of the extensions: in place of a panel of the kernel, or added
   // to a slot. The kernel's panel comes back if the extension fails.
   const slots = resolvePanels(c.extensions);
@@ -116,10 +196,16 @@ export function App() {
   );
   const side = [...(slots.side.replace ? [slots.side.replace] : []), ...slots.side.extra];
 
-  const panel = (id: View) =>
-    narrow
-      ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}`, hidden: view !== id }
-      : { id: `panel-${id}` };
+  // The same tree serves both views, so that the frames of the extensions
+  // are never moved: only what is hidden changes.
+  const hide = {
+    files: narrow ? view !== "files" || file !== null : shown.side !== "files",
+    extensions: narrow ? view !== "extensions" : shown.side !== "extensions",
+    editor: narrow ? view !== "files" || file === null : open.length === 0,
+    terminal: narrow ? view !== "terminal" : !shown.terminal,
+    chat: narrow ? view !== "chat" : !shown.chat,
+  };
+  const panel = (id: View) => (narrow ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}` } : { id: `panel-${id}` });
 
   return (
     <div class="ws" data-narrow={narrow ? "true" : undefined}>
@@ -127,32 +213,33 @@ export function App() {
         Aller au message
       </a>
       <Header />
-      {narrow && <Tabs view={view} setView={setView} />}
+      {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={shown} toggle={toggle} />}
       <div class="ws-body">
-        <div class="ws-chat" {...panel("chat")}>
+        <aside class="ws-side" aria-label="Fichiers et extensions" hidden={hide.files && hide.extensions}>
+          <div class="ws-side-files" {...panel("files")} hidden={hide.files}>
+            {slot("files", <Files active={file} onOpen={openFile} />)}
+          </div>
+          <div class="ws-side-extensions" {...panel("extensions")} hidden={hide.extensions}>
+            <ExtensionsView side={side} />
+          </div>
+        </aside>
+        <div class="ws-center" hidden={hide.editor && hide.terminal}>
+          <div class="ws-editor" hidden={hide.editor}>
+            <Editors open={open} active={file} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
+          </div>
+          <div class="ws-side-terminal" data-alone={hide.editor ? "true" : undefined} {...panel("terminal")} hidden={hide.terminal}>
+            {slot("terminal", <Terminal narrow={narrow} />)}
+          </div>
+        </div>
+        <div class="ws-chat" {...panel("chat")} hidden={hide.chat}>
           <main class="ws-chat-main" aria-label="Conversation">
             <Notice />
             <Messages />
             <Composer />
-            <Disclosure />
           </main>
         </div>
-        <aside class="ws-side" aria-label="Fichiers et terminal" hidden={narrow && view === "chat"}>
-          <div class="ws-side-files" {...panel("files")}>
-            {slot("files", <Files />)}
-          </div>
-          <div class="ws-side-terminal" {...panel("terminal")}>
-            {slot("terminal", <Terminal />)}
-          </div>
-          {side.length > 0 && (
-            <div class="ws-side-extensions">
-              {side.map((entry) => (
-                <ExtensionPanel key={`${entry.extension.id}/${entry.panel.id}`} entry={entry} />
-              ))}
-            </div>
-          )}
-        </aside>
       </div>
+      <StatusBar file={file} />
       <BackgroundFrames />
     </div>
   );

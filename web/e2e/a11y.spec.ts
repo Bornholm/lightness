@@ -107,7 +107,7 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
   await createWorkspace(page, { name: `Clavier ${Date.now()}` });
 
   // The order of the focus follows the page: the skip link first, then the
-  // header, the conversation, the files and the terminal.
+  // header, the activity bar, the files, the terminal and the conversation.
   const order: string[] = [];
   const unseen: string[] = [];
   for (let i = 0; i < 40; i++) {
@@ -128,7 +128,7 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
       const blurred = look();
       el.focus();
       const name = el.getAttribute("aria-label") || el.textContent?.trim() || el.getAttribute("title") || el.tagName;
-      const zone = el.closest("header") ? "en-tête" : el.closest(".ws-chat") ? "conversation" : el.closest(".ws-side-files") ? "fichiers" : el.closest(".ws-side-terminal") ? "terminal" : "autre";
+      const zone = el.closest("header") ? "en-tête" : el.closest(".ws-activity") ? "activité" : el.closest(".ws-chat") ? "conversation" : el.closest(".ws-side-files") ? "fichiers" : el.closest(".ws-side-terminal") ? "terminal" : "autre";
       return { name: name.slice(0, 40), zone, visible: focused !== blurred };
     });
     if (!step) continue;
@@ -136,7 +136,7 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
     if (!step.visible) unseen.push(step.name);
   }
   const zones = order.filter((zone, i) => zone !== order[i - 1]);
-  expect(zones.slice(0, 5)).toEqual(["autre", "en-tête", "conversation", "fichiers", "terminal"]);
+  expect(zones.slice(0, 6)).toEqual(["autre", "en-tête", "activité", "fichiers", "terminal", "conversation"]);
   expect(unseen, "focus without a visible indicator").toEqual([]);
 
   // Stop is reached with the keyboard while a script runs, and stops it.
@@ -211,4 +211,33 @@ test("axe on the server pages: reported, not enforced", async ({ browser }) => {
     await signInNextAs(admin);
     await context.close();
   }
+});
+
+test("theme: dark and light, kept from page to page, followed by the frames of the extensions", async ({ page }) => {
+  await signIn(page);
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Passer au thème sombre" }).click();
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expectAccessible(page, "accueil et création, thème sombre");
+
+  // The choice is kept in the browser: the workspace page opens dark.
+  const id = await createWorkspace(page, { name: `Thème ${Date.now()}` });
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await send(page, "écris notes.md: bonjour");
+  await expect(conversation(page).locator(".tool-status").first()).toHaveText("ok");
+  await expect.poll(async () => (await session(page, id)).turn.status).toBe("done");
+  await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
+  await expect(page.getByRole("textbox", { name: "Contenu de notes.md" })).toBeVisible();
+  await send(page, "un qcm");
+  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  const qcm = page.frameLocator('iframe[title="QCM : ask"]');
+  await expect(qcm.getByRole("button", { name: "Répondre" })).toBeVisible();
+  await expect(qcm.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expectAccessible(page, "workspace, thème sombre");
+
+  // Back to light: the frame follows without loading again.
+  await page.getByRole("button", { name: "Passer au thème clair" }).click();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await expect(qcm.locator("html")).toHaveAttribute("data-theme", "light");
 });

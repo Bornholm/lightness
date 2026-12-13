@@ -89,7 +89,7 @@ test("chat, files and terminal of a workspace", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Stop" })).toBeDisabled();
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 3/);
   expect(await published(page, id, "notes.md")).toBe("version humaine\n");
-  await page.getByRole("button", { name: "Fermer", exact: true }).click();
+  await page.getByRole("button", { name: "Fermer notes.md" }).click();
   await fileRow(page, "notes.md").click();
   await expect(page.getByRole("textbox", { name: "Contenu de notes.md" })).toHaveValue("version humaine\n");
 

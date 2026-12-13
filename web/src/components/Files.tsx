@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileRow } from "../app/controller";
 import { useController } from "../app/hooks";
 import { checkPath } from "../lib/files";
+import { Icon } from "./Icon";
 
 function formatSize(n: number): string {
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1).replace(".", ",")} Mio`;
@@ -75,13 +76,17 @@ function PathForm({ mode, onDone }: { mode: FormMode; onDone: () => void }) {
   );
 }
 
-function Editor({ path, onClose }: { path: string; onClose: () => void }) {
+/** The characters of Markdown a phone keyboard hides two levels down. */
+const INSERT_KEYS = ["#", "|", "-", "*", "`", "["];
+
+function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boolean; narrow: boolean; onDirty: (path: string, dirty: boolean) => void }) {
   const c = useController();
   const [content, setContent] = useState<string | null>(null);
   const [binary, setBinary] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
+  const id = `editor-${path.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
   useEffect(() => {
     let alive = true;
@@ -106,6 +111,14 @@ function Editor({ path, onClose }: { path: string; onClose: () => void }) {
     if (content !== null) area.current?.focus();
   }, [content === null]);
 
+  useEffect(() => onDirty(path, dirty), [dirty]);
+
+  const change = (value: string) => {
+    setContent(value);
+    setDirty(true);
+    setMessage("");
+  };
+
   const save = async (event: Event) => {
     event.preventDefault();
     if (content === null) return;
@@ -118,47 +131,105 @@ function Editor({ path, onClose }: { path: string; onClose: () => void }) {
     }
   };
 
+  const insert = (text: string) => {
+    const el = area.current;
+    if (!el) return;
+    el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+    change(el.value);
+    el.focus();
+  };
+
+  const parts = path.split("/");
+
   return (
-    <section class="editor" aria-label={`Édition de ${path}`}>
-      <div class="panel-head">
-        <h3 class="mono editor-path">{path}</h3>
-        <button type="button" class="btn quiet small" onClick={onClose}>
-          Fermer
-        </button>
-      </div>
-      {binary && <p class="notice">Ce fichier n'est pas du texte. Téléchargez-le pour l'ouvrir.</p>}
-      {content !== null && (
-        <form class="editor-form" onSubmit={save}>
-          <label>
-            Contenu de {path}
+    <section class="editor" aria-label={`Édition de ${path}`} hidden={hidden}>
+      <form class="editor-form" onSubmit={save}>
+        <div class="editor-bar">
+          <span class="crumbs">
+            {parts.map((part, i) => (
+              <>
+                {i > 0 && <Icon name="chevron" size={12} />}
+                <span>{part}</span>
+              </>
+            ))}
+          </span>
+          <span class="muted editor-state" role="status">
+            {message || (dirty ? "Modifications non appliquées." : "")}
+          </span>
+          {content !== null && (
+            <button class="btn primary small" type="submit" disabled={!dirty || !c.writer}>
+              Enregistrer
+            </button>
+          )}
+        </div>
+        {binary && <p class="notice editor-note">Ce fichier n'est pas du texte. Téléchargez-le pour l'ouvrir.</p>}
+        {content !== null && (
+          <>
+            <label class="sr-only" for={id}>
+              Contenu de {path}
+            </label>
             <textarea
+              id={id}
               ref={area}
               value={content}
               spellcheck={false}
               readOnly={!c.writer}
-              onInput={(e) => {
-                setContent((e.target as HTMLTextAreaElement).value);
-                setDirty(true);
-                setMessage("");
-              }}
+              onInput={(e) => change((e.target as HTMLTextAreaElement).value)}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "s") void save(e);
               }}
             />
-          </label>
-          <div class="row">
-            <button class="btn primary small" type="submit" disabled={!dirty || !c.writer}>
-              Enregistrer
-            </button>
-            <span class="muted" role="status">
-              {message || (dirty ? "Modifications non appliquées." : "")}
-            </span>
-          </div>
-        </form>
-      )}
-      {content === null && !binary && !message && <p class="muted">Lecture…</p>}
-      {content === null && message && <p class="notice danger">{message}</p>}
+            {narrow && c.writer && (
+              <div class="key-row" role="group" aria-label="Insérer un caractère">
+                {INSERT_KEYS.map((key) => (
+                  <button key={key} type="button" class="btn quiet mono" aria-label={`Insérer ${key}`} onClick={() => insert(key)}>
+                    {key}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {content === null && !binary && !message && <p class="muted editor-note">Lecture…</p>}
+        {content === null && message && <p class="notice danger editor-note">{message}</p>}
+      </form>
     </section>
+  );
+}
+
+/**
+ * The files open for editing: one tab each. Every editor stays in the page,
+ * hidden when its tab is not the active one, so that what was typed in it
+ * is still there when the tab comes back.
+ */
+export function Editors({ open, active, narrow, onActivate, onClose, onBack }: { open: string[]; active: string | null; narrow: boolean; onActivate: (path: string) => void; onClose: (path: string) => void; onBack: () => void }) {
+  const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const mark = (path: string, value: boolean) => setDirty((d) => (!!d[path] === value ? d : { ...d, [path]: value }));
+  return (
+    <>
+      <div class="tabs" role="group" aria-label="Fichiers ouverts">
+        {narrow && (
+          <button type="button" class="tab-back" onClick={onBack} aria-label="Revenir aux fichiers" title="Revenir aux fichiers">
+            <Icon name="back" size={18} />
+          </button>
+        )}
+        {open.map((path) => (
+          <div key={path} class="tab" data-active={path === active ? "true" : undefined}>
+            <button type="button" class="tab-name" aria-current={path === active ? "true" : undefined} title={path} onClick={() => onActivate(path)}>
+              <Icon name="files" size={14} />
+              <span>{path.split("/").pop()}</span>
+              {dirty[path] && <span class="tab-dirty" role="img" aria-label="modifié" />}
+            </button>
+            <button type="button" class="tab-close" aria-label={`Fermer ${path}`} title="Fermer" onClick={() => onClose(path)}>
+              <Icon name="close" size={13} />
+            </button>
+          </div>
+        ))}
+      </div>
+      {open.map((path) => (
+        <Editor key={path} path={path} hidden={path !== active} narrow={narrow} onDirty={mark} />
+      ))}
+    </>
   );
 }
 
@@ -173,7 +244,7 @@ function download(name: string, bytes: Uint8Array) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-function Row({ row, onOpen, onRename, onError }: { row: FileRow; onOpen: (path: string) => void; onRename: (path: string) => void; onError: (text: string) => void }) {
+function Row({ row, active, onOpen, onRename, onError }: { row: FileRow; active: boolean; onOpen: (path: string) => void; onRename: (path: string) => void; onError: (text: string) => void }) {
   const c = useController();
   const [menuOpen, setMenuOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -204,15 +275,16 @@ function Row({ row, onOpen, onRename, onError }: { row: FileRow; onOpen: (path: 
   };
 
   return (
-    <li class="file-row" style={{ paddingLeft: `${8 + row.depth * 16}px` }}>
+    <li class="file-row" data-active={active ? "true" : undefined} style={{ paddingLeft: `${10 + row.depth * 14}px` }}>
       {row.dir ? (
         <span class="file-name dir">
-          <span aria-hidden="true">▸ </span>
-          {row.name}/
+          <Icon name="folder" size={15} />
+          <span>{row.name}/</span>
         </span>
       ) : (
-        <button type="button" class="file-name" onClick={() => onOpen(row.path)} aria-label={`Ouvrir ${row.path}`}>
-          {row.name}
+        <button type="button" class="file-name" onClick={() => onOpen(row.path)} aria-label={`Ouvrir ${row.path}`} aria-current={active ? "true" : undefined}>
+          <Icon name="files" size={15} />
+          <span>{row.name}</span>
         </button>
       )}
       <span class="file-meta">
@@ -236,7 +308,7 @@ function Row({ row, onOpen, onRename, onError }: { row: FileRow; onOpen: (path: 
           aria-label={`Actions sur ${row.path}`}
           onClick={() => setMenuOpen(!menuOpen)}
         >
-          <span aria-hidden="true">⋯</span>
+          <Icon name="more" size={16} />
         </button>
         <div class="row-menu-list" id={menuID} hidden={!menuOpen}>
           {!row.dir && (
@@ -263,17 +335,12 @@ function Row({ row, onOpen, onRename, onError }: { row: FileRow; onOpen: (path: 
   );
 }
 
-export function Files() {
+export function Files({ active, onOpen }: { active: string | null; onOpen: (path: string) => void }) {
   const c = useController();
   const [form, setForm] = useState<FormMode | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const rows = c.files();
-
-  useEffect(() => {
-    if (open && !rows.some((r) => r.path === open && !r.dir)) setOpen(null);
-  }, [rows.map((r) => r.path).join("\n")]);
 
   const upload = async (event: Event) => {
     const input = event.target as HTMLInputElement;
@@ -296,27 +363,27 @@ export function Files() {
 
   return (
     <section class="files" aria-labelledby="files-title">
-      <div class="panel-head">
+      <div class="side-head">
         <h2 id="files-title">Fichiers</h2>
-        <div class="row tight">
-          <button type="button" class="btn quiet small" disabled={!c.writer} onClick={() => setForm({ kind: "file" })}>
-            Nouveau fichier
+        <div class="side-actions">
+          <button type="button" class="btn ghost icon" disabled={!c.writer} onClick={() => setForm({ kind: "file" })} aria-label="Nouveau fichier" title="Nouveau fichier">
+            <Icon name="plus" />
           </button>
-          <button type="button" class="btn quiet small" disabled={!c.writer} onClick={() => setForm({ kind: "dir" })}>
-            Nouveau dossier
+          <button type="button" class="btn ghost icon" disabled={!c.writer} onClick={() => setForm({ kind: "dir" })} aria-label="Nouveau dossier" title="Nouveau dossier">
+            <Icon name="folderPlus" />
           </button>
-          <button type="button" class="btn quiet small" disabled={!c.writer} onClick={() => picker.current?.click()}>
-            Importer
+          <button type="button" class="btn ghost icon" disabled={!c.writer} onClick={() => picker.current?.click()} aria-label="Importer" title="Importer des fichiers">
+            <Icon name="upload" />
           </button>
           <input ref={picker} type="file" multiple hidden onChange={upload} aria-hidden="true" tabIndex={-1} />
-          <a class="btn quiet small" href={`${c.api.base}/export.zip`} download>
-            Exporter en zip
+          <a class="btn ghost icon" href={`${c.api.base}/export.zip`} download aria-label="Exporter en zip" title="Exporter en zip : la dernière révision enregistrée">
+            <Icon name="download" />
           </a>
         </div>
       </div>
       {form && <PathForm mode={form} onDone={() => setForm(null)} />}
       {error && (
-        <p class="notice danger" role="alert">
+        <p class="notice danger side-note" role="alert">
           {error}
         </p>
       )}
@@ -325,12 +392,11 @@ export function Files() {
       ) : (
         <ul class="file-list" aria-label="Fichiers du workspace">
           {rows.map((row) => (
-            <Row key={row.path} row={row} onOpen={setOpen} onRename={(from) => setForm({ kind: "rename", from })} onError={setError} />
+            <Row key={row.path} row={row} active={row.path === active} onOpen={onOpen} onRename={(from) => setForm({ kind: "rename", from })} onError={setError} />
           ))}
         </ul>
       )}
       <p class="hint files-hint">L'export contient la dernière révision enregistrée.</p>
-      {open && <Editor key={open} path={open} onClose={() => setOpen(null)} />}
     </section>
   );
 }

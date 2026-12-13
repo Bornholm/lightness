@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useController } from "../app/hooks";
+import { Icon } from "./Icon";
 
-export function Terminal() {
+export function Terminal({ narrow = false }: { narrow?: boolean }) {
   const c = useController();
   const [command, setCommand] = useState("");
   const history = useRef<string[]>([]);
@@ -24,16 +25,21 @@ export function Terminal() {
     await c.runCommand(script);
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
+  /** Moves in the history of the commands: -1 is the one before. */
+  const recall = (step: -1 | 1): boolean => {
     const list = history.current;
-    if (event.key === "ArrowUp" && position.current > 0) {
-      event.preventDefault();
-      position.current--;
-      setCommand(list[position.current]);
-    } else if (event.key === "ArrowDown" && position.current < list.length) {
-      event.preventDefault();
-      position.current++;
-      setCommand(list[position.current] ?? "");
+    const next = position.current + step;
+    if (next < 0 || next > list.length) return false;
+    position.current = next;
+    setCommand(list[next] ?? "");
+    return true;
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "ArrowUp") {
+      if (recall(-1)) event.preventDefault();
+    } else if (event.key === "ArrowDown") {
+      if (recall(1)) event.preventDefault();
     } else if (event.key === "c" && event.ctrlKey && c.terminalBusy) {
       event.preventDefault();
       void c.interruptCommand();
@@ -42,7 +48,7 @@ export function Terminal() {
 
   return (
     <section class="terminal" aria-labelledby="terminal-title">
-      <div class="panel-head">
+      <div class="side-head">
         <h2 id="terminal-title">Terminal</h2>
         <span class="muted">même workspace, {seconds} s par script</span>
       </div>
@@ -70,6 +76,16 @@ export function Terminal() {
           onInput={(e) => setCommand((e.target as HTMLInputElement).value)}
           onKeyDown={onKeyDown}
         />
+        {narrow && (
+          <>
+            <button type="button" class="btn icon" aria-label="Commande précédente" title="Commande précédente" disabled={!c.writer} onClick={() => recall(-1)}>
+              <Icon name="up" />
+            </button>
+            <button type="button" class="btn icon" aria-label="Commande suivante" title="Commande suivante" disabled={!c.writer} onClick={() => recall(1)}>
+              <Icon name="down" />
+            </button>
+          </>
+        )}
         {c.terminalBusy ? (
           <button type="button" class="btn danger small" onClick={() => void c.interruptCommand()}>
             Interrompre

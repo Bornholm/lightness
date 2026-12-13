@@ -67,6 +67,8 @@ const send = (host: ExtensionHost, source: unknown, data: Record<string, unknown
 /** Lets the host answer an async request. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const frameTheme = (frame: FakeFrame) => frame.last("welcome").context.theme;
+
 describe("ExtensionHost", () => {
   it("welcomes a frame with its context and capabilities", () => {
     const host = new ExtensionHost(services());
@@ -77,6 +79,20 @@ describe("ExtensionHost", () => {
       lightness: 1,
       context: { extension: "qcm", mode: "background", capabilities: ["interactions"] },
     });
+  });
+
+  it("gives the theme at the welcome, then to the welcomed frames when it changes", () => {
+    const host = new ExtensionHost(services());
+    const welcomed = new FakeFrame();
+    const silent = new FakeFrame();
+    host.register(welcomed, ext("qcm", ["interactions"]), { mode: "interaction" });
+    host.register(silent, ext("form", ["interactions"]), { mode: "interaction" });
+    send(host, welcomed, { type: "hello", sdk: "1" });
+    // Outside a page, the theme is the light one.
+    expect(frameTheme(welcomed)).toBe("light");
+    host.theme("dark");
+    expect(welcomed.last("event")).toMatchObject({ name: "theme", data: "dark" });
+    expect(silent.posted).toEqual([]);
   });
 
   it("answers a hello that came before the frame was registered (a cached page loads first)", () => {

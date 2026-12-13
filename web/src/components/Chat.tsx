@@ -4,6 +4,7 @@ import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
 import type { Message, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
+import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 
 const STATUS_LABEL: Record<ToolStatus, string> = {
@@ -284,7 +285,7 @@ export function Messages() {
   const lastTurn = c.turn;
 
   return (
-    <div class="messages">
+    <div class="messages" role="region" aria-label="Fil de la conversation" tabIndex={0}>
       <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation" class="messages-log">
         {c.messages.length === 0 && (
           <p class="muted empty">
@@ -313,6 +314,33 @@ export function Messages() {
   );
 }
 
+/** The model of the workspace, picked under the message. */
+function ModelPick() {
+  const c = useController();
+  const models = c.models;
+  const selected = c.workspace.model_id;
+  const known = models.some((m) => m.id === selected);
+  return (
+    <label class="model-pick">
+      <span class="sr-only">Modèle</span>
+      <select
+        id="model-select"
+        value={known ? selected : ""}
+        aria-invalid={c.notice?.pickModel ? "true" : undefined}
+        onChange={(e) => void c.selectModel((e.target as HTMLSelectElement).value)}
+      >
+        {!known && <option value="">{selected ? "Modèle indisponible, choisissez-en un" : "Choisir un modèle"}</option>}
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label} · {m.provider_name}
+            {m.auth_mode === "user_token" ? (m.linked ? " (mon compte)" : " (compte à relier)") : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function Composer() {
   const c = useController();
   const [text, setText] = useState("");
@@ -335,32 +363,36 @@ export function Composer() {
   else if (c.waiting) hint = "L'agent attend votre réponse à une demande de la conversation.";
 
   return (
-    <>
-    <ExtensionActions />
-    <form class="composer" onSubmit={submit} id="composer">
-      <label class="composer-field">
-        Message
-        <textarea
-          ref={area}
-          rows={2}
-          value={text}
-          onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
-          }}
-          aria-describedby="composer-hint"
-          readOnly={!c.writer}
-          placeholder="Demandez quelque chose à l'agent"
-        />
+    <div class="composer-zone">
+      <ExtensionActions />
+      <form class="composer" onSubmit={submit} id="composer">
+        <label class="composer-field">
+          <span class="sr-only">Message</span>
+          <textarea
+            ref={area}
+            rows={2}
+            value={text}
+            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
+            }}
+            aria-describedby="composer-hint"
+            readOnly={!c.writer}
+            placeholder="Demandez quelque chose à l'agent"
+          />
+        </label>
         <span id="composer-hint" class="hint">
           {hint}
         </span>
-      </label>
-      <button class="btn primary" type="submit" disabled={disabled || !text.trim()}>
-        Envoyer
-      </button>
-    </form>
-    </>
+        <div class="composer-foot">
+          <ModelPick />
+          <button class="btn primary icon" type="submit" disabled={disabled || !text.trim()} aria-label="Envoyer" title="Envoyer">
+            <Icon name="send" />
+          </button>
+        </div>
+      </form>
+      <Disclosure />
+    </div>
   );
 }
 

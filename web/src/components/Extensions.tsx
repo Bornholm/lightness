@@ -278,7 +278,7 @@ export function ExtensionPanel({ entry, fallback }: { entry: PanelRef; fallback?
   if (failed && fallback) return <>{fallback}</>;
   return (
     <section class="ext-panel" aria-labelledby={id}>
-      <div class="panel-head">
+      <div class="side-head">
         <h2 id={id}>{entry.panel.title}</h2>
         <span class="hint">
           {entry.extension.name} · priorité {entry.extension.priority}
@@ -320,37 +320,42 @@ export function ExtensionActions() {
   );
 }
 
-/** The menu of the extensions, in the header. */
-export function ExtensionMenu() {
+/**
+ * The view of the extensions: the ones that run in this workspace, the
+ * commands they add and their side panels.
+ */
+export function ExtensionsView({ side }: { side: PanelRef[] }) {
   const c = useController();
-  const [open, setOpen] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
   const menus = entries(c.extensions, "menus");
-  useEffect(() => {
-    if (open) list.current?.querySelector("button")?.focus();
-  }, [open]);
-  if (menus.length === 0) return null;
   return (
-    <div class="row-menu ext-menu" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-      <button type="button" class="btn quiet small" aria-expanded={open} aria-controls="ext-menu-list" onClick={() => setOpen(!open)}>
-        Extensions
-      </button>
-      {open && (
-        <div class="row-menu-list" id="ext-menu-list" ref={list}>
+    <section class="ext-view" aria-labelledby="ext-view-title">
+      <div class="side-head">
+        <h2 id="ext-view-title">Extensions</h2>
+      </div>
+      {c.extensions.length === 0 ? (
+        <p class="muted empty">Aucune extension n'est active dans ce workspace.</p>
+      ) : (
+        <ul class="ext-list" aria-label="Extensions actives">
+          {c.extensions.map((extension) => (
+            <li key={extension.id}>
+              <span>{extension.name}</span>
+              <span class="muted mono">{extension.version}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {menus.length > 0 && (
+        <div class="ext-commands" role="group" aria-label="Commandes des extensions">
           {menus.map((ref) => (
-            <button
-              key={`${ref.extension.id}/${ref.panel.id}`}
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                void c.runContribution(ref, "menu");
-              }}
-            >
+            <button key={`${ref.extension.id}/${ref.panel.id}`} type="button" class="btn quiet small" title={`Fourni par ${ref.extension.name}`} onClick={() => void c.runContribution(ref, "menu")}>
               {ref.panel.title}
             </button>
           ))}
         </div>
       )}
-    </div>
+      {side.map((entry) => (
+        <ExtensionPanel key={`${entry.extension.id}/${entry.panel.id}`} entry={entry} />
+      ))}
+    </section>
   );
 }

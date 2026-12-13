@@ -33,9 +33,11 @@
 //   compaction { request }            compaction
 //   action { id } / menu { id }       actions / menus
 // Events of the host: "interaction" (the request changed), "error" (the
-// server refused an answer).
+// server refused an answer), "theme" (the interface went light or dark).
+// The context of the welcome carries the theme of that moment.
 
 import { ApiError } from "./api";
+import { currentTheme, type Theme } from "./theme";
 import type { CompactionRequest, ExtensionInfo, ExtensionSlot, Interaction } from "./types";
 
 export const PROTOCOL = 1;
@@ -271,6 +273,13 @@ export class ExtensionHost {
     };
   }
 
+  /** Tells every frame that said hello that the theme changed. */
+  theme(theme: Theme) {
+    for (const record of this.#frames.values()) {
+      if (record.welcomed) this.#post(record, { type: "event", name: "theme", data: theme });
+    }
+  }
+
   #post(record: FrameRecord, message: Record<string, unknown>) {
     // The frame has an opaque origin: no other target can name it. What
     // is sent is only what this extension is entitled to.
@@ -338,6 +347,7 @@ export class ExtensionHost {
         version: record.extension.version,
         sdk: SDK_VERSION,
         capabilities: record.extension.capabilities ?? [],
+        theme: currentTheme(),
         ...record.context,
         interaction: record.context.interaction ? forFrame(record.context.interaction) : undefined,
       },

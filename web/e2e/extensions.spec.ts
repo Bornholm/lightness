@@ -158,6 +158,7 @@ test("isolation: the frame reaches neither the network, nor the cookies, nor the
   await open(page, "Isolation");
 
   // The panel and the action of the probe are there, with who provides them.
+  await page.getByRole("button", { name: "Extensions" }).click();
   await expect(page.getByRole("heading", { name: "Sonde" })).toBeVisible();
   await expect(page.frameLocator('iframe[title="Sonde (Sonde d\'isolation)"]').getByText("Panneau de la sonde chargé.")).toBeVisible();
   await page.getByRole("button", { name: "Sonder" }).click();

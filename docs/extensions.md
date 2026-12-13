@@ -117,6 +117,8 @@ L'extension et l'application échangent par `postMessage`, selon le protocole de
 | `compaction` | `compaction` |
 | `action`, `menu` | `actions`, `menus` |
 
+Le contexte remis à l'extension à l'accueil porte le thème de l'interface, `light` ou `dark`, et l'application envoie un événement `theme` quand il change. Le SDK pose alors `data-theme` et `color-scheme` sur la racine du cadre. Une extension qui déclare ses couleurs avec `light-dark()` suit donc le thème sans autre code. Une extension qui l'ignore reste lisible : le navigateur peint un fond opaque derrière un cadre dont le schéma de couleurs diffère de celui de la page.
+
 Les écritures d'une extension passent par la garde du module WebAssembly avec l'acteur `plugin`. Un fichier existant n'est modifié que si l'agent en a lu la version actuelle. Elles sont ensuite publiées vers le serveur comme toute modification, avec les contrôles de droits et de quotas du serveur. Une lecture ou une écriture est limitée à 4 194 304 caractères.
 
 Le serveur garde ses propres contrôles. Une demande naît sur le serveur, quand le modèle appelle un outil de type `interaction`. Le schéma de la réponse est calculé sur le serveur à ce moment-là, à partir du manifeste et des arguments de l'appel. Le navigateur ne fournit donc jamais le schéma qui le contrôle. La réponse est validée contre ce schéma, et une seconde soumission reçoit le résultat de la première. Un résumé proposé par une extension n'est accepté que si cette extension est active, approuvée pour `compaction`, et si le résumé passe les vérifications de taille et de coupe. Sinon le serveur revient à sa stratégie native.

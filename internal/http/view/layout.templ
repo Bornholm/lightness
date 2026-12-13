@@ -29,6 +29,21 @@ var adminNav = []navItem{
 	{"audit", "Journal d'audit", "/admin/audit"},
 }
 
+// iconPaths holds the drawings of the icons, on a 24 px grid, stroked.
+var iconPaths = map[string]string{
+	"home":  `<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>`,
+	"gear":  `<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>`,
+	"sun":   `<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/>`,
+	"moon":  `<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>`,
+}
+
+// icon draws a decorative icon: the control that holds it carries the name.
+templ icon(name string, size string, class string) {
+	<svg class={ "icon", class } aria-hidden="true" width={ size } height={ size } viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+		@templ.Raw(iconPaths[name])
+	</svg>
+}
+
 templ head(title string) {
 	<head>
 		<meta charset="utf-8"/>
@@ -36,22 +51,60 @@ templ head(title string) {
 		<link rel="icon" href="data:,"/>
 		<title>{ title } · lightness</title>
 		<link rel="stylesheet" href="/assets/app.css"/>
+		<script src="/assets/theme.js"></script>
 	</head>
 }
 
-templ topbar(p Page) {
-	<header class="topbar">
+// themeToggle switches between the light and the dark theme: theme.js
+// listens to it and names it.
+templ themeToggle() {
+	<button type="button" class="btn ghost icon theme-toggle" data-theme-toggle aria-label="Changer de thème">
+		@icon("moon", "16", "when-light")
+		@icon("sun", "16", "when-dark")
+	</button>
+}
+
+templ titlebar(p Page) {
+	<header class="titlebar">
 		<a class="brand" href="/">lightness</a>
 		<div class="spacer"></div>
-		if p.Admin {
-			<a href="/admin/affiliations">Administration</a>
-		}
-		<span class="who">{ p.UserName } · rôle { p.Role }</span>
+		@themeToggle()
 		<form method="post" action="/logout">
 			<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
-			<button class="btn quiet" type="submit">Se déconnecter</button>
+			<button class="btn ghost small" type="submit">Se déconnecter</button>
 		</form>
 	</header>
+}
+
+templ activityItem(label string, url string, name string, current bool) {
+	<a
+		class="activity-item"
+		href={ templ.SafeURL(url) }
+		title={ label }
+		if current {
+			aria-current="page"
+		}
+	>
+		@icon(name, "22", "")
+		<span class="activity-label">{ label }</span>
+	</a>
+}
+
+templ activity(p Page) {
+	<nav class="activity" aria-label="Sections">
+		<div class="activity-group">
+			@activityItem("Mes workspaces", "/", "home", p.Active == "")
+			if p.Admin {
+				@activityItem("Administration", "/admin/affiliations", "gear", p.Active != "")
+			}
+		</div>
+	</nav>
+}
+
+templ statusbar(p Page) {
+	<footer class="statusbar">
+		<span>{ p.UserName } · rôle { p.Role }</span>
+	</footer>
 }
 
 // Bare is a page without navigation: sign-in and errors.
@@ -70,12 +123,14 @@ templ Main(p Page) {
 	<!DOCTYPE html>
 	<html lang="fr">
 		@head(p.Title)
-		<body>
+		<body class="shell">
 			<a class="skip" href="#contenu">Aller au contenu</a>
-			@topbar(p)
+			@titlebar(p)
+			@activity(p)
 			<main id="contenu" class="narrow">
 				{ children... }
 			</main>
+			@statusbar(p)
 		</body>
 	</html>
 }
@@ -85,23 +140,24 @@ templ Admin(p Page) {
 	<!DOCTYPE html>
 	<html lang="fr">
 		@head(p.Title)
-		<body>
+		<body class="shell">
 			<a class="skip" href="#contenu">Aller au contenu</a>
-			@topbar(p)
-			<div class="shell">
-				<nav class="sidenav" aria-label="Administration">
-					for _, item := range adminNav {
-						if item.Key == p.Active {
-							<a href={ templ.SafeURL(item.URL) } aria-current="page">{ item.Label }</a>
-						} else {
-							<a href={ templ.SafeURL(item.URL) }>{ item.Label }</a>
-						}
+			@titlebar(p)
+			@activity(p)
+			<nav class="sidenav" aria-label="Administration">
+				<p class="side-title">Administration</p>
+				for _, item := range adminNav {
+					if item.Key == p.Active {
+						<a href={ templ.SafeURL(item.URL) } aria-current="page">{ item.Label }</a>
+					} else {
+						<a href={ templ.SafeURL(item.URL) }>{ item.Label }</a>
 					}
-				</nav>
-				<main id="contenu" class="content">
-					{ children... }
-				</main>
-			</div>
+				}
+			</nav>
+			<main id="contenu" class="content">
+				{ children... }
+			</main>
+			@statusbar(p)
 		</body>
 	</html>
 }

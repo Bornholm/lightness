@@ -20,6 +20,9 @@ func deniedMessage(reason string) string {
 
 templ Login(providers []LoginProvider, denied string, failed string) {
 	@Bare("Connexion") {
+		<div class="login-top">
+			@themeToggle()
+		</div>
 		<main class="login">
 			<div class="card">
 				<div class="stack tight">

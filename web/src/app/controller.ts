@@ -2,6 +2,7 @@
 // components read it and call its methods; it calls them back on change.
 
 import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
+import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { Api, ApiError, type InteractionOutcome } from "../lib/api";
 import { compactor, compactWithExtension, ExtensionHost, has, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
@@ -210,6 +211,7 @@ export class Controller {
   // ---- Start -----------------------------------------------------------
 
   async start() {
+    watchTheme((theme) => this.host.theme(theme));
     try {
       const session = await this.api.session(this.holder);
       this.workspace = session.workspace;

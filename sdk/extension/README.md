@@ -106,6 +106,7 @@ Messages `postMessage` de la forme `{ "lightness": 1, "type": …, … }`, entre
 | hôte vers cadre | `call` | `{ id, method, params }` : `tool { name, arguments }`, `compaction { request }`, `action { id }`, `menu { id }` |
 | cadre vers hôte | `result` | `{ id, ok, result }` ou `{ id, ok: false, error }` |
 | hôte vers cadre | `event` | `{ name: "interaction", data }` quand la demande change |
+| hôte vers cadre | `event` | `{ name: "theme", data }` quand le thème change : `"light"` ou `"dark"` |
 | cadre vers hôte | `ready` | le contenu est rendu |
 | cadre vers hôte | `resize` | `{ height }`, bornée par l'hôte entre 32 et 1200 pixels |
 

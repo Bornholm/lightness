@@ -49,12 +49,17 @@ export interface Slot {
 export type Mode = "background" | "interaction" | "panel" | "renderer";
 
 /** What the host told the frame when it connected. */
+/** The theme of the interface around the frame. */
+export type Theme = "light" | "dark";
+
 export interface Context {
   extension: string;
   version: string;
   sdk: string;
   capabilities: Capability[];
   mode: Mode;
+  /** The theme of the interface when the frame was welcomed. */
+  theme?: Theme;
   interaction?: Interaction;
   panel?: Slot;
   renderer?: { kind: "tool" | "message"; name: string; data: unknown };
@@ -210,6 +215,9 @@ class Client implements Lightness {
         } else if (data.name === "error" && this.context.interaction) {
           this.#interaction = { error: String((data.data as { message?: string })?.message ?? "") };
           void this.#renderInteraction();
+        } else if (data.name === "theme") {
+          this.context = { ...this.context, theme: data.data === "dark" ? "dark" : "light" };
+          applyTheme(this.context.theme);
         }
         return;
     }
@@ -341,6 +349,18 @@ class Client implements Lightness {
 let connecting: Promise<Lightness> | null = null;
 
 /**
+ * Puts the theme of the interface on the root of the frame: data-theme for
+ * the styles of the extension, and color-scheme so that the frame stays
+ * transparent over the page and its controls follow. A frame whose scheme
+ * differs from the page gets an opaque backdrop from the browser.
+ */
+function applyTheme(theme: Theme | undefined) {
+  if (typeof document === "undefined" || !theme) return;
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+}
+
+/**
  * Connects to the host. Resolves once the host sent the context of this
  * frame; rejects when the page is not in a lightness frame.
  */
@@ -370,6 +390,7 @@ export function connect(options: { timeoutMs?: number } = {}): Promise<Lightness
         if (welcomed) return;
         welcomed = true;
         client.context = data.context as Context;
+        applyTheme(client.context.theme);
         clearTimeout(timer);
         if (retry) clearTimeout(retry);
         client.watchSize();

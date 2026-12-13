@@ -1,5 +1,7 @@
+import { useEffect, useState } from "preact/hooks";
 import { useController } from "../app/hooks";
-import { ExtensionMenu } from "./Extensions";
+import { currentTheme, watchTheme } from "../lib/theme";
+import { Icon } from "./Icon";
 
 function initials(name: string): string {
   const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
@@ -34,7 +36,7 @@ export function SaveStatus() {
           <span>
             Non enregistré : <span class="save-reason">{state.reason}</span>
           </span>
-          <button type="button" class="btn quiet small" onClick={() => c.retrySave()}>
+          <button type="button" class="status-button" onClick={() => c.retrySave()}>
             Réessayer
           </button>
         </span>
@@ -45,7 +47,7 @@ export function SaveStatus() {
         <span class="save save-ro">
           <span class="dot" aria-hidden="true" />
           Lecture seule
-          <button type="button" class="btn quiet small" onClick={() => void c.takeOver()}>
+          <button type="button" class="status-button" onClick={() => void c.takeOver()}>
             Reprendre l'écriture ici
           </button>
         </span>
@@ -59,14 +61,22 @@ export function SaveStatus() {
   );
 }
 
+/** The switch between the light and the dark theme: theme.js does the work. */
+export function ThemeToggle() {
+  const [theme, setTheme] = useState(currentTheme());
+  useEffect(() => watchTheme(setTheme), []);
+  const label = theme === "dark" ? "Passer au thème clair" : "Passer au thème sombre";
+  return (
+    <button type="button" class="btn ghost icon theme-toggle" data-theme-toggle aria-label={label} title={label}>
+      <Icon name={theme === "dark" ? "sun" : "moon"} />
+    </button>
+  );
+}
+
 export function Header() {
   const c = useController();
-  const models = c.models;
-  const selected = c.workspace.model_id;
-  const known = models.some((m) => m.id === selected);
-
   return (
-    <header class="ws-header">
+    <header class="titlebar ws-header">
       <a class="brand" href="/">
         lightness
       </a>
@@ -74,35 +84,36 @@ export function Header() {
         /
       </span>
       <h1 class="ws-title">{c.workspace.name}</h1>
-      <label class="model-pick">
-        Modèle
-        <select
-          id="model-select"
-          value={known ? selected : ""}
-          aria-invalid={c.notice?.pickModel ? "true" : undefined}
-          onChange={(e) => void c.selectModel((e.target as HTMLSelectElement).value)}
-        >
-          {!known && <option value="">{selected ? "Modèle indisponible, choisissez-en un" : "Choisir un modèle"}</option>}
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label} · {m.provider_name}
-              {m.auth_mode === "user_token" ? (m.linked ? " (mon compte)" : " (compte à relier)") : ""}
-            </option>
-          ))}
-        </select>
-      </label>
       <div class="spacer" />
-      <ExtensionMenu />
-      <SaveStatus />
-      <button type="button" class="btn danger" onClick={() => void c.stop()} disabled={!c.canStop || c.stopping} aria-describedby="stop-hint">
+      <button type="button" class="btn danger small" onClick={() => void c.stop()} disabled={!c.canStop || c.stopping} aria-describedby="stop-hint">
         {c.stopping ? "Arrêt…" : "Stop"}
       </button>
       <span id="stop-hint" class="sr-only">
         Arrête le tour en cours et le script qui tourne. Ce qu'un script interrompu a écrit n'est pas enregistré.
       </span>
+      <ThemeToggle />
       <a class="account" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label={`Paramètres du workspace, compte de ${c.config.user}`} title="Paramètres du workspace">
         {initials(c.config.user)}
       </a>
     </header>
+  );
+}
+
+/** The bar under the page: what is saved, what the agent does, the model. */
+export function StatusBar({ file }: { file: string | null }) {
+  const c = useController();
+  let agent = "Agent prêt";
+  if (!c.writer) agent = "Lecture seule";
+  else if (c.waiting) agent = "L'agent attend votre réponse";
+  else if (c.sending) agent = "L'agent travaille";
+  const model = c.currentModel;
+  return (
+    <footer class="statusbar" data-state={c.save.kind}>
+      <SaveStatus />
+      <span>{agent}</span>
+      <div class="spacer" />
+      {file && <span class="mono status-file">{file}</span>}
+      <span>{model ? model.label : "Aucun modèle"}</span>
+    </footer>
   );
 }
