@@ -22,6 +22,13 @@
 // A fake MCP server is declared as "crm", its tools approved: analysts reach
 // crm.search and crm.image from the shell, and crm.search and crm.push from
 // the agent ("cherche dans le crm", "envoie au crm").
+//
+// Two more fake MCP servers ask each user for their own credential, for the
+// people of the role "connected" only (nora@exemple.fr and
+// omar@exemple.fr): "notes" in the user_key mode, which accepts the keys
+// notes-demo-1 and notes-demo-2, and "forge" in the oauth_user mode, with a
+// fake authorization server that grants every request. The administrator
+// holds a key and a linked account for both: "Actualiser" works.
 package devserver
 
 import (
@@ -32,10 +39,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -498,9 +507,15 @@ func TestServe(t *testing.T) {
 	extensions := installExtensions(t, app)
 
 	declareMCP(t, catalog, crm)
+	declarePersonalMCP(t, app, catalog)
 
-	app.PublishRules(model.AffiliationRule{Kind: model.SelectorDomain, Value: "exemple.fr", Enabled: true, Role: "analyst"})
-	app.PublishPolicy("analyst", model.PolicyDocument{
+	app.PublishRules(
+		model.AffiliationRule{Kind: model.SelectorEmail, Value: "nora@exemple.fr", Enabled: true, Role: "connected"},
+		model.AffiliationRule{Kind: model.SelectorEmail, Value: "omar@exemple.fr", Enabled: true, Role: "connected"},
+		model.AffiliationRule{Kind: model.SelectorDomain, Value: "exemple.fr", Enabled: true, Role: "analyst"},
+	)
+
+	analyst := model.PolicyDocument{
 		Storages:      model.ListRule{Allow: []string{location.ID, model.PersonalStorages}},
 		Models:        model.ListRule{Allow: []string{m.ID, spare.ID}},
 		Templates:     model.ListRule{Allow: []string{model.Wildcard}},
@@ -511,7 +526,15 @@ func TestServe(t *testing.T) {
 		// only. The fake MCP server shows a tool to confirm.
 		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "crm.search", "crm.push"}},
 		ServerToolsShell: model.ListRule{Allow: []string{"crm.search", "crm.image", "crm.push"}},
-	})
+	}
+	app.PublishPolicy("analyst", analyst)
+
+	// The role "connected" has the servers that ask for a credential of
+	// each user, besides what analysts have.
+	connected := analyst
+	connected.ServerToolsAgent.Allow = append(slices.Clone(analyst.ServerToolsAgent.Allow), "notes.search", "forge.search")
+	connected.ServerToolsShell.Allow = append(slices.Clone(analyst.ServerToolsShell.Allow), "notes.search", "forge.search")
+	app.PublishPolicy("connected", connected)
 
 	user := os.Getenv("LIGHTNESS_DEV_USER")
 	if user == "" {
@@ -566,6 +589,107 @@ func declareMCP(t *testing.T, catalog *service.MCP, crm *testkit.MCPServer) {
 		if err := catalog.ApproveTool(ctx, "crm", name, tool.Fingerprint, effect, nil); err != nil {
 			t.Fatalf("%+v", err)
 		}
+	}
+}
+
+// The keys the fake server "notes" accepts.
+var devNotesKeys = []string{"notes-demo-1", "notes-demo-2", "notes-demo-admin"}
+
+// declarePersonalMCP declares the fake servers "notes", in the user_key
+// mode, and "forge", in the oauth_user mode. The administrator gets a key
+// and a linked account first, as "Actualiser" needs them.
+func declarePersonalMCP(t *testing.T, app *testkit.App, catalog *service.MCP) {
+	t.Helper()
+
+	ctx := t.Context()
+
+	// The administrator, as the identity provider will sign them in.
+	user, err := app.Store.UpsertUser(ctx, model.Identity{
+		Issuer: app.IdP.Issuer(), Subject: "sub-" + testkit.AdminEmail, Email: testkit.AdminEmail, EmailVerified: true, DisplayName: testkit.AdminEmail,
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	admin := &service.Principal{User: user, Role: model.RoleAdmin, CSRFToken: "devserver"}
+
+	notes := testkit.NewMCPServer(t)
+	notes.RequireAuthorization(func(header http.Header) bool {
+		key, _ := strings.CutPrefix(header.Get("Authorization"), "Bearer ")
+
+		return slices.Contains(devNotesKeys, key)
+	})
+
+	server := &model.MCPServer{
+		ID: "notes", Label: "Notes personnelles", URL: notes.Endpoint, AuthMode: model.MCPAuthUserKey, Enabled: true,
+		KeyHelp: "Clés de démonstration : notes-demo-1 ou notes-demo-2.", KeyURL: "https://notes.exemple.fr/cles",
+	}
+	if err := catalog.SaveServer(ctx, server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := catalog.SetUserKey(ctx, admin, "notes", "notes-demo-admin"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	approveSearch(t, catalog, admin, "notes")
+
+	forge := testkit.NewMCPServer(t)
+	auth := testkit.NewAuthServer(t, "lightness-dev", forge.Endpoint)
+	auth.Grant("demo")
+	forge.RequireAuthorization(auth.Bearer)
+
+	server = &model.MCPServer{
+		ID: "forge", Label: "Forge de démonstration", URL: forge.Endpoint, AuthMode: model.MCPAuthOAuthUser, Enabled: true,
+		OAuth: model.OAuthClient{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), ClientID: "lightness-dev", Scopes: []string{"mcp"}},
+	}
+	if err := catalog.SaveServer(ctx, server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	redirect := app.Server.URL + "/mcp/forge/callback"
+
+	target, err := catalog.BeginAuthorization(ctx, admin, "forge", redirect)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	res, err := client.Get(target)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	res.Body.Close()
+
+	callback, err := url.Parse(res.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := catalog.CompleteAuthorization(ctx, admin, "forge", callback.Query().Get("state"), callback.Query().Get("code"), redirect); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	approveSearch(t, catalog, admin, "forge")
+}
+
+// approveSearch lists the tools of a server as the administrator and
+// approves search, read.
+func approveSearch(t *testing.T, catalog *service.MCP, admin *service.Principal, id string) {
+	t.Helper()
+
+	if err := catalog.Refresh(t.Context(), admin, id); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	tool, err := catalog.Store.GetMCPTool(t.Context(), id, "search")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := catalog.ApproveTool(t.Context(), id, "search", tool.Fingerprint, service.EffectRead, nil); err != nil {
+		t.Fatalf("%+v", err)
 	}
 }
 

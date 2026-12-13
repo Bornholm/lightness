@@ -12,6 +12,7 @@ import (
 	"github.com/bornholm/lightness/internal/adapter/identity"
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
 	"github.com/bornholm/lightness/internal/adapter/netguard"
+	"github.com/bornholm/lightness/internal/adapter/oauthflow"
 	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/adapter/storage"
@@ -185,10 +186,12 @@ func PersonalKinds(factory *storage.Factory) []service.StorageKind {
 	return kinds
 }
 
-// MCP builds the catalog of the remote MCP servers. Their requests go
-// through a network guard: the addresses inside the network of the server
-// are refused, except the hosts of LIGHTNESS_MCP_ALLOWED_HOSTS, which alone
-// may be reached over plain HTTP.
+// MCP builds the catalog of the remote MCP servers. Their requests, and
+// those to the token endpoints of the oauth_user mode, go through a network
+// guard: the addresses inside the network of the server are refused, except
+// the hosts of LIGHTNESS_MCP_ALLOWED_HOSTS, which alone may be reached over
+// plain HTTP. The credentials users give are sealed with the token
+// encryption key.
 func MCP(conf *config.Config, store *gormstore.Store, secrets port.SecretResolver) *service.MCP {
 	guard := &netguard.Guard{AllowedHosts: conf.MCP.AllowedHosts, PlainHTTP: true}
 
@@ -196,6 +199,8 @@ func MCP(conf *config.Config, store *gormstore.Store, secrets port.SecretResolve
 		Store:        store,
 		Client:       &mcpclient.Client{HTTP: guard.Client()},
 		Secrets:      secrets,
+		Sealer:       &secret.Sealer{Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef},
+		OAuth:        &oauthflow.Client{Flow: oauthflow.Flow{HTTP: guard.Client()}, Secrets: secrets},
 		AllowedHosts: conf.MCP.AllowedHosts,
 	}
 }

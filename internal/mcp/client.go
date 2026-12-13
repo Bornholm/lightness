@@ -48,11 +48,13 @@ func (c *Client) maxBytes() int64 {
 	return DefaultMaxBytes
 }
 
-// budget counts the bytes of the answers of one operation.
+// budget counts the bytes of the answers of one operation, and notes
+// whether the server refused the credentials.
 type budget struct {
 	mu       sync.Mutex
 	left     int64
 	exceeded bool
+	refused  bool
 }
 
 func (b *budget) take(n int) bool {
@@ -72,6 +74,20 @@ func (b *budget) over() bool {
 	defer b.mu.Unlock()
 
 	return b.exceeded
+}
+
+func (b *budget) refuse() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.refused = true
+}
+
+func (b *budget) unauthorized() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.refused
 }
 
 var errTooLarge = errors.New("the answer is larger than the size budget")
@@ -107,6 +123,10 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := t.next.RoundTrip(req)
 	if err != nil {
 		return nil, err
+	}
+
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		t.budget.refuse()
 	}
 
 	res.Body = &limitedBody{ReadCloser: res.Body, budget: t.budget}
@@ -171,6 +191,8 @@ func failure(ctx context.Context, limit *budget, err error, otherwise port.MCPFa
 	switch {
 	case limit.over():
 		kind = port.MCPTooLarge
+	case limit.unauthorized():
+		kind = port.MCPUnauthorized
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		kind = port.MCPTimeout
 	case ctx.Err() != nil:

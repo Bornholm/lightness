@@ -18,7 +18,7 @@ An archive is a gzip-compressed tar stream. Its entries come in this order.
 2. `tables/<table>/<batch>.jsonl` holds the rows of each table, one JSON object per line, in batches of 500.
 3. `objects/<workspace>/<sha256>` holds each file that the current revision of an active workspace references, once per workspace and per hash.
 
-The whole database is exported, except sessions. The archive therefore holds users, roles, affiliations, policies, the LLM catalog, user tokens, the audit log, storage locations, workspaces with all their revisions, workspace templates, conversations, skills, interactions, and extensions with their files.
+The whole database is exported, except sessions. The archive therefore holds users, roles, affiliations, policies, the LLM catalog, user tokens, the audit log, storage locations, workspaces with all their revisions, workspace templates, conversations, skills, interactions, extensions with their files, and MCP servers with their tools and the personal credentials of their users.
 
 ```sh
 tar -xzOf sauvegarde.tar.gz header.json
@@ -29,7 +29,7 @@ tar -xzOf sauvegarde.tar.gz header.json
 - Sessions. After a restore, everyone must sign in again.
 - The content of old revisions, pending uploads and deleted workspaces. Their rows stay in the database, but nothing visible depends on their content.
 - Secrets. The database holds only `env:` and `file:` references. Back up the files and variables they point to separately.
-- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens and the secrets of personal storage locations are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
+- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens, the secrets of personal storage locations, and the personal keys and OAuth tokens of MCP servers are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
 
 ### Personal storage locations
 
@@ -40,11 +40,17 @@ The commands treat a personal location like an administered one. They open it wi
 - `verify` checks the files on the service of the user. An unreachable service shows in the list of unreachable locations. A workspace that points at the personal location of another user is reported as a problem and not read.
 - The environment variable configuration, the binaries and the server plugin descriptors.
 
+### Personal MCP credentials
+
+The table `mcp_credentials` holds, for each user and each MCP server in a personal mode, the key or the OAuth tokens, sealed under the token encryption key. `backup` copies the rows as they are, still sealed, and `restore` loads them as they are. Neither command opens them nor contacts an MCP server. After a restore with another key, a call with such a credential fails with `reauth_required`, and the user saves a new key or links the account again.
+
 The archive holds the files and conversations of all users. `backup` creates it readable by its owner only. Store it as sensitive data.
 
 ### Schema version
 
 The schema version identifies the shape of the rows. It changes when a data model changes in a way an older archive could not load. `restore` rejects an archive whose version differs from the binary's. So keep the binary that produced an archive as long as you might have to restore it.
+
+Version 5 added the table `mcp_credentials` and the fields of the personal modes of MCP servers. A restore needs every table the binary knows, so an archive of version 4 cannot be loaded by a binary of version 5.
 
 ## Backing up
 

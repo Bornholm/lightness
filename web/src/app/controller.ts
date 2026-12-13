@@ -308,6 +308,19 @@ export class Controller {
       // answer resumes it from this tab.
       this.#runner.adopt(session.turn);
 
+      const waiting = session.mcp_connections ?? [];
+      if (waiting.length) {
+        const names = waiting.map((c) => `« ${c.label} »`).join(", ");
+        this.notice = {
+          kind: "info",
+          text:
+            waiting.length === 1
+              ? `Les outils du serveur ${names} attendent votre connexion personnelle.`
+              : `Les outils des serveurs ${names} attendent votre connexion personnelle.`,
+          link: { href: "/connections", label: "Mes connexions" },
+        };
+      }
+
       if (!lease.writer) {
         this.notice = { kind: "warn", text: "Un autre onglet écrit dans ce workspace. Celui-ci est en lecture seule." };
       }

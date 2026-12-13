@@ -198,6 +198,8 @@ export interface Session {
   interactions?: Interaction[] | null;
   /** Commands of server tools the shell offers, run by the server. */
   shell_commands?: string[] | null;
+  /** MCP servers whose tools wait for a credential of the user. */
+  mcp_connections?: { server: string; label: string }[] | null;
 }
 
 export interface Lease {

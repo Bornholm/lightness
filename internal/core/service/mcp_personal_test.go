@@ -1,0 +1,341 @@
+package service_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
+	"github.com/bornholm/lightness/internal/adapter/secret"
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/policy"
+	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/testkit"
+)
+
+type mcpFixture struct {
+	t       *testing.T
+	store   *gormstore.Store
+	catalog *service.MCP
+	fake    *testkit.MCPServer
+	clock   time.Time
+	mu      sync.Mutex
+}
+
+func newMCPFixture(t *testing.T) *mcpFixture {
+	t.Helper()
+
+	t.Setenv("MCP_PERSONAL_TEST_KEY", strings.Repeat("cd", 32))
+
+	store, err := gormstore.Open(filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	f := &mcpFixture{t: t, store: store, fake: testkit.NewMCPServer(t), clock: time.Now()}
+	f.catalog = &service.MCP{
+		Store: store, Secrets: secret.Resolver{},
+		Sealer: &secret.Sealer{Secrets: secret.Resolver{}, KeyRef: "env:MCP_PERSONAL_TEST_KEY"},
+		Now:    f.now,
+	}
+	testkit.MCPLoopback(f.catalog)
+
+	return f
+}
+
+func (f *mcpFixture) now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.clock
+}
+
+func (f *mcpFixture) advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.clock = f.clock.Add(d)
+}
+
+// user signs a person in, allowed every tool of the server "perso" or
+// "forge" to the agent, or an administrator.
+func (f *mcpFixture) user(name, role string) *service.Principal {
+	f.t.Helper()
+
+	user, err := f.store.UpsertUser(context.Background(), model.Identity{Issuer: "test", Subject: name, Email: name + "@exemple.fr"}, time.Now())
+	if err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+
+	allowed := model.ListRule{Allow: []string{"perso.search", "forge.search"}}
+
+	return &service.Principal{User: user, Role: role, CSRFToken: "csrf-of-" + name, Policies: policy.Set{
+		Role: &model.Policy{Scope: model.ScopeRole, Role: role, Version: 1, Document: model.PolicyDocument{ServerToolsAgent: allowed}},
+	}}
+}
+
+// ready lists the tools of a server as the administrator and approves
+// search.
+func (f *mcpFixture) ready(admin *service.Principal, id string) {
+	f.t.Helper()
+
+	ctx := context.Background()
+
+	if err := f.catalog.Refresh(ctx, admin, id); err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+
+	tool, err := f.store.GetMCPTool(ctx, id, "search")
+	if err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+
+	if err := f.catalog.ApproveTool(ctx, id, "search", tool.Fingerprint, service.EffectRead, nil); err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+}
+
+func (f *mcpFixture) search(principal *service.Principal, tool string) error {
+	_, err := f.catalog.Invoke(context.Background(), service.MCPCall{
+		Tool: tool, Arguments: json.RawMessage(`{"query":"facture"}`), CorrelationID: "c", Principal: principal,
+	})
+
+	return err
+}
+
+func reauth(err error) bool {
+	var failure *service.RemoteFailure
+
+	return errors.As(err, &failure) && failure.Kind == service.RemoteReauth
+}
+
+// Each user sends their own key and nobody else's, a user without a key is
+// not offered the tools, and the key is sealed at rest.
+func TestMCPPersonal_UserKeyIsolation(t *testing.T) {
+	f := newMCPFixture(t)
+	ctx := context.Background()
+
+	admin, alice, bob := f.user("root", model.RoleAdmin), f.user("alice", "analyst"), f.user("bob", "analyst")
+
+	f.fake.RequireAuthorization(func(header http.Header) bool {
+		return header.Get("Authorization") == "Bearer key-root" || header.Get("Authorization") == "Bearer key-alice"
+	})
+
+	server := &model.MCPServer{ID: "perso", URL: f.fake.Endpoint, AuthMode: model.MCPAuthUserKey, Enabled: true}
+
+	if err := f.catalog.SaveServer(ctx, server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	var refresh *service.RefreshError
+	if err := f.catalog.Refresh(ctx, admin, "perso"); !errors.As(err, &refresh) {
+		t.Fatalf("a refresh without the key of the administrator answered %v", err)
+	}
+
+	if _, err := f.catalog.SetUserKey(ctx, admin, "perso", "key-root"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	f.ready(admin, "perso")
+
+	tools, err := f.catalog.Tools(ctx, alice)
+	if err != nil || len(tools) != 1 || !tools[0].Unlinked {
+		t.Fatalf("the tools of alice without a key are %+v (%v)", tools, err)
+	}
+
+	if err := f.search(alice, "perso.search"); !reauth(err) {
+		t.Fatalf("a call without a key answered %v", err)
+	}
+
+	if _, err := f.catalog.SetUserKey(ctx, alice, "perso", " key-alice\n"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := f.catalog.SetUserKey(ctx, bob, "perso", "key-bob"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if tools, _ := f.catalog.Tools(ctx, alice); len(tools) != 1 || tools[0].Unlinked {
+		t.Fatalf("the tools of alice with a key are %+v", tools)
+	}
+
+	if err := f.search(alice, "perso.search"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// Bob has a key the server refuses: reauth_required, never the key of
+	// alice nor the one of the administrator.
+	if err := f.search(bob, "perso.search"); !reauth(err) {
+		t.Fatalf("a refused key answered %v", err)
+	}
+
+	var sent []string
+	for _, request := range f.fake.Requests() {
+		sent = append(sent, request.Get("Authorization"))
+	}
+
+	calls := f.fake.Calls()
+	if len(calls) != 1 || calls[0].Headers.Get("Authorization") != "Bearer key-alice" {
+		t.Fatalf("the server ran %+v", calls)
+	}
+
+	if last := sent[len(sent)-1]; last != "Bearer key-bob" {
+		t.Errorf("the call of bob carried %q", last)
+	}
+
+	if _, err := f.catalog.TestConnection(ctx, bob, "perso"); !errors.As(err, new(*service.MCPReauthError)) {
+		t.Errorf("the test of a refused key answered %v", err)
+	}
+
+	stored, err := f.store.GetMCPCredential(ctx, alice.User.ID, "perso")
+	if err != nil || len(stored.Key) == 0 || strings.Contains(string(stored.Key), "key-alice") {
+		t.Fatalf("the key of alice is stored as %q (%v)", stored.Key, err)
+	}
+
+	// A key a header cannot carry is refused.
+	var config *service.MCPConfigError
+	if _, err := f.catalog.SetUserKey(ctx, alice, "perso", "clé\r\nX-Admin: 1"); !errors.As(err, &config) {
+		t.Errorf("a key with a line break answered %v", err)
+	}
+
+	// Removing the key applies to the next call.
+	if _, err := f.catalog.RemoveCredential(ctx, alice, "perso"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := f.search(alice, "perso.search"); !reauth(err) {
+		t.Fatalf("a call after the removal answered %v", err)
+	}
+
+	// Deleting the server deletes the keys of its users.
+	if err := f.catalog.DeleteServer(ctx, "perso"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	for _, principal := range []*service.Principal{admin, bob} {
+		if held, err := f.store.ListMCPCredentials(ctx, principal.User.ID); err != nil || len(held) != 0 {
+			t.Errorf("credentials outlived the server: %+v (%v)", held, err)
+		}
+	}
+}
+
+// link runs the oauth_user flow of a principal against the fake
+// authorization server.
+func (f *mcpFixture) link(principal *service.Principal, id string) {
+	f.t.Helper()
+
+	const redirect = "https://lightness.exemple.fr/mcp/forge/callback"
+
+	target, err := f.catalog.BeginAuthorization(context.Background(), principal, id, redirect)
+	if err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	res, err := client.Get(target)
+	if err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+	res.Body.Close()
+
+	callback, err := url.Parse(res.Header.Get("Location"))
+	if err != nil || callback.Query().Get("code") == "" {
+		f.t.Fatalf("the authorization endpoint answered %d %q", res.StatusCode, res.Header.Get("Location"))
+	}
+
+	if _, err := f.catalog.CompleteAuthorization(context.Background(), principal, id, callback.Query().Get("state"), callback.Query().Get("code"), redirect); err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+}
+
+// A token about to expire is renewed once, however many calls need it at
+// the same time. A refused renewal is reauth_required, with no fallback.
+func TestMCPPersonal_OAuthRenewal(t *testing.T) {
+	f := newMCPFixture(t)
+	ctx := context.Background()
+
+	admin, alice := f.user("root", model.RoleAdmin), f.user("alice", "analyst")
+
+	auth := testkit.NewAuthServer(t, "lightness-mcp", f.fake.Endpoint)
+	f.fake.RequireAuthorization(auth.Bearer)
+
+	server := &model.MCPServer{
+		ID: "forge", URL: f.fake.Endpoint, AuthMode: model.MCPAuthOAuthUser, Enabled: true,
+		OAuth: model.OAuthClient{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), ClientID: "lightness-mcp"},
+	}
+
+	if err := f.catalog.SaveServer(ctx, server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	auth.Grant("root")
+	f.link(admin, "forge")
+	f.ready(admin, "forge")
+
+	auth.Grant("alice")
+	f.link(alice, "forge")
+
+	if err := f.search(alice, "forge.search"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	f.advance(2 * time.Hour)
+
+	var wg sync.WaitGroup
+
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			errs[i] = f.search(alice, "forge.search")
+		}()
+	}
+
+	wg.Wait()
+
+	for _, err := range errs {
+		if err != nil {
+			t.Fatalf("a call during the renewal answered %v", err)
+		}
+	}
+
+	if auth.Refreshes() != 1 {
+		t.Fatalf("the token was renewed %d times", auth.Refreshes())
+	}
+
+	for _, call := range f.fake.Calls() {
+		if holder, _ := auth.Holder(strings.TrimPrefix(call.Headers.Get("Authorization"), "Bearer ")); holder != "alice" {
+			t.Fatalf("a call of alice carried a token of %q", holder)
+		}
+	}
+
+	// A state is good once.
+	if _, err := f.catalog.CompleteAuthorization(ctx, alice, "forge", "state-never-issued", "code", "https://lightness.exemple.fr/mcp/forge/callback"); !errors.Is(err, service.ErrAuthorizationFlow) {
+		t.Errorf("an unknown state answered %v", err)
+	}
+
+	f.advance(2 * time.Hour)
+	auth.FailRefresh(true)
+
+	calls := len(f.fake.Calls())
+
+	if err := f.search(alice, "forge.search"); !reauth(err) {
+		t.Fatalf("a refused renewal answered %v", err)
+	}
+
+	if len(f.fake.Calls()) != calls {
+		t.Fatalf("a call went out after a refused renewal")
+	}
+}

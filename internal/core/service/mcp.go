@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,6 +66,12 @@ type MCP struct {
 	Store   port.MCPStore
 	Client  port.MCPClient
 	Secrets port.SecretResolver
+	// Sealer seals what users give in the personal modes. Nil, or without
+	// a key, these modes are unavailable.
+	Sealer port.SecretSealer
+	// OAuth runs the flow of the oauth_user mode. Its requests to the
+	// token endpoint go through the network guard of the MCP servers.
+	OAuth port.UserOAuth
 	// AllowedHosts are the hosts the operator admits inside its network.
 	// Only they may be reached over plain HTTP.
 	AllowedHosts []string
@@ -75,6 +82,13 @@ type MCP struct {
 	Timeout time.Duration
 	Now     func() time.Time
 	Logger  *slog.Logger
+
+	mu sync.Mutex
+	// flows are the authorizations in progress, by state.
+	flows map[string]mcpFlow
+	// renewing serialises the refresh of the token of one user for one
+	// server.
+	renewing map[string]*sync.Mutex
 }
 
 func (m *MCP) now() time.Time {
@@ -125,6 +139,9 @@ type MCPServerView struct {
 	// Transmitted says which data about the user and the workspace the
 	// server receives, and where.
 	Transmitted []string
+	// Connected tells, in a personal mode, whether the administrator who
+	// looks holds a credential: "Actualiser" lists the tools with it.
+	Connected bool
 }
 
 // SuggestedEffect is what the annotations of a tool suggest. It prefills
@@ -152,8 +169,9 @@ func toolState(tool model.MCPTool) string {
 	}
 }
 
-// Servers lists the servers and their tools for the administration.
-func (m *MCP) Servers(ctx context.Context) ([]MCPServerView, error) {
+// Servers lists the servers and their tools for the administration, as the
+// principal sees them.
+func (m *MCP) Servers(ctx context.Context, principal *Principal) ([]MCPServerView, error) {
 	servers, err := m.Store.ListMCPServers(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -168,6 +186,10 @@ func (m *MCP) Servers(ctx context.Context) ([]MCPServerView, error) {
 
 	for _, server := range servers {
 		view := MCPServerView{MCPServer: server, Transmitted: transmitted(server, tools)}
+
+		if server.AuthMode.Personal() && principal != nil && principal.User != nil {
+			view.Connected = m.holds(ctx, principal.User.ID, &server)
+		}
 
 		for _, tool := range tools {
 			if tool.ServerID == server.ID {
@@ -185,10 +207,18 @@ func (m *MCP) Servers(ctx context.Context) ([]MCPServerView, error) {
 func transmitted(server model.MCPServer, tools []model.MCPTool) []string {
 	var out []string
 
+	if server.AuthMode == model.MCPAuthOAuthUser {
+		out = append(out, "le jeton d'accès OAuth de l'utilisateur dans l'en-tête Authorization")
+	}
+
 	for _, header := range server.Headers {
 		names, _ := TemplateVariablesOf(header.Value)
 		for _, name := range names {
-			if name != VarSecret {
+			switch name {
+			case VarSecret:
+			case VarUserKey:
+				out = append(out, fmt.Sprintf("la clé personnelle de l'utilisateur dans l'en-tête %s", header.Name))
+			default:
 				out = append(out, fmt.Sprintf("{{%s}} dans l'en-tête %s", name, header.Name))
 			}
 		}
@@ -218,12 +248,15 @@ func transmitted(server model.MCPServer, tools []model.MCPTool) []string {
 }
 
 // CheckServer validates a declaration and completes it: the default header
-// of the static mode, the secret dropped by the mode none.
+// of the static and user_key modes, and what another mode does not use
+// dropped.
 func (m *MCP) CheckServer(server *model.MCPServer) error {
 	server.ID = strings.TrimSpace(server.ID)
 	server.Label = strings.TrimSpace(server.Label)
 	server.URL = strings.TrimSpace(server.URL)
 	server.SecretRef = strings.TrimSpace(server.SecretRef)
+	server.KeyHelp = strings.TrimSpace(server.KeyHelp)
+	server.KeyURL = strings.TrimSpace(server.KeyURL)
 
 	if !mcpServerID.MatchString(server.ID) {
 		return invalid("L'identifiant doit commencer par une lettre minuscule et ne contenir que des minuscules, des chiffres et des tirets, 32 caractères au plus.")
@@ -237,6 +270,14 @@ func (m *MCP) CheckServer(server *model.MCPServer) error {
 		return err
 	}
 
+	if !server.AuthMode.Personal() {
+		server.KeyHelp, server.KeyURL = "", ""
+	}
+
+	if server.AuthMode != model.MCPAuthOAuthUser {
+		server.OAuth = model.OAuthClient{}
+	}
+
 	switch server.AuthMode {
 	case model.MCPAuthNone:
 		server.SecretRef = ""
@@ -244,11 +285,23 @@ func (m *MCP) CheckServer(server *model.MCPServer) error {
 		if !validSecretRef(server.SecretRef) {
 			return invalid("La référence du secret doit avoir la forme env:NOM ou file:/chemin. Ne saisissez jamais le secret lui-même.")
 		}
+	case model.MCPAuthUserKey:
+		server.SecretRef = ""
+
+		if err := m.checkUserKey(server); err != nil {
+			return err
+		}
+	case model.MCPAuthOAuthUser:
+		server.SecretRef, server.KeyHelp, server.KeyURL = "", "", ""
+
+		if err := m.checkOAuth(&server.OAuth); err != nil {
+			return err
+		}
 	default:
 		return invalid("Mode d'authentification non pris en charge.")
 	}
 
-	usesSecret := false
+	usesSecret, usesKey := false, false
 	seen := map[string]bool{}
 
 	for i, header := range server.Headers {
@@ -278,20 +331,84 @@ func (m *MCP) CheckServer(server *model.MCPServer) error {
 			return invalid("La valeur de l'en-tête « %s » contient un caractère qu'un en-tête ne peut pas porter.", header.Name)
 		}
 
-		if slices.Contains(names, VarSecret) {
-			usesSecret = true
-		}
+		usesSecret = usesSecret || slices.Contains(names, VarSecret)
+		usesKey = usesKey || slices.Contains(names, VarUserKey)
 	}
 
 	switch {
-	case server.AuthMode == model.MCPAuthNone && usesSecret:
-		return invalid("Sans authentification, aucun en-tête ne peut utiliser {{secret}}.")
+	case server.AuthMode != model.MCPAuthStatic && usesSecret:
+		return invalid("Seul le mode « En-têtes fixes » peut utiliser {{secret}}.")
+	case server.AuthMode != model.MCPAuthUserKey && usesKey:
+		return invalid("Seul le mode « Clé personnelle » peut utiliser {{user.key}}.")
+	case server.AuthMode == model.MCPAuthOAuthUser && seen["authorization"]:
+		return invalid("En mode « Compte OAuth personnel », lightness pose lui-même l'en-tête Authorization.")
 	case server.AuthMode == model.MCPAuthStatic && !usesSecret:
 		if seen["authorization"] {
 			return invalid("En-têtes fixes : un en-tête doit utiliser {{secret}}.")
 		}
 
 		server.Headers = append(server.Headers, model.MCPHeader{Name: "Authorization", Value: "Bearer {{secret}}"})
+	case server.AuthMode == model.MCPAuthUserKey && !usesKey:
+		if seen["authorization"] {
+			return invalid("Clé personnelle : un en-tête doit utiliser {{user.key}}.")
+		}
+
+		server.Headers = append(server.Headers, model.MCPHeader{Name: "Authorization", Value: "Bearer {{user.key}}"})
+	}
+
+	return nil
+}
+
+// maxKeyHelp bounds the help text of the user_key mode.
+const maxKeyHelp = 300
+
+func (m *MCP) checkUserKey(server *model.MCPServer) error {
+	if len([]rune(server.KeyHelp)) > maxKeyHelp {
+		return invalid("Le texte d'aide est limité à %d caractères.", maxKeyHelp)
+	}
+
+	if server.KeyURL == "" {
+		return nil
+	}
+
+	parsed, err := url.Parse(server.KeyURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return invalid("L'adresse où obtenir la clé doit commencer par https://.")
+	}
+
+	return nil
+}
+
+// checkOAuth validates the client of the oauth_user mode. The browser of
+// the user opens the authorization endpoint, and lightness calls the token
+// endpoint: both follow the rule of the URL of a server.
+func (m *MCP) checkOAuth(client *model.OAuthClient) error {
+	client.Issuer, client.Audience = "", ""
+	client.AuthURL = strings.TrimSpace(client.AuthURL)
+	client.TokenURL = strings.TrimSpace(client.TokenURL)
+	client.ClientID = strings.TrimSpace(client.ClientID)
+	client.ClientSecretRef = strings.TrimSpace(client.ClientSecretRef)
+
+	scopes := []string{}
+	for _, scope := range client.Scopes {
+		scopes = append(scopes, strings.Fields(scope)...)
+	}
+
+	client.Scopes = scopes
+
+	switch {
+	case client.AuthURL == "" || client.TokenURL == "":
+		return invalid("Compte OAuth personnel : indiquez l'endpoint d'autorisation et l'endpoint de jeton.")
+	case client.ClientID == "":
+		return invalid("Compte OAuth personnel : indiquez l'identifiant du client.")
+	case client.ClientSecretRef != "" && !validSecretRef(client.ClientSecretRef):
+		return invalid("La référence du secret du client doit avoir la forme env:NOM ou file:/chemin. Laissez-la vide pour un client public.")
+	}
+
+	for _, endpoint := range []string{client.AuthURL, client.TokenURL} {
+		if err := m.checkURL(endpoint); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -342,6 +459,12 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 		return err
 	}
 
+	if server.AuthMode.Personal() {
+		if err := m.PersonalAvailable(ctx); err != nil {
+			return invalid("%s", personalUnavailable(err))
+		}
+	}
+
 	now := m.now()
 	server.UpdatedAt = now
 
@@ -363,7 +486,23 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 
 	server.CreatedAt, server.RefreshedAt, server.RefreshError = existing.CreatedAt, existing.RefreshedAt, existing.RefreshError
 
-	return errors.WithStack(m.Store.SaveMCPServer(ctx, server))
+	if err := m.Store.SaveMCPServer(ctx, server); err != nil {
+		return errors.WithStack(err)
+	}
+
+	// A key or a token was given for one server and one mode: another
+	// address, mode or authorization server would receive what was not
+	// meant for it.
+	if credentialsVoided(existing, server) {
+		return errors.WithStack(m.Store.DeleteMCPCredential(ctx, "", server.ID))
+	}
+
+	return nil
+}
+
+func credentialsVoided(before, after *model.MCPServer) bool {
+	return before.AuthMode != after.AuthMode || before.URL != after.URL ||
+		before.OAuth.AuthURL != after.OAuth.AuthURL || before.OAuth.TokenURL != after.OAuth.TokenURL || before.OAuth.ClientID != after.OAuth.ClientID
 }
 
 // SetEnabled turns a server on or off. The tools of a server that is off
@@ -435,8 +574,16 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 
 	values := identityValues(principal, nil, uuid.NewString())
 
-	endpoint, secret, err := m.endpoint(ctx, server, values)
-	if err != nil {
+	endpoint, secret, err := m.endpoint(ctx, server, principal, values)
+
+	var reauth *MCPReauthError
+
+	switch {
+	case errors.As(err, &reauth):
+		// The identity is the one of the administrator who asks: the
+		// failure says nothing of the server, and is not recorded on it.
+		return errors.WithStack(&RefreshError{Message: refreshNeedsCredential(server)})
+	case err != nil:
 		return m.refreshFailed(ctx, server, "Le secret du serveur n'a pas pu être lu.", err, "")
 	}
 
@@ -445,6 +592,11 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 
 	descriptions, err := m.Client.ListTools(ctx, endpoint)
 	if err != nil {
+		var mcpErr *port.MCPError
+		if server.AuthMode.Personal() && errors.As(err, &mcpErr) && mcpErr.Kind == port.MCPUnauthorized {
+			return errors.WithStack(&RefreshError{Message: refreshRefused(server)})
+		}
+
 		return m.refreshFailed(ctx, server, "Le serveur n'a pas répondu à la liste des outils.", err, secret)
 	}
 
@@ -561,8 +713,8 @@ func (m *MCP) ApproveTool(ctx context.Context, serverID, name, fingerprint, effe
 		}
 
 		names, err := TemplateVariablesOf(template)
-		if err != nil || slices.Contains(names, VarSecret) {
-			return invalid("La valeur imposée à « %s » est refusée : variable inconnue, accolades incomplètes ou {{secret}}.", argument)
+		if err != nil || slices.ContainsFunc(names, secretVariable) {
+			return invalid("La valeur imposée à « %s » est refusée : variable inconnue, accolades incomplètes, {{secret}} ou {{user.key}}.", argument)
 		}
 	}
 
@@ -655,8 +807,9 @@ func origin(raw string) string {
 }
 
 // Tools lists the tools that may be offered: those of enabled servers,
-// approved as they are now.
-func (m *MCP) Tools(ctx context.Context) ([]RemoteTool, error) {
+// approved as they are now. A tool of a server in a personal mode for which
+// the principal holds no credential is marked Unlinked.
+func (m *MCP) Tools(ctx context.Context, principal *Principal) ([]RemoteTool, error) {
 	servers, err := m.Store.ListMCPServers(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -679,6 +832,11 @@ func (m *MCP) Tools(ctx context.Context) ([]RemoteTool, error) {
 		return nil, errors.WithStack(err)
 	}
 
+	held, err := m.held(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+
 	var out []RemoteTool
 
 	for _, tool := range tools {
@@ -691,10 +849,31 @@ func (m *MCP) Tools(ctx context.Context) ([]RemoteTool, error) {
 			Name: server.ID + "." + tool.Name, Plugin: server.ID, Source: SourceMCP, Label: server.Label,
 			Description: tool.Approved.Description, Input: modelSchema(tool.Approved.Input, tool.Imposed),
 			Effects: effectsOf(tool.Effect), Destinations: []string{origin(server.URL)},
+			Unlinked: server.AuthMode.Personal() && held[server.ID] != server.AuthMode,
 		})
 	}
 
 	return out, nil
+}
+
+// held gives, by server, the mode of the credential the principal holds.
+func (m *MCP) held(ctx context.Context, principal *Principal) (map[string]model.MCPAuthMode, error) {
+	held := map[string]model.MCPAuthMode{}
+
+	if principal == nil || principal.User == nil {
+		return held, nil
+	}
+
+	credentials, err := m.Store.ListMCPCredentials(ctx, principal.User.ID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	for _, credential := range credentials {
+		held[credential.ServerID] = credential.Mode
+	}
+
+	return held, nil
 }
 
 // MCPCall is one call of a tool of an MCP server.
@@ -722,28 +901,47 @@ func identityValues(principal *Principal, workspace *model.Workspace, callID str
 	return values
 }
 
-// endpoint renders the headers of a request. It returns the secret too, for
-// the caller to scrub it from what it logs.
-func (m *MCP) endpoint(ctx context.Context, server *model.MCPServer, values TemplateValues) (port.MCPEndpoint, string, error) {
+// endpoint renders the headers of a request for a principal. It returns the
+// secret too, for the caller to scrub it from what it logs. In a personal
+// mode, the credential is the one of the principal and nobody else's: its
+// absence is an MCPReauthError.
+func (m *MCP) endpoint(ctx context.Context, server *model.MCPServer, principal *Principal, values TemplateValues) (port.MCPEndpoint, string, error) {
 	endpoint := port.MCPEndpoint{URL: server.URL, Headers: map[string]string{}}
 
 	var secret string
-
-	if server.AuthMode == model.MCPAuthStatic {
-		value, err := m.Secrets.Resolve(ctx, server.SecretRef)
-		if err != nil {
-			return endpoint, "", errors.WithStack(err)
-		}
-
-		secret = value
-	}
 
 	rendered := TemplateValues{}
 	for name, value := range values {
 		rendered[name] = value
 	}
 
-	rendered[VarSecret] = secret
+	switch server.AuthMode {
+	case model.MCPAuthStatic:
+		value, err := m.Secrets.Resolve(ctx, server.SecretRef)
+		if err != nil {
+			return endpoint, "", errors.WithStack(err)
+		}
+
+		secret = value
+		rendered[VarSecret] = secret
+	case model.MCPAuthUserKey, model.MCPAuthOAuthUser:
+		value, err := m.credential(ctx, principal, server)
+		if err != nil {
+			return endpoint, "", err
+		}
+
+		secret = value
+
+		if server.AuthMode == model.MCPAuthUserKey {
+			rendered[VarUserKey] = secret
+		} else {
+			if !headerSafe(secret) {
+				return endpoint, secret, errors.Wrap(ErrTemplate, "the access token holds a character a header cannot carry")
+			}
+
+			endpoint.Headers["Authorization"] = "Bearer " + secret
+		}
+	}
 
 	for _, header := range server.Headers {
 		value, err := renderHeader(header.Value, rendered)
@@ -784,7 +982,13 @@ func (m *MCP) Invoke(ctx context.Context, call MCPCall) (*RemoteResult, error) {
 		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteInvalid, Detail: strings.TrimPrefix(err.Error(), schema.ErrInvalid.Error()+": ")})
 	}
 
-	endpoint, secret, err := m.endpoint(ctx, server, values)
+	endpoint, secret, err := m.endpoint(ctx, server, call.Principal, values)
+
+	var reauth *MCPReauthError
+	if errors.As(err, &reauth) {
+		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteReauth, Detail: reauth.Detail()})
+	}
+
 	if err != nil {
 		incident := uuid.NewString()
 		m.logger().ErrorContext(ctx, "mcp server unusable", slog.String("server", server.ID), slog.String("incident", incident),
@@ -798,13 +1002,13 @@ func (m *MCP) Invoke(ctx context.Context, call MCPCall) (*RemoteResult, error) {
 
 	result, err := m.Client.CallTool(callCtx, endpoint, tool.Name, arguments)
 	if err != nil {
-		return nil, m.failure(ctx, callCtx, server.ID, call.CorrelationID, err, secret)
+		return nil, m.failure(ctx, callCtx, server, call.CorrelationID, err, secret)
 	}
 
 	return convertResult(tool.Name, result)
 }
 
-func (m *MCP) failure(ctx, callCtx context.Context, serverID, correlation string, err error, secret string) error {
+func (m *MCP) failure(ctx, callCtx context.Context, server *model.MCPServer, correlation string, err error, secret string) error {
 	var mcpErr *port.MCPError
 	if !errors.As(err, &mcpErr) {
 		mcpErr = &port.MCPError{Kind: port.MCPProtocol, Detail: err.Error()}
@@ -815,7 +1019,10 @@ func (m *MCP) failure(ctx, callCtx context.Context, serverID, correlation string
 	switch {
 	case ctx.Err() != nil:
 		failure.Kind = RemoteCancelled
-	case mcpErr.Kind == port.MCPUnreachable:
+	case mcpErr.Kind == port.MCPUnauthorized && server.AuthMode.Personal():
+		// The credential of the user was refused. No other one is tried.
+		failure.Kind, failure.Detail = RemoteReauth, (&MCPReauthError{Server: server, Refused: true}).Detail()
+	case mcpErr.Kind == port.MCPUnreachable, mcpErr.Kind == port.MCPUnauthorized:
 		failure.Kind = RemoteUnavailable
 	case mcpErr.Kind == port.MCPTooLarge, mcpErr.Kind == port.MCPTimeout, callCtx.Err() != nil:
 		failure.Kind = RemoteBudget
@@ -825,7 +1032,7 @@ func (m *MCP) failure(ctx, callCtx context.Context, serverID, correlation string
 		failure.Kind, failure.IncidentID = RemoteCrashed, uuid.NewString()
 	}
 
-	m.logger().WarnContext(ctx, "mcp call failed", slog.String("server", serverID), slog.String("correlation", correlation),
+	m.logger().WarnContext(ctx, "mcp call failed", slog.String("server", server.ID), slog.String("correlation", correlation),
 		slog.String("kind", string(failure.Kind)), slog.String("incident", failure.IncidentID), slog.String("error", scrub(mcpErr.Error(), secret)))
 
 	return errors.WithStack(failure)

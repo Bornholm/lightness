@@ -155,20 +155,23 @@ Un serveur MCP est une source d'outils serveur de plus, à côté des plugins. S
 
 #### Identité transmise au serveur MCP
 
-Le jeton d'identité de la connexion et le cookie de session ne quittent jamais `lightness` (SRV-06). Chaque serveur MCP choisit un mode d'authentification parmi quatre.
+Le jeton d'identité de la connexion et le cookie de session ne quittent jamais `lightness` (SRV-06). Chaque serveur MCP choisit un mode d'authentification parmi cinq.
 
 | Mode | Ce que le serveur MCP reçoit | Usage |
 |---|---|---|
 | `none` | rien | serveur public ou de test |
 | `static` | des en-têtes fixes, dont un secret par référence | clé d'API partagée par l'instance |
+| `user_key` | la clé personnelle de l'utilisateur, dans l'en-tête choisi | service où chacun a sa propre clé d'API |
 | `assertion` | un JWT signé par `lightness`, valable 60 s | passer l'identité de l'utilisateur et le workspace à un service de l'organisation |
 | `oauth_user` | le jeton OAuth de l'utilisateur pour ce serveur | service qui a ses propres comptes |
 
 - Mode `assertion`. Le JWT porte `iss` (URL de l'instance), `aud` (URL du serveur MCP), `sub` (identifiant interne de l'utilisateur), `email`, `role`, `workspace`, `tool` et `jti` (identifiant de l'appel). La clé de signature vient de `LIGHTNESS_MCP_SIGNING_KEY_REF`, en Ed25519. `/.well-known/jwks.json` publie les clés publiques, avec deux clés pendant une rotation. Le serveur MCP vérifie la signature, l'audience et l'expiration.
-- Mode `oauth_user`. Il reprend le mécanisme du jeton utilisateur des fournisseurs LLM (2.5) : flux code d'autorisation avec PKCE, paramètre `resource` fixé à l'URL du serveur MCP (RFC 8707), jetons chiffrés et renouvelés, erreur typée `reauth_required`. Les endpoints sont configurés à la main. La découverte par les métadonnées de ressource protégée viendra ensuite.
-- Gabarits. Les valeurs d'en-tête acceptent des variables d'une liste fermée, sans logique : `{{user.id}}`, `{{user.email}}`, `{{user.name}}`, `{{user.role}}`, `{{workspace.id}}`, `{{workspace.name}}`, `{{call.id}}` et `{{secret}}`. Une variable inconnue fait refuser la configuration. Une valeur qui contient un retour à la ligne ou un caractère hors ASCII est encodée ou refusée avant l'envoi. Un en-tête d'identité non signé ne vaut que si le serveur MCP fait confiance à l'appelant par un autre moyen, par exemple le secret du mode `static`. La documentation recommande `assertion`.
+- Mode `user_key`. L'administrateur choisit l'en-tête par un gabarit, `Authorization: Bearer {{user.key}}` par défaut, et peut donner un texte d'aide et l'adresse où obtenir une clé. Chaque utilisateur enregistre, remplace, teste ou retire sa clé dans « Mes connexions » (`/connections`). La clé est chiffrée comme les jetons LLM et ne revient jamais au navigateur.
+- Mode `oauth_user`. Il reprend le mécanisme du jeton utilisateur des fournisseurs LLM (2.5) : flux code d'autorisation avec PKCE, paramètre `resource` fixé à l'URL du serveur MCP (RFC 8707), jetons chiffrés et renouvelés, erreur typée `reauth_required`. Les endpoints sont configurés à la main. La découverte par les métadonnées de ressource protégée viendra ensuite. L'utilisateur relie et délie son compte dans « Mes connexions ».
+- Modes personnels (`user_key`, `oauth_user`). Ils exigent `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`. Sans clé ni compte relié, les outils du serveur ne sont pas proposés au modèle, la commande du shell échoue avec `reauth_required` en nommant « Mes connexions », et le workspace l'annonce. Une réponse 401 ou 403 donne `reauth_required`, sans repli sur un autre mode. Un appel fait pour un utilisateur porte toujours son propre secret. Changer l'URL, le mode ou le client OAuth d'un serveur, ou le supprimer, efface les secrets de ses utilisateurs.
+- Gabarits. Les valeurs d'en-tête acceptent des variables d'une liste fermée, sans logique : `{{user.id}}`, `{{user.email}}`, `{{user.name}}`, `{{user.role}}`, `{{workspace.id}}`, `{{workspace.name}}`, `{{call.id}}`, `{{secret}}` (mode `static` seulement) et `{{user.key}}` (mode `user_key` seulement). Une variable inconnue fait refuser la configuration. Une valeur qui contient un retour à la ligne ou un caractère hors ASCII est encodée ou refusée avant l'envoi. Un en-tête d'identité non signé ne vaut que si le serveur MCP fait confiance à l'appelant par un autre moyen, par exemple le secret du mode `static`. La documentation recommande `assertion`.
 - Arguments imposés. L'administrateur peut lier un argument d'un outil à une variable, par exemple `workspace_id` à `{{workspace.id}}`. L'argument disparaît du schéma montré au modèle et `lightness` le pose lui-même à chaque appel. Le modèle ne peut donc pas viser le workspace d'un autre.
-- Transparence. La page d'administration liste, par serveur, les données d'identité transmises. La confirmation d'un appel à effet extérieur nomme la destination.
+- Transparence. La page d'administration et « Mes connexions » listent, par serveur, les données d'identité et le secret personnel transmis. La confirmation d'un appel à effet extérieur nomme la destination.
 
 #### Outils serveur dans le shell
 
@@ -336,7 +339,7 @@ Cette phase répond à un besoin apparu après la V1 : brancher des services exi
 4. Invocation : conversion du résultat, classement des effets, confirmation, annulation, état inconnu, audit, fichier produit.
 5. Modes `none` et `static`, gabarits d'en-têtes, arguments imposés.
 6. Mode `assertion` : clé de signature, JWT par appel, `/.well-known/jwks.json`, rotation.
-7. Mode `oauth_user` : liaison du compte, renouvellement, `reauth_required`.
+7. Modes `user_key` et `oauth_user` : page « Mes connexions », liaison du compte, renouvellement, `reauth_required`.
 8. Exposition des outils MCP classés `read` au shell.
 9. Faux serveur MCP dans `internal/devserver`, tests navigateur, `docs/mcp.md` pour l'administrateur et pour qui écrit un serveur MCP.
 
@@ -353,13 +356,17 @@ Terminé quand ces critères passent. Ils prolongent ceux de la spécification s
 | M-07 Shell | `crm search --q x \| grep y` fonctionne dans le terminal. Un outil non classé `read` est refusé dans le shell |
 | M-08 Arrêt | `Stop` pendant un appel lent à effet extérieur : requête annulée, « État de l'action externe inconnu » |
 | M-09 Jeton utilisateur | Jeton expiré non renouvelable : `reauth_required`, sans repli sur un autre mode |
+| M-10 Clé personnelle | Chaque utilisateur envoie sa propre clé. Sans clé, les outils ne sont pas proposés et la commande du shell nomme « Mes connexions ». Une clé refusée donne `reauth_required` |
+| M-11 Liaison OAuth | PKCE et `resource` vérifiés, `state` à usage unique et lié à la session, adresse de retour tirée de la configuration, renouvellement unique sous verrou |
 
 #### Livré
 
-Les étapes 1 à 5, 8 et 9 sont livrées. Restent les étapes 6 (mode `assertion`, `LIGHTNESS_MCP_SIGNING_KEY_REF`, `/.well-known/jwks.json`) et 7 (mode `oauth_user`), donc les critères M-03 et M-09. Le modèle garde le champ `AuthMode` et accepte déjà ces deux valeurs, que la page d'administration ne propose pas et que la déclaration refuse.
+Les étapes 1 à 5 et 7 à 9 sont livrées. Reste l'étape 6 (mode `assertion`, `LIGHTNESS_MCP_SIGNING_KEY_REF`, `/.well-known/jwks.json`), donc le critère M-03. Le modèle garde la valeur `assertion`, que la page d'administration ne propose pas et que la déclaration refuse.
 
 - Code : `internal/core/model/mcp.go`, `internal/core/service/mcp.go`, `mcp_template.go` et `shell.go`, `internal/mcp` (client go-sdk), `internal/adapter/gorm/mcp.go`, `internal/http/mcp.go`, `internal/http/view/mcp.templ`, `internal/sandbox` (limite par script, noms de commandes pris). Documentation : `docs/mcp.md`.
 - Écarts : l'endpoint porte la commande dans le chemin (`shell-calls/{commande}`) et `GET shell-calls/` liste les commandes. La limite `shell_tool_calls` est appliquée par le module du shell, dans le Worker ; le serveur vérifie à chaque appel le droit, l'effet `read`, l'approbation et le workspace, mais ne compte pas les appels d'un script. Chaque opération MCP ouvre une connexion (`initialize`, puis l'appel), sans réutilisation.
+- Étape 7 : `internal/core/service/mcp_personal.go`, `internal/adapter/oauthflow` (flux partagé avec le mode jeton utilisateur des fournisseurs LLM), `internal/http/connections.go`, `internal/http/view/connections.templ`, table `mcp_credentials` (version de schéma des sauvegardes 5). Faux serveur d'autorisation dans `internal/testkit/oauth.go`, serveurs « notes » (`user_key`) et « forge » (`oauth_user`) dans `internal/devserver`.
+- Écarts de l'étape 7 : l'état d'une liaison en cours vit en mémoire, 10 minutes, ce qui suppose une seule instance ou une affinité de session. Le renouvellement n'envoie pas `resource`. La commande d'un serveur personnel reste listée dans le shell sans clé, pour que son erreur nomme « Mes connexions ».
 - Vérifié contre une instance amx réelle (`TestMCP_RealAMX`, lancé à la main) : liste des cinq outils, `amx search --query … | grep title` dans le shell.
 
 | Critère | Test |
@@ -372,6 +379,10 @@ Les étapes 1 à 5, 8 et 9 sont livrées. Restent les étapes 6 (mode `assertion
 | M-07 Shell | `TestM07_Shell`, `TestM07_ShellPipe`, `TestShellArguments`, `TestToolHelp`, `TestHostCallsPerScript` ; navigateur : `mcp.spec.ts` |
 | M-08 Arrêt | `TestM08_StopDuringExternalCall` |
 | Secret jamais montré | `TestMCP_SecretNeverShown` : page, message, erreur d'actualisation, audit, journaux, sortie d'erreur du shell |
+| M-09 Jeton utilisateur | `TestM09_OAuthUser` (jeton expiré sans jeton de renouvellement, renouvellement refusé), `TestMCPPersonal_OAuthRenewal` |
+| M-10 Clé personnelle | `TestMCP_UserKey`, `TestMCP_PersonalDeclarationRules`, `TestMCPPersonal_UserKeyIsolation` ; navigateur : `connections.spec.ts` |
+| M-11 Liaison OAuth | `TestM09_OAuthUser` (PKCE, `resource`, `state` rejoué ou d'une autre session, en-tête `Host` forgé), `TestMCPPersonal_OAuthRenewal` ; navigateur : `connections.spec.ts` |
+| Sans clé de chiffrement | `TestMCP_PersonalWithoutEncryptionKey` |
 
 #### Hors périmètre de la phase 6
 

@@ -105,6 +105,9 @@ type SessionView struct {
 	Interactions []model.Interaction `json:"-"`
 	// ShellCommands are the commands of server tools the shell offers.
 	ShellCommands []string `json:"shell_commands"`
+	// Connections are the MCP servers whose tools wait for a credential of
+	// the user, for the tab to say so.
+	Connections []MCPConnectionNeeded `json:"mcp_connections"`
 }
 
 // Session returns the state of a workspace for a tab that opens it. A turn
@@ -136,8 +139,14 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
+	connections, err := c.connectionsNeeded(ctx, principal, workspace)
+	if err != nil {
+		return nil, err
+	}
+
 	sandbox := Sandbox(principal.Policies, Restriction(workspace))
 	view := &SessionView{
+		Connections:   connections,
 		Workspace:     workspace,
 		Manifest:      manifest,
 		Tools:         tools,

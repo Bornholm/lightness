@@ -43,6 +43,10 @@ func (s *Store) DeleteMCPServer(ctx context.Context, id string) error {
 			return err
 		}
 
+		if err := tx.Delete(&model.MCPCredential{}, "server_id = ?", id).Error; err != nil {
+			return err
+		}
+
 		return tx.Delete(&model.MCPServer{}, "id = ?", id).Error
 	})
 
@@ -74,4 +78,35 @@ func (s *Store) GetMCPTool(ctx context.Context, serverID, name string) (*model.M
 
 func (s *Store) SaveMCPTool(ctx context.Context, tool *model.MCPTool) error {
 	return translate(s.db.WithContext(ctx).Save(tool).Error)
+}
+
+func (s *Store) GetMCPCredential(ctx context.Context, userID, serverID string) (*model.MCPCredential, error) {
+	var credential model.MCPCredential
+	if err := s.db.WithContext(ctx).First(&credential, "user_id = ? AND server_id = ?", userID, serverID).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &credential, nil
+}
+
+func (s *Store) ListMCPCredentials(ctx context.Context, userID string) ([]model.MCPCredential, error) {
+	var credentials []model.MCPCredential
+	if err := s.db.WithContext(ctx).Where("user_id = ?", userID).Order("server_id").Find(&credentials).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return credentials, nil
+}
+
+func (s *Store) SaveMCPCredential(ctx context.Context, credential *model.MCPCredential) error {
+	return translate(s.db.WithContext(ctx).Save(credential).Error)
+}
+
+func (s *Store) DeleteMCPCredential(ctx context.Context, userID, serverID string) error {
+	query := s.db.WithContext(ctx).Where("server_id = ?", serverID)
+	if userID != "" {
+		query = query.Where("user_id = ?", userID)
+	}
+
+	return translate(query.Delete(&model.MCPCredential{}).Error)
 }

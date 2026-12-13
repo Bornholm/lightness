@@ -154,7 +154,7 @@ func errorStatus(err error) int {
 const mcpPage = "/admin/mcp"
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
-	servers, err := s.MCP.Servers(r.Context())
+	servers, err := s.MCP.Servers(r.Context(), PrincipalFrom(r.Context()))
 	if err != nil {
 		s.pageError(w, r, err)
 
@@ -162,6 +162,10 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := view.MCPData{Page: s.Page(r, "Serveurs MCP", "mcp"), Servers: servers, Variables: service.TemplateVariables}
+
+	if err := s.MCP.PersonalAvailable(r.Context()); err != nil {
+		data.PersonalUnavailable = service.PersonalUnavailable(err)
+	}
 	data.FlashKind, data.Flash = flash(r)
 
 	render(w, r, http.StatusOK, view.MCP(data))
@@ -238,6 +242,12 @@ func (s *Server) handleMCPServerSave(w http.ResponseWriter, r *http.Request) {
 		ID: r.PostFormValue("id"), Label: r.PostFormValue("label"), URL: r.PostFormValue("url"),
 		Enabled: r.PostFormValue("enabled") == "true", AuthMode: model.MCPAuthMode(r.PostFormValue("auth_mode")),
 		SecretRef: r.PostFormValue("secret_ref"), Headers: headers,
+		KeyHelp: r.PostFormValue("key_help"), KeyURL: r.PostFormValue("key_url"),
+		OAuth: model.OAuthClient{
+			AuthURL: r.PostFormValue("oauth_auth_url"), TokenURL: r.PostFormValue("oauth_token_url"),
+			ClientID: r.PostFormValue("oauth_client_id"), ClientSecretRef: r.PostFormValue("oauth_client_secret_ref"),
+			Scopes: strings.Fields(r.PostFormValue("oauth_scopes")),
+		},
 	}
 
 	if existing != "" {
@@ -284,7 +294,7 @@ func (s *Server) handleMCPServerDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.audit(r, "mcp.server.delete", id, "ok")
-	flashRedirect(w, r, mcpPage, "ok", "Serveur supprimé avec ses outils.")
+	flashRedirect(w, r, mcpPage, "ok", "Serveur supprimé avec ses outils et les connexions personnelles de ses utilisateurs.")
 }
 
 func (s *Server) handleMCPServerRefresh(w http.ResponseWriter, r *http.Request) {

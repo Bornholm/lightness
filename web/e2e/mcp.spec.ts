@@ -71,12 +71,13 @@ test("the administration lists the MCP servers and their tools", async ({ browse
     await signIn(admin);
     await admin.goto(base() + "/admin/mcp");
     await expect(admin.getByRole("heading", { name: "CRM de démonstration" })).toBeVisible();
-    const tools = admin.getByRole("table");
+    const crm = admin.locator(`section[data-mcp-server="crm"]`);
+    const tools = crm.getByRole("table");
     await expect(tools).toContainText("crm.search");
     await expect(tools).toContainText("Approuvé");
     await expect(tools).toContainText("non classé : confirmation à chaque appel");
-    await expect(admin.getByText("Données d'identité transmises : aucune.")).toBeVisible();
-    await expect(admin.getByRole("button", { name: "Actualiser" })).toBeVisible();
+    await expect(crm.getByText("Données d'identité transmises : aucune.")).toBeVisible();
+    await expect(crm.getByRole("button", { name: "Actualiser" })).toBeVisible();
   } finally {
     await signInNextAs(admin);
     await context.close();

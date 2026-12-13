@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
 )
@@ -16,7 +17,8 @@ type MCPStore interface {
 	// CreateMCPServer fails with ErrConflict when the identifier is taken.
 	CreateMCPServer(ctx context.Context, server *model.MCPServer) error
 	SaveMCPServer(ctx context.Context, server *model.MCPServer) error
-	// DeleteMCPServer removes the server and its tools.
+	// DeleteMCPServer removes the server, its tools and the credentials
+	// users hold for it.
 	DeleteMCPServer(ctx context.Context, id string) error
 
 	// ListMCPTools lists the tools of a server, or of every server when
@@ -24,6 +26,48 @@ type MCPStore interface {
 	ListMCPTools(ctx context.Context, serverID string) ([]model.MCPTool, error)
 	GetMCPTool(ctx context.Context, serverID, name string) (*model.MCPTool, error)
 	SaveMCPTool(ctx context.Context, tool *model.MCPTool) error
+
+	// GetMCPCredential returns ErrNotFound when the user holds none.
+	GetMCPCredential(ctx context.Context, userID, serverID string) (*model.MCPCredential, error)
+	ListMCPCredentials(ctx context.Context, userID string) ([]model.MCPCredential, error)
+	SaveMCPCredential(ctx context.Context, credential *model.MCPCredential) error
+	// DeleteMCPCredential removes the credential of one user, or of every
+	// user when userID is empty. Removing nothing is not an error.
+	DeleteMCPCredential(ctx context.Context, userID, serverID string) error
+}
+
+// OAuthRequest is an OAuth2 client of a user flow, with its secret still a
+// reference.
+type OAuthRequest struct {
+	AuthURL         string
+	TokenURL        string
+	ClientID        string
+	ClientSecretRef string
+	Scopes          []string
+	RedirectURL     string
+	// Resource is sent as the resource parameter of RFC 8707.
+	Resource string
+}
+
+// OAuthToken is what a token endpoint answered.
+type OAuthToken struct {
+	AccessToken  string
+	RefreshToken string
+	// Lifetime is how long the access token lasts from now, zero when the
+	// server announced none. The caller dates it with its own clock.
+	Lifetime time.Duration
+}
+
+// UserOAuth runs the OAuth2 authorization code flow with PKCE (S256) for a
+// user, against endpoints configured by hand.
+type UserOAuth interface {
+	// AuthURL returns where to send the browser.
+	AuthURL(ctx context.Context, client OAuthRequest, state, verifier string) (string, error)
+	// Exchange trades the code for tokens.
+	Exchange(ctx context.Context, client OAuthRequest, code, verifier string) (*OAuthToken, error)
+	// Refresh obtains a new access token. It returns ErrReauthRequired when
+	// the authorization server refuses the refresh token.
+	Refresh(ctx context.Context, client OAuthRequest, refreshToken string) (*OAuthToken, error)
 }
 
 // MCPEndpoint is where and how to reach an MCP server for one request. The
@@ -76,6 +120,9 @@ const (
 	MCPCancelled MCPFailureKind = "cancelled"
 	// MCPProtocol means the request was sent and the answer is unusable.
 	MCPProtocol MCPFailureKind = "protocol"
+	// MCPUnauthorized means the server answered 401 or 403: it refused the
+	// credentials. The tool was not run.
+	MCPUnauthorized MCPFailureKind = "unauthorized"
 )
 
 // ErrMCP is the kind every MCPError wraps.

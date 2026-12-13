@@ -25,9 +25,9 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_LOGGER_LEVEL` | `info` | Log level, one of `debug`, `info`, `warn` and `error`. An unknown value falls back to `info`. |
 | `LIGHTNESS_LOGGER_FORMAT` | `text` | `json` for JSON logs, any other value for text. Logs go to standard error. |
 | `LIGHTNESS_BOOTSTRAP_ADMINS` | empty | Comma-separated email addresses that get the `admin` role whatever the affiliation rules say. |
-| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens and the secrets of personal storage locations. Needed for providers in user token mode and for personal locations. |
+| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens, the secrets of personal storage locations, and the personal keys and OAuth tokens of MCP servers. Needed for providers in user token mode, for personal locations, and for MCP servers in a personal mode. |
 | `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that personal storage locations may reach even when they resolve to an internal address. See [Network guard](#network-guard). |
-| `LIGHTNESS_MCP_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that MCP servers may use even when they resolve to an internal address. Only these hosts may use `http://`. See [mcp.md](mcp.md#network-guard). |
+| `LIGHTNESS_MCP_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that MCP servers may use even when they resolve to an internal address. Only these hosts may use `http://`. The OAuth endpoints of the `oauth_user` mode follow the same list. See [mcp.md](mcp.md#network-guard). |
 | `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
 | `LIGHTNESS_DEFAULT_EXTENSIONS` | `true` | Installs and approves at startup the Web extensions shipped with the binary. See [extensions.md](extensions.md#built-in-extensions). |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
@@ -333,7 +333,7 @@ Four destinations receive user data, and only these four.
 - The workspace's storage location receives the saved files. For a personal location, it is the service the user chose.
 - The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned.
 - A server plugin receives the arguments of its call. It receives no token, no user ID and no storage path.
-- A remote MCP server receives the arguments of its calls and the headers its declaration sets. The page `/admin/mcp` lists the identity data each server receives. See [mcp.md](mcp.md).
+- A remote MCP server receives the arguments of its calls and the headers its declaration sets. In the personal modes it also receives the key or the OAuth access token of the user the call is for, and never the one of another user. The page `/admin/mcp` and the page "Mes connexions" list what each server receives. See [mcp.md](mcp.md).
 
 The application database keeps the conversation and the metadata.
 
@@ -364,6 +364,7 @@ The following actions are recorded.
 - Denied sign-ins (`auth.sign_in`, decision `denied`), with the identity provider and the reason for the denial, without the email address.
 - Server tool calls of the shell (`tool.shell`), with the tool, the decision and the correlation ID.
 - Remote MCP servers (`mcp.server.save`, `mcp.server.toggle`, `mcp.server.delete`, `mcp.server.refresh`, `mcp.tool.approve`, `mcp.tool.suspend`). The entry holds no header value and no secret.
+- Personal MCP credentials (`mcp.credential.save`, `mcp.credential.delete`, `mcp.credential.test`, `mcp.credential.link`, `mcp.credential.unlink`), with the server as target. The entry holds neither the key nor a token.
 - Server tool calls (`tool.invoke`), with the decision `allowed`, `refused`, `confirmation_required`, `confirmed` or `declined`. A call that reached its plugin carries the correlation ID the plugin received, which the supervisor writes to its logs.
 - Takeover of a workspace's write lease by another tab (`workspace.lease.takeover`).
 - Affiliation and policy publications (`affiliation.publish`, `policy.publish`).

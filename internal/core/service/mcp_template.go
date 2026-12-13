@@ -21,11 +21,19 @@ const (
 	VarWorkspaceName = "workspace.name"
 	VarCallID        = "call.id"
 	VarSecret        = "secret"
+	// VarUserKey is the key the user typed, in the user_key mode only.
+	VarUserKey = "user.key"
 )
 
 // TemplateVariables lists every variable, in the order the administration
 // shows them.
-var TemplateVariables = []string{VarUserID, VarUserEmail, VarUserName, VarUserRole, VarWorkspaceID, VarWorkspaceName, VarCallID, VarSecret}
+var TemplateVariables = []string{VarUserID, VarUserEmail, VarUserName, VarUserRole, VarWorkspaceID, VarWorkspaceName, VarCallID, VarSecret, VarUserKey}
+
+// secretVariable tells the variables whose value is a secret: they go in
+// headers only, and are never encoded into another value.
+func secretVariable(name string) bool {
+	return name == VarSecret || name == VarUserKey
+}
 
 var templateVariable = regexp.MustCompile(`\{\{\s*([^{}]*?)\s*\}\}`)
 
@@ -70,8 +78,8 @@ func renderTemplate(template string, values TemplateValues) string {
 
 // renderHeader renders the value of a header. A value of a variable that
 // holds a line break, a control or a non-ASCII character is percent-encoded,
-// so it cannot add a header or break the request. A secret that holds one
-// is refused: encoding it would send another secret.
+// so it cannot add a header or break the request. A secret or a key that
+// holds one is refused: encoding it would send another secret.
 func renderHeader(template string, values TemplateValues) (string, error) {
 	var failed error
 
@@ -83,7 +91,7 @@ func renderHeader(template string, values TemplateValues) (string, error) {
 			return value
 		}
 
-		if name == VarSecret {
+		if secretVariable(name) {
 			failed = errors.Wrap(ErrTemplate, "the secret holds a character a header cannot carry")
 
 			return ""

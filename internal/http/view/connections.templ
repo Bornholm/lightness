@@ -1,0 +1,131 @@
+package view
+
+import (
+	"net/url"
+	"strings"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
+)
+
+// ConnectionsData is the page where a user gives their own credentials for
+// the MCP servers in a personal mode. It never holds a credential.
+type ConnectionsData struct {
+	Page
+	Connections []service.MCPConnectionView
+	// Unavailable says why the instance cannot keep personal credentials.
+	Unavailable string
+	FlashKind   string
+	Flash       string
+}
+
+templ connectionState(c service.MCPConnectionView) {
+	if c.Connected {
+		if c.Mode == model.MCPAuthOAuthUser {
+			<span class="yes">Compte relié</span>
+		} else {
+			<span class="yes">Clé enregistrée</span>
+		}
+	} else if c.Mode == model.MCPAuthOAuthUser {
+		<span class="no">Compte non relié</span>
+	} else {
+		<span class="no">Aucune clé</span>
+	}
+}
+
+templ Connections(d ConnectionsData) {
+	@Main(d.Page) {
+		<h1>Mes connexions</h1>
+		@Flash(d.FlashKind, d.Flash)
+		if d.Unavailable != "" {
+			<div class="notice warn" role="status">{ d.Unavailable }</div>
+		}
+		for _, c := range d.Connections {
+			<section class="card" data-mcp-connection={ c.ID }>
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ c.Label }</h2>
+						<span class="muted">Serveur MCP · { c.URL }</span>
+					</div>
+					@connectionState(c)
+				</div>
+				<p>
+					Ce que reçoit le serveur :
+					if len(c.Transmitted) == 0 {
+						les arguments des appels.
+					} else {
+						les arguments des appels, { strings.Join(c.Transmitted, " ; ") }.
+					}
+					Jamais votre session ni votre jeton de connexion à lightness.
+				</p>
+				if c.Enabled && c.Mode == model.MCPAuthUserKey {
+					if c.KeyHelp != "" || c.KeyURL != "" {
+						<p class="muted">
+							{ c.KeyHelp }
+							if c.KeyURL != "" {
+								<a href={ templ.SafeURL(c.KeyURL) } target="_blank" rel="noopener noreferrer">Obtenir une clé</a>
+							}
+						</p>
+					}
+					if d.Unavailable == "" {
+						<form method="post" action="/connections/key" class="stack">
+							@csrf(d.Page)
+							<input type="hidden" name="server" value={ c.ID }/>
+							<label>
+								if c.Connected {
+									Nouvelle clé
+								} else {
+									Clé personnelle
+								}
+								<input type="password" name="key" value="" autocomplete="off" spellcheck="false" required/>
+							</label>
+							<div>
+								<button class="btn primary">
+									if c.Connected {
+										Remplacer la clé
+									} else {
+										Enregistrer la clé
+									}
+								</button>
+							</div>
+						</form>
+					}
+				}
+				<div class="row">
+					if c.Enabled && c.Mode == model.MCPAuthOAuthUser && d.Unavailable == "" {
+						<a class="btn primary" href={ templ.SafeURL("/mcp/" + url.PathEscape(c.ID) + "/link") }>
+							if c.Connected {
+								Relier de nouveau
+							} else {
+								Relier mon compte
+							}
+						</a>
+					}
+					if c.Enabled && c.Connected {
+						<form method="post" action="/connections/test">
+							@csrf(d.Page)
+							<input type="hidden" name="server" value={ c.ID }/>
+							<button class="btn">Tester</button>
+						</form>
+					}
+					if c.Connected || !c.Enabled {
+						<form method="post" action="/connections/remove">
+							@csrf(d.Page)
+							<input type="hidden" name="server" value={ c.ID }/>
+							<button class="btn danger">
+								if c.Mode == model.MCPAuthOAuthUser {
+									Délier le compte
+								} else {
+									Retirer la clé
+								}
+							</button>
+						</form>
+					}
+				</div>
+			</section>
+		}
+		if len(d.Connections) == 0 {
+			<p class="lead">Aucun serveur ne demande de connexion personnelle.</p>
+		}
+	}
+}

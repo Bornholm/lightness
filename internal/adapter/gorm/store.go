@@ -96,6 +96,7 @@ var models = []any{
 	&model.ExtensionFile{},
 	&model.MCPServer{},
 	&model.MCPTool{},
+	&model.MCPCredential{},
 }
 
 // Close releases the database.

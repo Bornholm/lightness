@@ -12,6 +12,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bornholm/lightness/internal/adapter/netguard"
+	"github.com/bornholm/lightness/internal/adapter/oauthflow"
+	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/service"
 	mcpclient "github.com/bornholm/lightness/internal/mcp"
 )
@@ -57,7 +59,17 @@ type MCPServer struct {
 	// Started receives the name of a tool when its call begins, if set.
 	Started chan string
 	// Release ends a call of push that waits. Nil: push answers at once.
-	Release chan struct{}
+	Release   chan struct{}
+	authorize func(header http.Header) bool
+}
+
+// RequireAuthorization makes the server answer 401 to a request the
+// function refuses, before it reaches the protocol.
+func (f *MCPServer) RequireAuthorization(authorize func(header http.Header) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.authorize = authorize
 }
 
 type searchInput struct {
@@ -127,7 +139,15 @@ func NewMCPServer(t *testing.T) *MCPServer {
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests = append(f.requests, r.Header.Clone())
+		authorize := f.authorize
 		f.mu.Unlock()
+
+		if authorize != nil && !authorize(r.Header) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="fake-crm"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+
+			return
+		}
 
 		served := make(chan struct{})
 		defer close(served)
@@ -249,12 +269,14 @@ func (f *MCPServer) Requests() []http.Header {
 	return append([]http.Header(nil), f.requests...)
 }
 
-// MCPLoopback points the MCP client of a test at the loopback address the
-// fake servers listen on, as LIGHTNESS_MCP_ALLOWED_HOSTS=127.0.0.1 would.
+// MCPLoopback points the MCP client of a test, and its OAuth client, at the
+// loopback address the fake servers listen on, as
+// LIGHTNESS_MCP_ALLOWED_HOSTS=127.0.0.1 would.
 func MCPLoopback(m *service.MCP) {
 	hosts := []string{"127.0.0.1"}
 	guard := &netguard.Guard{AllowedHosts: hosts, PlainHTTP: true}
 
 	m.AllowedHosts = hosts
 	m.Client = &mcpclient.Client{HTTP: guard.Client()}
+	m.OAuth = &oauthflow.Client{Flow: oauthflow.Flow{HTTP: guard.Client()}, Secrets: secret.Resolver{}}
 }

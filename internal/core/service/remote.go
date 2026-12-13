@@ -36,6 +36,10 @@ type RemoteTool struct {
 	Effects     []string       `json:"effects"`
 	// Destinations are the places the operator approved for the plugin.
 	Destinations []string `json:"destinations"`
+	// Unlinked marks a tool of an MCP server in a personal mode for which
+	// the user holds no credential: it is not offered to the model, and
+	// its command in the shell says where to give one.
+	Unlinked bool `json:"-"`
 }
 
 // External tells whether the tool may act outside the instance: send data
@@ -71,6 +75,9 @@ const (
 	RemoteCrashed     RemoteFailureKind = "crashed"
 	// RemoteFailed means the tool ran to its end and reported an error.
 	RemoteFailed RemoteFailureKind = "tool_failed"
+	// RemoteReauth means the MCP server needs a credential of the user that
+	// is missing or that it refused. The tool was not run.
+	RemoteReauth RemoteFailureKind = "reauth_required"
 )
 
 // RemoteFailure is the error of a call that did not return a result.
@@ -87,7 +94,7 @@ func (e *RemoteFailure) Error() string {
 
 // Reached tells whether the plugin may have started to act.
 func (e *RemoteFailure) Reached() bool {
-	return e.Kind != RemoteUnavailable && e.Kind != RemoteInvalid
+	return e.Kind != RemoteUnavailable && e.Kind != RemoteInvalid && e.Kind != RemoteReauth
 }
 
 // Plugin states, as the administration shows them.
@@ -200,6 +207,8 @@ func (c *Conversations) invokeRemote(ctx context.Context, principal *Principal, 
 		}
 
 		switch {
+		case failure.Kind == RemoteReauth:
+			return record("The tool was not run: "+failure.Detail+" Tell the user.", model.ToolError)
 		case remote.External() && failure.Reached() && failure.Kind != RemoteFailed:
 			return record(unknownExternal, model.ToolUnknown)
 		case failure.Kind == RemoteCancelled:

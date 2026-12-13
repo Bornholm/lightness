@@ -39,7 +39,7 @@ func Shellable(tool RemoteTool) bool {
 // shellCommands groups the tools the principal may run from the shell of a
 // workspace by command. The policy is the one in force now.
 func (c *Conversations) shellCommands(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]ShellCommand, error) {
-	remotes, err := c.remoteTools(ctx)
+	remotes, err := c.remoteTools(ctx, principal)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (c *Conversations) RunShellCall(ctx context.Context, principal *Principal, 
 
 	tool, found := findRemote(command.tools, name)
 	if !found {
-		return c.refuseTool(ctx, outcome, name, command.Name+" "+call.Args[0])
+		return c.refuseTool(ctx, principal, outcome, name, command.Name+" "+call.Args[0])
 	}
 
 	if slices.ContainsFunc(call.Args[1:], isHelp) {
@@ -223,8 +223,8 @@ func (c *Conversations) RunShellCall(ctx context.Context, principal *Principal, 
 
 // refuseTool answers a subcommand that is not a tool the shell may run, and
 // says whether it exists at all.
-func (c *Conversations) refuseTool(ctx context.Context, outcome *ShellOutcome, name, label string) (*ShellOutcome, error) {
-	remotes, err := c.remoteTools(ctx)
+func (c *Conversations) refuseTool(ctx context.Context, principal *Principal, outcome *ShellOutcome, name, label string) (*ShellOutcome, error) {
+	remotes, err := c.remoteTools(ctx, principal)
 	if err != nil {
 		return nil, err
 	}
@@ -265,6 +265,8 @@ func shellFailure(label string, failure *RemoteFailure) string {
 		return label + ": the tool ran out of time or its answer was too large"
 	case RemoteCancelled:
 		return label + ": cancelled"
+	case RemoteReauth:
+		return label + ": " + failure.Detail
 	case RemoteUnavailable:
 		if failure.IncidentID != "" {
 			return label + ": the tool is unavailable (incident " + failure.IncidentID + ")"

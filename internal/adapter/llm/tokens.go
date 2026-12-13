@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bornholm/lightness/internal/adapter/oauthflow"
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -23,6 +24,8 @@ type UserTokens struct {
 	// KeyRef is a secret reference to a 32-byte key, hex encoded.
 	KeyRef string
 	Now    func() time.Time
+	// Flow runs the steps of the authorization code flow.
+	Flow oauthflow.Flow
 
 	mu        sync.Mutex
 	endpoints map[string]oauth2.Endpoint // by issuer
@@ -95,17 +98,14 @@ func (t *UserTokens) discover(ctx context.Context, issuer string) (oauth2.Endpoi
 	return provider.Endpoint(), nil
 }
 
-// audienceOptions asks for a token meant for the LLM provider. "resource" is
+// audienceParams asks for a token meant for the LLM provider. "resource" is
 // RFC 8707; "audience" is what several authorization servers read instead.
-func audienceOptions(audience string) []oauth2.AuthCodeOption {
+func audienceParams(audience string) map[string]string {
 	if audience == "" {
 		return nil
 	}
 
-	return []oauth2.AuthCodeOption{
-		oauth2.SetAuthURLParam("audience", audience),
-		oauth2.SetAuthURLParam("resource", audience),
-	}
+	return map[string]string{"audience": audience, "resource": audience}
 }
 
 func (t *UserTokens) AuthURL(ctx context.Context, provider *model.LLMProvider, state, verifier, redirectURL string) (string, error) {
@@ -122,9 +122,7 @@ func (t *UserTokens) AuthURL(ctx context.Context, provider *model.LLMProvider, s
 		return "", errors.WithStack(err)
 	}
 
-	opts := append(audienceOptions(provider.OAuth.Audience), oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline)
-
-	return conf.AuthCodeURL(state, opts...), nil
+	return t.Flow.AuthCodeURL(conf, state, verifier, audienceParams(provider.OAuth.Audience), true), nil
 }
 
 func (t *UserTokens) Exchange(ctx context.Context, userID string, provider *model.LLMProvider, code, verifier, redirectURL string) error {
@@ -133,11 +131,9 @@ func (t *UserTokens) Exchange(ctx context.Context, userID string, provider *mode
 		return errors.WithStack(err)
 	}
 
-	opts := append(audienceOptions(provider.OAuth.Audience), oauth2.VerifierOption(verifier))
-
-	token, err := conf.Exchange(ctx, code, opts...)
+	token, err := t.Flow.Exchange(ctx, conf, code, verifier, audienceParams(provider.OAuth.Audience))
 	if err != nil {
-		return errors.Wrap(err, "could not exchange the authorization code")
+		return errors.WithStack(err)
 	}
 
 	return errors.WithStack(t.save(ctx, userID, provider.ID, token))
@@ -173,21 +169,11 @@ func (t *UserTokens) AccessToken(ctx context.Context, userID string, provider *m
 		return "", errors.WithStack(err)
 	}
 
-	// The expired access token is left out so the source has to refresh.
-	token, err := conf.TokenSource(ctx, &oauth2.Token{RefreshToken: refresh}).Token()
+	// A refusal of the refresh token is ErrReauthRequired: nothing the
+	// relay can do alone, and no fallback credential exists.
+	token, err := t.Flow.Refresh(ctx, conf, refresh)
 	if err != nil {
-		var retrieve *oauth2.RetrieveError
-		if errors.As(err, &retrieve) {
-			// The authorization server refused the refresh token. Nothing
-			// the relay can do alone, and no fallback credential exists.
-			return "", errors.WithStack(port.ErrReauthRequired)
-		}
-
-		return "", errors.Wrap(err, "could not refresh the access token")
-	}
-
-	if token.RefreshToken == "" {
-		token.RefreshToken = refresh
+		return "", errors.WithStack(err)
 	}
 
 	if err := t.save(ctx, userID, provider.ID, token); err != nil {

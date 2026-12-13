@@ -14,8 +14,10 @@ type MCPData struct {
 	Page
 	Servers   []service.MCPServerView
 	Variables []string
-	FlashKind string
-	Flash     string
+	// PersonalUnavailable says why the personal modes cannot be used.
+	PersonalUnavailable string
+	FlashKind           string
+	Flash               string
 }
 
 func mcpToolState(tool service.MCPToolView) (string, string) {
@@ -52,11 +54,16 @@ func mcpChosen(tool service.MCPToolView) string {
 }
 
 func mcpAuth(mode model.MCPAuthMode) string {
-	if mode == model.MCPAuthStatic {
+	switch mode {
+	case model.MCPAuthStatic:
 		return "En-têtes fixes"
+	case model.MCPAuthUserKey:
+		return "Clé personnelle"
+	case model.MCPAuthOAuthUser:
+		return "Compte OAuth personnel"
+	default:
+		return "Aucune"
 	}
-
-	return "Aucune"
 }
 
 func indentJSON(raw string) string {
@@ -107,8 +114,10 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string)
 		<label>
 			Authentification
 			<select name="auth_mode">
-				<option value="none" selected?={ server.AuthMode != model.MCPAuthStatic }>Aucune</option>
+				<option value="none" selected?={ server.AuthMode == model.MCPAuthNone || server.AuthMode == "" }>Aucune</option>
 				<option value="static" selected?={ server.AuthMode == model.MCPAuthStatic }>En-têtes fixes</option>
+				<option value="user_key" selected?={ server.AuthMode == model.MCPAuthUserKey }>Clé personnelle</option>
+				<option value="oauth_user" selected?={ server.AuthMode == model.MCPAuthOAuthUser }>Compte OAuth personnel</option>
 			</select>
 		</label>
 		<label>Référence du secret<input type="text" name="secret_ref" value={ server.SecretRef } placeholder="env:AMX_API_KEY"/><span class="hint">Mode « En-têtes fixes ». <code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span></label>
@@ -116,8 +125,25 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string)
 	<label>
 		En-têtes
 		<textarea name="headers" rows="3" placeholder="Authorization: Bearer {{secret}}">{ headerLines(server.Headers) }</textarea>
-		<span class="hint">Un par ligne, « Nom: valeur ». Variables : <code>{ variableList(variables) }</code>. Sans en-tête, le mode « En-têtes fixes » envoie <code>{ "Authorization: Bearer {{secret}}" }</code>.</span>
+		<span class="hint">Un par ligne, « Nom: valeur ». Variables : <code>{ variableList(variables) }</code>. Sans en-tête, « En-têtes fixes » envoie <code>{ "Authorization: Bearer {{secret}}" }</code> et « Clé personnelle » <code>{ "Authorization: Bearer {{user.key}}" }</code>.</span>
 	</label>
+	<details open?={ server.AuthMode == model.MCPAuthUserKey }>
+		<summary>Clé personnelle</summary>
+		<div class="grid" style="margin-top: 12px">
+			<label>Texte d'aide<input type="text" name="key_help" value={ server.KeyHelp } maxlength="300" placeholder="Créez une clé dans votre profil."/></label>
+			<label>Adresse où obtenir la clé<input type="url" name="key_url" value={ server.KeyURL } placeholder="https://amx.exemple.fr/profil"/></label>
+		</div>
+	</details>
+	<details open?={ server.AuthMode == model.MCPAuthOAuthUser }>
+		<summary>Compte OAuth personnel</summary>
+		<div class="grid" style="margin-top: 12px">
+			<label>Endpoint d'autorisation<input type="url" name="oauth_auth_url" value={ server.OAuth.AuthURL } placeholder="https://auth.exemple.fr/authorize"/></label>
+			<label>Endpoint de jeton<input type="url" name="oauth_token_url" value={ server.OAuth.TokenURL } placeholder="https://auth.exemple.fr/token"/></label>
+			<label>Identifiant du client<input type="text" name="oauth_client_id" value={ server.OAuth.ClientID }/></label>
+			<label>Référence du secret du client<input type="text" name="oauth_client_secret_ref" value={ server.OAuth.ClientSecretRef } placeholder="env:AMX_CLIENT_SECRET"/><span class="hint">Vide pour un client public.</span></label>
+			<label>Scopes<input type="text" name="oauth_scopes" value={ strings.Join(server.OAuth.Scopes, " ") }/><span class="hint">Séparés par des espaces.</span></label>
+		</div>
+	</details>
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ server.Enabled }/> Serveur activé</label>
 }
 
@@ -220,6 +246,9 @@ templ MCP(d MCPData) {
 			<h1>Serveurs MCP</h1>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
+		if d.PersonalUnavailable != "" {
+			<div class="notice warn" role="status">{ d.PersonalUnavailable }</div>
+		}
 		for _, server := range d.Servers {
 			<section class="card" data-mcp-server={ server.ID }>
 				<div class="row between">
@@ -241,6 +270,20 @@ templ MCP(d MCPData) {
 				</div>
 				if server.RefreshError != "" {
 					<p class="notice danger">{ server.RefreshError }</p>
+				}
+				if server.AuthMode.Personal() {
+					<p>
+						if server.AuthMode == model.MCPAuthUserKey {
+							Chaque utilisateur saisit sa propre clé dans « Mes connexions ». Sans clé, les outils de ce serveur ne lui sont pas proposés.
+						} else {
+							Chaque utilisateur relie son propre compte dans « Mes connexions ». Sans compte relié, les outils de ce serveur ne lui sont pas proposés.
+						}
+						if server.Connected {
+							« Actualiser » utilise votre propre connexion.
+						} else {
+							« Actualiser » utilise votre propre connexion, que vous n'avez pas encore établie dans <a href="/connections">Mes connexions</a>.
+						}
+					</p>
 				}
 				<p>
 					Données d'identité transmises :

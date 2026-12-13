@@ -120,6 +120,7 @@ func New(opts Options) (*Server, error) {
 	s.mountAPI()
 	s.mountAdmin()
 	s.mountMCP()
+	s.mountConnections()
 
 	for _, mount := range opts.Extra {
 		mount(s)

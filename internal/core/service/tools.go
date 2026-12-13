@@ -106,15 +106,16 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 		}
 	}
 
-	remotes, err := c.remoteTools(ctx)
+	remotes, err := c.remoteTools(ctx, principal)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, remote := range remotes {
 		// Being shown to the agent is a right of its own, apart from
-		// being reachable from the shell.
-		if !principal.Policies.Evaluate(model.ResourceServerToolAgent, remote.Name, restriction).Allowed {
+		// being reachable from the shell. A tool that needs a credential
+		// the user has not given is not offered.
+		if remote.Unlinked || !principal.Policies.Evaluate(model.ResourceServerToolAgent, remote.Name, restriction).Allowed {
 			continue
 		}
 
@@ -166,7 +167,7 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 // remoteTools lists the tools of the server plugins, then those of the MCP
 // servers. A plugin keeps its names: an MCP tool whose server has the name
 // of the namespace of a plugin tool is left out.
-func (c *Conversations) remoteTools(ctx context.Context) ([]RemoteTool, error) {
+func (c *Conversations) remoteTools(ctx context.Context, principal *Principal) ([]RemoteTool, error) {
 	var tools []RemoteTool
 
 	namespaces := map[string]bool{}
@@ -187,7 +188,7 @@ func (c *Conversations) remoteTools(ctx context.Context) ([]RemoteTool, error) {
 		return tools, nil
 	}
 
-	servers, err := c.MCP.Tools(ctx)
+	servers, err := c.MCP.Tools(ctx, principal)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +200,44 @@ func (c *Conversations) remoteTools(ctx context.Context) ([]RemoteTool, error) {
 	}
 
 	return tools, nil
+}
+
+// MCPConnectionNeeded is an MCP server whose tools the principal may use in
+// a workspace once they give their own credential.
+type MCPConnectionNeeded struct {
+	Server string `json:"server"`
+	Label  string `json:"label"`
+}
+
+// connectionsNeeded lists the servers in a personal mode that hold tools
+// the principal may use, to the agent or in the shell, and for which they
+// hold no credential.
+func (c *Conversations) connectionsNeeded(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]MCPConnectionNeeded, error) {
+	remotes, err := c.remoteTools(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+
+	restriction := Restriction(workspace)
+	needed := []MCPConnectionNeeded{}
+
+	for _, remote := range remotes {
+		if !remote.Unlinked || slices.ContainsFunc(needed, func(n MCPConnectionNeeded) bool { return n.Server == remote.Plugin }) {
+			continue
+		}
+
+		if principal.Policies.Evaluate(model.ResourceServerToolAgent, remote.Name, restriction).Allowed ||
+			(Shellable(remote) && principal.Policies.Evaluate(model.ResourceServerToolShell, remote.Name, restriction).Allowed) {
+			label := remote.Label
+			if label == "" {
+				label = remote.Plugin
+			}
+
+			needed = append(needed, MCPConnectionNeeded{Server: remote.Plugin, Label: label})
+		}
+	}
+
+	return needed, nil
 }
 
 // callRemote hands one call to the plugin or the MCP server of the tool.
