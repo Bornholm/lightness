@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Shell, type WorkerLike } from "../src/lib/shell";
 import { runLocalTool } from "../src/lib/tools";
 import { HardnessError } from "../src/vendor/hardness/hardness.js";
+import { haveWasm, NodeWorker } from "./nodeWorker";
 
 /** A module that crashes on the scripts it is told to, as one out of memory would. */
 class CrashingWorker implements WorkerLike {
@@ -62,5 +63,20 @@ describe("Shell", () => {
     const shell = new Shell(new CrashingWorker(), { addMutations() {} }, {}, "/home/user");
     expect(await runLocalTool(shell, "read_file", "pas du json")).toMatchObject({ status: "error" });
     expect(await runLocalTool(shell, "write_file", '{"path":"a"}')).toEqual({ content: 'error: missing string argument "content"', status: "error" });
+  });
+});
+
+// Blocks nest without the limit that bounds function calls. The module built
+// by TinyGo, whose goroutines had a stack of a fixed size it did not watch,
+// never came back from this script.
+describe.skipIf(!haveWasm)("deep nesting in the real module", () => {
+  it("runs 700 nested blocks in a stage of a pipeline to their end", async () => {
+    const worker = await NodeWorker.start(null);
+    const script = "seq 1 3 | " + "{ ".repeat(700) + "sort -r | tr '\\n' ' '; " + "}; ".repeat(700) + "echo; seq 1 5 | wc -l";
+    const response = await worker.call({ op: "exec", actor: "human", script });
+    expect(response.result.exit_code).toBe(0);
+    expect(response.result.stdout).toBe("3 2 1 \n5\n");
+    const after = await worker.call({ op: "exec", actor: "human", script: "echo alive" });
+    expect(after.result.stdout).toBe("alive\n");
   });
 });

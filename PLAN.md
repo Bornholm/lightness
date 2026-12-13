@@ -24,7 +24,7 @@ Je reprends les conventions de `xolo` et de `genai` pour que le code se lise com
 | Erreurs et journaux | `github.com/pkg/errors` avec `WithStack`, `log/slog` avec attributs typés |
 | Pages serveur | `templ` et une feuille CSS écrite à la main pour la connexion, la liste des workspaces et l'administration. Pas de Tailwind, pour éviter une étape de build de plus |
 | Application workspace | TypeScript, Vite, Preact. Elle porte le chat, les fichiers, le terminal et l'hôte d'extensions |
-| Worker | Module WASM propre à `lightness`, compilé avec TinyGo 0.43.0 à partir des paquets `vfs`, `shell`, `commands` et `api` de hardness |
+| Worker | Module WASM propre à `lightness`, compilé avec Go (`GOOS=wasip1`) à partir des paquets `vfs`, `shell`, `commands` et `api` de hardness |
 | Plugins serveur | `hashicorp/go-plugin` en gRPC, contrat protobuf `lightness.plugin.v1` |
 | Tests | `testing` de la bibliothèque standard, `httptest`, un faux fournisseur LLM et un faux IdP OIDC en mémoire, Playwright pour la recette de bout en bout |
 
@@ -87,13 +87,13 @@ Récupération de l'accès administrateur : `LIGHTNESS_BOOTSTRAP_ADMINS` liste d
 
 Hardness ne suit ni les lectures ni les versions de fichiers. Son module WASM crée toujours sa session avec le système de fichiers par défaut. `lightness` compile donc son propre module, `cmd/lightness-wasm`, qui garde l'ABI de hardness (`hardness_alloc`, `hardness_call`, etc.) pour réutiliser l'hôte JavaScript existant.
 
-- Le paquet `internal/war` contient la règle, en Go pur, compilable par TinyGo et testable sur le serveur. Une version de fichier est le SHA-256 de son contenu.
+- Le paquet `internal/war` contient la règle, en Go pur, testable sur le serveur. Une version de fichier est le SHA-256 de son contenu.
 - `guardfs` enveloppe `vfs.Memory`. Chaque requête au module porte un acteur, `agent` ou `human`, et une origine. Pour l'agent, une lecture effective (ouverture en lecture suivie d'au moins un `Read` abouti) enregistre le couple chemin et version. Toute mutation d'un fichier existant (ouverture en écriture ou en ajout, troncature, `Rename`, `Remove`, `Chmod`, `Chtimes`) exige que la version enregistrée soit la version courante. Sinon l'appel échoue avec une erreur qui demande de relire. `Stat` et `ReadDir` n'enregistrent rien (WAR-01).
 - Les redirections du shell, `sed -i`, `mv`, `rm`, `tee` et `cp` passent tous par `vfs.FileSystem`, donc par la garde. Un test paramétré parcourt chaque chemin de mutation.
 - Une lecture ne compte qu'à partir de la requête suivante. Un script qui lit puis écrit d'un seul geste (`sed -i`, `cat f > /dev/null; echo x > f`) n'a rien montré à l'agent, donc il est refusé. Les tests ont trouvé ce trou dans la première version de la garde.
 - Une lecture compte quand elle va jusqu'à la fin du fichier. `head -n 1` sur un gros fichier, `ls -l` ou `test -f` ne comptent pas.
 - L'agent connaît une version qu'il a lui-même écrite. Il peut donc créer un fichier puis le compléter dans le même script.
-- La garde compare le mode d'accès au lieu de tester les drapeaux bit à bit. Sous WASI, `O_RDONLY` n'est pas nul, et un test natif ne le montre pas. Un essai du module compilé par TinyGo reste donc nécessaire.
+- La garde compare le mode d'accès au lieu de tester les drapeaux bit à bit. Sous WASI, `O_RDONLY` n'est pas nul, et un test natif ne le montre pas. Un essai du module compilé pour WASI reste donc nécessaire.
 - L'acteur `human` n'a pas besoin d'avoir lu, mais chacune de ses écritures change la version et invalide les lectures de l'agent (WAR-03, AC-06).
 - Les lectures enregistrées sont des données structurées. Elles sont sérialisées avec l'état du workspace côté serveur, survivent au redémarrage du Worker et ne dépendent pas de la compaction (CTX-03).
 - Le serveur revérifie. Dans un lot, chaque fichier existant modifié par l'origine `agent` ou `plugin` déclare la version lue, et le serveur la compare au manifeste de la révision de base (WAR-02).
@@ -189,7 +189,7 @@ internal/core/model/      types du domaine
 internal/core/port/       interfaces des stores et des services externes
 internal/core/policy/     moteur de droits effectifs
 internal/core/service/    cas d'usage
-internal/war/             règle write after read, compilable TinyGo
+internal/war/             règle write after read
 internal/guardfs/         enveloppe de vfs.FileSystem
 internal/adapter/gorm/    stores SQLite et PostgreSQL
 internal/adapter/storage/ connecteurs local, s3, webdav et suite storagetest
@@ -307,6 +307,23 @@ Dans le navigateur (Chromium, même poste, `LIGHTNESS_MEASURE=1 npx playwright t
 - Une connexion refusée va au journal d'audit avec le fournisseur d'identité et le motif, sans l'adresse email.
 - Le corps d'un formulaire de page est borné à 9 Mio avant toute lecture, que le jeton voyage dans le corps ou dans un en-tête. HSTS ne part qu'en HTTPS.
 - Les pages déclarent une icône vide tant que le projet n'en a pas, pour que le navigateur ne demande pas `/favicon.ico`.
+
+#### Après la phase 5 : module compilé avec Go
+
+Le module WebAssembly est compilé par Go et non plus par TinyGo, comme celui de hardness depuis sa version 0.3.0. TinyGo donne à chaque goroutine une pile de taille fixe et ne voit pas son débordement. Un script qui imbrique 700 blocs dans un étage de tube ne rendait jamais la main, sans que le délai du script l'arrête. Compilé par Go, le même script répond, et `web/test/shell.test.ts` le vérifie.
+
+Mesures du 13 décembre 2026, sur un poste de développement :
+
+| Mesure | TinyGo | Go |
+|---|---|---|
+| Taille du module | 2,7 Mo | 8,2 Mo |
+| Taille en brotli | 0,66 Mo | 1,58 Mo |
+| `echo` dans Node | 3,0 ms | 0,1 ms |
+| Tri de 100 000 lignes dans Node | 378 ms | 503 ms |
+| Page du workspace affichée, Chromium, rechargement | 294 ms | 384 ms |
+| Première commande du shell, depuis le rechargement | 365 ms | 491 ms |
+
+Le serveur envoie le module sans compression : un proxy en amont doit s'en charger, ou le serveur devra servir une copie compressée.
 
 ### Phase 6 : serveurs MCP et outils dans le shell
 

@@ -5,8 +5,8 @@
 // host of hardness loads it unchanged. See internal/sandbox for what differs
 // in the requests.
 //
-// Build it with make wasm: the stack size and the memory cap passed to TinyGo
-// are part of what bounds a script.
+// Build it with make wasm: the memory cap it writes into the module, and the
+// limits of limits_wasip1.go, are part of what bounds a script.
 package main
 
 import (

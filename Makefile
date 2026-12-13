@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 TEMPL_VERSION ?= v0.3.1118
-TINYGO ?= tinygo
+HARDNESS_VERSION := $(shell go list -m -f '{{.Version}}' github.com/bornholm/hardness)
 
 .PHONY: build generate measure test test-web test-e2e lint web wasm clean watch sdk-extension extensions plugins proto proto-tools
 
@@ -10,14 +10,17 @@ WASM := $(DIST)/lightness.wasm
 build: generate wasm web
 	CGO_ENABLED=0 go build -o bin/lightness ./cmd/lightness
 
-# The WebAssembly module of the workspace. The target file caps its memory at
-# 512 MiB, and the stack size bounds how deep a script may nest: both are part
-# of what bounds a script.
+# The WebAssembly module of the workspace, built with Go as a WASI reactor.
+# The Go linker does not declare a maximum memory: wasm-max-memory, a tool of
+# hardness run at the version go.mod pins, writes one into the module, so that
+# it cannot grow past it. Keep it in step with maxMemoryBytes in
+# cmd/lightness-wasm.
 wasm: $(WASM)
 
 $(WASM): $(shell find cmd/lightness-wasm internal/sandbox internal/guardfs internal/war -name '*.go' -not -name '*_test.go') go.mod
 	mkdir -p $(DIST)
-	$(TINYGO) build -target=./cmd/lightness-wasm/target.json -buildmode=c-shared -no-debug -stack-size=2MB -o $(WASM) ./cmd/lightness-wasm
+	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o $(WASM) ./cmd/lightness-wasm
+	go run github.com/bornholm/hardness/scripts/wasm-max-memory@$(HARDNESS_VERSION) -max 512MiB $(WASM)
 
 # The workspace application, built into $(DIST) as workspace.js,
 # workspace.css and their chunks. The previous build is removed first, the

@@ -19,7 +19,6 @@ Licence AGPL-3.0-or-later (voir `LICENSE`). Les SDK des plugins et des extension
 ## Prérequis de build
 
 - Go 1.27.4 ou plus récent (directive `go` de `go.mod`).
-- TinyGo 0.43.0, pour le module WebAssembly (`make wasm`).
 - Node.js et npm, pour l'application workspace, le SDK des extensions et les tests navigateur.
 - `zip`, pour empaqueter les extensions (`make extensions`), et `sha256sum`, pour les plugins (`make plugins`).
 - Un accès réseau au premier build. `make generate` installe `templ` dans `tools/templ/bin`, et `make web` lance `npm ci`.
