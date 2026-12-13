@@ -5,7 +5,7 @@ Ce plan découpe `SPECS.md` en six phases livrables, puis ajoute une phase 6 qui
 ## 1. Contraintes de départ
 
 - Licence AGPL-3.0-or-later. Les SDK publics (plugin serveur, extension Web) restent dans le même dépôt sous la même licence tant qu'aucune exception n'est décidée.
-- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.3.1`, sans `replace`.
+- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.3.2`, sans `replace`.
 - Les appels LLM passent par `github.com/bornholm/genai` (v0.50.0, tag publié). Un `go.work` local non commité pointe vers `../genai` pour développer contre la copie de travail.
 - Premier fournisseur d'identité certifié : une forge Gitea, en OIDC. L'abstraction doit accepter GitLab, Google et tout fournisseur OIDC à découverte, plus GitHub qui ne parle que OAuth2.
 - Commits au format Conventional Commits, une ligne de sujet, sans corps ni trailer.
@@ -310,7 +310,7 @@ Dans le navigateur (Chromium, même poste, `LIGHTNESS_MEASURE=1 npx playwright t
 
 #### Après la phase 5 : module compilé avec Go
 
-Le module WebAssembly est compilé par Go et non plus par TinyGo, comme celui de hardness depuis sa version 0.3.0. TinyGo donne à chaque goroutine une pile de taille fixe et ne voit pas son débordement. Un script qui imbrique 700 blocs dans un étage de tube ne rendait jamais la main, sans que le délai du script l'arrête. Compilé par Go, le même script répond, et `web/test/shell.test.ts` le vérifie.
+Le module WebAssembly est compilé par Go et non plus par TinyGo, comme celui de hardness depuis sa version 0.3.0. TinyGo donne à chaque goroutine une pile de taille fixe et ne voit pas son débordement. Un script qui imbrique 700 blocs dans un étage de tube ne rendait jamais la main, sans que le délai du script l'arrête. Compilé par Go, le même script répond. Depuis hardness v0.3.2, l'analyseur refuse en plus tout script imbriqué sur plus de 256 niveaux, avec un message, et un débordement de pile du moteur marque le module comme planté au lieu de le laisser bloqué. `web/test/shell.test.ts` vérifie les deux cas, 200 niveaux exécutés et 700 refusés.
 
 Mesures du 13 décembre 2026, sur un poste de développement :
 
@@ -464,7 +464,7 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Révision partielle visible | Objets adressés par contenu, pointeur de révision avancé en une transaction, pannes injectées dans la suite de conformité |
 | Isolation des plugins impossible sur l'hôte | Le superviseur teste les contrôles et refuse de démarrer. La documentation liste les prérequis du noyau Linux |
 | Extension Web qui sort de son bac | Iframe sans origine, CSP sans réseau, test qui tente d'atteindre `parent.document` et `fetch` |
-| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.3.1` |
+| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.3.2` |
 | Description d'outil MCP qui détourne l'agent | Instantané approuvé par l'administrateur, suspension au moindre changement, description bornée en taille |
 | Serveur MCP utilisé pour atteindre le réseau interne | Garde sur les adresses résolues, redirections refusées, liste d'hôtes tenue par l'opérateur |
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |

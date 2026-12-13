@@ -70,12 +70,22 @@ describe("Shell", () => {
 // by TinyGo, whose goroutines had a stack of a fixed size it did not watch,
 // never came back from this script.
 describe.skipIf(!haveWasm)("deep nesting in the real module", () => {
-  it("runs 700 nested blocks in a stage of a pipeline to their end", async () => {
+  const nested = (depth: number) => "seq 1 3 | " + "{ ".repeat(depth) + "sort -r | tr '\\n' ' '; " + "}; ".repeat(depth) + "echo; seq 1 5 | wc -l";
+
+  it("runs 200 nested blocks in a stage of a pipeline to their end", async () => {
     const worker = await NodeWorker.start(null);
-    const script = "seq 1 3 | " + "{ ".repeat(700) + "sort -r | tr '\\n' ' '; " + "}; ".repeat(700) + "echo; seq 1 5 | wc -l";
-    const response = await worker.call({ op: "exec", actor: "human", script });
+    const response = await worker.call({ op: "exec", actor: "human", script: nested(200) });
     expect(response.result.exit_code).toBe(0);
     expect(response.result.stdout).toBe("3 2 1 \n5\n");
+  });
+
+  // hardness refuses a script nested more than 256 levels deep, rather than
+  // running out of stack. The module answers and keeps working.
+  it("refuses 700 nested blocks with a message and stays alive", async () => {
+    const worker = await NodeWorker.start(null);
+    const response = await worker.call({ op: "exec", actor: "human", script: nested(700) });
+    expect(response.result.exit_code).not.toBe(0);
+    expect(response.result.stderr).toContain("nested more than 256 levels deep");
     const after = await worker.call({ op: "exec", actor: "human", script: "echo alive" });
     expect(after.result.stdout).toBe("alive\n");
   });
