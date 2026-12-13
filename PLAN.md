@@ -411,7 +411,7 @@ Phase terminée : les critères ci-dessous passent, dans `internal/http/phase7_t
 - L'agent choisit lui-même les souvenirs à charger, à partir de l'index et de `memory_recall`. Aucun appel de modèle ne s'ajoute.
 - L'aperçu ne porte pas `frame-ancestors`. Son parent est le cadre de l'extension, qui n'a pas d'origine, et aucune valeur de `frame-ancestors` n'accepte un tel parent. Le jeton reste le seul moyen d'atteindre une adresse d'aperçu, et `sandbox` s'applique quel que soit le cadre qui l'ouvre.
 - Les panneaux d'une extension qui lit les fichiers reçoivent l'événement `files` à chaque révision publiée. Le panneau de la mémoire s'en sert pour suivre ce que l'agent écrit.
-- Les extensions restent soumises à l'approbation de l'administrateur. Les livrer « par défaut » veut dire qu'elles sont construites et installables avec le reste, pas qu'elles contournent l'approbation.
+- Les trois extensions sont actives par défaut. Le binaire les embarque, le serveur les installe et les approuve au démarrage, et un rôle les utilise sans les nommer dans sa politique. L'administrateur les retire en les désactivant, par une interdiction dans une politique, ou avec `LIGHTNESS_DEFAULT_EXTENSIONS=false`.
 
 ## 5. Couverture des critères d'acceptation
 

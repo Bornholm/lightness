@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/policy"
 	"github.com/bornholm/lightness/internal/core/service"
 )
 
@@ -114,5 +117,115 @@ func TestInstall_ViewersAndContext(t *testing.T) {
 		if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, c.message) {
 			t.Errorf("%s: want a refusal that says %q, got %v", c.name, c.message, err)
 		}
+	}
+}
+
+func TestInstallDefaults(t *testing.T) {
+	ctx := context.Background()
+	extensions := newExtensions(t)
+
+	shipped := packExtension(t, map[string]any{
+		"id": "viewer", "name": "Viewer", "version": "1.0.0", "sdk": "1", "entry": "index.html",
+		"capabilities": []string{"files.read"},
+	})
+	other := packExtension(t, map[string]any{
+		"id": "other", "name": "Other", "version": "1.0.0", "sdk": "1", "entry": "index.html",
+		"capabilities": []string{"files.read"},
+	})
+
+	if _, err := extensions.Install(ctx, other); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := extensions.Approve(ctx, "other"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := extensions.InstallDefaults(ctx, [][]byte{shipped}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	names := func(set policy.Set, restriction policy.Restriction) []string {
+		active, err := extensions.Active(ctx, set, restriction)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		ids := []string{}
+		for _, extension := range active {
+			ids = append(ids, extension.ID)
+		}
+
+		return ids
+	}
+
+	role := func(rule model.ListRule) policy.Set {
+		return policy.Set{Role: &model.Policy{Document: model.PolicyDocument{Extensions: rule}}}
+	}
+
+	// A role that names nothing gets the shipped extension, and only it.
+	if got := names(role(model.ListRule{}), nil); !slices.Equal(got, []string{"viewer"}) {
+		t.Fatalf("active for an empty policy: %v", got)
+	}
+
+	// A role, the instance or a template can still refuse it.
+	if got := names(role(model.ListRule{Deny: []string{"viewer"}}), nil); len(got) != 0 {
+		t.Fatalf("active though the role denies it: %v", got)
+	}
+
+	instance := role(model.ListRule{})
+	instance.Instance = &model.Policy{Document: model.PolicyDocument{Extensions: model.ListRule{Deny: []string{"viewer"}}}}
+
+	if got := names(instance, nil); len(got) != 0 {
+		t.Fatalf("active though the instance denies it: %v", got)
+	}
+
+	if got := names(role(model.ListRule{}), policy.Restriction{model.ResourceExtension: {"other"}}); len(got) != 0 {
+		t.Fatalf("active though the template leaves it out: %v", got)
+	}
+
+	if got := names(policy.Set{}, nil); len(got) != 0 {
+		t.Fatalf("active without a role: %v", got)
+	}
+
+	// Disabled by the administrator, it stays so at the next start, even
+	// with a new version.
+	if err := extensions.Disable(ctx, "viewer"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	next := packExtension(t, map[string]any{
+		"id": "viewer", "name": "Viewer", "version": "1.1.0", "sdk": "1", "entry": "index.html",
+		"capabilities":  []string{"files.read", "viewers"},
+		"contributions": map[string]any{"viewers": []map[string]any{{"id": "v", "title": "V", "suffixes": []string{".v"}}}},
+	})
+
+	if err := extensions.InstallDefaults(ctx, [][]byte{next}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if got := names(role(model.ListRule{}), nil); len(got) != 0 {
+		t.Fatalf("active though the administrator disabled it: %v", got)
+	}
+
+	// Approved again, a version that asks for more is approved by the
+	// server that ships it.
+	if err := extensions.Approve(ctx, "viewer"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	last := packExtension(t, map[string]any{
+		"id": "viewer", "name": "Viewer", "version": "1.2.0", "sdk": "1", "entry": "index.html",
+		"capabilities":  []string{"files.read", "viewers", "preview"},
+		"contributions": map[string]any{"viewers": []map[string]any{{"id": "v", "title": "V", "suffixes": []string{".v"}}}},
+	})
+
+	if err := extensions.InstallDefaults(ctx, [][]byte{last}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	active, err := extensions.Active(ctx, role(model.ListRule{}), nil)
+	if err != nil || len(active) != 1 || active[0].Version != "1.2.0" || !slices.Contains(active[0].Approved, "preview") {
+		t.Fatalf("the new version is not active with its capabilities: %+v %v", active, err)
 	}
 }

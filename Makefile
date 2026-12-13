@@ -7,7 +7,11 @@ HARDNESS_VERSION := $(shell go list -m -f '{{.Version}}' github.com/bornholm/har
 DIST := internal/http/dist
 WASM := $(DIST)/lightness.wasm
 
-build: generate wasm web
+# The extensions built into the binary, installed and approved at start.
+DEFAULTS_DIST := internal/defaults/dist
+DEFAULT_EXTENSIONS := pdf html memory
+
+build: generate wasm web extensions
 	CGO_ENABLED=0 go build -o bin/lightness ./cmd/lightness
 
 # The WebAssembly module of the workspace, built with Go as a WASI reactor.
@@ -51,6 +55,8 @@ web/node_modules/.bin/tsc:
 # and the examples), and dist/test-extensions for the browser tests.
 extensions: sdk-extension
 	extensions/build.sh
+	rm -f $(DEFAULTS_DIST)/*.zip
+	cp $(addprefix dist/extensions/,$(addsuffix .zip,$(DEFAULT_EXTENSIONS))) $(DEFAULTS_DIST)/
 
 generate: tools/templ/bin/templ
 	tools/templ/bin/templ generate

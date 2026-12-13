@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -62,6 +63,96 @@ func refuseExtension(message string) error {
 type Extensions struct {
 	Store port.ExtensionStore
 	Now   func() time.Time
+
+	mu sync.RWMutex
+	// defaults are the extensions the server shipped and installed itself:
+	// a role uses them without naming them in its policy.
+	defaults map[string]bool
+}
+
+// InstallDefaults installs the extensions the server ships with and
+// approves their capabilities: the operator who deploys the binary vouches
+// for them. A package already installed is left alone. An extension the
+// administrator disabled stays disabled, whatever version comes. One they
+// deleted comes back at the next start: disabling is how to turn it off.
+func (e *Extensions) InstallDefaults(ctx context.Context, packages [][]byte) error {
+	installed, err := e.Store.ListExtensions(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	bySum, disabled := map[string]model.Extension{}, map[string]bool{}
+	for _, extension := range installed {
+		bySum[extension.SHA256] = extension
+		disabled[extension.ID] = extension.Status == model.ExtensionDisabled
+	}
+
+	ids := map[string]bool{}
+
+	for _, archive := range packages {
+		sum := sha256.Sum256(archive)
+
+		if extension, same := bySum[hex.EncodeToString(sum[:])]; same {
+			ids[extension.ID] = true
+
+			continue
+		}
+
+		extension, err := e.Install(ctx, archive)
+		if err != nil {
+			return errors.Wrap(err, "default extension")
+		}
+
+		ids[extension.ID] = true
+
+		// Pending means new, or a version that asks for more: both are
+		// approved. Disabled is the administrator's word and stays, even
+		// when the new version asks for more.
+		switch {
+		case disabled[extension.ID]:
+			if extension.Status != model.ExtensionDisabled {
+				err = e.Disable(ctx, extension.ID)
+			}
+		case extension.Status == model.ExtensionPending:
+			err = e.Approve(ctx, extension.ID)
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	e.mu.Lock()
+	e.defaults = ids
+	e.mu.Unlock()
+
+	return nil
+}
+
+// IsDefault tells whether the server shipped this extension.
+func (e *Extensions) IsDefault(id string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	return e.defaults[id]
+}
+
+// allowed applies the policies to an extension. A default extension needs
+// no line in the policy of a role: it is refused only when the role or the
+// instance denies it, or when the template of the workspace leaves it out.
+func (e *Extensions) allowed(set policy.Set, id string, restriction policy.Restriction) bool {
+	decision := set.Evaluate(model.ResourceExtension, id, restriction)
+	if decision.Allowed {
+		return true
+	}
+
+	if decision.Reason != model.DecisionRoleNotAllowed || !e.IsDefault(id) {
+		return false
+	}
+
+	names, restricted := restriction[model.ResourceExtension]
+
+	return !restricted || slices.Contains(names, id)
 }
 
 func (e *Extensions) now() time.Time {
@@ -440,7 +531,7 @@ func (e *Extensions) Active(ctx context.Context, set policy.Set, restriction pol
 	active := make([]model.Extension, 0, len(all))
 
 	for _, extension := range all {
-		if extension.Status == model.ExtensionApproved && set.Evaluate(model.ResourceExtension, extension.ID, restriction).Allowed {
+		if extension.Status == model.ExtensionApproved && e.allowed(set, extension.ID, restriction) {
 			active = append(active, extension)
 		}
 	}

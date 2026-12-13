@@ -11,4 +11,7 @@ go.work.sum
 .conclave.yaml
 /internal/http/dist/*
 !/internal/http/dist/README
+/internal/defaults/dist/*
+!/internal/defaults/dist/README
 /web/node_modules/
+/release/

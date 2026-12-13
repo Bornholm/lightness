@@ -21,6 +21,7 @@ import (
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/defaults"
 	httpserver "github.com/bornholm/lightness/internal/http"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
 	"github.com/pkg/errors"
@@ -125,6 +126,17 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 	}
 
 	opts := Options(conf, store, secrets, idps)
+
+	if conf.DefaultExtensions {
+		packages, err := defaults.Packages()
+		if err != nil {
+			return nil, err
+		}
+
+		if err := opts.Extensions.InstallDefaults(ctx, packages); err != nil {
+			return nil, err
+		}
+	}
 
 	plugins, err := Plugins(ctx, conf.Plugins)
 	if err != nil {

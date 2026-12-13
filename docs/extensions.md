@@ -47,6 +47,18 @@ Une extension n'obtient que les capacités que l'administrateur a approuvées. L
 | `preview` | Obtenir une adresse où le serveur sert les fichiers publiés du workspace, pour un aperçu. |
 | `context` | Ajouter aux instructions de l'agent un texte fixe et le contenu de fichiers du workspace. |
 
+## Extensions livrées
+
+Le serveur embarque trois extensions : `pdf` (lecteur PDF), `html` (aperçu des pages HTML) et `memory` (mémoire de l'agent). À chaque démarrage, il installe la version que porte le binaire et approuve ses capacités. Elles fonctionnent donc sans geste de l'administrateur.
+
+Un rôle les utilise sans les nommer dans sa politique. Vous gardez trois moyens de les retirer.
+
+- « Désactiver » dans `/admin/extensions` coupe l'extension pour tout le monde. Elle reste désactivée aux démarrages suivants, même quand une nouvelle version arrive.
+- Une interdiction dans la politique d'un rôle ou de l'instance, famille `extensions`, la retire à ce rôle ou à tous.
+- `LIGHTNESS_DEFAULT_EXTENSIONS=false` empêche le serveur d'en installer. Celles qui sont déjà installées deviennent des extensions ordinaires, que chaque rôle doit autoriser.
+
+« Supprimer » ne suffit pas : le serveur réinstalle l'extension au démarrage suivant. Un modèle de workspace qui restreint les extensions s'applique aussi à celles-ci.
+
 ## Installer et approuver
 
 Tout se passe dans `/admin/extensions`.

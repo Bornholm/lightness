@@ -21,6 +21,10 @@ type Config struct {
 	Session Session `envPrefix:"SESSION_"`
 	Plugins Plugins `envPrefix:"PLUGINS_"`
 
+	// DefaultExtensions installs and approves the Web extensions the
+	// binary ships with (PDF viewer, HTML preview, memory) at start.
+	DefaultExtensions bool `env:"DEFAULT_EXTENSIONS" envDefault:"true"`
+
 	// BootstrapAdmins lists verified emails that get the admin role even
 	// when no affiliation rule matches. It is how the first administrator
 	// gets in, and how access is recovered after a bad rule set.
