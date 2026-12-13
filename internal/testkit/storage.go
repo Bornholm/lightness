@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 )
 
@@ -90,6 +91,6 @@ type StaticFactory struct {
 	Connector port.Connector
 }
 
-func (s StaticFactory) Open(context.Context, string, map[string]string) (port.Connector, error) {
+func (s StaticFactory) Open(context.Context, *model.StorageLocation) (port.Connector, error) {
 	return s.Connector, nil
 }

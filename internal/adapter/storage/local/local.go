@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -221,7 +222,8 @@ func Definition() storage.Kind {
 	return storage.Kind{
 		Name:   Kind,
 		Fields: []storage.Field{{Key: "root", Label: "Répertoire racine sur le serveur", Required: true}},
-		Open: func(config map[string]string) (port.Connector, error) {
+		// Never personal: it reads the disk of the server.
+		Open: func(config map[string]string, _ *http.Client) (port.Connector, error) {
 			return New(config["root"])
 		},
 	}

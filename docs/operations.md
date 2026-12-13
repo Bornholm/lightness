@@ -25,7 +25,8 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_LOGGER_LEVEL` | `info` | Log level, one of `debug`, `info`, `warn` and `error`. An unknown value falls back to `info`. |
 | `LIGHTNESS_LOGGER_FORMAT` | `text` | `json` for JSON logs, any other value for text. Logs go to standard error. |
 | `LIGHTNESS_BOOTSTRAP_ADMINS` | empty | Comma-separated email addresses that get the `admin` role whatever the affiliation rules say. |
-| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens. Needed only for providers in user token mode. |
+| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens and the secrets of personal storage locations. Needed for providers in user token mode and for personal locations. |
+| `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that personal storage locations may reach even when they resolve to an internal address. See [Network guard](#network-guard). |
 | `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
 | `LIGHTNESS_DEFAULT_EXTENSIONS` | `true` | Installs and approves at startup the Web extensions shipped with the binary. See [extensions.md](extensions.md#built-in-extensions). |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
@@ -62,7 +63,7 @@ chmod 600 /etc/lightness/token-key
 export LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF=file:/etc/lightness/token-key
 ```
 
-If you lose this key, the tokens already stored become unreadable. Users will have to link their account to the provider again.
+If you lose this key, the tokens and secrets already stored become unreadable. Users will have to link their account to the provider again, and type the secrets of their personal storage locations again.
 
 ## Identity providers
 
@@ -188,6 +189,44 @@ In a location, each workspace lives under `ws/<id>/`. Contents are stored by SHA
 
 Who can create a workspace on a location is set in the policies, resource `storages`.
 
+### Personal storage locations
+
+A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is linked from the activity bar and from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.
+
+- Only the `s3` and `webdav` types are offered. A personal location never uses `local-server` or any connector that reads the disk of the server.
+- The `s3` type always uses HTTPS. Its `secure` field does not exist for a personal location. The `webdav` URL must start with `https://`.
+- A user keeps 10 personal locations at most.
+- A personal location belongs to the user who created it. Nobody else sees it, picks it or changes it. A request on the location of another user gets the same answer as a request on a location that does not exist.
+- The administrator does not see personal locations in `/admin/storages`, and cannot change, check or delete them there.
+- The workspace creation form shows the allowed administered locations under "Proposés par l'administrateur" and the user's enabled locations under "Mes emplacements".
+- Disabling a location closes its workspaces until it is enabled again. Deleting a location that still holds workspaces is refused. Deleting a location never touches its content.
+- The size limits of the policies apply to workspaces on a personal location as on any other. A personal location has no quota of its own.
+
+The user types the secrets (S3 access key and secret key, WebDAV password) in the form. The server encrypts them with AES-GCM under the key of `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`, the same mechanism as for LLM tokens, and stores only the encrypted value. A secret is never sent back to the browser. Its field stays empty, and an empty field keeps the stored value. Secrets never go to the logs, to error messages or to the audit log.
+
+Without `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`, personal locations are unavailable. The page says so and offers no form, and the workspaces already on a personal location cannot open their files. If the key changes, the stored secrets become unreadable. The diagnostic then asks the user to type them again.
+
+Who may use personal locations is set in the policies, with the reserved ID `@personal` of the `storages` family (see [Right to personal locations](#right-to-personal-locations)).
+
+### Network guard
+
+The address of a personal location comes from a user. Without a guard, a user could make the server reach its own loopback interface, the private network it sits in, or the metadata service of its cloud. Every connection of a personal location therefore goes through a guard.
+
+- The guard resolves the host name when the connection opens, not only when the form is saved.
+- It refuses the connection if any resolved address is not public. It refuses loopback, private, link-local, shared (CGNAT), documentation, multicast and reserved ranges, in IPv4 and IPv6. That covers `169.254.169.254`, `100.100.100.200` and `fd00:ec2::254`. An IPv6 address that carries an IPv4 address (mapped, NAT64, 6to4) is judged on the IPv4 address.
+- The connection goes to the address that was checked, and the dialer checks the address of the socket once more before it connects. A name that answers with a public address first and a private one next (DNS rebinding) is refused.
+- It never goes through an HTTP proxy, so the checked address is the one connected to.
+- It only speaks HTTPS, with TLS 1.2 at least.
+- WebDAV follows a redirect only within the same origin. The S3 client follows no redirect.
+
+`LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` admits precise internal hosts, for example an S3 service of the organization on its private network.
+
+```sh
+export LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS=s3.interne.exemple.fr,dav.interne.exemple.fr
+```
+
+An entry is a host name or an IP address, compared without case and without port. A host in the list skips the address check, not HTTPS. Administered locations do not go through the guard. They keep their behavior, proxy included.
+
 ## LLM providers and models
 
 You manage the catalog in `/admin/llm`. A provider has a name, a type, a base URL, an authentication mode and a state. The available types come from the genai library. They are `openai`, `openai-responses`, `mistral`, `openrouter`, `anthropic` and `gemini`. The `openai` type fits any OpenAI-compatible API.
@@ -223,7 +262,7 @@ A policy is a versioned document, for the instance or for a role. Like affiliati
 | Document key | Resource | Expected IDs |
 |---|---|---|
 | `models` | LLM models | catalog IDs (checkboxes) |
-| `storages` | storage locations | location IDs (checkboxes) |
+| `storages` | storage locations | location IDs, and `@personal` for personal locations (checkboxes) |
 | `templates` | workspace templates | template keys (checkboxes) |
 | `tools` | core tools | `shell_exec`, `read_file`, `write_file`, `list_dir`, `load_skill` |
 | `shell_commands` | shell commands | command names, for both the agent and the terminal |
@@ -232,6 +271,15 @@ A policy is a versioned document, for the instance or for a role. Like affiliati
 | `server_tools_shell` | server tools exposed to the shell | no effect in V1 |
 
 Lists without checkboxes take one value per line. `*` in an allow list grants the whole family.
+
+### Right to personal locations
+
+The reserved ID `@personal` in the `storages` family grants the use of personal storage locations. The form shows it as "Emplacements personnels". `*` does not grant it, so a role that allowed every location before this right existed does not get it. A role must check it explicitly.
+
+- A role without `@personal` cannot create, change or check a personal location.
+- The instance can deny `@personal` to everyone.
+- When the right goes away, the workspaces on personal locations close, as they do on an administered location withdrawn from the role. Opening one is refused with the decision of the policy (`role_not_allowed`, `role_deny` or `instance_deny`). The workspaces stay listed, and the user can still delete them, and disable or delete their locations.
+- The ID of a personal location in an allow or deny list has no effect. Only `@personal` counts.
 
 ### Evaluation order
 
@@ -280,7 +328,7 @@ You publish administered skills in `/admin/skills`. The agent sees them under th
 
 Three destinations receive user data, and only these three.
 
-- The workspace's storage location receives the saved files.
+- The workspace's storage location receives the saved files. For a personal location, it is the service the user chose.
 - The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned.
 - A server tool receives the arguments of its call. It receives no token, no user ID and no storage path.
 
@@ -317,6 +365,7 @@ The following actions are recorded.
 - Role creation and deletion (`role.save`, `role.delete`).
 - LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.delete`).
 - Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
+- Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
 - Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).
 

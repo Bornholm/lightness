@@ -50,6 +50,8 @@ type Options struct {
 	Previews       *service.Previews
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
+	// PersonalStorages serves the locations users keep for themselves.
+	PersonalStorages *service.PersonalStorages
 
 	Policies port.PolicyStore
 	LLMStore port.LLMStore
@@ -109,6 +111,7 @@ func New(opts Options) (*Server, error) {
 	s.mountAuth()
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
+	s.mountPersonalStorages()
 	s.mountConversation()
 	s.mountExtensions()
 	s.mountPreview()

@@ -68,6 +68,38 @@ func (s *Server) allowedStorages(r *http.Request) ([]model.StorageLocation, erro
 	return allowed, nil
 }
 
+// personalAllowed tells whether the principal may use personal locations
+// on this instance.
+func (s *Server) personalAllowed(r *http.Request) bool {
+	if s.PersonalStorages == nil || s.PersonalStorages.Available(r.Context()) != nil {
+		return false
+	}
+
+	return s.PersonalStorages.Allowed(PrincipalFrom(r.Context())).Allowed
+}
+
+// usablePersonalStorages returns the enabled personal locations of the
+// principal, when they may use them.
+func (s *Server) usablePersonalStorages(r *http.Request) ([]model.StorageLocation, error) {
+	if !s.personalAllowed(r) {
+		return nil, nil
+	}
+
+	all, err := s.PersonalStorages.List(r.Context(), PrincipalFrom(r.Context()))
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	usable := make([]model.StorageLocation, 0, len(all))
+	for _, location := range all {
+		if location.Enabled {
+			usable = append(usable, location)
+		}
+	}
+
+	return usable, nil
+}
+
 // allowedTemplates returns the published templates the principal may use.
 func (s *Server) allowedTemplates(r *http.Request) ([]model.WorkspaceTemplate, error) {
 	principal := PrincipalFrom(r.Context())
@@ -95,15 +127,27 @@ func (s *Server) handleStorageList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only what a user needs to choose: no kind, no configuration.
-	type item struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+	personal, err := s.usablePersonalStorages(r)
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
 	}
 
-	items := make([]item, 0, len(locations))
+	// Only what a user needs to choose: no kind, no configuration.
+	type item struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Personal bool   `json:"personal,omitempty"`
+	}
+
+	items := make([]item, 0, len(locations)+len(personal))
 	for _, location := range locations {
 		items = append(items, item{ID: location.ID, Name: location.Name})
+	}
+
+	for _, location := range personal {
+		items = append(items, item{ID: location.ID, Name: location.Name, Personal: true})
 	}
 
 	WriteJSON(w, http.StatusOK, map[string]any{"storages": items})

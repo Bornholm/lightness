@@ -24,6 +24,10 @@ type HomeData struct {
 	Page
 	Workspaces []model.Workspace
 	Storages   []model.StorageLocation
+	// MyStorages are the enabled personal locations of the user, when the
+	// role grants them.
+	MyStorages      []model.StorageLocation
+	PersonalAllowed bool
 	Templates  []model.WorkspaceTemplate
 	Models     []model.CatalogEntry
 	FlashKind  string
@@ -45,8 +49,12 @@ templ Home(d HomeData) {
 				</a>
 			}
 		</div>
-		if len(d.Storages) == 0 {
-			<div class="notice warn" role="status">Votre rôle n'a accès à aucun emplacement de stockage. Vous ne pouvez pas créer de workspace. Adressez-vous à un administrateur.</div>
+		if len(d.Storages) == 0 && len(d.MyStorages) == 0 {
+			if d.PersonalAllowed {
+				<div class="notice warn" role="status">Aucun emplacement de stockage disponible. Ajoutez le vôtre dans <a href="/storages">Mes emplacements</a>.</div>
+			} else {
+				<div class="notice warn" role="status">Votre rôle n'a accès à aucun emplacement de stockage. Vous ne pouvez pas créer de workspace. Adressez-vous à un administrateur.</div>
+			}
 		} else {
 			<form method="post" action="/workspaces" class="card">
 				@csrf(d.Page)
@@ -56,10 +64,28 @@ templ Home(d HomeData) {
 					<label>
 						Emplacement de stockage
 						<select name="storage_id" required>
-							for _, s := range d.Storages {
-								<option value={ s.ID }>{ s.Name }</option>
+							if len(d.MyStorages) == 0 {
+								for _, s := range d.Storages {
+									<option value={ s.ID }>{ s.Name }</option>
+								}
+							} else {
+								if len(d.Storages) > 0 {
+									<optgroup label="Proposés par l'administrateur">
+										for _, s := range d.Storages {
+											<option value={ s.ID }>{ s.Name }</option>
+										}
+									</optgroup>
+								}
+								<optgroup label="Mes emplacements">
+									for _, s := range d.MyStorages {
+										<option value={ s.ID }>{ s.Name }</option>
+									}
+								</optgroup>
 							}
 						</select>
+						if d.PersonalAllowed {
+							<span class="hint"><a href="/storages">Gérer mes emplacements</a></span>
+						}
 					</label>
 					<label>
 						Modèle de workspace

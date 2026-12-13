@@ -31,6 +31,10 @@ type Options struct {
 	Region    string
 	// Secure selects HTTPS.
 	Secure bool
+	// Transport replaces the default transport of the client. The
+	// connector then never follows a redirect either way: the client of
+	// minio-go returns a redirect as an error.
+	Transport http.RoundTripper
 }
 
 // Connector implements port.Connector on a bucket.
@@ -59,9 +63,10 @@ func New(opts Options) (*Connector, error) {
 	}
 
 	client, err := minio.New(opts.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(opts.AccessKey, opts.SecretKey, ""),
-		Secure: opts.Secure,
-		Region: opts.Region,
+		Creds:     credentials.NewStaticV4(opts.AccessKey, opts.SecretKey, ""),
+		Secure:    opts.Secure,
+		Region:    opts.Region,
+		Transport: opts.Transport,
 	})
 	if err != nil {
 		return nil, errors.Wrap(port.ErrInvalid, "invalid s3 connector options")
@@ -269,12 +274,12 @@ func Definition() storage.Kind {
 			{Key: "bucket", Label: "Bucket", Required: true},
 			{Key: "prefix", Label: "Préfixe réservé à lightness"},
 			{Key: "region", Label: "Région"},
-			{Key: "secure", Label: "HTTPS (true ou false)"},
+			{Key: "secure", Label: "HTTPS (true ou false)", AdminOnly: true},
 			{Key: "access_key", Label: "Clé d'accès", Secret: true, Required: true},
 			{Key: "secret_key", Label: "Clé secrète", Secret: true, Required: true},
 		},
-		Open: func(config map[string]string) (port.Connector, error) {
-			return New(Options{
+		Open: func(config map[string]string, client *http.Client) (port.Connector, error) {
+			opts := Options{
 				Endpoint:  config["endpoint"],
 				Bucket:    config["bucket"],
 				Prefix:    config["prefix"],
@@ -282,7 +287,17 @@ func Definition() storage.Kind {
 				Secure:    config["secure"] != "false",
 				AccessKey: config["access_key"],
 				SecretKey: config["secret_key"],
-			})
+			}
+
+			// A given client is the guarded one of a personal location:
+			// always HTTPS, through its transport.
+			if client != nil {
+				opts.Secure = true
+				opts.Transport = client.Transport
+			}
+
+			return New(opts)
 		},
+		Personal: true,
 	}
 }

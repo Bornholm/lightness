@@ -169,12 +169,41 @@ func (w *Workspaces) Get(ctx context.Context, principal *Principal, id string) (
 	}
 
 	// A location withdrawn from the role closes the workspaces on it for
-	// future operations. The files stay where they are.
-	if err := principal.Require(model.ResourceStorage, workspace.StorageID); err != nil {
-		return nil, errors.WithStack(err)
+	// future operations. The files stay where they are. The same goes for
+	// a personal location when the role loses the right to them.
+	if err := w.RequireStorage(ctx, principal, workspace.StorageID); err != nil {
+		return nil, err
 	}
 
 	return workspace, nil
+}
+
+// RequireStorage checks that the principal may use a storage location. An
+// administered location goes by its identifier in the policies. A personal
+// location goes by the right to use personal locations, and only for its
+// owner: for anybody else, it is answered exactly like a location that does
+// not exist.
+func (w *Workspaces) RequireStorage(ctx context.Context, principal *Principal, storageID string) error {
+	location, err := w.Store.GetStorage(ctx, storageID)
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
+		return errors.WithStack(err)
+	}
+
+	if err == nil && location.Personal() {
+		if location.OwnerID != principal.User.ID {
+			// What a missing location gives: the policy refuses the
+			// identifier, or the connector finds nothing.
+			if err := principal.Require(model.ResourceStorage, storageID); err != nil {
+				return errors.WithStack(err)
+			}
+
+			return errors.WithStack(&UnavailableError{Reason: "removed"})
+		}
+
+		return errors.WithStack(principal.Require(model.ResourceStorage, model.PersonalStorages))
+	}
+
+	return errors.WithStack(principal.Require(model.ResourceStorage, storageID))
 }
 
 // List returns the workspaces of the principal.
@@ -194,7 +223,9 @@ func Restriction(workspace *model.Workspace) policy.Restriction {
 	return policy.Restriction(workspace.Restriction)
 }
 
-func (w *Workspaces) connector(ctx context.Context, storageID string) (port.Connector, *model.StorageLocation, error) {
+// connector opens the location of a workspace of ownerID. A personal
+// location of somebody else is not there for this workspace.
+func (w *Workspaces) connector(ctx context.Context, storageID, ownerID string) (port.Connector, *model.StorageLocation, error) {
 	location, err := w.Store.GetStorage(ctx, storageID)
 	if errors.Is(err, port.ErrNotFound) {
 		return nil, nil, errors.WithStack(&UnavailableError{Reason: "removed"})
@@ -203,12 +234,22 @@ func (w *Workspaces) connector(ctx context.Context, storageID string) (port.Conn
 		return nil, nil, errors.WithStack(err)
 	}
 
+	if location.Personal() && location.OwnerID != ownerID {
+		return nil, nil, errors.WithStack(&UnavailableError{Reason: "removed"})
+	}
+
 	if !location.Enabled {
 		return nil, nil, errors.WithStack(&UnavailableError{Reason: "disabled"})
 	}
 
-	connector, err := w.Connectors.Open(ctx, location.Kind, location.Config)
-	if err != nil {
+	connector, err := w.Connectors.Open(ctx, location)
+
+	switch {
+	case errors.Is(err, port.ErrNoEncryptionKey):
+		return nil, nil, errors.WithStack(&UnavailableError{Reason: "no_encryption_key"})
+	case errors.Is(err, port.ErrUnsealFailed):
+		return nil, nil, errors.WithStack(&UnavailableError{Reason: "unreadable_secrets"})
+	case err != nil:
 		return nil, nil, errors.WithStack(err)
 	}
 
@@ -251,7 +292,7 @@ func (w *Workspaces) putBlob(ctx context.Context, workspace *model.Workspace, sh
 		return errors.WithStack(&CommitError{Code: CommitInvalid})
 	}
 
-	connector, _, err := w.connector(ctx, workspace.StorageID)
+	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err != nil {
 		return err
 	}
@@ -305,7 +346,7 @@ func (w *Workspaces) OpenBlob(ctx context.Context, principal *Principal, workspa
 		return nil, 0, errors.WithStack(port.ErrNotFound)
 	}
 
-	connector, _, err := w.connector(ctx, workspace.StorageID)
+	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -395,7 +436,7 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 		return nil, errors.WithStack(err)
 	}
 
-	connector, location, err := w.connector(ctx, workspace.StorageID)
+	connector, location, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err != nil {
 		return nil, err
 	}
@@ -691,11 +732,11 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 		return nil, errors.Wrap(port.ErrInvalid, "workspace name")
 	}
 
-	if err := principal.Require(model.ResourceStorage, req.StorageID); err != nil {
-		return nil, errors.WithStack(err)
+	if err := w.RequireStorage(ctx, principal, req.StorageID); err != nil {
+		return nil, err
 	}
 
-	if _, _, err := w.connector(ctx, req.StorageID); err != nil {
+	if _, _, err := w.connector(ctx, req.StorageID, principal.User.ID); err != nil {
 		return nil, err
 	}
 
@@ -814,7 +855,7 @@ func (w *Workspaces) discard(ctx context.Context, workspace *model.Workspace) {
 // workspace is flagged for the administrator; it stays invisible to its
 // owner either way.
 func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) error {
-	connector, _, err := w.connector(ctx, workspace.StorageID)
+	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err == nil {
 		err = connector.DeletePrefix(ctx, workspacePrefix(workspace.ID))
 	}
@@ -1003,7 +1044,7 @@ func (w *Workspaces) ReadPublished(ctx context.Context, workspace *model.Workspa
 		return "", errors.WithStack(port.ErrNotFound)
 	}
 
-	connector, _, err := w.connector(ctx, workspace.StorageID)
+	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err != nil {
 		return "", err
 	}

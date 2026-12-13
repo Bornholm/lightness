@@ -3,14 +3,11 @@ package llm
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/hex"
 	"net/url"
 	"sync"
 	"time"
 
+	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -112,7 +109,11 @@ func audienceOptions(audience string) []oauth2.AuthCodeOption {
 }
 
 func (t *UserTokens) AuthURL(ctx context.Context, provider *model.LLMProvider, state, verifier, redirectURL string) (string, error) {
-	if _, err := t.key(ctx); err != nil {
+	if err := t.sealer().Available(ctx); err != nil {
+		if errors.Is(err, port.ErrNoEncryptionKey) {
+			return "", errors.New("no token encryption key is configured: user-token providers are unavailable")
+		}
+
 		return "", errors.WithStack(err)
 	}
 
@@ -217,78 +218,22 @@ func (t *UserTokens) save(ctx context.Context, userID, providerID string, token 
 	}))
 }
 
-func (t *UserTokens) key(ctx context.Context) ([]byte, error) {
-	if t.KeyRef == "" {
-		return nil, errors.New("no token encryption key is configured: user-token providers are unavailable")
-	}
-
-	value, err := t.Secrets.Resolve(ctx, t.KeyRef)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	key, err := hex.DecodeString(value)
-	if err != nil || len(key) != 32 {
-		return nil, errors.New("the token encryption key must be 32 bytes, hex encoded")
-	}
-
-	return key, nil
-}
-
-func (t *UserTokens) gcm(ctx context.Context) (cipher.AEAD, error) {
-	key, err := t.key(ctx)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	aead, err := cipher.NewGCM(block)
-
-	return aead, errors.WithStack(err)
+// sealer encrypts the tokens. Personal storage locations use the same key
+// and the same mechanism for their secrets.
+func (t *UserTokens) sealer() *secret.Sealer {
+	return &secret.Sealer{Secrets: t.Secrets, KeyRef: t.KeyRef}
 }
 
 func (t *UserTokens) encrypt(ctx context.Context, plain string) ([]byte, error) {
-	if plain == "" {
-		return nil, nil
-	}
+	sealed, err := t.sealer().Seal(ctx, plain)
 
-	aead, err := t.gcm(ctx)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	return aead.Seal(nonce, nonce, []byte(plain), nil), nil
+	return sealed, errors.WithStack(err)
 }
 
 func (t *UserTokens) decrypt(ctx context.Context, sealed []byte) (string, error) {
-	if len(sealed) == 0 {
-		return "", nil
-	}
+	plain, err := t.sealer().Open(ctx, sealed)
 
-	aead, err := t.gcm(ctx)
-	if err != nil {
-		return "", errors.WithStack(err)
-	}
-
-	if len(sealed) < aead.NonceSize() {
-		return "", errors.New("the stored token is truncated")
-	}
-
-	plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], nil)
-	if err != nil {
-		return "", errors.WithStack(err)
-	}
-
-	return string(plain), nil
+	return plain, errors.WithStack(err)
 }
 
 // sameOrigin reports whether two URLs share scheme and host.

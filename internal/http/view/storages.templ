@@ -1,0 +1,157 @@
+package view
+
+import (
+	"github.com/bornholm/lightness/internal/core/model"
+	"strconv"
+)
+
+// MyStoragesData is the page where a user keeps their own storage locations.
+type MyStoragesData struct {
+	Page
+	Locations []model.StorageLocation
+	Kinds     []StorageKind
+	Max       int
+	// Unavailable says why the instance cannot offer personal locations.
+	Unavailable string
+	// Refused says why the role of the user does not grant them.
+	Refused   string
+	FlashKind string
+	Flash     string
+}
+
+func (d MyStoragesData) usable() bool {
+	return d.Unavailable == "" && d.Refused == ""
+}
+
+// kindLabel names a connector for people.
+func kindLabel(name string) string {
+	switch name {
+	case "s3":
+		return "S3"
+	case "webdav":
+		return "WebDAV"
+	default:
+		return name
+	}
+}
+
+// placeholder shows the expected shape of an address.
+func placeholder(kind, key string) string {
+	switch kind + "." + key {
+	case "s3.endpoint":
+		return "s3.exemple.fr"
+	case "webdav.url":
+		return "https://dav.exemple.fr/lightness/"
+	default:
+		return ""
+	}
+}
+
+// personalFields draws the fields of a personal location. A secret is never
+// sent back: its field is empty, and left empty it keeps the stored value.
+templ personalFields(kind StorageKind, location model.StorageLocation) {
+	<input type="hidden" name="kind" value={ kind.Name }/>
+	<div class="grid">
+		<label>Nom affiché<input type="text" name="name" value={ location.Name } maxlength="120" required/></label>
+		for _, f := range kind.Fields {
+			if f.Secret {
+				<label>
+					{ f.Label }
+					if len(location.SealedSecrets[f.Key]) > 0 {
+						<input type="password" name={ "secret_" + f.Key } value="" autocomplete="new-password" placeholder="Inchangé si vide"/>
+					} else {
+						<input type="password" name={ "secret_" + f.Key } value="" autocomplete="new-password" required?={ f.Required }/>
+					}
+				</label>
+			} else {
+				<label>
+					{ f.Label }
+					<input type="text" name={ "config_" + f.Key } value={ location.Config[f.Key] } placeholder={ placeholder(kind.Name, f.Key) } required?={ f.Required } spellcheck="false"/>
+				</label>
+			}
+		}
+	</div>
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
+}
+
+templ MyStorages(d MyStoragesData) {
+	@Main(d.Page) {
+		<h1>Mes emplacements</h1>
+		@Flash(d.FlashKind, d.Flash)
+		if d.Unavailable != "" {
+			<div class="notice warn" role="status">{ d.Unavailable }</div>
+		} else if d.Refused != "" {
+			<div class="notice warn" role="status">{ d.Refused }</div>
+		}
+		for _, location := range d.Locations {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ location.Name }</h2>
+						<span class="muted">{ kindLabel(location.Kind) }</span>
+					</div>
+					if location.Enabled {
+						<span class="yes">Activé</span>
+					} else {
+						<span class="no">Désactivé</span>
+					}
+				</div>
+				<div class="row">
+					if d.usable() {
+						<form method="post" action="/storages/diagnose">
+							@csrf(d.Page)
+							<input type="hidden" name="id" value={ location.ID }/>
+							<button class="btn">Lancer le diagnostic</button>
+						</form>
+					}
+					<form method="post" action="/storages/toggle">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						if location.Enabled {
+							<input type="hidden" name="enabled" value="false"/>
+							<button class="btn">Désactiver</button>
+						} else {
+							<input type="hidden" name="enabled" value="true"/>
+							<button class="btn">Activer</button>
+						}
+					</form>
+					<form method="post" action="/storages/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						<button class="btn danger">Supprimer l'emplacement</button>
+					</form>
+				</div>
+				if d.usable() {
+					<details>
+						<summary>Modifier</summary>
+						<form method="post" action="/storages" class="stack" style="margin-top: 12px">
+							@csrf(d.Page)
+							<input type="hidden" name="id" value={ location.ID }/>
+							@personalFields(kindOf(d.Kinds, location.Kind), location)
+							<div><button class="btn primary">Enregistrer</button></div>
+						</form>
+					</details>
+				}
+			</section>
+		}
+		if len(d.Locations) == 0 {
+			<p class="lead">Aucun emplacement personnel.</p>
+		}
+		if d.usable() {
+			if len(d.Locations) >= d.Max {
+				<div class="notice" role="status">Limite de { strconv.Itoa(d.Max) } emplacements atteinte.</div>
+			} else {
+				for _, kind := range d.Kinds {
+					<details class="card">
+						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
+						<form method="post" action="/storages" class="stack" style="margin-top: 12px">
+							@csrf(d.Page)
+							@personalFields(kind, model.StorageLocation{Enabled: true})
+							<div><button class="btn primary">Créer l'emplacement</button></div>
+						</form>
+					</details>
+				}
+			}
+		}
+	}
+}

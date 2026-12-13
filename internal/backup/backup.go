@@ -15,8 +15,9 @@
 // Objects of staging areas, of older revisions and of workspaces that are
 // not active are left out: the database keeps their rows, but nothing
 // visible depends on their content. Rows are exported as the store holds
-// them: the LLM tokens of users stay encrypted with the instance key, which
-// is never part of an archive. The store leaves sessions out, so a restore
+// them: the LLM tokens of users and the secrets of personal storage
+// locations stay encrypted with the instance key, which is never part of an
+// archive. The store leaves sessions out, so a restore
 // signs everybody out.
 package backup
 
@@ -188,16 +189,21 @@ type connectors struct {
 }
 
 func (c *connectors) get(ctx context.Context, workspace model.Workspace) (port.Connector, error) {
-	if connector, ok := c.open[workspace.StorageID]; ok {
-		return connector, nil
-	}
-
 	location, ok := c.refs.locations[workspace.StorageID]
 	if !ok {
 		return nil, errors.Errorf("workspace %s: storage location %s is missing from the database", workspace.ID, workspace.StorageID)
 	}
 
-	connector, err := c.factory.Open(ctx, location.Kind, location.Config)
+	// A personal location serves the workspaces of its owner only.
+	if location.Personal() && location.OwnerID != workspace.OwnerID {
+		return nil, errors.Errorf("workspace %s: storage location %s belongs to another user", workspace.ID, workspace.StorageID)
+	}
+
+	if connector, ok := c.open[workspace.StorageID]; ok {
+		return connector, nil
+	}
+
+	connector, err := c.factory.Open(ctx, &location)
 	if err != nil {
 		return nil, errors.Wrapf(err, "workspace %s: open storage location %q", workspace.ID, location.Name)
 	}

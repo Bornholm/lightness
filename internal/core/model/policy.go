@@ -41,8 +41,21 @@ func ValidResourceKind(kind ResourceKind) bool {
 	}
 }
 
-// Wildcard in an allow list grants every resource of the kind.
+// Wildcard in an allow list grants every resource of the kind, except the
+// reserved identifiers, which a policy must name.
 const Wildcard = "*"
+
+// PersonalStorages is the reserved identifier, in the storages family, of
+// the right to use one's own storage locations. A wildcard does not grant
+// it: roles that allowed every location before personal locations existed
+// do not get them silently.
+const PersonalStorages = "@personal"
+
+// Reserved reports whether an identifier stands for a right rather than for
+// one resource, so that a wildcard does not cover it.
+func Reserved(kind ResourceKind, id string) bool {
+	return kind == ResourceStorage && id == PersonalStorages
+}
 
 // ListRule is an allow list and a deny list of resource identifiers. Deny
 // always wins. In an instance policy only Deny is read.

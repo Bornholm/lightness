@@ -437,7 +437,7 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			},
 		},
 		{
-			Key: "storages", Label: "Emplacements de stockage", Hint: "Emplacements où créer un workspace.",
+			Key: "storages", Label: "Emplacements de stockage", Hint: "Emplacements où créer un workspace. « Tout » ne couvre pas les emplacements personnels.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Storages },
 			Known: s.knownStorages,
 		},

@@ -1,6 +1,6 @@
 # Backup and restore
 
-Three commands of the binary cover backup. They read the same configuration as the server, from the `LIGHTNESS_*` variables. They use only `LIGHTNESS_STORAGE_DATABASE_DSN` and the secrets of the storage locations.
+Three commands of the binary cover backup. They read the same configuration as the server, from the `LIGHTNESS_*` variables. They use only `LIGHTNESS_STORAGE_DATABASE_DSN`, the secrets of the storage locations, and for personal storage locations `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` and `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS`.
 
 ```
 lightness backup -o FICHIER
@@ -29,7 +29,15 @@ tar -xzOf sauvegarde.tar.gz header.json
 - Sessions. After a restore, everyone must sign in again.
 - The content of old revisions, pending uploads and deleted workspaces. Their rows stay in the database, but nothing visible depends on their content.
 - Secrets. The database holds only `env:` and `file:` references. Back up the files and variables they point to separately.
-- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
+- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens and the secrets of personal storage locations are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
+
+### Personal storage locations
+
+The commands treat a personal location like an administered one. They open it with its encrypted secrets, through the network guard, and only for the workspaces of its owner.
+
+- `backup` reads the files of the current revisions from the service of the user and puts them in the archive. The row of the location goes into the archive with its secrets still encrypted. If the service of a user does not answer, or refuses the guarded connection, the whole backup fails and names the workspace.
+- `restore` writes the files back to the service of the user. It needs the same key. With another key, or without one, it cannot open the location, so it fails and loads nothing.
+- `verify` checks the files on the service of the user. An unreachable service shows in the list of unreachable locations. A workspace that points at the personal location of another user is reported as a problem and not read.
 - The environment variable configuration, the binaries and the server plugin descriptors.
 
 The archive holds the files and conversations of all users. `backup` creates it readable by its owner only. Store it as sensitive data.
@@ -80,8 +88,8 @@ Run `verify` after a restore, after an upgrade, and from time to time to detect 
 ### Procedure
 
 1. Stop the server. The transaction can hold the database for the whole restore.
-2. Prepare the server environment. You need the target `LIGHTNESS_STORAGE_DATABASE_DSN`, the files and variables that the locations' secret references point to, and the token encryption key.
-3. Check that the locations described in the archive are reachable from this host. Files are written where the restored database configures them. That means the same directory for `local-server`, the same bucket for `s3` and the same collection for `webdav`.
+2. Prepare the server environment. You need the target `LIGHTNESS_STORAGE_DATABASE_DSN`, the files and variables that the locations' secret references point to, the token encryption key, and `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` if personal locations use internal hosts.
+3. Check that the locations described in the archive are reachable from this host. Files are written where the restored database configures them. That means the same directory for `local-server`, the same bucket for `s3` and the same collection for `webdav`. Personal locations included.
 4. Run the restore.
 
    ```sh

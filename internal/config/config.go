@@ -21,6 +21,8 @@ type Config struct {
 	Session Session `envPrefix:"SESSION_"`
 	Plugins Plugins `envPrefix:"PLUGINS_"`
 
+	UserStorage UserStorage `envPrefix:"USER_STORAGE_"`
+
 	// DefaultExtensions installs and approves the Web extensions the
 	// binary ships with (PDF viewer, HTML preview, memory) at start.
 	DefaultExtensions bool `env:"DEFAULT_EXTENSIONS" envDefault:"true"`
@@ -66,6 +68,14 @@ type Plugins struct {
 	// InsecureDev starts plugins even when the isolation controls cannot
 	// be applied. Never set it in production.
 	InsecureDev bool `env:"INSECURE_DEV" envDefault:"false"`
+}
+
+// UserStorage configures the personal storage locations of users.
+type UserStorage struct {
+	// AllowedHosts lists the host names or addresses a personal location
+	// may reach even when they resolve to an internal address. Empty, a
+	// personal location reaches the public Internet only.
+	AllowedHosts []string `env:"ALLOWED_HOSTS" envSeparator:","`
 }
 
 // IdentityProvider configures one way of signing in.

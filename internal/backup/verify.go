@@ -133,6 +133,16 @@ func Verify(ctx context.Context, store port.WorkspaceStore, factory port.Connect
 			continue
 		}
 
+		// A personal location serves the workspaces of its owner only.
+		if loc.model.Personal() && loc.model.OwnerID != workspace.OwnerID {
+			report.Problems = append(report.Problems, WorkspaceProblems{
+				WorkspaceID: workspace.ID, StorageID: workspace.StorageID,
+				Error: "the storage location belongs to another user",
+			})
+
+			continue
+		}
+
 		problems := WorkspaceProblems{WorkspaceID: workspace.ID, StorageID: workspace.StorageID}
 
 		if workspace.Revision > 0 {
@@ -170,7 +180,7 @@ func openLocation(ctx context.Context, store port.WorkspaceStore, factory port.C
 
 	// A disabled location is still checked: disabling it hides it from
 	// users, it does not make its content expendable.
-	connector, err := factory.Open(ctx, stored.Kind, stored.Config)
+	connector, err := factory.Open(ctx, stored)
 	if err != nil {
 		return &location{model: stored, reason: err.Error()}
 	}

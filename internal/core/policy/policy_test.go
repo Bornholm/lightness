@@ -100,3 +100,30 @@ func TestLimits_RoleOverridesDefaultAndInstanceCaps(t *testing.T) {
 		t.Errorf("the default should apply, got %d", got.MaxFiles)
 	}
 }
+
+// The right to personal storage locations must be named: a role that allowed
+// every location before they existed does not get them.
+func TestEvaluate_PersonalStoragesNeedTheirName(t *testing.T) {
+	wildcard := set(model.PolicyDocument{}, model.PolicyDocument{Storages: model.ListRule{Allow: []string{model.Wildcard}}})
+
+	if got := wildcard.Evaluate(model.ResourceStorage, model.PersonalStorages, nil); got.Allowed || got.Reason != model.DecisionRoleNotAllowed {
+		t.Errorf("the wildcard granted personal locations: %+v", got)
+	}
+
+	if got := wildcard.Evaluate(model.ResourceStorage, "some-location", nil); !got.Allowed {
+		t.Errorf("the wildcard no longer grants a location: %+v", got)
+	}
+
+	named := set(model.PolicyDocument{}, model.PolicyDocument{Storages: model.ListRule{Allow: []string{model.PersonalStorages}}})
+	if got := named.Evaluate(model.ResourceStorage, model.PersonalStorages, nil); !got.Allowed {
+		t.Errorf("the named right is refused: %+v", got)
+	}
+
+	denied := set(
+		model.PolicyDocument{Storages: model.ListRule{Deny: []string{model.PersonalStorages}}},
+		model.PolicyDocument{Storages: model.ListRule{Allow: []string{model.PersonalStorages}}},
+	)
+	if got := denied.Evaluate(model.ResourceStorage, model.PersonalStorages, nil); got.Allowed || got.Reason != model.DecisionInstanceDeny {
+		t.Errorf("the instance does not forbid personal locations: %+v", got)
+	}
+}

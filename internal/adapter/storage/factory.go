@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"net/http"
 	"sort"
 
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/pkg/errors"
 )
@@ -11,16 +13,22 @@ import (
 // OpenFunc builds a connector from the configuration of a location. Values
 // whose key ends with "_ref" are secret references, resolved by the factory
 // before the call and passed under the key without the suffix.
-type OpenFunc func(config map[string]string) (port.Connector, error)
+//
+// Client is nil for an administered location: the connector uses its own
+// default client. For a personal location, it is the guarded client the
+// connector must send every request with.
+type OpenFunc func(config map[string]string, client *http.Client) (port.Connector, error)
 
-// Field describes one setting of a connector kind, for the administration
-// form.
+// Field describes one setting of a connector kind, for the forms.
 type Field struct {
 	Key   string
 	Label string
-	// Secret fields are stored as references, under Key + "_ref".
+	// Secret fields are stored as references, under Key + "_ref", in an
+	// administered location, and sealed in a personal one.
 	Secret   bool
 	Required bool
+	// AdminOnly fields do not exist for a personal location.
+	AdminOnly bool
 }
 
 // Kind is a connector an administrator can pick.
@@ -28,13 +36,36 @@ type Kind struct {
 	Name   string
 	Fields []Field
 	Open   OpenFunc
+	// Personal tells whether users may create personal locations of this
+	// kind. Only connectors that reach a remote service over HTTPS qualify:
+	// a connector that reads the disk of the server never does.
+	Personal bool
+}
+
+// PersonalFields returns the fields of the kind a personal location has.
+func (k Kind) PersonalFields() []Field {
+	fields := make([]Field, 0, len(k.Fields))
+	for _, field := range k.Fields {
+		if !field.AdminOnly {
+			fields = append(fields, field)
+		}
+	}
+
+	return fields
 }
 
 // Factory opens connectors by kind. Additional connectors register here and
 // pass the same conformance suite.
 type Factory struct {
 	Secrets port.SecretResolver
-	kinds   map[string]Kind
+	// Sealer opens the secrets of personal locations. Nil, personal
+	// locations are unavailable.
+	Sealer port.SecretSealer
+	// Network gives the client of personal locations. Nil, personal
+	// locations are unavailable.
+	Network interface{ Client() *http.Client }
+
+	kinds map[string]Kind
 }
 
 // NewFactory returns a factory knowing the given kinds.
@@ -59,6 +90,19 @@ func (f *Factory) Kinds() []Kind {
 	return kinds
 }
 
+// PersonalKinds returns the kinds a user may pick for a personal location,
+// sorted by name.
+func (f *Factory) PersonalKinds() []Kind {
+	kinds := []Kind{}
+	for _, kind := range f.Kinds() {
+		if kind.Personal {
+			kinds = append(kinds, kind)
+		}
+	}
+
+	return kinds
+}
+
 // Kind returns a kind by name.
 func (f *Factory) Kind(name string) (Kind, bool) {
 	kind, ok := f.kinds[name]
@@ -66,14 +110,19 @@ func (f *Factory) Kind(name string) (Kind, bool) {
 	return kind, ok
 }
 
-func (f *Factory) Open(ctx context.Context, kindName string, config map[string]string) (port.Connector, error) {
-	kind, ok := f.kinds[kindName]
+// Open implements port.ConnectorFactory.
+func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (port.Connector, error) {
+	kind, ok := f.kinds[location.Kind]
 	if !ok {
-		return nil, errors.Errorf("unknown storage connector %q", kindName)
+		return nil, errors.Errorf("unknown storage connector %q", location.Kind)
 	}
 
-	resolved := make(map[string]string, len(config))
-	for key, value := range config {
+	if location.Personal() {
+		return f.openPersonal(ctx, kind, location)
+	}
+
+	resolved := make(map[string]string, len(location.Config))
+	for key, value := range location.Config {
 		resolved[key] = value
 	}
 
@@ -82,7 +131,7 @@ func (f *Factory) Open(ctx context.Context, kindName string, config map[string]s
 			continue
 		}
 
-		ref := config[field.Key+"_ref"]
+		ref := location.Config[field.Key+"_ref"]
 		if ref == "" {
 			continue
 		}
@@ -95,7 +144,48 @@ func (f *Factory) Open(ctx context.Context, kindName string, config map[string]s
 		resolved[field.Key] = value
 	}
 
-	connector, err := kind.Open(resolved)
+	connector, err := kind.Open(resolved, nil)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return connector, nil
+}
+
+// openPersonal builds the configuration of a personal location from its
+// fields only: whatever else its row holds, a reference to a secret of the
+// instance or a setting reserved to administrators, is ignored.
+func (f *Factory) openPersonal(ctx context.Context, kind Kind, location *model.StorageLocation) (port.Connector, error) {
+	if !kind.Personal {
+		return nil, errors.Errorf("storage connector %q is not available for a personal location", kind.Name)
+	}
+
+	if f.Sealer == nil || f.Network == nil {
+		return nil, errors.WithStack(port.ErrNoEncryptionKey)
+	}
+
+	resolved := map[string]string{}
+
+	for _, field := range kind.PersonalFields() {
+		if !field.Secret {
+			if value := location.Config[field.Key]; value != "" {
+				resolved[field.Key] = value
+			}
+
+			continue
+		}
+
+		value, err := f.Sealer.Open(ctx, location.SealedSecrets[field.Key])
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		if value != "" {
+			resolved[field.Key] = value
+		}
+	}
+
+	connector, err := kind.Open(resolved, f.Network.Client())
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

@@ -551,7 +551,7 @@ func TestVerify_DetectsMissingAndCorruptObjects(t *testing.T) {
 // failingFactory stands for a storage location that cannot be opened.
 type failingFactory struct{}
 
-func (failingFactory) Open(context.Context, string, map[string]string) (port.Connector, error) {
+func (failingFactory) Open(context.Context, *model.StorageLocation) (port.Connector, error) {
 	return nil, errors.New("connection refused")
 }
 

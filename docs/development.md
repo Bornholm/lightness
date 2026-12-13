@@ -12,7 +12,7 @@
 
 ## Development server
 
-`internal/devserver/dev_test.go` starts a complete instance on fakes. An identity provider signs you in without asking anything, a fake model answers from a script and a temporary local storage keeps the files.
+`internal/devserver/dev_test.go` starts a complete instance on fakes. An identity provider signs you in without asking anything, a fake model answers from a script and a temporary local storage keeps the files. A WebDAV server over HTTPS on the loopback address serves personal storage locations. The server prints its URL and account, and the guard admits its address.
 
 ```sh
 make wasm web extensions plugins

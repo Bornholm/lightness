@@ -91,6 +91,28 @@ type SecretResolver interface {
 	Resolve(ctx context.Context, ref string) (string, error)
 }
 
+var (
+	// ErrNoEncryptionKey means the instance has no key to seal secrets
+	// with: what needs one is unavailable.
+	ErrNoEncryptionKey = errors.New("no encryption key is configured")
+	// ErrUnsealFailed means a sealed secret cannot be opened, usually
+	// because the key changed since it was sealed.
+	ErrUnsealFailed = errors.New("a sealed secret cannot be opened")
+)
+
+// SecretSealer encrypts the secrets users type, so that the database only
+// holds them sealed. The key comes from the instance configuration, never
+// from the database.
+type SecretSealer interface {
+	// Available returns ErrNoEncryptionKey, or a configuration error, when
+	// nothing can be sealed.
+	Available(ctx context.Context) error
+	Seal(ctx context.Context, plain string) ([]byte, error)
+	// Open returns ErrUnsealFailed when the value does not open with the
+	// current key.
+	Open(ctx context.Context, sealed []byte) (string, error)
+}
+
 // IdentityProvider signs a person in with an external provider.
 type IdentityProvider interface {
 	// Name is the stable identifier used in URLs.

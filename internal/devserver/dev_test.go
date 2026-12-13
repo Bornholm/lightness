@@ -1,6 +1,7 @@
 // Package devserver starts a whole instance on fakes, for a person or a
 // browser test to use: a fake identity provider that signs in without asking,
-// a fake model provider with scripted behaviour, and a local storage.
+// a fake model provider with scripted behaviour, a local storage, and a
+// WebDAV server over HTTPS for personal storage locations.
 //
 //	LIGHTNESS_DEV=1 go test ./internal/devserver -run TestServe -timeout 0 -v
 //
@@ -433,10 +434,17 @@ func TestServe(t *testing.T) {
 
 	plugins := startPlugins(t)
 
+	// A WebDAV server over HTTPS for the personal locations. The guard
+	// admits its loopback address, as LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS
+	// would, and trusts its certificate.
+	dav := testkit.NewWebDAV(t, devWebDAVUser, devWebDAVPassword)
+
 	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) {
 		if plugins != nil {
 			opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
 		}
+
+		opts.Storages.Network = testkit.LoopbackGuard(dav.TLS())
 	})
 	fake := testkit.NewLLM(t)
 	fake.Respond = respond
@@ -476,7 +484,7 @@ func TestServe(t *testing.T) {
 
 	app.PublishRules(model.AffiliationRule{Kind: model.SelectorDomain, Value: "exemple.fr", Enabled: true, Role: "analyst"})
 	app.PublishPolicy("analyst", model.PolicyDocument{
-		Storages:      model.ListRule{Allow: []string{location.ID}},
+		Storages:      model.ListRule{Allow: []string{location.ID, model.PersonalStorages}},
 		Models:        model.ListRule{Allow: []string{m.ID, spare.ID}},
 		Templates:     model.ListRule{Allow: []string{model.Wildcard}},
 		Tools:         model.ListRule{Allow: []string{model.Wildcard}},
@@ -493,11 +501,12 @@ func TestServe(t *testing.T) {
 
 	app.IdP.SignInAs(testkit.Verified(user))
 
-	fmt.Printf("\nlightness dev server: %s (signs in as %s)\n\n", app.Server.URL, user)
+	fmt.Printf("\nlightness dev server: %s (signs in as %s)\n", app.Server.URL, user)
+	fmt.Printf("WebDAV server for personal locations: %s (%s / %s)\n\n", dav.URL, devWebDAVUser, devWebDAVPassword)
 
 	// Before the URL file, which tells that the server is ready.
 	if file := os.Getenv("LIGHTNESS_DEV_CONTROL_FILE"); file != "" {
-		if err := os.WriteFile(file, []byte(control(t, app, user)), 0o600); err != nil {
+		if err := os.WriteFile(file, []byte(control(t, app, user, dav)), 0o600); err != nil {
 			t.Fatalf("%+v", err)
 		}
 	}
@@ -539,14 +548,26 @@ func publishTemplate(t *testing.T, app *testkit.App, modelID string) {
 	}
 }
 
+// The account of the WebDAV server of the personal locations. It exists only
+// in the development server.
+const (
+	devWebDAVUser     = "demo"
+	devWebDAVPassword = "demo-webdav"
+)
+
 // control starts what a browser test uses to change who the identity
 // provider signs in, for a step done as the administrator, and returns its
 // URL. POST /sign-in-as with an address at exemple.fr in the body; an empty
-// body comes back to the default user.
-func control(t *testing.T, app *testkit.App, user string) string {
+// body comes back to the default user. GET /webdav gives the address and
+// the account of the WebDAV server for personal locations.
+func control(t *testing.T, app *testkit.App, user string, dav *testkit.WebDAV) string {
 	t.Helper()
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /webdav", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"url": dav.URL, "username": dav.Username, "password": dav.Password})
+	})
 	mux.HandleFunc("POST /sign-in-as", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 256))
 

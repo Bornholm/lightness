@@ -2,17 +2,28 @@ package model
 
 import "time"
 
-// StorageLocation is an administered place where workspaces keep their
-// files. It is shared as a location, not as a folder: each workspace gets
-// its own namespace inside.
+// StorageLocation is a place where workspaces keep their files. It is
+// shared as a location, not as a folder: each workspace gets its own
+// namespace inside.
+//
+// An administrator manages the locations without an owner. A location with
+// an owner is personal: its owner created it, and nobody else sees, picks or
+// changes it.
 type StorageLocation struct {
 	ID   string `gorm:"primaryKey"`
 	Name string `gorm:"not null"`
+	// OwnerID is the user a personal location belongs to, empty for an
+	// administered location.
+	OwnerID string `gorm:"index;not null;default:''"`
 	// Kind is a connector name: local-server, s3 or webdav.
 	Kind string `gorm:"not null"`
-	// Config holds the non-secret settings and the secret references of the
-	// connector. Never a secret.
+	// Config holds the non-secret settings and, for an administered
+	// location, the secret references of the connector. Never a secret.
 	Config map[string]string `gorm:"serializer:json"`
+	// SealedSecrets holds the secrets the owner of a personal location
+	// typed, by field key, encrypted with the instance key. The server
+	// opens them only to connect, and never sends them back.
+	SealedSecrets map[string][]byte `gorm:"serializer:json"`
 	// QuotaBytes caps one workspace on this location, 0 for no cap beyond
 	// the policy.
 	QuotaBytes int64
@@ -20,6 +31,14 @@ type StorageLocation struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
+
+// Personal reports whether a user, not an administrator, owns the location.
+func (l *StorageLocation) Personal() bool {
+	return l.OwnerID != ""
+}
+
+// MaxPersonalStorages is how many personal locations one user may keep.
+const MaxPersonalStorages = 10
 
 // WorkspaceStatus is the lifecycle state of a workspace.
 type WorkspaceStatus string

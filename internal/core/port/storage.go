@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -40,17 +41,31 @@ type Connector interface {
 }
 
 // ConnectorFactory opens the connector of a storage location from its kind
-// and its configuration.
+// and its configuration. A personal location is opened with its sealed
+// secrets and behind the guard on outgoing connections.
 type ConnectorFactory interface {
-	Open(ctx context.Context, kind string, config map[string]string) (Connector, error)
+	Open(ctx context.Context, location *model.StorageLocation) (Connector, error)
 }
+
+// ErrLimitReached is returned when a creation would go over a count limit.
+var ErrLimitReached = errors.New("limit reached")
 
 // WorkspaceStore persists storage locations, workspaces, revisions and
 // templates.
 type WorkspaceStore interface {
+	// ListStorages returns the administered locations, never a personal
+	// one.
 	ListStorages(ctx context.Context) ([]model.StorageLocation, error)
+	// ListUserStorages returns the personal locations of a user.
+	ListUserStorages(ctx context.Context, ownerID string) ([]model.StorageLocation, error)
+	// GetStorage returns a location, administered or personal. The caller
+	// checks the owner.
 	GetStorage(ctx context.Context, id string) (*model.StorageLocation, error)
 	SaveStorage(ctx context.Context, location *model.StorageLocation) error
+	// CreateUserStorage inserts a personal location unless its owner
+	// already holds limit of them, in which case it returns
+	// ErrLimitReached.
+	CreateUserStorage(ctx context.Context, location *model.StorageLocation, limit int) error
 	DeleteStorage(ctx context.Context, id string) error
 
 	// CreateWorkspace inserts a workspace, usually in the creating state.

@@ -13,11 +13,52 @@ import (
 
 func (s *Store) ListStorages(ctx context.Context) ([]model.StorageLocation, error) {
 	var locations []model.StorageLocation
-	if err := s.db.WithContext(ctx).Order("name").Find(&locations).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("owner_id = ?", "").Order("name").Find(&locations).Error; err != nil {
 		return nil, translate(err)
 	}
 
 	return locations, nil
+}
+
+func (s *Store) ListUserStorages(ctx context.Context, ownerID string) ([]model.StorageLocation, error) {
+	if ownerID == "" {
+		return nil, errors.Wrap(port.ErrInvalid, "a personal location has an owner")
+	}
+
+	var locations []model.StorageLocation
+	if err := s.db.WithContext(ctx).Where("owner_id = ?", ownerID).Order("name").Order("id").Find(&locations).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return locations, nil
+}
+
+// CreateUserStorage counts and inserts in one transaction, so that two
+// creations at once cannot both pass the limit on SQLite, which runs one
+// transaction at a time.
+func (s *Store) CreateUserStorage(ctx context.Context, location *model.StorageLocation, limit int) error {
+	if location.OwnerID == "" {
+		return errors.Wrap(port.ErrInvalid, "a personal location has an owner")
+	}
+
+	if location.ID == "" {
+		location.ID = uuid.NewString()
+	}
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+
+		if err := tx.Model(&model.StorageLocation{}).Where("owner_id = ?", location.OwnerID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= int64(limit) {
+			return port.ErrLimitReached
+		}
+
+		return tx.Create(location).Error
+	})
+
+	return translate(err)
 }
 
 func (s *Store) GetStorage(ctx context.Context, id string) (*model.StorageLocation, error) {

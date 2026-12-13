@@ -86,6 +86,13 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	personal, err := s.usablePersonalStorages(r)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	templates, err := s.allowedTemplates(r)
 	if err != nil {
 		s.pageError(w, r, err)
@@ -101,7 +108,8 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := view.HomeData{
-		Page: s.Page(r, "Mes workspaces", ""), Workspaces: workspaces, Storages: storages, Templates: templates, Models: models,
+		Page: s.Page(r, "Mes workspaces", ""), Workspaces: workspaces, Storages: storages, MyStorages: personal,
+		PersonalAllowed: s.personalAllowed(r), Templates: templates, Models: models,
 	}
 	data.FlashKind, data.Flash = flash(r)
 
@@ -296,7 +304,7 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 	location := &model.StorageLocation{CreatedAt: now}
 
 	if id := r.PostFormValue("id"); id != "" {
-		existing, err := s.WorkspaceStore.GetStorage(r.Context(), id)
+		existing, err := s.administeredStorage(r, id)
 		if err != nil {
 			s.pageError(w, r, err)
 
@@ -363,8 +371,29 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, page, "ok", "Emplacement enregistré. Lancez le diagnostic pour le vérifier.")
 }
 
+// administeredStorage returns a location the administration manages. A
+// personal location is not one: the administration does not see it.
+func (s *Server) administeredStorage(r *http.Request, id string) (*model.StorageLocation, error) {
+	location, err := s.WorkspaceStore.GetStorage(r.Context(), id)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if location.Personal() {
+		return nil, errors.WithStack(port.ErrNotFound)
+	}
+
+	return location, nil
+}
+
 func (s *Server) handleStorageDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PostFormValue("id")
+
+	if _, err := s.administeredStorage(r, id); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
 
 	err := s.WorkspaceStore.DeleteStorage(r.Context(), id)
 	if errors.Is(err, port.ErrConflict) {
@@ -385,14 +414,14 @@ func (s *Server) handleStorageDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStorageDiagnose(w http.ResponseWriter, r *http.Request) {
 	const page = "/admin/storages"
 
-	location, err := s.WorkspaceStore.GetStorage(r.Context(), r.PostFormValue("id"))
+	location, err := s.administeredStorage(r, r.PostFormValue("id"))
 	if err != nil {
 		s.pageError(w, r, err)
 
 		return
 	}
 
-	connector, err := s.Storages.Open(r.Context(), location.Kind, location.Config)
+	connector, err := s.Storages.Open(r.Context(), location)
 	if err == nil {
 		err = service.Diagnose(r.Context(), connector)
 	}
@@ -553,10 +582,12 @@ func (s *Server) knownStorages(r *http.Request) ([]view.KnownResource, error) {
 		return nil, errors.WithStack(err)
 	}
 
-	known := make([]view.KnownResource, 0, len(locations))
+	known := make([]view.KnownResource, 0, len(locations)+1)
 	for _, location := range locations {
 		known = append(known, view.KnownResource{ID: location.ID, Label: location.Name})
 	}
+
+	known = append(known, view.KnownResource{ID: model.PersonalStorages, Label: "Emplacements personnels"})
 
 	return known, nil
 }

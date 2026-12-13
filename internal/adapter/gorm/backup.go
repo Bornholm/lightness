@@ -16,7 +16,7 @@ import (
 // schemaVersion identifies the shape of the persisted rows for backups. Bump
 // it when a model changes in a way an older dump cannot be loaded into, so
 // a restore refuses the dump instead of losing columns silently.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // SchemaVersion implements port.BackupStore.
 func (s *Store) SchemaVersion() int {

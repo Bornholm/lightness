@@ -11,6 +11,7 @@ import (
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/adapter/identity"
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
+	"github.com/bornholm/lightness/internal/adapter/netguard"
 	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/adapter/storage"
@@ -156,8 +157,30 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 }
 
 // Storages returns the factory of every storage connector lightness ships.
-func Storages(secrets port.SecretResolver) *storage.Factory {
-	return storage.NewFactory(secrets, local.Definition(), s3.Definition(), webdav.Definition())
+// Personal locations open their secrets with the token encryption key and
+// connect through the network guard.
+func Storages(conf *config.Config, secrets port.SecretResolver) *storage.Factory {
+	factory := storage.NewFactory(secrets, local.Definition(), s3.Definition(), webdav.Definition())
+	factory.Sealer = &secret.Sealer{Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef}
+	factory.Network = &netguard.Guard{AllowedHosts: conf.UserStorage.AllowedHosts}
+
+	return factory
+}
+
+// PersonalKinds describes the connectors a user may pick, for the service.
+func PersonalKinds(factory *storage.Factory) []service.StorageKind {
+	kinds := []service.StorageKind{}
+
+	for _, kind := range factory.PersonalKinds() {
+		fields := []service.StorageField{}
+		for _, field := range kind.PersonalFields() {
+			fields = append(fields, service.StorageField{Key: field.Key, Label: field.Label, Secret: field.Secret, Required: field.Required})
+		}
+
+		kinds = append(kinds, service.StorageKind{Name: kind.Name, Fields: fields})
+	}
+
+	return kinds
 }
 
 // Maintenance opens what the maintenance commands (backup, restore, verify)
@@ -169,7 +192,7 @@ func Maintenance(conf *config.Config) (*gormstore.Store, *storage.Factory, error
 		return nil, nil, errors.WithStack(err)
 	}
 
-	return store, Storages(secret.Resolver{}), nil
+	return store, Storages(conf, secret.Resolver{}), nil
 }
 
 // Options builds the server options on a store. Tests call it with their own
@@ -186,7 +209,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}}
 
-	storages := Storages(secrets)
+	storages := Storages(conf, secrets)
 
 	workspaces := &service.Workspaces{
 		Store:      store,
@@ -238,6 +261,13 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		ServerTools: []service.ServerTool{service.LoadSkillTool{Skills: skills}},
 	}
 
+	personal := &service.PersonalStorages{
+		Store:      store,
+		Connectors: storages,
+		Sealer:     storages.Sealer,
+		Kinds:      PersonalKinds(storages),
+	}
+
 	previews := &service.Previews{Access: access, Workspaces: workspaces, Extensions: extensions}
 
 	return httpserver.Options{
@@ -247,6 +277,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Workspaces:        workspaces,
 		WorkspaceStore:    store,
 		Storages:          storages,
+		PersonalStorages:  personal,
 		BaseURL:           conf.HTTP.BaseURL,
 		Access:            access,
 		LLM:               llm,

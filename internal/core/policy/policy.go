@@ -40,7 +40,8 @@ func (s Set) Evaluate(kind model.ResourceKind, id string, restriction Restrictio
 		return model.Decision{Reason: model.DecisionRoleDeny, Rule: ref(s.Role)}
 	}
 
-	if !slices.Contains(rule.Allow, id) && !slices.Contains(rule.Allow, model.Wildcard) {
+	wildcard := slices.Contains(rule.Allow, model.Wildcard) && !model.Reserved(kind, id)
+	if !slices.Contains(rule.Allow, id) && !wildcard {
 		return model.Decision{Reason: model.DecisionRoleNotAllowed, Rule: ref(s.Role)}
 	}
 

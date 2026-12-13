@@ -193,6 +193,7 @@ internal/war/             règle write after read
 internal/guardfs/         enveloppe de vfs.FileSystem
 internal/adapter/gorm/    stores SQLite et PostgreSQL
 internal/adapter/storage/ connecteurs local, s3, webdav et suite storagetest
+internal/adapter/netguard/ garde de sortie réseau des emplacements personnels
 internal/adapter/identity/ fournisseurs oidc et github
 internal/adapter/llm/     fabrique de clients genai, transport Bearer
 internal/plugin/          superviseur go-plugin
@@ -413,6 +414,51 @@ Phase terminée : les critères ci-dessous passent, dans `internal/http/phase7_t
 - Les panneaux d'une extension qui lit les fichiers reçoivent l'événement `files` à chaque révision publiée. Le panneau de la mémoire s'en sert pour suivre ce que l'agent écrit.
 - Les trois extensions sont actives par défaut. Le binaire les embarque, le serveur les installe et les approuve au démarrage, et un rôle les utilise sans les nommer dans sa politique. L'administrateur les retire en les désactivant, par une interdiction dans une politique, ou avec `LIGHTNESS_DEFAULT_EXTENSIONS=false`.
 
+### Phase 8 : emplacements de stockage personnels
+
+Un utilisateur déclare son propre stockage distant et choisit, à la création d'un workspace, entre les emplacements proposés par l'administrateur et les siens.
+
+#### Ce qui change
+
+- Un emplacement personnel est une ligne de `storage_locations` avec un propriétaire (`OwnerID`). Les emplacements de l'administrateur n'en ont pas. `ListStorages` ne rend que ceux de l'administrateur, `ListUserStorages` ceux d'un utilisateur. Tous les chemins qui ouvrent un stockage (lecture, publication, blobs, aperçu, suppression, `backup`, `restore`, `verify`) passent par la même fabrique, qui reçoit la ligne entière et sait donc l'ouvrir.
+- Page `/storages`, « Mes emplacements », liée depuis la barre d'activité et le formulaire de création : créer, modifier, lancer le diagnostic, activer ou désactiver, supprimer. Types `s3` et `webdav` seulement, HTTPS obligatoire, 10 emplacements au plus par utilisateur.
+- Les secrets saisis sont chiffrés par `secret.Sealer` : AES-GCM sous la clé de `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`, le mécanisme des jetons LLM, que `UserTokens` utilise désormais aussi. Ils ne reviennent jamais au navigateur. Un champ laissé vide garde la valeur chiffrée. Sans clé, la fonction est indisponible et la page le dit.
+- Une connexion d'un emplacement personnel passe par `netguard.Guard` : résolution du nom à chaque connexion, refus de toute adresse non publique, connexion à l'adresse vérifiée, nouvelle vérification par le `Control` du dialer, pas de proxy, HTTPS seulement, redirection suivie dans la même origine seulement. `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` admet des hôtes internes précis. Les emplacements de l'administrateur ne passent pas par la garde.
+- Audit : `storage.personal.save`, `storage.personal.delete`, `storage.personal.diagnose`, avec l'identifiant de l'emplacement pour cible.
+
+#### Décisions prises
+
+- Le droit est un identifiant réservé, `@personal`, dans la famille `storages`, et non un booléen de `PolicyDocument`. Il reprend tel quel l'ordre d'évaluation, les motifs de refus et la référence de la règle (POL-02), l'interdiction d'instance, le brouillon et la publication, et une case du formulaire de politique. Un booléen aurait demandé un sens propre pour la politique d'instance, qui ne fait qu'interdire. `*` ne couvre pas `@personal` : un rôle qui autorisait tous les emplacements n'obtient pas ce droit en silence.
+- L'identifiant d'un emplacement personnel dans une politique est sans effet. Seul `@personal` compte, et seulement pour le propriétaire. L'emplacement d'un autre reçoit la réponse d'un emplacement inexistant, y compris pour un rôle qui autorise `*`.
+- Droit retiré : un workspace sur un emplacement personnel se ferme comme sur un emplacement de l'administrateur retiré de la politique. `Get` refuse avec la décision de la politique (403 `forbidden` dans l'API, message sur la page d'accueil), le workspace reste dans la liste, sa suppression reste possible. L'utilisateur garde aussi la main pour désactiver ou supprimer ses emplacements.
+- La clé d'accès S3 est traitée comme un secret, comme dans le formulaire de l'administrateur : chiffrée, jamais renvoyée.
+- L'administrateur ne voit pas les emplacements personnels. Aucune page ne les montrait naturellement, donc il n'y a pas de compte par utilisateur. Il en voit seulement l'identifiant dans le journal d'audit et dans les nettoyages en échec.
+- La version de schéma des sauvegardes passe à 4.
+- Comme pour un emplacement de l'administrateur, la création d'un workspace vide sur un service injoignable réussit. Seules les écritures échouent, et rien n'atteint le service refusé.
+- `backup` lit les fichiers sur le service de l'utilisateur et les met dans l'archive, avec la ligne de l'emplacement et ses secrets toujours chiffrés. `restore` les réécrit sur ce service, avec la même clé. `verify` les contrôle. Un workspace qui pointe vers l'emplacement personnel d'un autre est signalé et jamais lu.
+
+#### Décisions à confirmer
+
+1. Un service personnel injoignable fait échouer toute la sauvegarde, et une clé perdue fait échouer toute la restauration. Un utilisateur qui a le droit peut donc bloquer les sauvegardes de l'instance. L'autre choix serait de ne garder dans l'archive que les lignes des emplacements personnels, sans leurs fichiers, qui vivent déjà chez l'utilisateur.
+2. La limite de 10 compte aussi les emplacements désactivés.
+3. « Mes emplacements » figure dans la barre d'activité de tout le monde. Sans le droit, la page le dit et ne garde que la désactivation et la suppression.
+4. Les entrées d'audit des emplacements personnels sont visibles de l'administrateur, sans réglage ni secret.
+
+#### Critères
+
+Phase terminée : les critères ci-dessous passent, dans `internal/http/phase8_test.go`, `internal/core/service/storages_test.go`, `internal/adapter/netguard/netguard_test.go`, `internal/adapter/secret/sealer_test.go`, `internal/core/policy/policy_test.go`, `internal/backup/personal_test.go` et `web/e2e/storages.spec.ts`.
+
+| Critère | Test |
+|---|---|
+| P-01 Emplacement personnel | `TestP01_PersonalLocation` : création, diagnostic, secret absent de la page, champ vide qui garde le secret, deux groupes au choix, workspace publié et relu sur WebDAV, audit. `TestPersonalStorages_S3`, `TestPersonalStorages_OwnerUsesTheirLocation`. Navigateur : `storages.spec.ts` |
+| P-02 Propriété | `TestP02_Ownership` et `TestPersonalStorages_OthersSeeNothing` : un autre utilisateur et l'administrateur reçoivent 404, l'emplacement d'autrui reçoit la réponse d'un emplacement inexistant |
+| P-03 Droit | `TestP03_Right` et `TestPersonalStorages_RightWithdrawn` : rôle sans `@personal`, interdiction d'instance, même réponse que pour un emplacement de l'administrateur retiré. `TestEvaluate_PersonalStoragesNeedTheirName` : `*` ne donne pas le droit |
+| P-04 Clé absente | `TestP04_NoEncryptionKey`, `TestPersonalStorages_WithoutEncryptionKey` |
+| P-05 Sortie réseau | `TestP05_NetworkGuard`, `TestPersonalStorages_NetworkGuard` : adresse de bouclage refusée à la connexion, sans requête reçue. `TestGuard` : nom résolu vers une adresse privée, redirection vers une autre origine, rebinding simulé, hôte admis par la liste, HTTPS exigé. `TestCheck`, `TestControl` |
+| P-06 Limite | `TestP06_Limit`, `TestPersonalStorages_Limit` |
+| P-07 Secrets | `TestPersonalStorages_SecretsAreSealed`, `TestSealer` : chiffré au repos, absent de la ligne. `TestP01` et `TestP05` : absent des journaux, de l'audit et des messages |
+| P-08 Aperçu et sauvegarde | `TestPersonalStorages_Preview` : aperçu servi depuis l'emplacement personnel, refusé après le retrait du droit. `TestPersonalLocation` : archive sans secret en clair, restauration refusée sans la bonne clé, vérification |
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |
@@ -469,3 +515,4 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Serveur MCP utilisé pour atteindre le réseau interne | Garde sur les adresses résolues, redirections refusées, liste d'hôtes tenue par l'opérateur |
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |
 | Évolution de la spécification MCP | Usage limité à `tools/list` et `tools/call`, sans session, par le SDK officiel |
+| Emplacement personnel utilisé pour atteindre le réseau interne | Garde sur l'adresse réellement connectée, à chaque connexion, HTTPS seul, redirections hors origine refusées, liste d'hôtes tenue par l'opérateur |

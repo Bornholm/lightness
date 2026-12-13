@@ -530,8 +530,15 @@ func Definition() storage.Kind {
 			{Key: "username", Label: "Utilisateur"},
 			{Key: "password", Label: "Mot de passe", Secret: true},
 		},
-		Open: func(config map[string]string) (port.Connector, error) {
-			return New(Options{URL: config["url"], Username: config["username"], Password: config["password"]})
+		Open: func(config map[string]string, client *http.Client) (port.Connector, error) {
+			// A given client is the guarded one of a personal location,
+			// which only speaks HTTPS.
+			if client != nil && !strings.HasPrefix(strings.ToLower(config["url"]), "https://") {
+				return nil, errors.Wrap(port.ErrInvalid, "the webdav URL must start with https://")
+			}
+
+			return New(Options{URL: config["url"], Username: config["username"], Password: config["password"], Client: client})
 		},
+		Personal: true,
 	}
 }
