@@ -496,18 +496,17 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 
 	server.CreatedAt, server.RefreshedAt, server.RefreshError = existing.CreatedAt, existing.RefreshedAt, existing.RefreshError
 
-	if err := m.Store.SaveMCPServer(ctx, server); err != nil {
-		return errors.WithStack(err)
-	}
-
 	// A key or a token was given for one server and one mode: another
 	// address, mode or authorization server would receive what was not
-	// meant for it.
+	// meant for it. They go first: if the declaration is then not saved,
+	// users enter them again, and nothing was sent where it should not.
 	if credentialsVoided(existing, server) {
-		return errors.WithStack(m.Store.DeleteMCPCredential(ctx, "", server.ID))
+		if err := m.Store.DeleteMCPCredential(ctx, "", server.ID); err != nil {
+			return errors.WithStack(err)
+		}
 	}
 
-	return nil
+	return errors.WithStack(m.Store.SaveMCPServer(ctx, server))
 }
 
 func credentialsVoided(before, after *model.MCPServer) bool {

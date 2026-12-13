@@ -326,6 +326,21 @@ func TestMCPPersonal_OAuthRenewal(t *testing.T) {
 		t.Errorf("an unknown state answered %v", err)
 	}
 
+	// An outage of the authorization server is not a refusal: the account
+	// stays linked, and the next call renews the token.
+	f.advance(2 * time.Hour)
+	auth.Outage(true)
+
+	if err := f.search(alice, "forge.search"); err == nil || reauth(err) {
+		t.Fatalf("a renewal during an outage answered %v", err)
+	}
+
+	auth.Outage(false)
+
+	if err := f.search(alice, "forge.search"); err != nil {
+		t.Fatalf("the renewal after the outage answered %v", err)
+	}
+
 	f.advance(2 * time.Hour)
 	auth.FailRefresh(true)
 

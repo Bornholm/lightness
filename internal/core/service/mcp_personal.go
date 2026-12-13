@@ -142,6 +142,10 @@ func (m *MCP) stored(ctx context.Context, principal *Principal, server *model.MC
 	return stored, nil
 }
 
+// defaultLifetime is how long an access token is used when the
+// authorization server does not say how long it lives.
+const defaultLifetime = time.Hour
+
 // renewMargin is how long before its expiry a token is renewed.
 const renewMargin = 30 * time.Second
 
@@ -249,9 +253,17 @@ func (m *MCP) saveTokens(ctx context.Context, userID string, server *model.MCPSe
 		created = now
 	}
 
+	// An answer may leave the lifetime out. With a refresh token, the
+	// access token is then renewed after defaultLifetime: without a date
+	// it would be used until the server refuses it, and the user asked to
+	// link again an account a renewal would have kept.
 	var expiry time.Time
-	if token.Lifetime > 0 {
+
+	switch {
+	case token.Lifetime > 0:
 		expiry = now.Add(token.Lifetime)
+	case token.RefreshToken != "":
+		expiry = now.Add(defaultLifetime)
 	}
 
 	return errors.WithStack(m.Store.SaveMCPCredential(ctx, &model.MCPCredential{
@@ -463,6 +475,13 @@ func (m *MCP) TestConnection(ctx context.Context, principal *Principal, serverID
 		return nil, errors.WithStack(err)
 	}
 
+	// Only a personal mode is tested: in another mode the request would
+	// carry the secret of the instance, outside any call the policies
+	// govern.
+	if !server.AuthMode.Personal() {
+		return nil, errors.WithStack(port.ErrNotFound)
+	}
+
 	if server, err = m.personalServer(ctx, principal, serverID, server.AuthMode); err != nil {
 		return nil, err
 	}
@@ -604,6 +623,10 @@ func (m *MCP) CompleteAuthorization(ctx context.Context, principal *Principal, s
 
 	if code == "" {
 		return server, errors.New("the authorization server sent no code")
+	}
+
+	if m.OAuth == nil {
+		return server, errors.New("no OAuth client is configured")
 	}
 
 	token, err := m.OAuth.Exchange(ctx, m.oauthRequest(server, redirectURL), code, flow.verifier)

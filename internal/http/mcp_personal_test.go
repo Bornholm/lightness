@@ -291,6 +291,27 @@ func TestMCP_UserKey(t *testing.T) {
 
 // Without the encryption key of the instance, the personal modes are
 // unavailable, and say so.
+// The connection test is for the personal modes: on a server with a shared
+// secret it would send that secret outside any call the policies govern.
+func TestMCP_TestConnectionPersonalOnly(t *testing.T) {
+	a := newMCPApp(t)
+	a.declare()
+	a.approve("search", service.EffectRead, "")
+	a.allow([]string{"crm.search"}, []string{"crm.search"})
+
+	requests := len(a.fake.Requests())
+
+	for name, client := range map[string]*testkit.Client{"an analyst": a.client, "an administrator": a.admin} {
+		if res := client.Form("/connections/test", url.Values{"server": {"crm"}}); res.StatusCode != http.StatusNotFound {
+			t.Errorf("the test of a shared server by %s answered %d", name, res.StatusCode)
+		}
+	}
+
+	if len(a.fake.Requests()) != requests {
+		t.Errorf("the server received a request carrying the shared secret")
+	}
+}
+
 func TestMCP_PersonalWithoutEncryptionKey(t *testing.T) {
 	var catalog *service.MCP
 

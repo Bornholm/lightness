@@ -63,15 +63,31 @@ func (f Flow) Exchange(ctx context.Context, conf *oauth2.Config, code, verifier 
 	return token, nil
 }
 
+// refused tells whether the authorization server turned the refresh token
+// down for good. A 429 or a 5xx is an outage: the token is still valid, and
+// asking the user to link the account again would not help.
+func refused(err *oauth2.RetrieveError) bool {
+	if err.Response == nil {
+		return false
+	}
+
+	switch err.Response.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+		return true
+	default:
+		return false
+	}
+}
+
 // Refresh obtains a new access token with a refresh token. A refusal of the
-// authorization server is port.ErrReauthRequired: nothing can be done
+// authorization server (400, 401 or 403) is port.ErrReauthRequired: nothing can be done
 // without the user. A refresh token the answer leaves out is kept.
 func (f Flow) Refresh(ctx context.Context, conf *oauth2.Config, refresh string) (*oauth2.Token, error) {
 	// The expired access token is left out so the source has to refresh.
 	token, err := conf.TokenSource(f.context(ctx), &oauth2.Token{RefreshToken: refresh}).Token()
 	if err != nil {
 		var retrieve *oauth2.RetrieveError
-		if errors.As(err, &retrieve) {
+		if errors.As(err, &retrieve) && refused(retrieve) {
 			return nil, errors.WithStack(port.ErrReauthRequired)
 		}
 

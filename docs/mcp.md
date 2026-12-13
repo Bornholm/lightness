@@ -231,7 +231,7 @@ For a server in "Compte OAuth personnel" mode, the steps are these.
 2. Sign in there and accept. The browser comes back to "Mes connexions" with "Compte relié".
 3. Click "Tester" if you want to check it.
 
-`lightness` renews the token before it expires. "Délier le compte" deletes the tokens. "Relier de nouveau" replaces them.
+`lightness` renews the token before it expires. When the authorization server gives no lifetime, `lightness` renews the token after one hour. An outage of the authorization server (HTTP 429 or 5xx) makes the call fail and keeps the account linked. Only a refusal (HTTP 400, 401 or 403) asks you to link again. "Délier le compte" deletes the tokens. "Relier de nouveau" replaces them.
 
 A removed key or an unlinked account is no longer sent from the next call on. The tokens stay at the authorization server until they expire. Revoke the access there too if the service offers it.
 

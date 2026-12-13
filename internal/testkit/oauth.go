@@ -31,6 +31,8 @@ type AuthServer struct {
 	// ttl is the lifetime of the access tokens.
 	ttl time.Duration
 	// failRefresh refuses every refresh token, noRefresh issues none.
+	// outage answers every token request with a 503.
+	outage      bool
 	failRefresh bool
 	noRefresh   bool
 
@@ -88,6 +90,15 @@ func (a *AuthServer) FailRefresh(fail bool) {
 	defer a.mu.Unlock()
 
 	a.failRefresh = fail
+}
+
+// Outage makes the token endpoint answer 503, as a server that is down
+// for a moment would.
+func (a *AuthServer) Outage(down bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.outage = down
 }
 
 func (a *AuthServer) NoRefresh(none bool) {
@@ -205,6 +216,12 @@ func (a *AuthServer) token(w http.ResponseWriter, r *http.Request) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+
+	if a.outage {
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+
+		return
+	}
 
 	var account string
 
