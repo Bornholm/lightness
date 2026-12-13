@@ -192,7 +192,9 @@ func (c *Conversations) RunShellCall(ctx context.Context, principal *Principal, 
 		return usage(outcome, "%s %s: %s (see %s %s --help)", command.Name, call.Args[0], err.Error(), command.Name, call.Args[0]), nil
 	}
 
-	// The call counts in the time of the script: it cannot outlast it.
+	// One call never lasts longer than a whole script may. hardness
+	// starts no call once the time of the script is spent, so a
+	// script holds the server for twice that time at most.
 	timeout := time.Duration(principal.Policies.Limits().ScriptTimeoutMs) * time.Millisecond
 	if timeout > 0 {
 		var cancel context.CancelFunc

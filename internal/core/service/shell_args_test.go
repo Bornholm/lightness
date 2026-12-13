@@ -144,3 +144,37 @@ func TestModelSchemaHidesImposed(t *testing.T) {
 		t.Errorf("the suggestion of the annotations is wrong")
 	}
 }
+
+// An imposed argument takes the type its property declares: a template only
+// writes text, and the schema does not convert.
+func TestImposeArguments_Types(t *testing.T) {
+	properties := map[string]any{
+		"tenant": map[string]any{"type": "integer"},
+		"ratio":  map[string]any{"type": "number"},
+		"strict": map[string]any{"type": "boolean"},
+		"owner":  map[string]any{"type": "string"},
+		"free":   map[string]any{},
+	}
+	imposed := map[string]string{"tenant": "42", "ratio": "0.5", "strict": "true", "owner": "{{user.id}}", "free": "7"}
+
+	raw, err := imposeArguments(json.RawMessage(`{"tenant":1,"query":"q"}`), imposed, properties, TemplateValues{VarUserID: "u1"})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	want := map[string]any{"tenant": float64(42), "ratio": 0.5, "strict": true, "owner": "u1", "free": "7", "query": "q"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+
+	// A value that does not fit stays a text, for the schema to refuse.
+	raw, err = imposeArguments(nil, map[string]string{"tenant": "{{user.id}}"}, properties, TemplateValues{VarUserID: "abc"})
+	if err != nil || string(raw) != `{"tenant":"abc"}` {
+		t.Errorf("got %s, %v", raw, err)
+	}
+}

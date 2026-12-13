@@ -67,6 +67,8 @@ workspace_id = {{workspace.id}}
 
 The argument disappears from the schema shown to the model, and `lightness` sets it on every call. The model cannot aim at another workspace. An imposed argument must be a property of the input schema, and it cannot use `{{secret}}` or `{{user.key}}`.
 
+`lightness` converts the value to the type the property declares. A string, an integer, a number and a boolean can be imposed. An object or an array cannot. A fixed value that does not fit the type is refused when you approve the tool.
+
 ### Authentication
 
 | Mode | What the MCP server receives |
@@ -136,13 +138,13 @@ Header values and imposed arguments accept variables from a closed list, without
 | `{{user.email}}` | Email address of the user. |
 | `{{user.name}}` | Display name of the user. |
 | `{{user.role}}` | Role of the user. |
-| `{{workspace.id}}` | ID of the workspace. |
-| `{{workspace.name}}` | Name of the workspace. |
+| `{{workspace.id}}` | ID of the workspace, imposed arguments only. |
+| `{{workspace.name}}` | Name of the workspace, imposed arguments only. |
 | `{{call.id}}` | Correlation ID of the call, also in the audit log. |
 | `{{secret}}` | The secret of the reference, headers only, "En-têtes fixes" only. |
 | `{{user.key}}` | The key of the user, headers only, "Clé personnelle" only. |
 
-An unknown variable makes the declaration fail. A value with a line break or a character outside printable ASCII is percent-encoded before it is sent. A secret or a personal key with such a character is refused.
+An unknown variable makes the declaration fail. A header cannot name the workspace, because "Actualiser" and a connection test run outside any workspace. Bind the workspace to an imposed argument instead. A value with a line break or a character outside printable ASCII is percent-encoded before it is sent. A secret or a personal key with such a character is refused.
 
 An identity header is not signed. It only means something if the MCP server trusts the caller another way, for example through the secret of the `static` mode.
 
@@ -267,7 +269,7 @@ The URL of a server comes from the administration pages. Every connection to an 
 - HTTPS only.
 - A redirect is followed only within the same origin.
 
-`LIGHTNESS_MCP_ALLOWED_HOSTS` admits precise internal hosts, compared without case and without port.
+`LIGHTNESS_MCP_ALLOWED_HOSTS` admits precise internal hosts, compared without case and without port. An entry exempts the host from every address check, on every port. Keep the list short.
 
 ```sh
 export LIGHTNESS_MCP_ALLOWED_HOSTS=amx.interne.exemple.fr,10.0.4.12

@@ -302,6 +302,36 @@ func TestM04_ImposedArgument(t *testing.T) {
 		}
 	}
 
+	// An argument that is not a text takes its type: limit is an integer.
+	stored, err := a.Store.GetMCPTool(t.Context(), "crm", "search")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	approve := func(imposed string) string {
+		res := a.admin.Form("/admin/mcp/tools/approve", url.Values{
+			"server": {"crm"}, "tool": {"search"}, "fingerprint": {stored.Fingerprint}, "effect": {service.EffectRead}, "imposed": {imposed},
+		})
+
+		return res.Request.URL.Query().Get("kind")
+	}
+
+	if kind := approve("limit = beaucoup"); kind != "danger" {
+		t.Errorf("a text imposed on an integer was approved: %s", kind)
+	}
+
+	if kind := approve("workspace_id = {{workspace.id}}\nlimit = 1"); kind != "ok" {
+		t.Fatalf("an integer imposed on an integer was refused: %s", kind)
+	}
+
+	if out := shell(t, a.client, a.ws, "crm", "", "search", "--query", "facture"); out.ExitCode != 0 {
+		t.Fatalf("the call with an imposed integer failed: %+v", out)
+	}
+
+	if last := a.fake.Calls()[2]; last.Arguments["limit"] != float64(1) {
+		t.Errorf("the server received limit %v (%T)", last.Arguments["limit"], last.Arguments["limit"])
+	}
+
 	if page := pageOf(t, a.admin, "/admin/mcp"); !strings.Contains(page, "{{workspace.id}} dans l&#39;argument workspace_id de search") {
 		t.Errorf("the page does not say what the server receives")
 	}
@@ -777,6 +807,7 @@ func TestMCP_DeclarationRules(t *testing.T) {
 		{"id": {"crm"}, "url": {a.fake.Endpoint}, "auth_mode": {"none"}, "headers": {"X-Key: {{secret}}"}},
 		{"id": {"crm"}, "url": {a.fake.Endpoint}, "auth_mode": {"static"}, "secret_ref": {"mcp-secret-4242"}},
 		{"id": {"crm"}, "url": {a.fake.Endpoint}, "auth_mode": {"none"}, "headers": {"Cookie: a=b"}},
+		{"id": {"crm"}, "url": {a.fake.Endpoint}, "auth_mode": {"none"}, "headers": {"X-Workspace: {{workspace.id}}"}},
 		{"id": {"grep"}, "url": {a.fake.Endpoint}, "auth_mode": {"none"}},
 		{"id": {"Crm"}, "url": {a.fake.Endpoint}, "auth_mode": {"none"}},
 	} {

@@ -77,7 +77,6 @@ func (s *Server) handleShellCall(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Args  []string `json:"args"`
 		Stdin string   `json:"stdin"`
-		Dir   string   `json:"cwd"`
 	}
 
 	if err := DecodeJSON(w, r, maxShellCallBytes, &req); err != nil {

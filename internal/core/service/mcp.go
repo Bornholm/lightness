@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -262,10 +263,6 @@ func (m *MCP) CheckServer(server *model.MCPServer) error {
 		return invalid("L'identifiant doit commencer par une lettre minuscule et ne contenir que des minuscules, des chiffres et des tirets, 32 caractères au plus.")
 	}
 
-	if m.Taken != nil && m.Taken(server.ID) {
-		return invalid("L'identifiant « %s » est déjà pris par une commande du shell ou par un plugin.", server.ID)
-	}
-
 	if err := m.checkURL(server.URL); err != nil {
 		return err
 	}
@@ -325,6 +322,13 @@ func (m *MCP) CheckServer(server *model.MCPServer) error {
 		names, err := TemplateVariablesOf(header.Value)
 		if err != nil {
 			return invalid("La valeur de l'en-tête « %s » est refusée : variable inconnue ou accolades incomplètes.", header.Name)
+		}
+
+		// A refresh and a connection test have no workspace: a header that
+		// named one would list the tools under another identity than the
+		// calls. An imposed argument carries the workspace instead.
+		if slices.Contains(names, VarWorkspaceID) || slices.Contains(names, VarWorkspaceName) {
+			return invalid("L'en-tête « %s » ne peut pas utiliser une variable de workspace. Liez-la à un argument imposé de l'outil.", header.Name)
 		}
 
 		if !headerSafe(renderTemplate(header.Value, TemplateValues{})) {
@@ -459,6 +463,12 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 		return err
 	}
 
+	// Only a new server is refused a taken identifier. One declared before
+	// a plugin took its name must stay editable, to be renamed or removed.
+	if creating && m.Taken != nil && m.Taken(server.ID) {
+		return invalid("L'identifiant « %s » est déjà pris par une commande du shell ou par un plugin.", server.ID)
+	}
+
 	if server.AuthMode.Personal() {
 		if err := m.PersonalAvailable(ctx); err != nil {
 			return invalid("%s", personalUnavailable(err))
@@ -587,10 +597,13 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 		return m.refreshFailed(ctx, server, "Le secret du serveur n'a pas pu être lu.", err, "")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, m.timeout())
-	defer cancel()
+	// The budget bounds the answer of the server, not the writes that
+	// record it: a late answer must still be saved.
+	listCtx, cancel := context.WithTimeout(ctx, m.timeout())
+	descriptions, err := m.Client.ListTools(listCtx, endpoint)
 
-	descriptions, err := m.Client.ListTools(ctx, endpoint)
+	cancel()
+
 	if err != nil {
 		var mcpErr *port.MCPError
 		if server.AuthMode.Personal() && errors.As(err, &mcpErr) && mcpErr.Kind == port.MCPUnauthorized {
@@ -715,6 +728,19 @@ func (m *MCP) ApproveTool(ctx context.Context, serverID, name, fingerprint, effe
 		names, err := TemplateVariablesOf(template)
 		if err != nil || slices.ContainsFunc(names, secretVariable) {
 			return invalid("La valeur imposée à « %s » est refusée : variable inconnue, accolades incomplètes, {{secret}} ou {{user.key}}.", argument)
+		}
+
+		// A value without variable is known now: it must fit the type of
+		// the argument, or every call would be refused.
+		kind := propertyType(properties[argument])
+
+		switch {
+		case kind == "object" || kind == "array" || kind == "null":
+			return invalid("L'argument « %s » est de type %s : seul un texte, un nombre ou un booléen peut être imposé.", argument, kind)
+		case len(names) == 0:
+			if _, err := imposedValue(kind, template); err != nil {
+				return invalid("La valeur imposée à « %s » n'est pas de type %s.", argument, kind)
+			}
 		}
 	}
 
@@ -973,7 +999,7 @@ func (m *MCP) Invoke(ctx context.Context, call MCPCall) (*RemoteResult, error) {
 
 	values := identityValues(call.Principal, call.Workspace, call.CorrelationID)
 
-	arguments, err := imposeArguments(call.Arguments, tool.Imposed, values)
+	arguments, err := imposeArguments(call.Arguments, tool.Imposed, inputProperties(tool.Approved.Input), values)
 	if err != nil {
 		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteInvalid, Detail: "the arguments must be one JSON object"})
 	}
@@ -1039,7 +1065,7 @@ func (m *MCP) failure(ctx, callCtx context.Context, server *model.MCPServer, cor
 }
 
 // imposeArguments sets the imposed arguments over what the model gave.
-func imposeArguments(raw json.RawMessage, imposed map[string]string, values TemplateValues) (json.RawMessage, error) {
+func imposeArguments(raw json.RawMessage, imposed map[string]string, properties map[string]any, values TemplateValues) (json.RawMessage, error) {
 	arguments := map[string]any{}
 
 	if len(strings.TrimSpace(string(raw))) > 0 {
@@ -1055,12 +1081,49 @@ func imposeArguments(raw json.RawMessage, imposed map[string]string, values Temp
 	}
 
 	for name, template := range imposed {
-		arguments[name] = renderTemplate(template, values)
+		// A value that does not fit stays a text: the schema refuses it
+		// with a message that names the argument.
+		rendered := renderTemplate(template, values)
+		if value, err := imposedValue(propertyType(properties[name]), rendered); err == nil {
+			arguments[name] = value
+		} else {
+			arguments[name] = rendered
+		}
 	}
 
 	out, err := json.Marshal(arguments)
 
 	return out, errors.WithStack(err)
+}
+
+// propertyType returns the JSON Schema type of a property, empty when it
+// declares none or several.
+func propertyType(property any) string {
+	object, _ := property.(map[string]any)
+	kind, _ := object["type"].(string)
+
+	return kind
+}
+
+// imposedValue gives a rendered template the type of its argument: a
+// template only writes text, and the schema does not convert.
+func imposedValue(kind, rendered string) (any, error) {
+	switch kind {
+	case "integer":
+		value, err := strconv.ParseInt(strings.TrimSpace(rendered), 10, 64)
+
+		return value, errors.WithStack(err)
+	case "number":
+		value, err := strconv.ParseFloat(strings.TrimSpace(rendered), 64)
+
+		return value, errors.WithStack(err)
+	case "boolean":
+		value, err := strconv.ParseBool(strings.TrimSpace(rendered))
+
+		return value, errors.WithStack(err)
+	default:
+		return rendered, nil
+	}
 }
 
 // maxErrorDetail bounds what a tool error shows the model.

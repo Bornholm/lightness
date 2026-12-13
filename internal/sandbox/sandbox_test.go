@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/hardness/hostcmd"
@@ -448,6 +449,37 @@ func TestHostCallsPerScript(t *testing.T) {
 	res = b.call(map[string]any{"op": "exec", "script": "kb search again"})
 	if res.Result == nil || res.Result.ExitCode != 0 || calls != 4 {
 		t.Fatalf("the next script was refused: %+v", res.Result)
+	}
+}
+
+// hardness starts no call of a host command once the time of the script is
+// spent. The server bounds each call by that same time, so a script holds
+// it for twice the time at most, whatever shell_tool_calls allows.
+func TestHostCallsStopWithTheScript(t *testing.T) {
+	calls := 0
+	b := &box{t: t, m: &sandbox.Module{Host: func(_ context.Context, _ hostcmd.Call) hostcmd.Result {
+		calls++
+		// The call outlasts the script, as a slow server would.
+		time.Sleep(80 * time.Millisecond)
+
+		return hostcmd.Result{Stdout: []byte("late\n")}
+	}}}
+
+	if res := b.call(map[string]any{"op": "configure", "config": map[string]any{"timeout_ms": 50, "shell_tool_calls": 20}}); !res.OK {
+		t.Fatalf("configure: %s", res.Error)
+	}
+
+	if res := b.call(map[string]any{"op": "register_commands", "commands": []map[string]any{{"name": "kb"}}}); !res.OK {
+		t.Fatalf("register: %s", res.Error)
+	}
+
+	res := b.call(map[string]any{"op": "exec", "script": "kb one; kb two; kb three"})
+	if res.Result == nil || !res.Result.TimedOut {
+		t.Fatalf("the script was not stopped: %+v", res.Result)
+	}
+
+	if calls != 1 {
+		t.Fatalf("%d calls were started, want 1", calls)
 	}
 }
 
