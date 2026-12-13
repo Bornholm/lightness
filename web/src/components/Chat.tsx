@@ -349,7 +349,10 @@ export function Composer() {
     setText("");
     const accepted = await c.send(content);
     if (!accepted) setText(content);
-    area.current?.focus();
+    // Back to the composer, unless the user moved on meanwhile: a turn can
+    // end long after it was sent, and focus must not leave what they type in.
+    const active = document.activeElement;
+    if (!active || active === document.body) area.current?.focus();
   };
 
   let hint = "";
