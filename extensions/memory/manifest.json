@@ -1,0 +1,56 @@
+{
+  "id": "memory",
+  "name": "Mémoire",
+  "description": "Donne à l'agent une mémoire durable dans les fichiers du workspace (MEMORY.md et memory/), un outil pour retrouver les souvenirs utiles et un panneau pour les consulter.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": [
+    "tools",
+    "panels",
+    "files.read",
+    "context"
+  ],
+  "contributions": {
+    "tools": [
+      {
+        "name": "recall",
+        "kind": "local",
+        "description": "Search the memory of this workspace (MEMORY.md and memory/*.md). Returns the full text of the memories most relevant to the query, best first, with their path, then the other memories in one line each. Call it at the start of a task when a line of MEMORY.md suggests that a memory applies.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "Words that describe what you look for, in any language of the memories."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 3,
+              "description": "How many memories to return in full. 3 by default."
+            }
+          }
+        }
+      }
+    ],
+    "panels": [
+      {
+        "id": "list",
+        "title": "Mémoire",
+        "slot": "side"
+      }
+    ],
+    "instructions": "You have a persistent memory kept in the files of this workspace. MEMORY.md, at the root of the workspace, is its index; when it exists, its content comes with these instructions.\n\nWhen to save a memory: a lasting preference of the user (style, language, tools, way of working); a correction the user made to what you did, so that you do not repeat the mistake; a fact about the project that the files do not tell (a decision and its reason, a constraint, who owns what); a pointer to a resource (a dashboard, a document, a contact).\n\nNever save: secrets, passwords, tokens or personal data beyond what the work needs; what the files of the workspace already say; the passing state of the current task (progress, next step, temporary findings).\n\nFormat. One file per memory, memory/<name>.md, where <name> is short, lower case, words joined by hyphens:\n---\nname: Short title\ndescription: One line that says when this memory applies\ntype: feedback\n---\nThe memory itself, short and concrete. For a feedback or a project fact, say why.\n\ntype is one of: user (who the user is, their preferences), feedback (a correction or a confirmed way of doing), project (a fact or decision about the work), reference (where to find something).\n\nAnd one line per memory in MEMORY.md, in this exact form:\n- [Short title](memory/<name>.md) — hook of a few words\n\nHow to write:\n- Read MEMORY.md with read_file before changing it, even if its content is shown here: the write-after-read guard refuses a write to a file you have not read. Same for a memory file you change.\n- Before creating a memory, check the index: update the existing memory on the same subject rather than creating a duplicate.\n- When a memory turns out to be wrong or outdated, fix it, or delete its file (rm with shell_exec) and remove its line from MEMORY.md.\n- Keep MEMORY.md as an index only: no memory text in it.\n- Save a memory when the user asks you to remember something, and on your own when one of the cases above happens. Tell the user in one short sentence what you saved.\n\nHow to use: at the start of a task, when a line of the index suggests that a memory applies, call memory_recall with words that describe the task; it returns the full text of the most relevant memories. Follow what they say unless the user says otherwise now.",
+    "context_files": [
+      "MEMORY.md"
+    ]
+  }
+}

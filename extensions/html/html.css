@@ -1,0 +1,24 @@
+/* In viewer mode the frame fills the editor area: the page sizes itself and
+   the stage scrolls, the host does not follow the height. */
+html, body { height: 100%; }
+body { overflow: hidden; }
+main { height: 100%; padding: 0; gap: 0; }
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; min-width: 0; }
+.toolbar button { min-height: 32px; padding: 0 12px; align-self: center; }
+button.quiet:hover { background: var(--accent-soft); }
+.segmented { display: flex; }
+.segmented button { border-radius: 0; }
+.segmented button:first-child { border-radius: 8px 0 0 8px; }
+.segmented button:last-child { border-radius: 0 8px 8px 0; margin-left: -1px; }
+.segmented button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-ink); position: relative; }
+.path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; text-align: right; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; }
+.stage { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; }
+.stage[aria-busy="true"] iframe { opacity: .6; }
+/* A page without background shows white, as in a browser. */
+.stage iframe { display: block; border: 0; width: 100%; height: 100%; background: #fff; }
+.stage.mobile { padding: 12px 0; }
+.stage.mobile iframe { width: 390px; max-width: 100%; flex: none; border: 1px solid var(--line-strong); border-radius: 8px; }
+.stage .error { align-self: flex-start; margin: 12px; }
+@media (pointer: coarse) {
+  .toolbar button { min-height: 44px; min-width: 44px; }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "pdf",
+  "name": "Lecteur PDF",
+  "description": "Affiche les fichiers PDF du workspace dans l'éditeur, page par page, avec zoom et texte sélectionnable. Embarque pdf.js et n'utilise aucun réseau.",
+  "version": "1.0.0",
+  "sdk": "1",
+  "entry": "index.html",
+  "capabilities": ["viewers", "files.read"],
+  "contributions": {
+    "viewers": [{ "id": "pdf", "title": "PDF", "suffixes": [".pdf"] }]
+  }
+}

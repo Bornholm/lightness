@@ -32,6 +32,7 @@ web:
 
 test-web: wasm
 	cd web && npm ci --no-audit --no-fund && npm test
+	node --test extensions/tests/
 
 # The browser test of the workspace page: it starts the development server,
 # drives Chromium through it, then stops the server.

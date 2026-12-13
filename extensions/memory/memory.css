@@ -1,0 +1,32 @@
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+input[type="search"] {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; min-height: 44px; padding: 8px 12px; width: 100%;
+}
+.memory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.memory-list li { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+button.memory-toggle {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: start; width: 100%; text-align: left;
+  min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-weight: 400;
+}
+button.memory-toggle:hover { background: var(--accent-soft); }
+.memory-name { font-weight: 600; overflow-wrap: anywhere; }
+.memory-description { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.type { font-size: 12px; font-weight: 600; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; }
+.type-user, .type-feedback, .type-project, .type-reference { color: var(--accent-ink); border-color: var(--accent-ink); }
+.memory-text { border-top: 1px solid var(--line); padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.memory-text .hint { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.memory-text .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.empty { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+button.quiet:hover { background: var(--accent-soft); }
+
+/* A panel sits in the side bar of the workspace: its controls follow the
+   compact size of that interface, and keep 44px targets on a touch screen. */
+body { font-size: 13px; }
+main { padding: 8px 12px 12px; gap: 8px; }
+.status { font-size: 13px; }
+@media (pointer: fine) {
+  button, input[type="search"], .memory-toggle { min-height: 32px; }
+  button { padding: 0 12px; }
+  input[type="search"] { padding: 4px 8px; }
+  .memory-toggle { padding: 8px; }
+}

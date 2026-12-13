@@ -3,7 +3,9 @@
 #   dist/extensions/<id>.zip       the reference extensions and the examples
 #   dist/test-extensions/<id>.zip  extensions that only the browser tests use
 # Each package gets the built SDK as lightness-sdk.js. The reference
-# extensions also get the shared base.css and dom.js. Nothing is fetched.
+# extensions also get the shared base.css and dom.js. The pdf extension gets
+# pdf.js from web/node_modules/pdfjs-dist (a devDependency of web/, so
+# install the dependencies of web/ first). Nothing is fetched.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,8 +17,26 @@ test_out="$root/dist/test-extensions"
 rm -rf "$out" "$test_out"
 mkdir -p "$out" "$test_out"
 
+pdfjs="$root/web/node_modules/pdfjs-dist"
+
 stage="$(mktemp -d "$root/dist/.extensions-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
+
+# pdf.js for the pdf extension: the minified build, the worker module (loaded
+# on the main thread, the frame cannot start a Worker), the JavaScript
+# decoders the worker imports for JPEG 2000 and JBIG2 images when WebAssembly
+# is off, and the licenses. No source map, no wasm, no cmap, no font.
+add_pdfjs() {
+  local work="$1"
+  [[ -f "$pdfjs/build/pdf.min.mjs" ]] || { echo "build.sh: install the dependencies of web/ first ($pdfjs is missing)" >&2; exit 1; }
+  mkdir -p "$work/pdfjs/wasm"
+  cp "$pdfjs/build/pdf.min.mjs" "$pdfjs/build/pdf.worker.min.mjs" "$pdfjs/LICENSE" "$work/pdfjs/"
+  cp "$pdfjs/wasm/openjpeg_nowasm_fallback.js" "$pdfjs/wasm/jbig2_nowasm_fallback.js" \
+    "$pdfjs/wasm/LICENSE_OPENJPEG" "$pdfjs/wasm/LICENSE_PDFJS_OPENJPEG" \
+    "$pdfjs/wasm/LICENSE_JBIG2" "$pdfjs/wasm/LICENSE_PDFJS_JBIG2" "$work/pdfjs/wasm/"
+  # A version file says what was bundled.
+  sed -n 's/^ *"version": *"\([^"]*\)".*/pdfjs-dist \1/p' "$pdfjs/package.json" | head -n1 > "$work/pdfjs/VERSION.txt"
+}
 
 package() {
   local dir="$1" dest="$2" shared="$3"
@@ -27,6 +47,7 @@ package() {
   mkdir -p "$work"
   (cd "$dir" && find . -type f ! -name 'README.md' -print0 | xargs -0 -I{} cp --parents {} "$work/")
   cp "$sdk" "$work/lightness-sdk.js"
+  if [[ "$id" == pdf ]]; then add_pdfjs "$work"; fi
   if [[ "$shared" == yes ]]; then
     cp "$root/extensions/shared/base.css" "$root/extensions/shared/dom.js" "$work/"
   fi
@@ -37,7 +58,8 @@ package() {
   echo "  $dest/$id.zip"
 }
 
-for dir in "$root"/extensions/qcm "$root"/extensions/form "$root"/extensions/diagram; do
+for dir in "$root"/extensions/qcm "$root"/extensions/form "$root"/extensions/diagram \
+  "$root"/extensions/pdf "$root"/extensions/html "$root"/extensions/memory; do
   package "$dir" "$out" yes
 done
 for dir in "$root"/extensions/examples/*/; do

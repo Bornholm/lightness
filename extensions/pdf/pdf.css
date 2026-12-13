@@ -1,0 +1,59 @@
+/* In viewer mode the frame fills the editor area: the pages scroll inside
+   the frame, the host does not follow the height. */
+html, body { height: 100%; }
+body { overflow: hidden; }
+main { height: 100%; padding: 0; gap: 0; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; }
+.group { display: flex; align-items: center; gap: 4px; }
+.toolbar button { min-height: 32px; padding: 0 12px; align-self: center; }
+.toolbar button.icon { min-width: 32px; padding: 0 8px; font-size: 18px; line-height: 1; }
+button.quiet:hover { background: var(--accent-soft); }
+button.quiet[disabled]:hover { background: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-ink); }
+.page-label { min-height: 0; margin-left: 8px; cursor: default; }
+.toolbar input[type="text"] { width: 4em; min-height: 32px; padding: 4px 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.count, .zoom { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zoom { min-width: 4.5em; text-align: center; }
+
+.scroller { position: relative; flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; background: var(--ground); }
+.scroller:focus-visible { outline-offset: -2px; }
+.sheet { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; min-width: min-content; }
+.sheet > .status, .sheet > .error { align-self: stretch; max-width: 60ch; margin: 0 auto; }
+
+/* A page is paper: white in both themes, as printed. */
+.page {
+  position: relative; flex: none; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 1px 4px rgb(0 0 0 / .12);
+  --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: 1;
+}
+.page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.page-error { position: absolute; inset: 12px; color: #991b1b; font-size: 13px; }
+
+/* Text layer: transparent text over the canvas, for selection, search and
+   screen readers. Adapted from web/pdf_viewer.css of pdf.js (Apache 2.0). */
+.textLayer {
+  color-scheme: only light; position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1;
+  letter-spacing: normal; word-spacing: normal; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none;
+  transform-origin: 0 0; caret-color: CanvasText; z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; -webkit-user-select: text; }
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent { display: contents; }
+.textLayer span[role="img"] { user-select: none; -webkit-user-select: none; cursor: default; }
+.textLayer ::selection { background: rgb(37 99 235 / .3); color: transparent; }
+.textLayer br::selection { background: transparent; }
+[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+
+@media (pointer: coarse) {
+  .toolbar button, .toolbar button.icon { min-height: 44px; min-width: 44px; }
+  .toolbar input[type="text"] { min-height: 44px; }
+}
