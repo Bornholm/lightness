@@ -162,7 +162,6 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .model-pick select { width: auto; max-width: min(320px, 100%); padding-left: 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; }
 .model-pick select:hover { color: var(--ink); background: var(--hover); }
 .model-pick select[aria-invalid="true"] { border-color: var(--danger); }
-.disclosure { font-size: 11px; color: var(--muted); }
 .ext-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* Extensions */

@@ -388,18 +388,6 @@ export function Composer() {
           </button>
         </div>
       </form>
-      <Disclosure />
     </div>
-  );
-}
-
-export function Disclosure() {
-  const c = useController();
-  const model = c.currentModel;
-  return (
-    <p class="disclosure">
-      {model ? `Le contenu de la conversation part chez ${model.provider_name}.` : "Aucun modèle n'est choisi."} Les fichiers enregistrés vont dans
-      l'emplacement de stockage du workspace. Un outil serveur ne reçoit que les données de son appel.
-    </p>
   );
 }
