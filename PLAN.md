@@ -5,7 +5,7 @@ Ce plan découpe `SPECS.md` en six phases livrables, puis ajoute une phase 6 qui
 ## 1. Contraintes de départ
 
 - Licence AGPL-3.0-or-later. Les SDK publics (plugin serveur, extension Web) restent dans le même dépôt sous la même licence tant qu'aucune exception n'est décidée.
-- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.3.2`, sans `replace`.
+- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.3.3`, sans `replace`.
 - Les appels LLM passent par `github.com/bornholm/genai` (v0.50.0, tag publié). Un `go.work` local non commité pointe vers `../genai` pour développer contre la copie de travail.
 - Premier fournisseur d'identité certifié : une forge Gitea, en OIDC. L'abstraction doit accepter GitLab, Google et tout fournisseur OIDC à découverte, plus GitHub qui ne parle que OAuth2.
 - Commits au format Conventional Commits, une ligne de sujet, sans corps ni trailer.
@@ -540,7 +540,7 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Révision partielle visible | Objets adressés par contenu, pointeur de révision avancé en une transaction, pannes injectées dans la suite de conformité |
 | Isolation des plugins impossible sur l'hôte | Le superviseur teste les contrôles et refuse de démarrer. La documentation liste les prérequis du noyau Linux |
 | Extension Web qui sort de son bac | Iframe sans origine, CSP sans réseau, test qui tente d'atteindre `parent.document` et `fetch` |
-| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.3.2` |
+| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.3.3` |
 | Description d'outil MCP qui détourne l'agent | Instantané approuvé par l'administrateur, suspension au moindre changement, description bornée en taille |
 | Serveur MCP utilisé pour atteindre le réseau interne | Garde sur les adresses résolues, redirections refusées, liste d'hôtes tenue par l'opérateur |
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |
