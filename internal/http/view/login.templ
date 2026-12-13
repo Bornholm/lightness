@@ -27,7 +27,6 @@ templ Login(providers []LoginProvider, denied string, failed string) {
 			<div class="card">
 				<div class="stack tight">
 					<h1>lightness</h1>
-					<p class="lead">Connectez-vous avec votre compte d'organisation.</p>
 				</div>
 				if denied != "" {
 					<div class="notice danger" role="alert">{ deniedMessage(denied) }</div>

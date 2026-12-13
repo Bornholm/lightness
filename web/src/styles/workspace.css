@@ -70,7 +70,6 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .row-menu-list button:hover { background: var(--hover); }
 .row-menu-list button.danger { color: var(--danger); }
 .row-menu-list button[disabled] { opacity: .5; cursor: not-allowed; }
-.files-hint { padding: 10px 14px; margin-top: auto; }
 .path-form { display: flex; flex-direction: column; gap: 8px; padding: 8px 14px 12px; border-bottom: 1px solid var(--line); }
 .field-error { color: var(--danger-ink); font-size: 12px; }
 

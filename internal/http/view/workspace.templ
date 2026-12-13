@@ -270,7 +270,6 @@ templ Storages(d StoragesData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Emplacements de stockage</h1>
-			<p class="lead">Un utilisateur ne voit que les emplacements que la politique de son rôle autorise. Désactiver un emplacement rend ses workspaces indisponibles sans toucher à leur contenu.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, location := range d.Locations {
@@ -374,7 +373,6 @@ templ templateFields(key, name, spec string, existing bool) {
 	<label>
 		Contenu (JSON)
 		<textarea name="spec" rows="14" spellcheck="false" required>{ spec }</textarea>
-		<span class="hint">Fichiers initiaux, dépendances obligatoires ou facultatives, modèle par défaut, restrictions. Les restrictions réduisent les droits du rôle, elles ne les étendent jamais.</span>
 	</label>
 }
 
@@ -382,7 +380,6 @@ templ Templates(d TemplatesData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Modèles de workspace</h1>
-			<p class="lead">Publier crée une nouvelle version. Les workspaces déjà créés gardent la leur.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, t := range d.Templates {
@@ -444,7 +441,6 @@ templ Skills(d SkillsData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Skills administrés</h1>
-			<p class="lead">Un skill est un texte que l'agent charge à la demande. Il guide son travail et ne lui donne aucun droit. Publier crée une version ; l'identifiant vu par l'agent porte la source et la version.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, skill := range d.Skills {
@@ -531,7 +527,6 @@ templ Extensions(d ExtensionsData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Extensions Web</h1>
-			<p class="lead">Une extension tourne dans un cadre isolé, sans réseau ni accès à la session. Elle n'obtient que les capacités approuvées ici. Les rôles qui peuvent l'utiliser se règlent dans les politiques, ressource <code>extension</code>.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, winner := range d.Winners {
@@ -599,7 +594,6 @@ templ Extensions(d ExtensionsData) {
 		<form method="post" action="/admin/extensions" enctype="multipart/form-data" class="card">
 			@csrf(d.Page)
 			<h2>Installer une version</h2>
-			<p class="muted">Un paquet est une archive zip avec un <code>manifest.json</code> à sa racine. Installer une version remplace la précédente. Si elle demande une capacité nouvelle, elle attend votre approbation.</p>
 			<label>Paquet <input type="file" name="package" accept=".zip" required/></label>
 			<div><button class="btn primary">Installer</button></div>
 		</form>
@@ -645,7 +639,6 @@ templ ServerTools(d ServerToolsData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Outils serveur</h1>
-			<p class="lead">Un outil serveur vient d'un plugin que l'opérateur a déployé sur l'hôte, avec sa version et son empreinte. Rien ne s'installe depuis cette page. Pour proposer un outil à l'agent d'un rôle, autorisez son identifiant dans les politiques, ressource <code>server_tools_agent</code>.</p>
 		</div>
 		for _, plugin := range d.Plugins {
 			<section class="card">

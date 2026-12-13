@@ -363,7 +363,7 @@ func TestAdmin_ServerToolsPage(t *testing.T) {
 		t.Fatalf("the page answered %d", status)
 	}
 
-	for _, expected := range []string{"documents.render_pdf", "crm.push", "crm.exemple.fr", "Sans isolation", "contract version 0 is not supported", "server_tools_agent"} {
+	for _, expected := range []string{"documents.render_pdf", "crm.push", "crm.exemple.fr", "Sans isolation", "contract version 0 is not supported"} {
 		if !strings.Contains(page, expected) {
 			t.Errorf("the page does not show %q", expected)
 		}

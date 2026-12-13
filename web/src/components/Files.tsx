@@ -396,7 +396,6 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
           ))}
         </ul>
       )}
-      <p class="hint files-hint">L'export contient la dernière révision enregistrée.</p>
     </section>
   );
 }

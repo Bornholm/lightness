@@ -287,11 +287,6 @@ export function Messages() {
   return (
     <div class="messages" role="region" aria-label="Fil de la conversation" tabIndex={0}>
       <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation" class="messages-log">
-        {c.messages.length === 0 && (
-          <p class="muted empty">
-            Posez une question ou demandez une tâche. L'agent travaille sur les fichiers de ce workspace, dans le navigateur.
-          </p>
-        )}
         {c.messages.map((m) => {
           if (m.role === "user")
             return (
@@ -357,7 +352,7 @@ export function Composer() {
     area.current?.focus();
   };
 
-  let hint = "Entrée pour envoyer, Maj+Entrée pour aller à la ligne.";
+  let hint = "";
   if (!c.writer) hint = "Lecture seule : reprenez l'écriture dans cet onglet pour envoyer un message.";
   else if (c.sending) hint = "L'agent travaille. Stop arrête le tour.";
   else if (c.waiting) hint = "L'agent attend votre réponse à une demande de la conversation.";
@@ -376,14 +371,16 @@ export function Composer() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
             }}
-            aria-describedby="composer-hint"
+            aria-describedby={hint ? "composer-hint" : undefined}
             readOnly={!c.writer}
             placeholder="Demandez quelque chose à l'agent"
           />
         </label>
-        <span id="composer-hint" class="hint">
-          {hint}
-        </span>
+        {hint && (
+          <span id="composer-hint" class="hint">
+            {hint}
+          </span>
+        )}
         <div class="composer-foot">
           <ModelPick />
           <button class="btn primary icon" type="submit" disabled={disabled || !text.trim()} aria-label="Envoyer" title="Envoyer">

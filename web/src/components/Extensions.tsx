@@ -159,7 +159,7 @@ function FallbackInteraction({ interaction, reason }: { interaction: Interaction
 
   return (
     <div class="interaction-fallback">
-      <p class="hint">{reason} Le noyau affiche la demande telle qu'elle a été enregistrée.</p>
+      <p class="hint">{reason}</p>
       {line && <p class="interaction-summary">{line}</p>}
       <details>
         <summary>Données de la demande</summary>
@@ -254,7 +254,6 @@ export function InteractionBlock({ interaction }: { interaction: Interaction }) 
           <button class="btn quiet small" type="button" disabled={busy} onClick={() => void c.cancelInteraction(interaction.id).catch(() => {})}>
             Annuler la demande
           </button>
-          <span class="hint">Le tour reprend sans réponse.</span>
         </div>
       )}
     </section>

@@ -8,7 +8,6 @@ export function Terminal({ narrow = false }: { narrow?: boolean }) {
   const history = useRef<string[]>([]);
   const position = useRef(0);
   const output = useRef<HTMLDivElement>(null);
-  const seconds = Math.round((c.sandbox.timeout_ms ?? 10_000) / 1000);
 
   useEffect(() => {
     const el = output.current;
@@ -50,10 +49,8 @@ export function Terminal({ narrow = false }: { narrow?: boolean }) {
     <section class="terminal" aria-labelledby="terminal-title">
       <div class="side-head">
         <h2 id="terminal-title">Terminal</h2>
-        <span class="muted">même workspace, {seconds} s par script</span>
       </div>
       <div ref={output} class="term-out" role="log" aria-live="polite" aria-label="Sortie du terminal" tabIndex={0}>
-        {c.terminal.length === 0 && <span class="term-status">Les commandes s'exécutent dans le shell du workspace, avec vos droits.</span>}
         {c.terminal.map((line) => (
           <div key={line.id} class={`term-${line.kind}`}>
             {line.text}

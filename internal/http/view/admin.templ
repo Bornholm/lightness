@@ -35,7 +35,6 @@ templ Affiliations(d AffiliationsData) {
 		<div class="row between end">
 			<div class="stack tight">
 				<h1>Affiliations</h1>
-				<p class="lead">La première règle qui correspond gagne. Sans correspondance, l'accès est refusé.</p>
 			</div>
 			<span class="muted">
 				if d.HasDraft {
@@ -136,12 +135,10 @@ templ PolicyIndex(d PolicyIndexData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Rôles et politiques</h1>
-			<p class="lead">La politique d'instance interdit et plafonne. La politique d'un rôle accorde, dans ce que l'instance laisse ouvert.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		<a class="card card-link" href="/admin/policies/instance">
 			<strong>Politique d'instance</strong>
-			<span class="muted">S'applique à tout le monde.</span>
 		</a>
 		for _, role := range d.Roles {
 			<div class="card">
@@ -242,11 +239,6 @@ templ Policy(d PolicyData) {
 		<div class="row between end">
 			<div class="stack tight">
 				<h1>{ d.title() }</h1>
-				if d.Scope == model.ScopeInstance {
-					<p class="lead">Une interdiction posée ici prime sur toutes les politiques de rôle. Les limites sont des plafonds.</p>
-				} else {
-					<p class="lead">Une ressource absente de la liste d'autorisation est refusée. <code>*</code> autorise toute la famille.</p>
-				}
 			</div>
 			<span class="muted">
 				if d.HasDraft {
@@ -363,7 +355,6 @@ templ LLM(d LLMData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Fournisseurs et modèles LLM</h1>
-			<p class="lead">Un modèle n'apparaît chez un utilisateur que si la politique de son rôle l'autorise. Le catalogue ne contient aucun secret, seulement des références.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, provider := range d.Providers {
@@ -475,7 +466,6 @@ templ Audit(d AuditData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Journal d'audit</h1>
-			<p class="lead">Décisions et invocations. Ni jeton, ni secret, ni contenu métier.</p>
 		</div>
 		<div class="table-wrap">
 			<table>
