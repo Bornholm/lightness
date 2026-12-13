@@ -207,7 +207,10 @@ func runBackup(ctx context.Context, conf *config.Config, output string) error {
 	defer func() { _ = store.Close() }()
 
 	if output == "-" {
-		return errors.WithStack(backup.Export(ctx, store, factory, os.Stdout))
+		skipped, err := backup.Export(ctx, store, factory, os.Stdout)
+		printSkipped(os.Stderr, skipped)
+
+		return errors.WithStack(err)
 	}
 
 	tmp, err := os.CreateTemp(filepath.Dir(output), "."+filepath.Base(output)+".*.partial")
@@ -216,7 +219,8 @@ func runBackup(ctx context.Context, conf *config.Config, output string) error {
 	}
 	defer os.Remove(tmp.Name())
 
-	if err := backup.Export(ctx, store, factory, tmp); err != nil {
+	skipped, err := backup.Export(ctx, store, factory, tmp)
+	if err != nil {
 		tmp.Close()
 
 		return errors.WithStack(err)
@@ -237,8 +241,22 @@ func runBackup(ctx context.Context, conf *config.Config, output string) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Sauvegarde écrite dans %s.\n", output)
+	printSkipped(os.Stderr, skipped)
 
 	return nil
+}
+
+// printSkipped lists the workspaces whose files the archive does not hold.
+func printSkipped(w io.Writer, skipped []backup.Skipped) {
+	if len(skipped) == 0 {
+		return
+	}
+
+	fmt.Fprintf(w, "%d espaces de travail sur un emplacement personnel : leurs fichiers restent chez leur propriétaire et ne sont pas dans l'archive.\n", len(skipped))
+
+	for _, s := range skipped {
+		fmt.Fprintf(w, "  %s (emplacement %s, « %s »)\n", s.WorkspaceID, s.StorageID, s.StorageName)
+	}
 }
 
 func runRestore(ctx context.Context, conf *config.Config, input string, force bool) error {

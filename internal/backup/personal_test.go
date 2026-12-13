@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,15 +17,14 @@ import (
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/policy"
-	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/testkit"
 )
 
-// The archive carries the sealed secrets of a personal location as the
-// database holds them, never in clear. A restore with the same key writes
-// the objects back to the remote service; with another key, or none, it
-// cannot open the location and loads nothing.
+// The archive carries the row of a personal location, with its secrets
+// sealed as the database holds them, and none of its files: they stay on
+// the service of the user. Neither the backup nor the restore opens the
+// location, so neither needs its key or its service.
 func TestPersonalLocation(t *testing.T) {
 	ctx := context.Background()
 	const password = "secret-du-webdav-perso"
@@ -99,9 +96,17 @@ func TestPersonalLocation(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
+	// The backup never opens the location: it works without the key that
+	// would unseal its secrets.
 	var archive bytes.Buffer
-	if err := backup.Export(ctx, src, same, &archive); err != nil {
+
+	skipped, err := backup.Export(ctx, src, factory(""), &archive)
+	if err != nil {
 		t.Fatalf("export: %+v", err)
+	}
+
+	if len(skipped) != 1 || skipped[0].WorkspaceID != created.Workspace.ID || skipped[0].StorageID != location.ID {
+		t.Fatalf("skipped: %+v", skipped)
 	}
 
 	gz, err := gzip.NewReader(bytes.NewReader(archive.Bytes()))
@@ -118,25 +123,21 @@ func TestPersonalLocation(t *testing.T) {
 		t.Fatalf("the archive does not hold the sealed password only")
 	}
 
-	// The objects go back to the remote service on restore: remove them.
-	if err := os.RemoveAll(filepath.Join(dav.Dir, "lightness", "ws")); err != nil {
-		t.Fatalf("%+v", err)
+	if bytes.Contains(plain, []byte(content)) {
+		t.Fatalf("the archive holds a file of the personal location")
 	}
 
+	// The restore loads the rows whatever the key, and without the service:
+	// with another key the user enters the secrets again.
 	for name, keyRef := range map[string]string{"another key": "env:BACKUP_OTHER_KEY", "no key": ""} {
 		dst := open()
 
-		err := backup.Restore(ctx, dst, factory(keyRef), bytes.NewReader(archive.Bytes()), backup.RestoreOptions{})
-		if err == nil {
-			t.Fatalf("%s: the restore succeeded without the key of the archive", name)
+		if err := backup.Restore(ctx, dst, factory(keyRef), bytes.NewReader(archive.Bytes()), backup.RestoreOptions{}); err != nil {
+			t.Fatalf("%s: restore: %+v", name, err)
 		}
 
-		if strings.Contains(err.Error(), password) {
-			t.Fatalf("%s: the error holds the password", name)
-		}
-
-		if _, err := dst.GetStorage(ctx, location.ID); !errors.Is(err, port.ErrNotFound) {
-			t.Fatalf("%s: the failed restore left rows: %v", name, err)
+		if _, err := dst.GetWorkspace(ctx, created.Workspace.ID); err != nil {
+			t.Fatalf("%s: the workspace was not restored: %v", name, err)
 		}
 	}
 

@@ -304,7 +304,9 @@ func (r *restorer) finish(ctx context.Context) error {
 			}
 		}
 
-		if workspace.Revision == 0 {
+		// The files of a personal location never left the service of the
+		// user, and its copy of the manifest with them.
+		if workspace.Revision == 0 || r.refs.personal(workspace) {
 			continue
 		}
 

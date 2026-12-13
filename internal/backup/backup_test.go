@@ -209,7 +209,7 @@ func (s *source) export() []byte {
 	s.t.Helper()
 
 	var archive bytes.Buffer
-	if err := backup.Export(context.Background(), s.store, s.factory, &archive); err != nil {
+	if _, err := backup.Export(context.Background(), s.store, s.factory, &archive); err != nil {
 		s.t.Fatalf("%+v", err)
 	}
 
@@ -333,7 +333,7 @@ func TestExportRestore_RoundTrip(t *testing.T) {
 
 	// The restored instance exports again, to the same tables.
 	var again bytes.Buffer
-	if err := backup.Export(ctx, dst.store, dst.factory, &again); err != nil {
+	if _, err := backup.Export(ctx, dst.store, dst.factory, &again); err != nil {
 		t.Fatalf("%+v", err)
 	}
 	if !reflect.DeepEqual(entries(t, archive, "tables/"), entries(t, again.Bytes(), "tables/")) {
@@ -596,7 +596,7 @@ func TestExport_FailsOnMissingReferencedObject(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
-	err := backup.Export(context.Background(), src.store, src.factory, io.Discard)
+	_, err := backup.Export(context.Background(), src.store, src.factory, io.Discard)
 	if err == nil {
 		t.Fatal("the export succeeded without a referenced object")
 	}

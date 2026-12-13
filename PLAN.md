@@ -465,11 +465,11 @@ Un utilisateur déclare son propre stockage distant et choisit, à la création 
 - L'administrateur ne voit pas les emplacements personnels. Aucune page ne les montrait naturellement, donc il n'y a pas de compte par utilisateur. Il en voit seulement l'identifiant dans le journal d'audit et dans les nettoyages en échec.
 - La version de schéma des sauvegardes passe à 4.
 - Comme pour un emplacement de l'administrateur, la création d'un workspace vide sur un service injoignable réussit. Seules les écritures échouent, et rien n'atteint le service refusé.
-- `backup` lit les fichiers sur le service de l'utilisateur et les met dans l'archive, avec la ligne de l'emplacement et ses secrets toujours chiffrés. `restore` les réécrit sur ce service, avec la même clé. `verify` les contrôle. Un workspace qui pointe vers l'emplacement personnel d'un autre est signalé et jamais lu.
+- `backup` ne lit jamais un emplacement personnel. L'archive garde la ligne de l'emplacement, avec ses secrets toujours chiffrés, et aucun de ses fichiers, qui restent sur le service de l'utilisateur. La commande liste les workspaces concernés. `restore` recharge les lignes sans ouvrir l'emplacement, donc sans sa clé ni son service. `verify` contrôle les fichiers chez l'utilisateur. Un workspace qui pointe vers l'emplacement personnel d'un autre est signalé et jamais lu.
 
 #### Décisions à confirmer
 
-1. Un service personnel injoignable fait échouer toute la sauvegarde, et une clé perdue fait échouer toute la restauration. Un utilisateur qui a le droit peut donc bloquer les sauvegardes de l'instance. L'autre choix serait de ne garder dans l'archive que les lignes des emplacements personnels, sans leurs fichiers, qui vivent déjà chez l'utilisateur.
+1. Tranché : la sauvegarde saute les fichiers des emplacements personnels. Un service d'utilisateur injoignable ou une clé perdue ne bloquent donc ni la sauvegarde ni la restauration de l'instance. La sauvegarde de ces fichiers revient à leur propriétaire.
 2. La limite de 10 compte aussi les emplacements désactivés.
 3. « Mes emplacements » figure dans la barre d'activité de tout le monde. Sans le droit, la page le dit et ne garde que la désactivation et la suppression.
 4. Les entrées d'audit des emplacements personnels sont visibles de l'administrateur, sans réglage ni secret.
@@ -487,7 +487,7 @@ Phase terminée : les critères ci-dessous passent, dans `internal/http/phase8_t
 | P-05 Sortie réseau | `TestP05_NetworkGuard`, `TestPersonalStorages_NetworkGuard` : adresse de bouclage refusée à la connexion, sans requête reçue. `TestGuard` : nom résolu vers une adresse privée, redirection vers une autre origine, rebinding simulé, hôte admis par la liste, HTTPS exigé. `TestCheck`, `TestControl` |
 | P-06 Limite | `TestP06_Limit`, `TestPersonalStorages_Limit` |
 | P-07 Secrets | `TestPersonalStorages_SecretsAreSealed`, `TestSealer` : chiffré au repos, absent de la ligne. `TestP01` et `TestP05` : absent des journaux, de l'audit et des messages |
-| P-08 Aperçu et sauvegarde | `TestPersonalStorages_Preview` : aperçu servi depuis l'emplacement personnel, refusé après le retrait du droit. `TestPersonalLocation` : archive sans secret en clair, restauration refusée sans la bonne clé, vérification |
+| P-08 Aperçu et sauvegarde | `TestPersonalStorages_Preview` : aperçu servi depuis l'emplacement personnel, refusé après le retrait du droit. `TestPersonalLocation` : archive sans secret en clair ni fichier personnel, sauvegarde et restauration sans la clé, vérification |
 
 ## 5. Couverture des critères d'acceptation
 

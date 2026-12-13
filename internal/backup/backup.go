@@ -131,11 +131,30 @@ type object struct {
 	path string
 }
 
+// personal tells whether the files of a workspace are on the storage
+// service of its user. The archive leaves them there: it holds the row of
+// the location, with its secrets still sealed, and no file. A backup must
+// not depend on a service the operator does not run, and that any user
+// could make unreachable.
+func (r *references) personal(workspace model.Workspace) bool {
+	location, ok := r.locations[workspace.StorageID]
+
+	return ok && location.Personal()
+}
+
+// Skipped is a workspace whose files are not in the archive, because they
+// are on the personal storage location of its owner.
+type Skipped struct {
+	WorkspaceID string
+	StorageID   string
+	StorageName string
+}
+
 // objects returns the distinct contents the current revision of an active
 // workspace references, sorted by digest. It fails when the dump lacks that
 // revision.
 func (r *references) objects(workspace model.Workspace) ([]object, error) {
-	if workspace.Revision == 0 {
+	if workspace.Revision == 0 || r.personal(workspace) {
 		return nil, nil
 	}
 
@@ -218,12 +237,15 @@ func (c *connectors) get(ctx context.Context, workspace model.Workspace) (port.C
 // does not match its manifest entry: an archive that could not be restored
 // is worse than no archive.
 //
+// The files of a workspace on a personal storage location stay out of the
+// archive: Export returns those workspaces and never opens their location.
+//
 // The tables are read first, then the objects. The rows of a table are not
 // read in one snapshot with the others; a revision is only referenced once
 // it is published, and published objects never change, so the objects of
 // the dumped revisions are still there when they are read, unless the
 // workspace is deleted meanwhile, in which case the export fails.
-func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorFactory, w io.Writer) error {
+func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorFactory, w io.Writer) ([]Skipped, error) {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	now := time.Now().UTC()
@@ -235,11 +257,11 @@ func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorF
 		SchemaVersion: store.SchemaVersion(), Tables: tables,
 	})
 	if err != nil {
-		return errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 
 	if err := writeEntry(tw, headerName, header, now); err != nil {
-		return err
+		return nil, err
 	}
 
 	refs := newReferences()
@@ -266,16 +288,26 @@ func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorF
 			return writeEntry(tw, fmt.Sprintf("%s/%s/%08d.jsonl", tablesDir, table, seq), buf, now)
 		})
 		if err != nil {
-			return errors.Wrapf(err, "dump table %q", table)
+			return nil, errors.Wrapf(err, "dump table %q", table)
 		}
 	}
 
 	conns := &connectors{factory: factory, refs: refs, open: map[string]port.Connector{}}
 
+	var skipped []Skipped
+
 	for _, workspace := range refs.sortedWorkspaces() {
+		if refs.personal(workspace) {
+			skipped = append(skipped, Skipped{
+				WorkspaceID: workspace.ID, StorageID: workspace.StorageID, StorageName: refs.locations[workspace.StorageID].Name,
+			})
+
+			continue
+		}
+
 		objects, err := refs.objects(workspace)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(objects) == 0 {
 			continue
@@ -283,21 +315,21 @@ func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorF
 
 		connector, err := conns.get(ctx, workspace)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		for _, o := range objects {
 			if err := exportObject(ctx, tw, connector, workspace.ID, o, now); err != nil {
-				return errors.Wrapf(err, "workspace %s: file %q (object %s)", workspace.ID, o.path, o.sha)
+				return nil, errors.Wrapf(err, "workspace %s: file %q (object %s)", workspace.ID, o.path, o.sha)
 			}
 		}
 	}
 
 	if err := tw.Close(); err != nil {
-		return errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 
-	return errors.WithStack(gz.Close())
+	return skipped, errors.WithStack(gz.Close())
 }
 
 func writeEntry(tw *tar.Writer, name string, content []byte, at time.Time) error {
