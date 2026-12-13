@@ -18,7 +18,10 @@ export type Capability =
   | "renderers"
   | "files.read"
   | "files.write"
-  | "conversation.read";
+  | "conversation.read"
+  | "viewers"
+  | "preview"
+  | "context";
 
 export type InteractionStatus = "pending" | "answered" | "cancelled" | "shown";
 
@@ -46,7 +49,14 @@ export interface Slot {
   exclusive?: boolean;
 }
 
-export type Mode = "background" | "interaction" | "panel" | "renderer";
+export type Mode = "background" | "interaction" | "panel" | "renderer" | "viewer";
+
+/** The file a viewer frame shows, and the viewer of the manifest that shows it. */
+export interface ViewerContext {
+  id: string;
+  title: string;
+  path: string;
+}
 
 /** What the host told the frame when it connected. */
 /** The theme of the interface around the frame. */
@@ -63,6 +73,7 @@ export interface Context {
   interaction?: Interaction;
   panel?: Slot;
   renderer?: { kind: "tool" | "message"; name: string; data: unknown };
+  viewer?: ViewerContext;
 }
 
 export interface DirEntry {
@@ -134,12 +145,33 @@ export interface Lightness {
   onAction(id: string, handler: () => void | { notice?: string } | Promise<void | { notice?: string }>): void;
   /** Handles an entry of the menu. */
   onMenu(id: string, handler: () => void | { notice?: string } | Promise<void | { notice?: string }>): void;
+  /**
+   * Shows a file in the editor, for a viewer of the manifest. render is
+   * called once when the frame opens on such a file, then again each time
+   * the host sends the event "file": the file changed, or a revision was
+   * published. A viewer fills its area: it never asks for a height.
+   */
+  viewer(id: string, render: (file: { path: string }) => void | Promise<void>): void;
 
   readonly files: {
     read(path: string): Promise<string>;
     list(path?: string): Promise<DirEntry[]>;
     /** Writes as a plugin: the file must be new, or read by the agent in its current version. */
     write(path: string, content: string): Promise<void>;
+    /** Reads a file as bytes, 16 MiB at most (code too_large beyond). Needs files.read. */
+    readBytes(path: string): Promise<Uint8Array>;
+    /**
+     * The address where the server serves the last published revision of a
+     * file, "/preview/<token>/<path>": the relative links of a page work from
+     * there. Needs preview.
+     */
+    preview(path: string): Promise<string>;
+    /**
+     * Calls the handler each time the files of the workspace changed: the
+     * host sends the event "files" to the panels of an extension that has
+     * files.read when a revision is published.
+     */
+    onChange(handler: () => void): void;
   };
   readonly conversation: {
     read(): Promise<ConversationEntry[]>;
@@ -165,6 +197,7 @@ class Client implements Lightness {
   #actions = new Map<string, Handler>();
   #menus = new Map<string, Handler>();
   #compaction: Handler | null = null;
+  #fileHandlers: (() => void)[] = [];
   #interaction: InteractionView = {};
   #rendered = false;
   #lastHeight = 0;
@@ -215,6 +248,12 @@ class Client implements Lightness {
         } else if (data.name === "error" && this.context.interaction) {
           this.#interaction = { error: String((data.data as { message?: string })?.message ?? "") };
           void this.#renderInteraction();
+        } else if (data.name === "file" && this.context.mode === "viewer" && this.context.viewer) {
+          const path = (data.data as { path?: unknown } | null)?.path;
+          if (typeof path === "string" && path) this.context = { ...this.context, viewer: { ...this.context.viewer, path } };
+          void this.#renderViewer();
+        } else if (data.name === "files") {
+          for (const handler of this.#fileHandlers) handler();
         } else if (data.name === "theme") {
           this.context = { ...this.context, theme: data.data === "dark" ? "dark" : "light" };
           applyTheme(this.context.theme);
@@ -312,6 +351,21 @@ class Client implements Lightness {
     void Promise.resolve(render(this.context.renderer.data)).then(() => this.#shown());
   }
 
+  #viewerRender: Handler | null = null;
+
+  viewer(id: string, render: Handler) {
+    if (this.context.mode !== "viewer" || this.context.viewer?.id !== id) return;
+    this.#viewerRender = render;
+    void this.#renderViewer();
+  }
+
+  async #renderViewer() {
+    const viewer = this.context.viewer;
+    if (!viewer || !this.#viewerRender) return;
+    await this.#viewerRender({ path: viewer.path });
+    this.#shown();
+  }
+
   onAction(id: string, handler: Handler) {
     this.#actions.set(id, handler);
   }
@@ -326,6 +380,11 @@ class Client implements Lightness {
     write: async (path: string, content: string) => {
       await this.request("files.write", { path, content });
     },
+    readBytes: async (path: string) => decodeBase64(await this.request<string>("files.readBytes", { path })),
+    preview: (path: string) => this.request<string>("files.preview", { path }),
+    onChange: (handler: () => void) => {
+      this.#fileHandlers.push(handler);
+    },
   };
 
   conversation = {
@@ -333,7 +392,8 @@ class Client implements Lightness {
   };
 
   resize(height?: number) {
-    if (this.context.mode === "background") return;
+    // A viewer fills its area: its height is the host's.
+    if (this.context.mode === "background" || this.context.mode === "viewer") return;
     const value = Math.ceil(height ?? document.documentElement.scrollHeight);
     if (value === this.#lastHeight) return;
     this.#lastHeight = value;
@@ -341,9 +401,16 @@ class Client implements Lightness {
   }
 
   watchSize() {
-    if (this.context.mode === "background" || typeof ResizeObserver !== "function") return;
+    if (this.context.mode === "background" || this.context.mode === "viewer" || typeof ResizeObserver !== "function") return;
     new ResizeObserver(() => this.resize()).observe(document.documentElement);
   }
+}
+
+function decodeBase64(data: string): Uint8Array {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 let connecting: Promise<Lightness> | null = null;

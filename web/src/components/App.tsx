@@ -215,7 +215,9 @@ export function App() {
       <Header />
       {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={shown} toggle={toggle} />}
       <div class="ws-body">
-        <aside class="ws-side" aria-label="Fichiers et extensions" hidden={hide.files && hide.extensions}>
+        {/* Focusable with the extensions: the bar scrolls, and their panels are
+            frames the keyboard would otherwise not scroll to. */}
+        <aside class="ws-side" aria-label="Fichiers et extensions" tabIndex={hide.extensions ? undefined : 0} hidden={hide.files && hide.extensions}>
           <div class="ws-side-files" {...panel("files")} hidden={hide.files}>
             {slot("files", <Files active={file} onOpen={openFile} />)}
           </div>

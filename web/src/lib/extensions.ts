@@ -25,6 +25,8 @@
 //   files.read { path }               files.read
 //   files.list { path }               files.read
 //   files.write { path, content }     files.write
+//   files.readBytes { path }          files.read; the content in base64, 16 MiB at most
+//   files.preview { path }            preview; an address of the preview of the published files
 //   conversation.read {}              conversation.read
 //   interaction.answer { response }   interactions, in the frame of that pending request
 //   interaction.cancel {}             interactions, idem
@@ -33,12 +35,19 @@
 //   compaction { request }            compaction
 //   action { id } / menu { id }       actions / menus
 // Events of the host: "interaction" (the request changed), "error" (the
-// server refused an answer), "theme" (the interface went light or dark).
-// The context of the welcome carries the theme of that moment.
+// server refused an answer), "theme" (the interface went light or dark),
+// "file" { path } (the file a viewer shows changed, or a revision was
+// published), "files" (a revision was published, for the panels of an
+// extension that reads the files). The context of the welcome carries the
+// theme of that moment.
+//
+// A viewer frame shows a file of the editor and fills its area: the host
+// ignores the heights it asks for.
 
 import { ApiError } from "./api";
+import { encodeBase64 } from "./files";
 import { currentTheme, type Theme } from "./theme";
-import type { CompactionRequest, ExtensionInfo, ExtensionSlot, Interaction } from "./types";
+import type { CompactionRequest, ExtensionInfo, ExtensionSlot, ExtensionViewer, Interaction } from "./types";
 
 export const PROTOCOL = 1;
 export const SDK_VERSION = "1";
@@ -54,8 +63,17 @@ export const MIN_FRAME_HEIGHT = 32;
 export const MAX_FRAME_HEIGHT = 1200;
 /** Largest file content a frame may read or write through the host. */
 const MAX_FILE_CHARS = 4 << 20;
+/** Largest file a frame may read as bytes. */
+export const MAX_FILE_BYTES = 16 << 20;
 
-export type FrameMode = "background" | "interaction" | "panel" | "renderer";
+export type FrameMode = "background" | "interaction" | "panel" | "renderer" | "viewer";
+
+/** The file a viewer frame shows, and the viewer of the manifest that shows it. */
+export interface ViewerContext {
+  id: string;
+  title: string;
+  path: string;
+}
 
 export interface FrameContext {
   mode: FrameMode;
@@ -63,7 +81,11 @@ export interface FrameContext {
   panel?: ExtensionSlot;
   /** What a renderer frame shows: a tool call and its result, or a message. */
   renderer?: { kind: "tool" | "message"; name: string; data: unknown };
+  viewer?: ViewerContext;
 }
+
+/** Frames that fill their area: the heights they ask for are ignored. */
+const sized = (mode: FrameMode) => mode !== "background" && mode !== "viewer";
 
 /** What the host needs of the window of a frame. */
 export interface FrameWindow {
@@ -93,6 +115,9 @@ export interface HostServices {
   readFile(path: string): Promise<string>;
   listDir(path: string): Promise<DirEntry[]>;
   writeFile(path: string, content: string): Promise<void>;
+  readBytes(path: string): Promise<Uint8Array>;
+  /** The address where the server serves a published file of the workspace. */
+  preview(path: string): Promise<string>;
   conversation(): { seq: number; role: string; content: string; tool_name?: string; tool_status?: string }[];
   answer(interactionID: string, response: unknown): Promise<void>;
   cancel(interactionID: string): Promise<void>;
@@ -142,7 +167,10 @@ export function requestCapability(method: string): string | null {
   switch (method) {
     case "files.read":
     case "files.list":
+    case "files.readBytes":
       return "files.read";
+    case "files.preview":
+      return "preview";
     case "files.write":
       return "files.write";
     case "conversation.read":
@@ -312,7 +340,7 @@ export class ExtensionHost {
         record.listeners.onReady?.();
         return;
       case "resize": {
-        if (record.context.mode === "background") return;
+        if (!sized(record.context.mode)) return;
         const height = Number(data.height);
         if (!Number.isFinite(height)) return;
         record.listeners.onResize?.(Math.round(Math.min(MAX_FRAME_HEIGHT, Math.max(MIN_FRAME_HEIGHT, height))));
@@ -386,6 +414,13 @@ export class ExtensionHost {
       }
       case "files.list":
         return await this.#services.listDir(framePath(params.path ?? "", true));
+      case "files.readBytes": {
+        const bytes = await this.#services.readBytes(framePath(params.path));
+        if (bytes.length > MAX_FILE_BYTES) throw new ExtensionCallError("too_large", "Ce fichier dépasse 16 Mio, la limite d'une lecture par une extension.");
+        return encodeBase64(bytes);
+      }
+      case "files.preview":
+        return await this.#services.preview(framePath(params.path));
       case "files.write": {
         if (typeof params.content !== "string") throw new ExtensionCallError("invalid_params", "Le contenu doit être une chaîne.");
         if (params.content.length > MAX_FILE_CHARS) throw new ExtensionCallError("too_large", "Ce contenu est trop grand.");
@@ -532,6 +567,27 @@ export function rendererFor(extensions: ExtensionInfo[], target: { tool?: string
   );
 }
 
+export interface ViewerRef {
+  extension: ExtensionInfo;
+  viewer: ExtensionViewer;
+}
+
+/**
+ * The viewer that shows a file, if an extension has one for its suffix. The
+ * highest priority wins; on a tie, the first in the list the server sent,
+ * as for the exclusive panels. Suffixes are compared without regard to case.
+ */
+export function viewerFor(extensions: ExtensionInfo[], path: string): ViewerRef | undefined {
+  const name = path.toLowerCase();
+  for (const extension of byPriority(extensions)) {
+    if (!has(extension, "viewers")) continue;
+    for (const viewer of extension.contributions.viewers ?? []) {
+      if ((viewer.suffixes ?? []).some((suffix) => suffix && name.endsWith(suffix.toLowerCase()))) return { extension, viewer };
+    }
+  }
+  return undefined;
+}
+
 /** Extensions that need a hidden frame: for their tools, compaction, menus or actions. */
 export function needsBackground(extension: ExtensionInfo): boolean {
   const c = extension.contributions;
@@ -546,6 +602,48 @@ export function needsBackground(extension: ExtensionInfo): boolean {
 /** The extension that summarizes the conversation: the first with the capability. */
 export function compactor(extensions: ExtensionInfo[]): ExtensionInfo | undefined {
   return byPriority(extensions).find((e) => has(e, "compaction") && !!e.contributions.compaction);
+}
+
+// ---- Preview ------------------------------------------------------------
+
+/** How long before its end a preview token is no longer handed out. */
+export const PREVIEW_MARGIN_MS = 60_000;
+
+/**
+ * The addresses of the preview of a workspace. One token serves every file:
+ * it is asked for once, and again only when it comes close to its end.
+ */
+export class PreviewAddresses {
+  #ask: () => Promise<{ base: string; expires_at: string }>;
+  #now: () => number;
+  #grant: { base: string; expires: number } | null = null;
+  #pending: Promise<{ base: string; expires: number }> | null = null;
+
+  constructor(ask: () => Promise<{ base: string; expires_at: string }>, now: () => number = () => Date.now()) {
+    this.#ask = ask;
+    this.#now = now;
+  }
+
+  async #current(): Promise<{ base: string; expires: number }> {
+    if (this.#grant && this.#grant.expires - this.#now() > PREVIEW_MARGIN_MS) return this.#grant;
+    // Frames that ask at the same moment share one request.
+    this.#pending ??= this.#ask()
+      .then((grant) => {
+        const expires = Date.parse(grant.expires_at);
+        this.#grant = { base: grant.base, expires: Number.isFinite(expires) ? expires : this.#now() };
+        return this.#grant;
+      })
+      .finally(() => {
+        this.#pending = null;
+      });
+    return this.#pending;
+  }
+
+  /** The address of a workspace path, each segment encoded. */
+  async address(path: string): Promise<string> {
+    const grant = await this.#current();
+    return grant.base + path.split("/").map(encodeURIComponent).join("/");
+  }
 }
 
 // ---- Compaction ---------------------------------------------------------

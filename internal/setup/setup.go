@@ -226,9 +226,12 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		ServerTools: []service.ServerTool{service.LoadSkillTool{Skills: skills}},
 	}
 
+	previews := &service.Previews{Access: access, Workspaces: workspaces, Extensions: extensions}
+
 	return httpserver.Options{
 		Conversations:     conversations,
 		Extensions:        extensions,
+		Previews:          previews,
 		Workspaces:        workspaces,
 		WorkspaceStore:    store,
 		Storages:          storages,

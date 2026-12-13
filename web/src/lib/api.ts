@@ -76,6 +76,13 @@ export function interactionPath(id: string): string {
   return id.split("/").map(encodeURIComponent).join("/");
 }
 
+/** An address of the preview: base is "/preview/<token>/". */
+export interface PreviewGrant {
+  token: string;
+  base: string;
+  expires_at: string;
+}
+
 export interface StepOutcome {
   turn: Turn | null;
 }
@@ -245,6 +252,11 @@ export class Api {
 
   async proposeCompaction(turnID: string, extension: string, upToSeq: number, summary: string): Promise<void> {
     await this.#json("POST", `${this.base}/turns/${turnID}/compaction`, { extension, up_to_seq: upToSeq, summary });
+  }
+
+  /** Asks for an address where the server serves the published files of the workspace. */
+  preview(): Promise<PreviewGrant> {
+    return this.#json("POST", `${this.base}/preview`, null);
   }
 
   stopTurn(turnID: string): Promise<{ turn: Turn }> {

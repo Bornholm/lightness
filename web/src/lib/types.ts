@@ -121,6 +121,12 @@ export interface ExtensionSlot {
   exclusive?: boolean;
 }
 
+export interface ExtensionViewer {
+  id: string;
+  title: string;
+  suffixes: string[] | null;
+}
+
 export interface ExtensionContributions {
   tools?: { name: string; description: string; kind: "local" | "interaction"; blocking?: boolean }[] | null;
   panels?: ExtensionSlot[] | null;
@@ -128,6 +134,9 @@ export interface ExtensionContributions {
   actions?: ExtensionSlot[] | null;
   renderers?: { tool?: string; role?: string }[] | null;
   compaction?: boolean;
+  viewers?: ExtensionViewer[] | null;
+  instructions?: string;
+  context_files?: string[] | null;
 }
 
 /** An extension the tab runs: approved, and allowed to the role. */

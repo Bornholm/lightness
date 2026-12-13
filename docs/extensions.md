@@ -1,6 +1,6 @@
 # Extensions Web
 
-Une extension Web ajoute à l'application workspace des outils pour l'agent, des demandes affichées dans la conversation (un QCM, un formulaire, un diagramme), des panneaux, des entrées de menu, des actions, des rendus de messages et une stratégie de résumé de la conversation. Elle tourne dans le navigateur de l'utilisateur, dans un cadre isolé, et n'agit que par une API que l'application contrôle.
+Une extension Web ajoute à l'application workspace des outils pour l'agent, des demandes affichées dans la conversation (un QCM, un formulaire, un diagramme), des panneaux, des entrées de menu, des actions, des rendus de messages, une stratégie de résumé de la conversation, des afficheurs de fichiers et des instructions pour l'agent. Elle tourne dans le navigateur de l'utilisateur, dans un cadre isolé, et n'agit que par une API que l'application contrôle.
 
 Ce document s'adresse à l'administrateur. Pour écrire une extension, lisez [sdk/extension/README.md](../sdk/extension/README.md).
 
@@ -23,6 +23,8 @@ Le serveur refuse un paquet qui ne respecte pas ces règles.
 - La version du SDK `"1"`, la seule que parle le serveur.
 - Une page d'entrée `.html` présente dans le paquet.
 - Des capacités connues, chacune déclarée une fois.
+- Des afficheurs aux suffixes en minuscules qui commencent par un point, 16 au plus chacun.
+- Des instructions de 4 000 caractères au plus, et 4 fichiers de contexte au plus, en chemins relatifs propres du workspace.
 - Pour chaque contribution, la capacité qui la permet. Un manifeste qui contribue un outil sans demander `tools`, par exemple, est refusé plutôt que tronqué.
 
 ## Capacités
@@ -41,6 +43,9 @@ Une extension n'obtient que les capacités que l'administrateur a approuvées. L
 | `files.read` | Lire et lister les fichiers du workspace. |
 | `files.write` | Écrire dans les fichiers du workspace. |
 | `conversation.read` | Lire les messages de la conversation. |
+| `viewers` | Afficher dans l'éditeur les fichiers de certains suffixes, par exemple `.pdf`. |
+| `preview` | Obtenir une adresse où le serveur sert les fichiers publiés du workspace, pour un aperçu. |
+| `context` | Ajouter aux instructions de l'agent un texte fixe et le contenu de fichiers du workspace. |
 
 ## Installer et approuver
 
@@ -106,7 +111,8 @@ L'extension et l'application échangent par `postMessage`, selon le protocole de
 
 | Requête de l'extension | Capacité |
 |---|---|
-| `files.read`, `files.list` | `files.read` |
+| `files.read`, `files.list`, `files.readBytes` | `files.read` |
+| `files.preview` | `preview` |
 | `files.write` | `files.write` |
 | `conversation.read` | `conversation.read` |
 | `interaction.answer`, `interaction.cancel` | `interactions`, et seulement depuis le cadre de cette demande |
@@ -119,11 +125,44 @@ L'extension et l'application échangent par `postMessage`, selon le protocole de
 
 Le contexte remis à l'extension à l'accueil porte le thème de l'interface, `light` ou `dark`, et l'application envoie un événement `theme` quand il change. Le SDK pose alors `data-theme` et `color-scheme` sur la racine du cadre. Une extension qui déclare ses couleurs avec `light-dark()` suit donc le thème sans autre code. Une extension qui l'ignore reste lisible : le navigateur peint un fond opaque derrière un cadre dont le schéma de couleurs diffère de celui de la page.
 
+`files.readBytes` rend le contenu d'un fichier en base64, 16 Mio au plus. Au-delà, l'application refuse la lecture avec le code `too_large`.
+
 Les écritures d'une extension passent par la garde du module WebAssembly avec l'acteur `plugin`. Un fichier existant n'est modifié que si l'agent en a lu la version actuelle. Elles sont ensuite publiées vers le serveur comme toute modification, avec les contrôles de droits et de quotas du serveur. Une lecture ou une écriture est limitée à 4 194 304 caractères.
 
 Le serveur garde ses propres contrôles. Une demande naît sur le serveur, quand le modèle appelle un outil de type `interaction`. Le schéma de la réponse est calculé sur le serveur à ce moment-là, à partir du manifeste et des arguments de l'appel. Le navigateur ne fournit donc jamais le schéma qui le contrôle. La réponse est validée contre ce schéma, et une seconde soumission reçoit le résultat de la première. Un résumé proposé par une extension n'est accepté que si cette extension est active, approuvée pour `compaction`, et si le résumé passe les vérifications de taille et de coupe. Sinon le serveur revient à sa stratégie native.
 
 Les pages de connexion, de sécurité et d'administration sont des pages serveur. Aucune extension n'y apparaît.
+
+### Afficheurs de fichiers
+
+Une extension qui a la capacité `viewers` déclare des afficheurs, chacun avec un identifiant, un titre et des suffixes de fichiers. Quand l'utilisateur ouvre un fichier dont le nom finit par l'un de ces suffixes, sans tenir compte de la casse, l'onglet de l'éditeur montre le cadre de l'extension à la place du texte. Pour un fichier texte, un bouton « Aperçu » et un bouton « Source » permettent de passer de l'un à l'autre. L'aperçu s'ouvre d'abord. Pour un fichier binaire, le cadre remplace le message « Ce fichier n'est pas du texte ».
+
+Le cadre remplit la zone de l'éditeur. L'application lui envoie l'événement `file` quand le fichier change dans l'onglet et quand une révision est publiée. Si plusieurs extensions déclarent le même suffixe, la priorité la plus haute l'emporte, comme pour les emplacements exclusifs. Un afficheur qui ne répond pas dans les 5 secondes laisse place au comportement habituel de l'éditeur.
+
+Les panneaux d'une extension qui a `files.read` reçoivent l'événement `files` à chaque révision publiée, pour relire ce qu'ils affichent.
+
+### Aperçu des fichiers publiés
+
+Une extension qui a la capacité `preview` demande, par `files.preview`, l'adresse d'un fichier du workspace. L'application obtient du serveur un jeton d'aperçu et rend l'adresse `/preview/<jeton>/<chemin>`. Le serveur y sert les fichiers de la dernière révision publiée. Les liens relatifs d'une page HTML, vers ses feuilles de style, ses images, ses scripts ou d'autres pages, fonctionnent donc sans réécriture. Une adresse qui finit par `/` sert le fichier `index.html` du dossier.
+
+- Le jeton est aléatoire, lié à la personne et au workspace, et valable une heure. Le serveur le garde en mémoire, et un redémarrage les révoque tous. L'application réutilise le même jeton tant qu'il reste valable.
+- Le serveur n'en délivre que si une extension active pour la personne a la capacité `preview`.
+- À chaque requête, le serveur revérifie les droits de la personne sur le workspace : affiliation, politique de son rôle, emplacement de stockage, extension toujours active. Un jeton inconnu, expiré, des droits perdus ou un fichier absent reçoivent la même réponse 404.
+- Le jeton n'apparaît dans aucun journal du serveur.
+
+Chaque réponse de l'aperçu porte cette politique, avec `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` et `Referrer-Policy: no-referrer`.
+
+```
+Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'none'
+```
+
+La page affichée exécute ses scripts, mais sans origine : elle ne lit ni cookie ni document de l'application, ne joint aucun réseau et ne soumet aucun formulaire. Les fichiers d'une extension qui a la capacité `preview` sont servis avec `frame-src 'self'` en plus de leur politique habituelle. Le cadre de l'aperçu ne peut donc pas naviguer hors de l'instance, ce qui ferme la sortie de données par une redirection.
+
+### Instructions pour l'agent
+
+Une extension qui a la capacité `context` peut déclarer `instructions`, un texte fixe de 4 000 caractères au plus, et `context_files`, jusqu'à 4 fichiers du workspace. Pour chaque personne chez qui l'extension est active, le serveur ajoute ce texte aux instructions de l'agent, après `AGENTS.md`, puis le contenu publié de chaque fichier, 16 Kio au plus chacun. Un fichier plus long est tronqué avec une mention, un fichier absent est ignoré. Le texte de chaque extension paraît sous un titre qui la nomme.
+
+Ces ajouts guident l'agent sans lui donner aucun droit, comme `AGENTS.md` et les skills. Relisez les instructions et la liste des fichiers avant d'approuver : la page d'administration les affiche avec les capacités.
 
 ### Délais
 

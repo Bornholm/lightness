@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileRow } from "../app/controller";
 import { useController } from "../app/hooks";
+import { viewerFor } from "../lib/extensions";
 import { checkPath } from "../lib/files";
+import { ExtensionFrame } from "./Extensions";
 import { Icon } from "./Icon";
 
 function formatSize(n: number): string {
@@ -87,6 +89,16 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   const [message, setMessage] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
   const id = `editor-${path.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  // An extension may show this kind of file. A text file opens on its
+  // preview, and the user can switch to the source.
+  const viewer = viewerFor(c.extensions, path);
+  const [preview, setPreview] = useState(true);
+  // The viewer did not answer in time: the editor works as without it.
+  const [viewerFailed, setViewerFailed] = useState(false);
+  const loaded = binary || content !== null;
+  const withViewer = !!viewer && !viewerFailed && loaded;
+  const showsViewer = withViewer && (binary || preview);
+  const version = c.fileVersion(path);
 
   useEffect(() => {
     let alive = true;
@@ -108,7 +120,7 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   // Focus moves to the text with the commit that shows it. A deferred
   // effect could take the focus from wherever the user went meanwhile.
   useLayoutEffect(() => {
-    if (content !== null) area.current?.focus();
+    if (content !== null && !showsViewer) area.current?.focus();
   }, [content === null]);
 
   useEffect(() => onDirty(path, dirty), [dirty]);
@@ -156,13 +168,35 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
           <span class="muted editor-state" role="status">
             {message || (dirty ? "Modifications non appliquées." : "")}
           </span>
-          {content !== null && (
+          {withViewer && content !== null && (
+            <span class="view-switch" role="group" aria-label={`Affichage de ${path}`}>
+              <button type="button" class="btn quiet small" aria-pressed={preview} onClick={() => setPreview(true)}>
+                Aperçu
+              </button>
+              <button type="button" class="btn quiet small" aria-pressed={!preview} onClick={() => setPreview(false)}>
+                Source
+              </button>
+            </span>
+          )}
+          {content !== null && !showsViewer && (
             <button class="btn primary small" type="submit" disabled={!dirty || !c.writer}>
               Enregistrer
             </button>
           )}
         </div>
-        {binary && <p class="notice editor-note">Ce fichier n'est pas du texte. Téléchargez-le pour l'ouvrir.</p>}
+        {viewer && withViewer && (
+          // Mounted once, then hidden or shown: a frame taken out of the
+          // page would load again.
+          <ExtensionFrame
+            extension={viewer.extension}
+            context={{ mode: "viewer", viewer: { id: viewer.viewer.id, title: viewer.viewer.title, path } }}
+            title={`${viewer.viewer.title} : ${path}`}
+            hidden={!showsViewer}
+            fileVersion={[version.data, version.revision]}
+            onTimeout={() => setViewerFailed(true)}
+          />
+        )}
+        {binary && !withViewer && <p class="notice editor-note">Ce fichier n'est pas du texte. Téléchargez-le pour l'ouvrir.</p>}
         {content !== null && (
           <>
             <label class="sr-only" for={id}>
@@ -174,12 +208,13 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
               value={content}
               spellcheck={false}
               readOnly={!c.writer}
+              hidden={showsViewer}
               onInput={(e) => change((e.target as HTMLTextAreaElement).value)}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "s") void save(e);
               }}
             />
-            {narrow && c.writer && (
+            {narrow && c.writer && !showsViewer && (
               <div class="key-row" role="group" aria-label="Insérer un caractère">
                 {INSERT_KEYS.map((key) => (
                   <button key={key} type="button" class="btn quiet mono" aria-label={`Insérer ${key}`} onClick={() => insert(key)}>

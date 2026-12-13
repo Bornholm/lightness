@@ -160,7 +160,22 @@ func (a *Access) Authenticate(ctx context.Context, token string) (*Principal, er
 		return nil, errors.WithStack(ErrUnauthenticated)
 	}
 
-	user, err := a.Identities.GetUser(ctx, session.UserID)
+	principal, err := a.PrincipalFor(ctx, session.UserID)
+	if err != nil {
+		return nil, err
+	}
+
+	principal.CSRFToken = session.CSRFToken
+
+	return principal, nil
+}
+
+// PrincipalFor resolves the rights a known user has right now, as
+// Authenticate does for a session: the affiliation and the policies are
+// read again. The principal has no CSRF token: it is for requests that
+// carry no session, such as the preview of a workspace.
+func (a *Access) PrincipalFor(ctx context.Context, userID string) (*Principal, error) {
+	user, err := a.Identities.GetUser(ctx, userID)
 	if errors.Is(err, port.ErrNotFound) {
 		return nil, errors.WithStack(ErrUnauthenticated)
 	}
@@ -186,7 +201,6 @@ func (a *Access) Authenticate(ctx context.Context, token string) (*Principal, er
 		User:        user,
 		Role:        affiliation.Role,
 		Affiliation: affiliation,
-		CSRFToken:   session.CSRFToken,
 		Policies:    set,
 	}, nil
 }

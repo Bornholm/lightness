@@ -521,6 +521,13 @@ var capabilityLabels = map[string]string{
 	model.CapabilityFilesRead:    "Lire les fichiers du workspace",
 	model.CapabilityFilesWrite:   "Écrire dans les fichiers du workspace",
 	model.CapabilityConversation: "Lire la conversation",
+	model.CapabilityViewers:      "Afficher des fichiers dans l'éditeur",
+	model.CapabilityPreview:      "Servir un aperçu des fichiers publiés du workspace",
+	model.CapabilityContext:      "Ajouter du texte et des fichiers aux instructions de l'agent",
+}
+
+func viewerLine(viewer model.ExtensionViewer) string {
+	return viewer.Title + " (" + strings.Join(viewer.Suffixes, ", ") + ")"
 }
 
 templ Extensions(d ExtensionsData) {
@@ -559,6 +566,26 @@ templ Extensions(d ExtensionsData) {
 						<li class="muted">Aucune.</li>
 					}
 				</ul>
+				{{ contributions := extension.Manifest.Contributions }}
+				if len(contributions.Viewers) > 0 || contributions.Instructions != "" || len(contributions.ContextFiles) > 0 {
+					<h3>Contributions</h3>
+					<ul>
+						for _, viewer := range contributions.Viewers {
+							<li>Afficheur de fichiers : { viewerLine(viewer) }</li>
+						}
+						if len(contributions.ContextFiles) > 0 {
+							<li>Fichiers du workspace ajoutés aux instructions de l'agent : <code>{ strings.Join(contributions.ContextFiles, ", ") }</code></li>
+						}
+						if contributions.Instructions != "" {
+							<li>
+								<details>
+									<summary>Instructions ajoutées à celles de l'agent</summary>
+									<pre>{ contributions.Instructions }</pre>
+								</details>
+							</li>
+						}
+					</ul>
+				}
 				<div class="row">
 					if extension.Status != model.ExtensionApproved {
 						<form method="post" action="/admin/extensions/approve">

@@ -18,6 +18,15 @@ const (
 	CapabilityFilesRead    = "files.read"
 	CapabilityFilesWrite   = "files.write"
 	CapabilityConversation = "conversation.read"
+	// CapabilityViewers lets an extension show the files of some suffixes
+	// in the editor.
+	CapabilityViewers = "viewers"
+	// CapabilityPreview lets an extension ask for an address where the
+	// server serves the published files of the workspace.
+	CapabilityPreview = "preview"
+	// CapabilityContext lets an extension add text to the instructions of
+	// the agent: its own, and files of the workspace.
+	CapabilityContext = "context"
 )
 
 // Capabilities lists every capability the kernel knows, in the order the
@@ -25,6 +34,7 @@ const (
 var Capabilities = []string{
 	CapabilityTools, CapabilityInteractions, CapabilityCompaction, CapabilityPanels, CapabilityMenus,
 	CapabilityActions, CapabilityRenderers, CapabilityFilesRead, CapabilityFilesWrite, CapabilityConversation,
+	CapabilityViewers, CapabilityPreview, CapabilityContext,
 }
 
 // ExtensionSDK is the version of the mediated API the kernel speaks.
@@ -75,6 +85,16 @@ type ExtensionRenderer struct {
 	Role string `json:"role,omitempty"`
 }
 
+// ExtensionViewer shows, in the editor, the files whose name ends with one
+// of its suffixes.
+type ExtensionViewer struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Suffixes are lower case and start with a dot: ".pdf". They are
+	// compared without regard to case.
+	Suffixes []string `json:"suffixes"`
+}
+
 // ExtensionContributions is what an extension adds to the application.
 type ExtensionContributions struct {
 	Tools      []ExtensionTool     `json:"tools,omitempty"`
@@ -83,6 +103,12 @@ type ExtensionContributions struct {
 	Actions    []ExtensionSlot     `json:"actions,omitempty"`
 	Renderers  []ExtensionRenderer `json:"renderers,omitempty"`
 	Compaction bool                `json:"compaction,omitempty"`
+	Viewers    []ExtensionViewer   `json:"viewers,omitempty"`
+	// Instructions is fixed text added to the instructions of the agent.
+	Instructions string `json:"instructions,omitempty"`
+	// ContextFiles are workspace paths whose published content is added to
+	// the instructions of the agent.
+	ContextFiles []string `json:"context_files,omitempty"`
 }
 
 // ExtensionManifest is the manifest.json of a package.

@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { useController } from "../app/hooks";
-import { entries, FrameReveal, localTool, needsBackground, type FrameContext, type FrameHandle, type PanelRef } from "../lib/extensions";
+import { entries, FrameReveal, has, localTool, needsBackground, type FrameContext, type FrameHandle, type PanelRef } from "../lib/extensions";
 import type { ExtensionInfo, Interaction } from "../lib/types";
 
 interface FrameProps {
@@ -17,14 +17,23 @@ interface FrameProps {
   onReady?(): void;
   /** The interaction the frame shows: a change is sent to the frame. */
   interaction?: Interaction;
+  /**
+   * For a viewer: what changes when the file it shows changes or a revision
+   * is published. A change sends the event "file" to the frame.
+   */
+  fileVersion?: unknown[];
+  /** Hides the frame without taking it out of the page, which would load it again. */
+  hidden?: boolean;
   class?: string;
 }
 
 /** One sandboxed frame of an extension. Never allow-same-origin. */
-export function ExtensionFrame({ extension, context, title, onTimeout, onReady, interaction, class: className }: FrameProps) {
+export function ExtensionFrame({ extension, context, title, onTimeout, onReady, interaction, fileVersion, hidden, class: className }: FrameProps) {
   const c = useController();
   const frame = useRef<HTMLIFrameElement>(null);
   const handle = useRef<FrameHandle | null>(null);
+  // A viewer fills the area it is given: it has no height of its own.
+  const fill = context.mode === "viewer";
   const [height, setHeight] = useState(context.mode === "background" ? 0 : 80);
   // Hidden, though laid out, until its height settled: see FrameReveal.
   const [revealed, setRevealed] = useState(context.mode === "background");
@@ -73,17 +82,35 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
     handle.current.event("interaction", interaction);
   }, [signature]);
 
+  // The file of a viewer changed, or a revision was published.
+  const firstFile = useRef(true);
+  useEffect(() => {
+    if (firstFile.current) {
+      firstFile.current = false;
+      return;
+    }
+    if (!handle.current) return;
+    if (context.mode === "panel") {
+      // A panel that reads the files learns that they changed.
+      if (has(extension, "files.read")) handle.current.event("files", null);
+      return;
+    }
+    if (!context.viewer) return;
+    handle.current.update({ viewer: context.viewer });
+    handle.current.event("file", { path: context.viewer.path });
+  }, fileVersion ?? []);
+
   // The frame stays where it is in the tree: moving it would load it again.
   return (
-    <div class="ext-frame-wrap">
+    <div class={fill ? "ext-frame-wrap fill" : "ext-frame-wrap"} hidden={hidden}>
       <iframe
         ref={frame}
-        class={className ?? "ext-frame"}
+        class={className ?? (fill ? "ext-frame fill" : "ext-frame")}
         src={extension.url}
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
         title={title}
-        style={{ height: `${height}px`, visibility: revealed ? undefined : "hidden" }}
+        style={{ height: fill ? undefined : `${height}px`, visibility: revealed ? undefined : "hidden" }}
         tabIndex={context.mode === "background" ? -1 : undefined}
       />
       <p class="muted ext-loading" role="status" hidden={context.mode === "background" || revealed}>
@@ -272,6 +299,7 @@ export function Rendered({ extension, context, title, children }: { extension: E
 
 /** A panel of an extension, with who provides it and its priority (EXT-02). */
 export function ExtensionPanel({ entry, fallback }: { entry: PanelRef; fallback?: ComponentChildren }) {
+  const c = useController();
   const [failed, setFailed] = useState(false);
   const id = `ext-panel-${entry.extension.id}-${entry.panel.id}`;
   if (failed && fallback) return <>{fallback}</>;
@@ -289,6 +317,7 @@ export function ExtensionPanel({ entry, fallback }: { entry: PanelRef; fallback?
         <ExtensionFrame
           extension={entry.extension}
           context={{ mode: "panel", panel: entry.panel }}
+          fileVersion={[c.save.revision]}
           title={`${entry.panel.title} (${entry.extension.name})`}
           onTimeout={() => setFailed(true)}
         />

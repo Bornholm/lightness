@@ -96,6 +96,7 @@ var demos = []struct {
 	}},
 	{"notation", "rating_ask", map[string]any{"question": "Ce résumé vous convient-il ?", "low": "Pas du tout", "high": "Tout à fait"}},
 	{"sonde", "probe_check", map[string]any{}},
+	{"souvenir", "memory_recall", map[string]any{"query": "déploiement en production", "limit": 1}},
 	{"pdf", "documents_render_pdf", map[string]any{"markdown": "# Rapport\n\nCe document a été produit par le plugin de démonstration.\n"}},
 }
 
@@ -142,6 +143,15 @@ func respond(call testkit.LLMCall) testkit.Reply {
 		return tool("list_dir", map[string]string{"path": "."})
 	case strings.HasPrefix(lower, "shell:"):
 		return tool("shell_exec", map[string]string{"script": strings.TrimSpace(content[len("shell:"):])})
+	case strings.HasPrefix(lower, "contexte"):
+		// What the extensions added to the instructions of this request.
+		first, _ := messages[0].(map[string]any)
+		_, added, found := strings.Cut(text(first), "\n# Extension ")
+		if !found {
+			return testkit.Reply{Content: "Aucune extension n'a ajouté de contexte."}
+		}
+
+		return testkit.Reply{Content: "Contexte des extensions :\n\n# Extension " + added}
 	case strings.HasPrefix(lower, "skill "):
 		return tool("load_skill", map[string]string{"id": strings.TrimSpace(content[len("skill "):])})
 	}

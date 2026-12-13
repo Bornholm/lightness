@@ -5,7 +5,7 @@ import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
 import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { Api, ApiError, type InteractionOutcome } from "../lib/api";
-import { compactor, compactWithExtension, ExtensionHost, has, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
+import { compactor, compactWithExtension, ExtensionHost, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { saveProducedFile } from "../lib/produced";
 import { Publisher, type SaveState } from "../lib/publisher";
@@ -130,6 +130,7 @@ export class Controller {
   readonly host: ExtensionHost;
   #confirmWaiters = new Map<string, { resolve(decision: Confirmation): void; reject(err: unknown): void }>();
   #detachHost: (() => void) | null = null;
+  #previews: PreviewAddresses;
 
   publisher!: Publisher;
   shell!: Shell;
@@ -147,6 +148,7 @@ export class Controller {
       window.location.assign("/login");
     };
     this.holder = holderFor(config.workspace);
+    this.#previews = new PreviewAddresses(() => this.api.preview());
     this.host = new ExtensionHost({
       readFile: async (path) => (await this.shell.run({ op: "read_file", path: toShell(path) }, "plugin")).content ?? "",
       listDir: async (path) => {
@@ -160,6 +162,8 @@ export class Controller {
         await this.shell.run({ op: "write_file", path: toShell(path), content }, "plugin");
         void this.publisher.publish("agent");
       },
+      readBytes: async (path) => decodeBase64((await this.shell.run({ op: "read_bytes", path: toShell(path) }, "plugin")).data ?? ""),
+      preview: (path) => this.#previews.address(path),
       conversation: () =>
         this.messages.map((m) => ({ seq: m.seq, role: m.role, content: m.content, tool_name: m.tool_name, tool_status: m.tool_status })),
       answer: (id, response) => this.answerInteraction(id, response),
@@ -710,6 +714,16 @@ export class Controller {
   async readText(path: string): Promise<string> {
     const response = await this.shell.run({ op: "read_file", path: toShell(path) }, "human");
     return response.content ?? "";
+  }
+
+  /**
+   * What tells a viewer that the file it shows changed: the content of the
+   * file in the shell, and the last published revision.
+   */
+  fileVersion(path: string): { data: string; revision: number } {
+    const shellPath = toShell(path);
+    const entry = this.shell?.snapshot().entries.find((e) => e.path === shellPath);
+    return { data: entry?.data ?? "", revision: this.publisher?.revision ?? 0 };
   }
 
   async readBytes(path: string): Promise<Uint8Array> {

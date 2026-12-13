@@ -4,9 +4,12 @@ import {
   compactWithExtension,
   ExtensionHost,
   FrameReveal,
+  MAX_FILE_BYTES,
   MAX_FRAME_HEIGHT,
+  PreviewAddresses,
   PROTOCOL,
   resolvePanels,
+  viewerFor,
   type FrameWindow,
   type HostServices,
 } from "../src/lib/extensions";
@@ -49,6 +52,14 @@ function services(overrides: Partial<HostServices> = {}): HostServices & { log: 
     listDir: async () => [],
     writeFile: async (path) => {
       log.push(`write ${path}`);
+    },
+    readBytes: async (path) => {
+      log.push(`bytes ${path}`);
+      return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff]);
+    },
+    preview: async (path) => {
+      log.push(`preview ${path}`);
+      return `/preview/jeton/${path}`;
     },
     conversation: () => [{ seq: 1, role: "user", content: "bonjour" }],
     answer: async (id, response) => {
@@ -323,6 +334,108 @@ describe("ExtensionHost", () => {
     await expect(host.call(notes, "compaction", {})).rejects.toMatchObject({ code: "capability_denied" });
     expect(frame.posted.filter((m) => m.type === "call")).toEqual([]);
     await expect(host.call(notes, "tool", { name: "slow" })).rejects.toMatchObject({ code: "timeout" });
+  });
+});
+
+describe("viewers, bytes and preview (phase 7)", () => {
+  it("welcomes a viewer frame with its file, sends it the file event, and ignores its heights", () => {
+    const host = new ExtensionHost(services());
+    const frame = new FakeFrame();
+    const heights: number[] = [];
+    const viewer = { id: "pdf", title: "PDF", path: "docs/rapport.pdf" };
+    const handle = host.register(frame, ext("pdf", ["viewers", "files.read"]), { mode: "viewer", viewer }, { onResize: (h) => heights.push(h) });
+    send(host, frame, { type: "hello" });
+    expect(frame.last("welcome").context).toMatchObject({ mode: "viewer", viewer });
+
+    send(host, frame, { type: "resize", height: 300 });
+    expect(heights).toEqual([]);
+
+    handle.event("file", { path: viewer.path });
+    expect(frame.last("event")).toMatchObject({ name: "file", data: { path: "docs/rapport.pdf" } });
+  });
+
+  it("reads bytes in base64 with files.read, and refuses past 16 MiB", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const allowed = new FakeFrame();
+    const denied = new FakeFrame();
+    host.register(allowed, ext("pdf", ["viewers", "files.read"]), { mode: "background" });
+    host.register(denied, ext("bare", ["viewers"]), { mode: "background" });
+    send(host, allowed, { type: "hello" });
+    send(host, denied, { type: "hello" });
+
+    send(host, allowed, { type: "request", id: "1", method: "files.readBytes", params: { path: "a.pdf" } });
+    send(host, allowed, { type: "request", id: "2", method: "files.readBytes", params: { path: "../a.pdf" } });
+    send(host, denied, { type: "request", id: "3", method: "files.readBytes", params: { path: "a.pdf" } });
+    await settle();
+
+    expect(allowed.posted.find((m) => m.id === "1")).toMatchObject({ ok: true, result: "JVBERv8=" });
+    expect(allowed.posted.find((m) => m.id === "2")).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(denied.posted.find((m) => m.id === "3")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
+    expect(s.log).toEqual(["bytes a.pdf"]);
+
+    const big = new ExtensionHost(services({ readBytes: async () => new Uint8Array(MAX_FILE_BYTES + 1) }));
+    const frame = new FakeFrame();
+    big.register(frame, ext("pdf", ["files.read"]), { mode: "background" });
+    send(big, frame, { type: "hello" });
+    send(big, frame, { type: "request", id: "4", method: "files.readBytes", params: { path: "gros.pdf" } });
+    await settle();
+    expect(frame.last("response")).toMatchObject({ ok: false, error: { code: "too_large" } });
+  });
+
+  it("gives a preview address only with the capability preview", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const allowed = new FakeFrame();
+    const denied = new FakeFrame();
+    host.register(allowed, ext("html", ["viewers", "preview"]), { mode: "background" });
+    host.register(denied, ext("pdf", ["viewers", "files.read"]), { mode: "background" });
+    send(host, allowed, { type: "hello" });
+    send(host, denied, { type: "hello" });
+
+    send(host, allowed, { type: "request", id: "1", method: "files.preview", params: { path: "site/index.html" } });
+    send(host, allowed, { type: "request", id: "2", method: "files.preview", params: { path: "/etc/passwd" } });
+    send(host, denied, { type: "request", id: "3", method: "files.preview", params: { path: "site/index.html" } });
+    await settle();
+
+    expect(allowed.posted.find((m) => m.id === "1")).toMatchObject({ ok: true, result: "/preview/jeton/site/index.html" });
+    expect(allowed.posted.find((m) => m.id === "2")).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(denied.posted.find((m) => m.id === "3")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
+    expect(s.log).toEqual(["preview site/index.html"]);
+  });
+
+  it("picks the viewer of the highest priority for a suffix, without regard to case", () => {
+    const viewer = (id: string, ...suffixes: string[]) => ({ viewers: [{ id, title: id, suffixes }] });
+    const low = ext("low", ["viewers"], { priority: 1, contributions: viewer("pdf", ".pdf") });
+    const high = ext("high", ["viewers"], { priority: 5, contributions: viewer("pdf", ".pdf") });
+    const html = ext("html", ["viewers"], { contributions: viewer("page", ".html", ".htm") });
+    const denied = ext("denied", ["files.read"], { priority: 9, contributions: viewer("all", ".txt") });
+
+    expect(viewerFor([low, high, html], "docs/Rapport.PDF")?.extension.id).toBe("high");
+    expect(viewerFor([low, html], "a/index.htm")?.viewer.id).toBe("page");
+    expect(viewerFor([low, high, html], "notes.md")).toBeUndefined();
+    expect(viewerFor([low, high, html], "pdf")).toBeUndefined();
+    // A viewer without its capability is not used.
+    expect(viewerFor([denied], "notes.txt")).toBeUndefined();
+  });
+
+  it("asks for a preview token once, and again only near its end", async () => {
+    let now = Date.parse("2026-12-13T10:00:00Z");
+    let asked = 0;
+    const addresses = new PreviewAddresses(async () => {
+      asked++;
+      return { base: `/preview/t${asked}/`, expires_at: new Date(now + 3600_000).toISOString() };
+    }, () => now);
+
+    const [a, b] = await Promise.all([addresses.address("index.html"), addresses.address("docs/mon fichier.html")]);
+    expect([a, b]).toEqual(["/preview/t1/index.html", "/preview/t1/docs/mon%20fichier.html"]);
+    expect(asked).toBe(1);
+
+    now += 3600_000 - 120_000;
+    expect(await addresses.address("index.html")).toBe("/preview/t1/index.html");
+    now += 90_000;
+    expect(await addresses.address("index.html")).toBe("/preview/t2/index.html");
+    expect(asked).toBe(2);
   });
 });
 

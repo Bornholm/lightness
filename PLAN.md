@@ -376,7 +376,7 @@ Trois extensions livrées avec `lightness` : un afficheur de PDF, un afficheur d
 - **Lecture binaire.** Requête `files.readBytes`, sous la capacité `files.read`. Elle rend le contenu en base64, 16 Mio au plus.
 - **Aperçu servi par le serveur.** Capacité `preview` et requête `files.preview`, qui rend une adresse `/preview/<jeton>/<chemin>`. Le serveur y sert les fichiers de la dernière révision publiée du workspace, donc les liens relatifs d'une page (feuilles de style, images, scripts, autres pages) fonctionnent sans rien réécrire.
   - Le jeton est aléatoire, lié à l'utilisateur et au workspace, valable une heure et gardé en mémoire du serveur. Chaque requête revérifie les droits de l'utilisateur sur le workspace.
-  - Les fichiers partent avec `Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'`. La page tourne donc sans origine, sans cookie, et ses scripts ne peuvent appeler aucun réseau.
+  - Les fichiers partent avec `Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'none'`. La page tourne donc sans origine, sans cookie, et ses scripts ne peuvent appeler aucun réseau.
   - Les fichiers d'une extension qui a la capacité `preview` sont servis avec `frame-src 'self'` en plus. Le cadre de l'aperçu ne peut alors pas naviguer hors de l'instance, ce qui ferme la sortie de données par une redirection.
 - **Contexte de l'agent.** Capacité `context` et deux contributions. `instructions` est un texte fixe du manifeste, 4 000 caractères au plus. `context_files` liste des fichiers du workspace, 16 Kio chacun au plus. Le serveur ajoute les deux aux instructions de l'agent, après `AGENTS.md`, pour les personnes chez qui l'extension est active. Ce texte guide l'agent sans lui donner de droit, comme un skill.
 
@@ -394,7 +394,7 @@ Trois extensions livrées avec `lightness` : un afficheur de PDF, un afficheur d
 4. Extensions `pdf`, `html` et `memory`, construites par `make extensions`.
 5. Tests : service et HTTP pour l'aperçu et le contexte, tests navigateur pour les trois extensions, audit axe.
 
-Terminé quand ces critères passent.
+Phase terminée : les critères ci-dessous passent, dans `internal/http/phase7_test.go`, `internal/core/service/preview_test.go` et `web/e2e/defaults.spec.ts`.
 
 | Critère | Test |
 |---|---|
@@ -409,6 +409,8 @@ Terminé quand ces critères passent.
 - La page HTML affichée exécute ses scripts. La politique de contenu et le cadre sans origine bornent ce qu'ils peuvent faire.
 - L'aperçu montre la dernière révision publiée, pas les modifications en cours dans le navigateur. La publication suit chaque écriture, donc l'écart est court.
 - L'agent choisit lui-même les souvenirs à charger, à partir de l'index et de `memory_recall`. Aucun appel de modèle ne s'ajoute.
+- L'aperçu ne porte pas `frame-ancestors`. Son parent est le cadre de l'extension, qui n'a pas d'origine, et aucune valeur de `frame-ancestors` n'accepte un tel parent. Le jeton reste le seul moyen d'atteindre une adresse d'aperçu, et `sandbox` s'applique quel que soit le cadre qui l'ouvre.
+- Les panneaux d'une extension qui lit les fichiers reçoivent l'événement `files` à chaque révision publiée. Le panneau de la mémoire s'en sert pour suivre ce que l'agent écrit.
 - Les extensions restent soumises à l'approbation de l'administrateur. Les livrer « par défaut » veut dire qu'elles sont construites et installables avec le reste, pas qu'elles contournent l'approbation.
 
 ## 5. Couverture des critères d'acceptation

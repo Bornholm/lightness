@@ -67,4 +67,47 @@ describe("connect", () => {
     expect(posted.find((m) => m.type === "resize").height).toBe(307);
     expect(renders).toHaveLength(1);
   });
+
+  it("renders a viewer, says it is ready without a height, and renders again on the file event", async () => {
+    const posted: any[] = [];
+    const listeners: Listener[] = [];
+    const parent = { postMessage: (message: unknown) => posted.push(message) };
+    (globalThis as any).window = { parent, addEventListener: (_: string, l: Listener) => listeners.push(l) };
+    (globalThis as any).document = { documentElement: { scrollHeight: 900, dataset: {}, style: {} } };
+    const { connect } = await import("../../sdk/extension/src/index");
+
+    const connecting = connect({ timeoutMs: 5000 });
+    const viewer = { id: "pdf", title: "PDF", path: "rapport.pdf" };
+    const welcome = { lightness: 1, type: "welcome", context: { extension: "pdf", mode: "viewer", capabilities: ["viewers", "files.read"], viewer } };
+    for (const l of listeners) l({ source: parent, data: welcome });
+    const lightness = await connecting;
+
+    const renders: string[] = [];
+    lightness.viewer("other", () => {
+      renders.push("other");
+    });
+    lightness.viewer("pdf", (file) => {
+      renders.push(file.path);
+    });
+    await vi.waitFor(() => expect(posted.some((m) => m.type === "ready")).toBe(true));
+    expect(renders).toEqual(["rapport.pdf"]);
+
+    for (const l of listeners) l({ source: parent, data: { lightness: 1, type: "event", name: "file", data: { path: "rapport.pdf" } } });
+    await vi.waitFor(() => expect(renders).toHaveLength(2));
+    lightness.resize(400);
+    expect(posted.filter((m) => m.type === "resize")).toEqual([]);
+    expect(posted.filter((m) => m.type === "ready")).toHaveLength(1);
+
+    // The bytes come in base64 and are given decoded.
+    const reading = lightness.files.readBytes("rapport.pdf");
+    const request = posted.find((m) => m.type === "request" && m.method === "files.readBytes");
+    expect(request.params).toEqual({ path: "rapport.pdf" });
+    for (const l of listeners) l({ source: parent, data: { lightness: 1, type: "response", id: request.id, ok: true, result: "JVBERv8=" } });
+    expect([...(await reading)]).toEqual([0x25, 0x50, 0x44, 0x46, 0xff]);
+
+    const previewing = lightness.files.preview("site/index.html");
+    const asked = posted.find((m) => m.type === "request" && m.method === "files.preview");
+    for (const l of listeners) l({ source: parent, data: { lightness: 1, type: "response", id: asked.id, ok: false, error: { code: "capability_denied", message: "non" } } });
+    await expect(previewing).rejects.toMatchObject({ code: "capability_denied" });
+  });
 });

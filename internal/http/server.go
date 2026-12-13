@@ -47,6 +47,7 @@ type Options struct {
 	Workspaces     *service.Workspaces
 	Conversations  *service.Conversations
 	Extensions     *service.Extensions
+	Previews       *service.Previews
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
 
@@ -110,6 +111,7 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspacePages()
 	s.mountConversation()
 	s.mountExtensions()
+	s.mountPreview()
 	s.mountAPI()
 	s.mountAdmin()
 

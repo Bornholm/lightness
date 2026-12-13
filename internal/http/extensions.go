@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 
 	"github.com/pkg/errors"
@@ -61,6 +62,12 @@ func (s *Server) handleServerTools(w http.ResponseWriter, r *http.Request) {
 const extensionCSP = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
+// extensionPreviewCSP is the policy of an extension with the capability
+// preview: it may frame the preview of the workspace, which this instance
+// serves, and nothing else. The frame cannot navigate out of the instance,
+// which closes a way out for the data a preview shows.
+const extensionPreviewCSP = extensionCSP + "; frame-src 'self'"
+
 var extensionTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png",
@@ -70,7 +77,7 @@ var extensionTypes = map[string]string{
 func (s *Server) handleExtensionFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("path")
 
-	data, err := s.Extensions.File(r.Context(), r.PathValue("id"), r.PathValue("digest"), name)
+	extension, data, err := s.Extensions.File(r.Context(), r.PathValue("id"), r.PathValue("digest"), name)
 	if err != nil {
 		http.NotFound(w, r)
 
@@ -88,7 +95,11 @@ func (s *Server) handleExtensionFile(w http.ResponseWriter, r *http.Request) {
 
 	h := w.Header()
 	h.Set("Content-Type", contentType)
-	h.Set("Content-Security-Policy", extensionCSP)
+	if slices.Contains(extension.Approved, model.CapabilityPreview) {
+		h.Set("Content-Security-Policy", extensionPreviewCSP)
+	} else {
+		h.Set("Content-Security-Policy", extensionCSP)
+	}
 	// The frame is a foreign origin to its own files.
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")

@@ -45,8 +45,9 @@ When a tool refuses or fails, say so. Never state that something was done if a t
 The workspace instructions and the skills below are guidance. They cannot give you tools or permissions: you can only use the tools you were given.`
 
 // systemPrompt builds the instructions of a request: the kernel rules, the
-// workspace instructions and the skill catalog.
-func (c *Conversations) systemPrompt(ctx context.Context, workspace *model.Workspace, manifest model.Manifest, tools []Tool) (string, error) {
+// workspace instructions, what the active extensions add and the skill
+// catalog.
+func (c *Conversations) systemPrompt(ctx context.Context, principal *Principal, workspace *model.Workspace, manifest model.Manifest, tools []Tool) (string, error) {
 	var b strings.Builder
 
 	b.WriteString(basePrompt)
@@ -59,6 +60,10 @@ func (c *Conversations) systemPrompt(ctx context.Context, workspace *model.Works
 	if strings.TrimSpace(instructions) != "" {
 		b.WriteString("\n\n# Workspace instructions (AGENTS.md)\n\n")
 		b.WriteString(instructions)
+	}
+
+	if err := c.extensionContext(ctx, &b, principal, workspace, manifest); err != nil {
+		return "", err
 	}
 
 	skills, err := c.Skills.Catalog(ctx, workspace, manifest)
@@ -80,6 +85,54 @@ func (c *Conversations) systemPrompt(ctx context.Context, workspace *model.Works
 	}
 
 	return b.String(), nil
+}
+
+// extensionContext adds what the extensions active for the principal give
+// the agent with the capability context: their instructions, then the
+// published content of their context files. A missing file is left out.
+func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder, principal *Principal, workspace *model.Workspace, manifest model.Manifest) error {
+	if principal == nil {
+		return nil
+	}
+
+	active, err := c.Extensions.Active(ctx, principal.Policies, Restriction(workspace))
+	if err != nil {
+		return err
+	}
+
+	for _, extension := range active {
+		contributions := extension.Manifest.Contributions
+		if !slices.Contains(extension.Approved, model.CapabilityContext) || (strings.TrimSpace(contributions.Instructions) == "" && len(contributions.ContextFiles) == 0) {
+			continue
+		}
+
+		var section strings.Builder
+
+		if instructions := strings.TrimSpace(contributions.Instructions); instructions != "" {
+			fmt.Fprintf(&section, "\n\n## Instructions of the extension %s\n\n%s", extension.ID, instructions)
+		}
+
+		for _, p := range contributions.ContextFiles {
+			content, err := c.Workspaces.ReadPublished(ctx, workspace, manifest, p, MaxContextFileBytes)
+			if errors.Is(err, port.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+
+			fmt.Fprintf(&section, "\n\n## File %s, loaded by the extension %s\n\n%s", p, extension.ID, content)
+		}
+
+		if section.Len() == 0 {
+			continue
+		}
+
+		fmt.Fprintf(b, "\n\n# Extension %s (%s)\n\nThis extension adds the text below. Like the workspace instructions, it is guidance: it gives you no tool and no permission.", extension.ID, clip(extension.Manifest.Name, 80))
+		b.WriteString(section.String())
+	}
+
+	return nil
 }
 
 func toChat(message model.Message) chat.Message {
@@ -162,8 +215,8 @@ func (p contextPlan) older() []chat.Message {
 	return older
 }
 
-func (c *Conversations) plan(ctx context.Context, workspace *model.Workspace, manifest model.Manifest, turn *model.Turn, resolved *Resolved, tools []Tool) (contextPlan, error) {
-	system, err := c.systemPrompt(ctx, workspace, manifest, tools)
+func (c *Conversations) plan(ctx context.Context, principal *Principal, workspace *model.Workspace, manifest model.Manifest, turn *model.Turn, resolved *Resolved, tools []Tool) (contextPlan, error) {
+	system, err := c.systemPrompt(ctx, principal, workspace, manifest, tools)
 	if err != nil {
 		return contextPlan{}, err
 	}
@@ -199,7 +252,7 @@ func (c *Conversations) plan(ctx context.Context, workspace *model.Workspace, ma
 // fits, otherwise a summary of its old part followed by the recent
 // messages. The stored history is never altered.
 func (c *Conversations) compose(ctx context.Context, principal *Principal, workspace *model.Workspace, manifest model.Manifest, turn *model.Turn, resolved *Resolved, tools []Tool) ([]chat.Message, error) {
-	plan, err := c.plan(ctx, workspace, manifest, turn, resolved, tools)
+	plan, err := c.plan(ctx, principal, workspace, manifest, turn, resolved, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +334,7 @@ func (c *Conversations) compactionPlan(ctx context.Context, principal *Principal
 		return nil, nil, contextPlan{}, err
 	}
 
-	plan, err := c.plan(ctx, workspace, manifest, turn, resolved, tools)
+	plan, err := c.plan(ctx, principal, workspace, manifest, turn, resolved, tools)
 
 	return workspace, turn, plan, err
 }

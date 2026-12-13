@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 
@@ -25,6 +26,14 @@ import (
 const (
 	maxExtensionBytes = 8 << 20
 	maxExtensionFiles = 256
+	maxViewerSuffixes = 16
+	maxContextFiles   = 4
+	// MaxExtensionInstructions bounds, in characters, the instructions an
+	// extension adds for the agent.
+	MaxExtensionInstructions = 4000
+	// MaxContextFileBytes bounds what one context file of an extension adds
+	// to the instructions of the agent.
+	MaxContextFileBytes = 16 << 10
 )
 
 var (
@@ -32,6 +41,7 @@ var (
 	extensionVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 	extensionTool    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	extensionSlot    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	viewerSuffix     = regexp.MustCompile(`^\.[a-z0-9][a-z0-9._-]{0,15}$`)
 )
 
 // ExtensionError is a package the kernel refuses, or an operation that does
@@ -296,6 +306,72 @@ func checkManifest(manifest model.ExtensionManifest) error {
 		}
 	}
 
+	if err := checkViewers(contributions.Viewers, needs); err != nil {
+		return err
+	}
+
+	return checkContext(contributions, needs)
+}
+
+func checkViewers(viewers []model.ExtensionViewer, needs func(capability, what string) error) error {
+	ids := map[string]bool{}
+
+	for _, viewer := range viewers {
+		if err := needs(model.CapabilityViewers, "un afficheur de fichiers"); err != nil {
+			return err
+		}
+
+		if !extensionSlot.MatchString(viewer.ID) || ids[viewer.ID] || strings.TrimSpace(viewer.Title) == "" || utf8.RuneCountInString(viewer.Title) > 80 {
+			return refuseExtension("Afficheur invalide ou en double : " + viewer.ID + ".")
+		}
+		ids[viewer.ID] = true
+
+		if len(viewer.Suffixes) == 0 || len(viewer.Suffixes) > maxViewerSuffixes {
+			return refuseExtension("L'afficheur " + viewer.ID + " doit déclarer de 1 à 16 suffixes de fichiers.")
+		}
+
+		for _, suffix := range viewer.Suffixes {
+			if !viewerSuffix.MatchString(suffix) {
+				return refuseExtension("Suffixe invalide pour l'afficheur " + viewer.ID + " : " + suffix + ". Un suffixe commence par un point et s'écrit en minuscules, comme .pdf.")
+			}
+		}
+	}
+
+	return nil
+}
+
+func checkContext(contributions model.ExtensionContributions, needs func(capability, what string) error) error {
+	if contributions.Instructions != "" {
+		if err := needs(model.CapabilityContext, "des instructions pour l'agent"); err != nil {
+			return err
+		}
+
+		if !utf8.ValidString(contributions.Instructions) || utf8.RuneCountInString(contributions.Instructions) > MaxExtensionInstructions {
+			return refuseExtension("Les instructions de l'extension dépassent 4000 caractères.")
+		}
+	}
+
+	if len(contributions.ContextFiles) == 0 {
+		return nil
+	}
+
+	if err := needs(model.CapabilityContext, "des fichiers de contexte"); err != nil {
+		return err
+	}
+
+	if len(contributions.ContextFiles) > maxContextFiles {
+		return refuseExtension("Une extension déclare 4 fichiers de contexte au plus.")
+	}
+
+	seen := map[string]bool{}
+
+	for _, p := range contributions.ContextFiles {
+		if _, err := NormalizePath(p); err != nil || seen[p] {
+			return refuseExtension("Fichier de contexte invalide ou en double : " + p + ". Donnez un chemin relatif au workspace, comme MEMORY.md.")
+		}
+		seen[p] = true
+	}
+
 	return nil
 }
 
@@ -372,24 +448,25 @@ func (e *Extensions) Active(ctx context.Context, set policy.Set, restriction pol
 	return active, nil
 }
 
-// File returns a file of the installed version of an extension. The digest
-// is part of the address, so a frame never runs a mix of two versions.
-func (e *Extensions) File(ctx context.Context, id, digest, name string) ([]byte, error) {
+// File returns a file of the installed version of an extension, with that
+// version. The digest is part of the address, so a frame never runs a mix of
+// two versions.
+func (e *Extensions) File(ctx context.Context, id, digest, name string) (*model.Extension, []byte, error) {
 	extension, err := e.Store.GetExtension(ctx, id)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, nil, errors.WithStack(err)
 	}
 
 	if extension.SHA256 != digest || extension.Status != model.ExtensionApproved {
-		return nil, errors.WithStack(port.ErrNotFound)
+		return nil, nil, errors.WithStack(port.ErrNotFound)
 	}
 
 	file, err := e.Store.GetExtensionFile(ctx, id, name)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, nil, errors.WithStack(err)
 	}
 
-	return file.Data, nil
+	return extension, file.Data, nil
 }
 
 // ExtensionView is what a tab needs to run an extension.
