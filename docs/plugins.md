@@ -1,45 +1,45 @@
-# Plugins serveur
+# Server plugins
 
-Un plugin serveur est un binaire séparé qui déclare des outils et répond à leurs appels. L'agent peut appeler ces outils, comme `documents.render_pdf` qui transforme du Markdown en PDF. Le serveur lance chaque plugin avec `hashicorp/go-plugin`, vérifie l'empreinte SHA-256 du binaire et la version du contrat, l'isole, puis lui parle en gRPC sur une socket Unix.
+A server plugin is a separate binary that declares tools and answers calls to them. The agent can call these tools. For example, `documents.render_pdf` turns Markdown into a PDF. The server launches each plugin with `hashicorp/go-plugin`, checks the SHA-256 checksum of the binary and the contract version, isolates it, then talks to it over gRPC on a Unix socket.
 
-La première partie s'adresse à l'opérateur qui déploie des plugins. La seconde s'adresse au développeur qui en écrit.
+The first part is for the operator who deploys plugins. The second part is for the developer who writes them.
 
-## Pour l'opérateur
+## For the operator
 
-### Déployer un plugin
+### Deploy a plugin
 
-L'opérateur dépose les binaires sur l'hôte et décrit chacun dans un fichier du dossier `LIGHTNESS_PLUGINS_DIR`. L'interface d'administration ne peut ni installer ni modifier un plugin. Elle ne fait qu'autoriser, par rôle, des outils déjà déployés.
+You put the binaries on the host and describe each one in a file in the `LIGHTNESS_PLUGINS_DIR` directory. The administration interface cannot install or change a plugin. It only allows tools that are already deployed, per role.
 
-1. Construisez le binaire, de préférence statique.
+1. Build the binary, static if possible.
 
    ```sh
    make plugins
    ```
 
-   Les binaires arrivent dans `dist/plugins`, avec leurs empreintes dans `dist/plugins/SHA256SUMS`.
-2. Copiez le binaire sur le serveur, dans un dossier où le compte qui fait tourner lightness ne peut pas écrire.
-3. Écrivez un descripteur dans `LIGHTNESS_PLUGINS_DIR`.
-4. Redémarrez lightness. Les descripteurs ne sont lus qu'au démarrage.
-5. Consultez `/admin/tools`. Chaque plugin y apparaît avec son état, sa version, le début de son empreinte, ses outils et leurs effets déclarés.
-6. Autorisez les outils voulus dans la politique d'un rôle, famille `server_tools_agent`, par leur identifiant qualifié.
+   The binaries land in `dist/plugins`, with their checksums in `dist/plugins/SHA256SUMS`.
+2. Copy the binary to the server, into a directory that the account running lightness cannot write to.
+3. Write a descriptor in `LIGHTNESS_PLUGINS_DIR`.
+4. Restart lightness. Descriptors are read only at startup.
+5. Open `/admin/tools`. Each plugin appears there with its state, its version, the start of its checksum, its tools and their declared effects.
+6. Allow the tools you want in a role's policy, in the `server_tools_agent` family, by their qualified identifier.
 
-### Descripteur
+### Descriptor
 
-Un descripteur est un fichier `.json`, `.yaml` ou `.yml`. Les autres fichiers et les sous-dossiers sont ignorés. Un champ inconnu fait refuser le descripteur.
+A descriptor is a `.json`, `.yaml` or `.yml` file. Other files and subdirectories are ignored. An unknown field makes the server refuse the descriptor.
 
-| Champ | Obligatoire | Effet |
+| Field | Required | Effect |
 |---|---|---|
-| `id` | oui | Nom du plugin. Minuscules, chiffres, `-` et `_`, 64 caractères au plus. Unique dans le dossier. |
-| `path` | oui | Chemin du binaire. Un chemin relatif part du dossier des descripteurs. |
-| `sha256` | oui | Empreinte SHA-256 du binaire, en 64 chiffres hexadécimaux. |
-| `version` | non | Version déployée, affichée dans l'administration. |
-| `user` | non | Compte système du plugin, par nom ou en `uid:gid`. Voir [Compte du plugin](#compte-du-plugin). |
-| `limits.cpu_seconds` | non | Temps CPU sur toute la vie du processus. Défaut 3 600. Au-delà, le noyau tue le processus, et le superviseur le relance à l'appel suivant. |
-| `limits.memory_bytes` | non | Espace d'adressage (`RLIMIT_AS`). Défaut 4 Gio. Un programme Go réserve plus qu'il n'utilise, gardez au moins 1 Gio. |
-| `limits.max_processes` | non | Processus et threads (`RLIMIT_NPROC`). Défaut 256. |
-| `limits.max_open_files` | non | Descripteurs de fichiers. Défaut 256. |
-| `limits.concurrency` | non | Appels simultanés vers le plugin. Défaut 4. |
-| `destinations` | non | Destinations sortantes approuvées pour les outils à effet extérieur. Voir [Limites connues](#limites-connues). |
+| `id` | yes | Plugin name. Lowercase letters, digits, `-` and `_`, 64 characters at most. Unique in the directory. |
+| `path` | yes | Path to the binary. A relative path starts from the descriptor directory. |
+| `sha256` | yes | SHA-256 checksum of the binary, as 64 hexadecimal digits. |
+| `version` | no | Deployed version, shown in the administration interface. |
+| `user` | no | System account of the plugin, by name or as `uid:gid`. See [Plugin account](#plugin-account). |
+| `limits.cpu_seconds` | no | CPU time over the whole life of the process. Default 3,600. Past it, the kernel kills the process, and the supervisor restarts it on the next call. |
+| `limits.memory_bytes` | no | Address space (`RLIMIT_AS`). Default 4 GiB. A Go program reserves more than it uses, so keep at least 1 GiB. |
+| `limits.max_processes` | no | Processes and threads (`RLIMIT_NPROC`). Default 256. |
+| `limits.max_open_files` | no | File descriptors. Default 256. |
+| `limits.concurrency` | no | Concurrent calls to the plugin. Default 4. |
+| `destinations` | no | Approved outbound destinations for tools with an external effect. See [Known limitations](#known-limitations). |
 
 ```yaml
 # /etc/lightness/plugins/wordcount.yaml
@@ -61,98 +61,98 @@ limits:
 }
 ```
 
-Remplacez l'empreinte par celle du binaire déployé.
+Replace the checksum with the one of the deployed binary.
 
 ```sh
 sha256sum /opt/lightness/plugins/wordcount
 ```
 
-### Empreinte
+### Checksum
 
-L'empreinte est vérifiée sur le fichier ouvert, par le `SecureConfig` de go-plugin, et le binaire est lancé par ce même descripteur de fichier. Les octets contrôlés sont donc ceux qui s'exécutent. Un binaire dont l'empreinte diffère n'est jamais lancé. Le plugin est alors refusé avec la raison « the checksum of the binary does not match the descriptor ».
+go-plugin's `SecureConfig` checks the checksum on the open file, and the binary is launched from that same file descriptor. The bytes that were checked are the bytes that run. A binary with a different checksum is never launched. The plugin is then refused with the reason "the checksum of the binary does not match the descriptor".
 
-Mettre à jour un plugin, c'est remplacer le binaire, mettre à jour `sha256` et `version`, puis redémarrer lightness.
+To update a plugin, replace the binary, update `sha256` and `version`, then restart lightness.
 
-### États
+### States
 
-- Prêt (`ready`). Le plugin tourne et ses outils sont appelables.
-- Indisponible (`unavailable`). Le processus a planté ou n'a pas démarré. Le superviseur le relance à un appel suivant. Après un échec pendant un appel, il attend au moins deux secondes. Un plantage pendant un appel produit un identifiant d'incident, affiché dans l'administration et écrit dans les journaux. L'appel n'est pas rejoué.
-- Refusé (`refused`). Le plugin n'est jamais lancé tel quel. Les causes sont une empreinte fausse, une version de contrat incompatible, une déclaration invalide, un nom d'outil déjà pris par un autre plugin ou une isolation impossible. Ses outils n'existent pas.
+- Ready (`ready`). The plugin runs and its tools can be called.
+- Unavailable (`unavailable`). The process crashed or did not start. The supervisor restarts it on a later call. After a failure during a call, it waits at least two seconds. A crash during a call produces an incident identifier, shown in the administration interface and written to the logs. The call is not replayed.
+- Refused (`refused`). The plugin is never launched as it is. The causes are a wrong checksum, an incompatible contract version, an invalid declaration, a tool name already taken by another plugin, or isolation that cannot be applied. Its tools do not exist.
 
-Un plugin refusé n'empêche pas le serveur de démarrer. Un dossier `LIGHTNESS_PLUGINS_DIR` illisible, lui, l'en empêche.
+A refused plugin does not stop the server from starting. An unreadable `LIGHTNESS_PLUGINS_DIR` directory does.
 
-Le superviseur ne journalise jamais la sortie d'un plugin, qui pourrait contenir ce qu'il a reçu.
+The supervisor never logs a plugin's output, because it could contain what the plugin received.
 
-### Isolation appliquée
+### Applied isolation
 
-Sous Linux, le superviseur ne lance pas le binaire directement. Il relance son propre exécutable comme lanceur, dans de nouveaux espaces de noms. Le lanceur applique les contrôles puis se remplace par le binaire vérifié. Toutes les limites sont donc en place avant la première instruction du plugin.
+On Linux, the supervisor does not launch the binary directly. It re-runs its own executable as a launcher, in new namespaces. The launcher applies the controls, then replaces itself with the verified binary. All limits are in place before the plugin's first instruction.
 
-- Espaces de noms réseau, PID, IPC et UTS neufs. L'espace réseau n'a pas d'interface. Tuer le plugin tue tout ce qu'il a lancé.
-- Limites `rlimit` du descripteur, plus `RLIMIT_CORE` à zéro.
+- New network, PID, IPC and UTS namespaces. The network namespace has no interface. Killing the plugin kills everything it started.
+- The descriptor's `rlimit` limits, plus `RLIMIT_CORE` set to zero.
 - `no_new_privs`.
-- Landlock. Le plugin lit et exécute son binaire et les bibliothèques système (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), lit et écrit son répertoire de travail et quelques périphériques, et rien d'autre. Selon la version de Landlock du noyau, les connexions TCP, les sockets Unix abstraites et les signaux hors du domaine sont aussi refusés.
-- Un filtre seccomp qui interdit `connect`, les sockets Unix en datagramme et `io_uring`.
-- Un environnement vidé. Le plugin ne reçoit que les variables de la poignée de main de go-plugin et `TMPDIR`.
-- Un répertoire de travail éphémère, créé sous `TMPDIR` et supprimé à l'arrêt du plugin.
+- Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
+- A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`.
+- An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`.
+- An ephemeral working directory, created under `TMPDIR` and deleted when the plugin stops.
 
-Au démarrage, le superviseur lance une sonde qui applique ces contrôles et vérifie de l'intérieur qu'ils tiennent. Elle contrôle les limites, l'absence d'interface réseau, l'échec d'une connexion sortante, le filtre seccomp, le répertoire de travail et l'environnement. Si un contrôle manque, le plugin est refusé avec la raison « isolation cannot be applied ».
+At startup, the supervisor launches a probe that applies these controls and checks from the inside that they hold. It checks the limits, the absence of a network interface, the failure of an outbound connection, the seccomp filter, the working directory and the environment. If a control is missing, the plugin is refused with the reason "isolation cannot be applied".
 
-### Prérequis de l'hôte
+### Host requirements
 
-- Linux sur amd64 ou arm64. Le filtre seccomp n'existe que pour ces deux architectures. Ailleurs qu'en Linux, aucun contrôle n'existe et les plugins ne tournent qu'en mode développement.
-- Landlock actif dans le noyau, c'est-à-dire présent dans `/sys/kernel/security/lsm`.
-- Si lightness ne tourne pas en root, les espaces de noms utilisateur non privilégiés doivent être permis. Certaines distributions les restreignent par une option sysctl ou par AppArmor.
-- Un `TMPDIR` court. La socket du plugin vit dans le répertoire de travail, et le chemin d'une socket Unix est limité à 107 octets. `TMPDIR` doit faire 56 caractères au plus. Au-delà, le plugin est refusé.
-- Un gestionnaire de services qui laisse au processus les espaces de noms et les appels système dont il a besoin.
+- Linux on amd64 or arm64. The seccomp filter exists only for these two architectures. Outside Linux, no control exists and plugins run only in development mode.
+- Landlock active in the kernel, which means listed in `/sys/kernel/security/lsm`.
+- If lightness does not run as root, unprivileged user namespaces must be allowed. Some distributions restrict them with a sysctl option or with AppArmor.
+- A short `TMPDIR`. The plugin's socket lives in the working directory, and a Unix socket path is limited to 107 bytes. `TMPDIR` must be 56 characters at most. Past that, the plugin is refused.
+- A service manager that leaves the process the namespaces and system calls it needs.
 
 ```sh
 cat /sys/kernel/security/lsm
 unshare --user --net --map-current-user true && echo "espaces de noms utilisateur disponibles"
 ```
 
-### Compte du plugin
+### Plugin account
 
-- lightness sans droits root ne peut pas changer de compte. Un descripteur avec `user` est alors refusé. Sans `user`, le plugin garde le compte du serveur et ses groupes, dans un espace de noms utilisateur. L'isolation repose sur les espaces de noms, seccomp et Landlock.
-- lightness en root exige un compte dédié. Un descripteur sans `user` est refusé. Le compte ne peut pas être root.
+- lightness without root privileges cannot switch accounts. A descriptor with `user` is then refused. Without `user`, the plugin keeps the server's account and groups, inside a user namespace. Isolation relies on namespaces, seccomp and Landlock.
+- lightness as root requires a dedicated account. A descriptor without `user` is refused. The account cannot be root.
 
-Le fonctionnement en root avec un compte dédié n'a pas été essayé pendant le développement de la V1, faute de droits root sur le poste. Testez-le sur votre hôte avant de vous y fier.
+Running as root with a dedicated account was not tried during V1 development, because the development machine had no root access. Test it on your host before you rely on it.
 
-### Mode développement
+### Development mode
 
-`LIGHTNESS_PLUGINS_INSECURE_DEV=true` lance un plugin même quand la sonde échoue. Le plugin tourne alors sans espace de noms et avec des limites appliquées au mieux. Il garde son compte seulement si le serveur est root. Les journaux portent un avertissement, et `/admin/tools` affiche un bandeau rouge « Sans isolation » pour chaque plugin concerné.
+`LIGHTNESS_PLUGINS_INSECURE_DEV=true` launches a plugin even when the probe fails. The plugin then runs without namespaces, with limits applied on a best-effort basis. It switches account only if the server runs as root. The logs carry a warning, and `/admin/tools` shows a red "Sans isolation" ("No isolation") banner for each affected plugin.
 
-Ce mode ne sert qu'au développement. Ne l'activez jamais en production.
+This mode is for development only. Never turn it on in production.
 
 ### Budgets
 
-Chaque outil déclare un temps maximal par appel et une taille maximale pour l'entrée et pour la sortie. Le superviseur refuse un plugin dont un outil déclare plus de 10 minutes ou plus de 64 Mio. Un appel qui dépasse son budget échoue, et son résultat tardif est jeté.
+Each tool declares a maximum time per call and a maximum size for its input and for its output. The supervisor refuses a plugin if one of its tools declares more than 10 minutes or more than 64 MiB. A call that exceeds its budget fails, and its late result is discarded.
 
-Les arguments sont validés contre le schéma d'entrée de l'outil avant d'atteindre le plugin. La réponse est validée contre le schéma de sortie, quand l'outil en déclare un.
+Arguments are validated against the tool's input schema before they reach the plugin. The answer is validated against the output schema, when the tool declares one.
 
-### Autorisation et confirmation
+### Authorization and confirmation
 
-Le droit d'utiliser un outil est vérifié à chaque appel, contre la politique publiée à ce moment. Retirer un outil d'une politique le retire même à un tour déjà en cours.
+The right to use a tool is checked on each call, against the policy published at that moment. Removing a tool from a policy removes it even from a turn already in progress.
 
-Un outil qui déclare un effet extérieur (`transmit` ou `modify_external`) suit deux règles de plus.
+A tool that declares an external effect (`transmit` or `modify_external`) follows two more rules:
 
-- Sans destination approuvée dans le descripteur, il ne s'exécute pas.
-- L'utilisateur doit confirmer chaque appel. La confirmation ou le refus est écrit dans le journal d'audit.
+- Without an approved destination in the descriptor, it does not run.
+- The user must confirm each call. The confirmation or refusal is written to the audit log.
 
-Le serveur enregistre chaque appel avant de le lancer. Un appel à effet extérieur interrompu (plantage, arrêt, dépassement de délai), ou redemandé sans résultat enregistré, reçoit le résultat « état de l'action externe inconnu ». Il n'est jamais relancé.
+The server records each call before it runs it. An external-effect call that is interrupted (crash, shutdown, timeout), or requested again with no recorded result, gets a result saying that the state of the external action is unknown. It is never run again.
 
-### Limites connues
+### Known limitations
 
-- Un plugin n'a aucun accès réseau. Un outil à effet extérieur ne peut donc rien transmettre en V1, même avec une destination approuvée. Le contrôle des destinations, de la confirmation et de l'état inconnu est en place, mais il faudrait un relais de sortie vers les destinations approuvées, qui reste à écrire.
-- Le compte dédié n'est possible qu'en root, et ce cas n'a pas été essayé.
-- La famille `server_tools_shell` existe dans les politiques, mais aucun outil serveur n'est exposé au shell en V1. Ce droit est sans effet.
-- Le SDK prévoit des pièces jointes à un appel, mais le serveur n'en transmet aucune pour l'instant. Un plugin ne reçoit que ses arguments.
-- Ajouter, retirer ou mettre à jour un plugin demande un redémarrage.
+- A plugin has no network access. A tool with an external effect can therefore transmit nothing in V1, even with an approved destination. The checks on destinations, confirmation and unknown state are in place, but they would need an egress relay to the approved destinations, which is not written yet.
+- A dedicated account is possible only as root, and that case was not tried.
+- The `server_tools_shell` family exists in policies, but no server tool is exposed to the shell in V1. This right has no effect.
+- The SDK provides for attachments on a call, but the server sends none for now. A plugin receives only its arguments.
+- Adding, removing or updating a plugin requires a restart.
 
-## Pour le développeur
+## For the developer
 
-### Le SDK
+### The SDK
 
-Le SDK est le module Go `github.com/bornholm/lightness/sdk/plugin`, dans `sdk/plugin`. Un plugin n'importe que ce module, jamais les paquets du serveur. Le dépôt n'a pas encore de tag. Un plugin hors du dépôt le référence par une directive `replace`, comme le fait `plugins/go.mod`.
+The SDK is the Go module `github.com/bornholm/lightness/sdk/plugin`, in `sdk/plugin`. A plugin imports only this module, never the server's packages. The repository has no tag yet. A plugin outside the repository references it with a `replace` directive, as `plugins/go.mod` does.
 
 ```
 require github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000000
@@ -160,11 +160,11 @@ require github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000
 replace github.com/bornholm/lightness/sdk/plugin => ../lightness/sdk/plugin
 ```
 
-Le contrat s'appelle `lightness.plugin.v1`. Sa version (`plugin.ContractVersion`, 1) fait partie de la poignée de main. Un serveur qui parle une autre version refuse le plugin avant tout appel.
+The contract is named `lightness.plugin.v1`. Its version (`plugin.ContractVersion`, 1) is part of the handshake. A server that speaks another version refuses the plugin before any call.
 
-### Un premier plugin
+### A first plugin
 
-`plugins/examples/wordcount` est un exemple complet, construit avec le SDK seul.
+`plugins/examples/wordcount` is a complete example, built with the SDK alone.
 
 ```go
 package main
@@ -221,7 +221,7 @@ func main() {
 }
 ```
 
-Construisez un binaire statique, puis calculez son empreinte pour le descripteur.
+Build a static binary, then compute its checksum for the descriptor.
 
 ```sh
 cd plugins
@@ -229,57 +229,57 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/plugins/ ./examples
 sha256sum ../dist/plugins/wordcount
 ```
 
-Un binaire dynamique fonctionne aussi, puisque Landlock laisse lire les bibliothèques système. Un binaire statique ne dépend pas de l'hôte.
+A dynamic binary also works, because Landlock allows reading the system libraries. A static binary does not depend on the host.
 
-Lancé à la main, hors de lightness, le binaire affiche « This binary is a plugin » et s'arrête avec le code 1. Pour l'essayer, déployez-le sur un serveur de développement, ou écrivez un test comme ceux de `plugins/render-pdf/render_test.go`.
+Run by hand, outside lightness, the binary prints "This binary is a plugin" and exits with code 1. To try it, deploy it on a development server, or write a test like the ones in `plugins/render-pdf/render_test.go`.
 
-### Déclarer un outil
+### Declare a tool
 
-`plugin.Serve` reçoit un ou plusieurs `plugin.Tool`. Une déclaration invalide arrête le processus avec un message sur la sortie d'erreur.
+`plugin.Serve` takes one or more `plugin.Tool`. An invalid declaration stops the process with a message on standard error.
 
-| Champ | Effet |
+| Field | Effect |
 |---|---|
-| `Name` | Identifiant qualifié, des mots en minuscules joints par des points, deux au moins (`documents.render_pdf`). Le modèle le voit avec des `_` à la place des points. |
-| `Description` | Ce que l'outil fait, écrit pour le modèle. |
-| `Input` | Schéma JSON des arguments. `nil` accepte tout objet. |
-| `Output` | Schéma JSON du contenu JSON du résultat. `nil` pour un outil qui répond en texte. |
-| `Timeout` | Budget de temps d'un appel. Défaut 30 secondes. |
-| `MaxInputBytes` | Taille maximale des arguments. Défaut 1 Mio. |
-| `MaxOutputBytes` | Taille maximale du résultat et de ses fichiers. Défaut 8 Mio. |
-| `Effects` | Ce que l'outil fait en plus de calculer. |
-| `Handler` | La fonction qui répond aux appels. |
+| `Name` | Qualified identifier, lowercase words joined by dots, at least two (`documents.render_pdf`). The model sees it with `_` in place of the dots. |
+| `Description` | What the tool does, written for the model. |
+| `Input` | JSON Schema of the arguments. `nil` accepts any object. |
+| `Output` | JSON Schema of the result's JSON content. `nil` for a tool that answers in text. |
+| `Timeout` | Time budget of a call. Default 30 seconds. |
+| `MaxInputBytes` | Maximum size of the arguments. Default 1 MiB. |
+| `MaxOutputBytes` | Maximum size of the result and its files. Default 8 MiB. |
+| `Effects` | What the tool does beyond computing. |
+| `Handler` | The function that answers calls. |
 
-Le serveur plafonne les budgets à 10 minutes et 64 Mio. Un outil qui déclare plus fait refuser tout son plugin.
+The server caps budgets at 10 minutes and 64 MiB. A tool that declares more gets its whole plugin refused.
 
-Un nom d'outil appartient au premier plugin qui le déclare. Un second plugin qui déclare le même nom est refusé.
+A tool name belongs to the first plugin that declares it. A second plugin that declares the same name is refused.
 
-### Effets déclarés
+### Declared effects
 
-| Effet | Constante | Sens |
+| Effect | Constant | Meaning |
 |---|---|---|
-| `read` | `plugin.EffectRead` | L'outil lit des données hors de l'appel. |
-| `transmit` | `plugin.EffectTransmit` | L'outil envoie des données hors du serveur. |
-| `modify_external` | `plugin.EffectModifyExternal` | L'outil modifie un système extérieur. |
+| `read` | `plugin.EffectRead` | The tool reads data from outside the call. |
+| `transmit` | `plugin.EffectTransmit` | The tool sends data outside the server. |
+| `modify_external` | `plugin.EffectModifyExternal` | The tool changes an external system. |
 
-Un outil qui ne déclare aucun effet ne fait que calculer sur ce qu'il reçoit. Le serveur ne sait rien d'autre de l'outil que ce qu'il déclare. Un effet non déclaré est donc un effet que l'outil ne doit pas avoir. `transmit` et `modify_external` déclenchent la confirmation humaine et l'exigence d'une destination approuvée. Rappel, en V1 un plugin n'a pas de réseau.
+A tool that declares no effect only computes on what it receives. The server knows nothing about the tool beyond what it declares. An undeclared effect is therefore an effect the tool must not have. `transmit` and `modify_external` trigger human confirmation and the requirement for an approved destination. Remember that in V1 a plugin has no network.
 
-### Répondre à un appel
+### Answer a call
 
-Le `Handler` reçoit un `plugin.Call`. Il contient le nom de l'outil, les arguments déjà validés contre `Input`, et un identifiant de corrélation opaque, qui relie l'appel aux journaux du serveur. `call.Bind(&v)` décode les arguments.
+The `Handler` receives a `plugin.Call`. It holds the tool name, the arguments already validated against `Input`, and an opaque correlation identifier that links the call to the server logs. `call.Bind(&v)` decodes the arguments.
 
-Le résultat est un `plugin.Result`.
+The result is a `plugin.Result`:
 
-- `plugin.Text(s)` répond en texte.
-- `plugin.JSON(v)` répond en JSON. Si l'outil déclare `Output`, la réponse doit le respecter.
-- `Files` ajoute des fichiers produits.
+- `plugin.Text(s)` answers in text.
+- `plugin.JSON(v)` answers in JSON. If the tool declares `Output`, the answer must match it.
+- `Files` adds output files.
 
-Une erreur renvoyée par le `Handler` est montrée au modèle comme l'échec de l'outil. Elle ne doit rien contenir que le modèle ne doive pas lire. Le contexte est annulé quand l'utilisateur arrête le tour ou que le budget de temps expire. Un long calcul doit le surveiller, comme le fait `plugins/render-pdf/main.go`.
+An error returned by the `Handler` is shown to the model as the tool's failure. It must contain nothing the model should not read. The context is cancelled when the user stops the turn or the time budget runs out. A long computation must watch it, as `plugins/render-pdf/main.go` does.
 
-Le plugin ne reçoit ni jeton, ni identifiant d'utilisateur, ni chemin de stockage, ni l'environnement du serveur. Il n'écrit que dans son répertoire de travail éphémère, qui est aussi `TMPDIR`.
+The plugin receives no token, no user identifier, no storage path and not the server's environment. It writes only to its ephemeral working directory, which is also `TMPDIR`.
 
-### Fichiers produits
+### Output files
 
-Un fichier produit a un nom, un type de média et un contenu. Le nom est un nom simple, sans `/`, `\` ni caractère nul, de 255 octets au plus. Le type de média doit être valide. Le serveur refuse un résultat qui ne respecte pas ces règles.
+An output file has a name, a media type and content. The name is a plain name, without `/`, `\` or a null character, of 255 bytes at most. The media type must be valid. The server refuses a result that breaks these rules.
 
 ```go
 result, err := plugin.JSON(map[string]any{"file": name, "pages": pages, "bytes": len(pdf)})
@@ -291,18 +291,18 @@ result.Files = []plugin.File{{Name: name, MediaType: "application/pdf", Content:
 return result, nil
 ```
 
-Le fichier ne va pas directement dans le workspace. Il revient à l'onglet qui a lancé le tour, qui le propose à l'utilisateur. S'il l'enregistre, l'écriture passe par la garde du module WebAssembly avec l'acteur `plugin`. Un fichier existant n'est remplacé que si l'agent en a lu la version actuelle. Tant que l'utilisateur n'enregistre pas, le fichier n'existe que dans l'onglet. Du fichier, le modèle ne reçoit qu'une mention, avec son nom, son type et sa taille.
+The file does not go straight into the workspace. It goes back to the tab that started the turn, which offers it to the user. If the user saves it, the write goes through the WebAssembly module's guard with the `plugin` actor. An existing file is replaced only if the agent has read its current version. Until the user saves it, the file exists only in the tab. The model receives only a mention of the file, with its name, type and size.
 
-### L'outil de référence
+### The reference tool
 
-`plugins/render-pdf` fournit `documents.render_pdf`. Il reçoit du Markdown (titres, paragraphes, listes, gras, italique, code, tableaux simples), un titre facultatif et un format de page, et renvoie un PDF. Il est écrit en Go pur, ne lit aucun fichier, n'ouvre aucune connexion et ne déclare aucun effet. Son budget est de 30 secondes, 1 Mio d'entrée environ et 32 Mio de sortie.
+`plugins/render-pdf` provides `documents.render_pdf`. It takes Markdown (headings, paragraphs, lists, bold, italic, code, simple tables), an optional title and a page size, and returns a PDF. It is written in pure Go, reads no file, opens no connection and declares no effect. Its budget is 30 seconds, about 1 MiB of input and 32 MiB of output.
 
-### Régénérer le contrat
+### Regenerate the contract
 
-Le code gRPC de `sdk/plugin/pluginv1` est commité. Pour le régénérer après une modification de `sdk/plugin/proto/lightness/plugin/v1/plugin.proto`, installez `protoc`, puis lancez `make proto`.
+The gRPC code in `sdk/plugin/pluginv1` is committed. To regenerate it after a change to `sdk/plugin/proto/lightness/plugin/v1/plugin.proto`, install `protoc`, then run `make proto`.
 
 ```sh
 make proto
 ```
 
-Cette cible installe d'abord `protoc-gen-go` et `protoc-gen-go-grpc` dans `GOPATH/bin`.
+This target first installs `protoc-gen-go` and `protoc-gen-go-grpc` into `GOPATH/bin`.

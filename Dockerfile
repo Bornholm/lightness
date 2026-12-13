@@ -17,7 +17,7 @@ USER lightness
 WORKDIR /data
 
 # The database lives in the volume. Everything else comes from LIGHTNESS_*
-# variables: see docs/exploitation.md.
+# variables: see docs/operations.md.
 ENV LIGHTNESS_HTTP_ADDRESS=:3000 \
     LIGHTNESS_STORAGE_DATABASE_DSN=/data/lightness.sqlite
 

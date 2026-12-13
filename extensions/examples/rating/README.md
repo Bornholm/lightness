@@ -1,19 +1,19 @@
-# Échelle de notation : un quatrième type de bloc (AC-12)
+# Rating scale, a fourth block type (AC-12)
 
-Cet exemple ajoute à lightness un bloc que le noyau ne connaît pas : une note de 1 à 5 avec un commentaire facultatif. Il n'utilise que le SDK public (`@lightness/extension-sdk`) et ne touche à aucun fichier du noyau.
+This example adds a block that the lightness core does not know. The block asks for a score from 1 to 5 with an optional comment. The example uses only the public SDK (`@lightness/extension-sdk`) and changes no core file.
 
-Contenu du paquet :
+The package contains these files.
 
-- `manifest.json` : l'outil `ask`, de type `interaction`, bloquant, et le schéma de la réponse (`score` entier de 1 à 5, `comment` facultatif). Le serveur valide chaque réponse contre ce schéma ; une réponse invalide ne reprend pas le tour.
-- `index.html`, `main.js`, `rating.css` : la page du cadre. `main.js` se connecte à l'hôte, rend la demande avec `onInteraction("ask", …)` et répond avec `answer(…)`.
-- `lightness-sdk.js` : le SDK construit, ajouté au paquet par `extensions/build.sh`.
+- `manifest.json` declares the `ask` tool, of kind `interaction` and blocking, and the response schema (`score` an integer from 1 to 5, optional `comment`). The server validates each response against this schema. An invalid response does not resume the turn.
+- `index.html`, `main.js` and `rating.css` make up the frame's page. `main.js` connects to the host, renders the request with `onInteraction("ask", …)` and answers with `answer(…)`.
+- `lightness-sdk.js` is the built SDK, added to the package by `extensions/build.sh`.
 
-Pour l'ajouter à une instance :
+To add it to an instance:
 
-1. `make extensions` produit `dist/extensions/rating.zip` (ou, à la main : copier `sdk/extension/dist/index.js` en `lightness-sdk.js` à côté de `main.js`, puis zipper le contenu du dossier, `manifest.json` à la racine).
-2. Dans `/admin/extensions`, installer le zip, puis approuver sa capacité `interactions`.
-3. Dans la politique du rôle concerné, ajouter `rating` à `extensions.allow`. Les autres rôles ne voient ni le bloc ni l'outil `rating_ask`.
+1. Run `make extensions`, which produces `dist/extensions/rating.zip`. To do it by hand, copy `sdk/extension/dist/index.js` to `lightness-sdk.js` next to `main.js`, then zip the folder's content with `manifest.json` at the root.
+2. In `/admin/extensions`, install the zip, then approve its `interactions` capability.
+3. In the policy of the relevant role, add `rating` to `extensions.allow`. Other roles see neither the block nor the `rating_ask` tool.
 
-Le modèle voit alors l'outil `rating_ask`. Si l'extension est retirée ou désactivée, les demandes déjà posées restent dans la conversation : le noyau les affiche avec son rendu de secours et permet d'annuler celle qui attend.
+The model then sees the `rating_ask` tool. If the extension is removed or disabled, the requests already asked stay in the conversation. The core displays them with its fallback rendering and lets the user cancel the pending one.
 
-Avec le serveur de développement, le mot « notation » dans un message déclenche l'outil.
+With the development server, the word "notation" in a message triggers the tool.

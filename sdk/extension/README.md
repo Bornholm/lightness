@@ -1,12 +1,12 @@
 # @lightness/extension-sdk
 
-Le SDK public des extensions Web de lightness. Une extension s'exécute dans un cadre isolé (`<iframe sandbox="allow-scripts">`, sans `allow-same-origin`) : origine opaque, aucun cookie, aucun accès au document de l'application, aucun réseau. Tout ce qu'elle fait passe par des messages que l'hôte vérifie. Ce module enveloppe ce protocole.
+The public SDK for lightness web extensions. An extension runs in an isolated frame (`<iframe sandbox="allow-scripts">`, without `allow-same-origin`). The frame has an opaque origin, no cookie, no access to the application document and no network. Everything the extension does goes through messages that the host checks. This module wraps that protocol.
 
-Construction : `npm install && npm run build` (ou `make sdk-extension` à la racine du dépôt) produit `dist/index.js`, un module ESM sans dépendance, et ses types. Une extension l'embarque dans son paquet, par exemple sous le nom `lightness-sdk.js`.
+To build it, run `npm install && npm run build`, or `make sdk-extension` at the repository root. The build produces `dist/index.js`, an ESM module with no dependency, and its types. An extension ships it in its package, for example as `lightness-sdk.js`.
 
-## Paquet
+## Package
 
-Une archive zip avec `manifest.json` à la racine, la page d'entrée et ses fichiers :
+A package is a zip archive with `manifest.json` at its root, the entry page and its files. For example:
 
 ```json
 {
@@ -31,36 +31,36 @@ Une archive zip avec `manifest.json` à la racine, la page d'entrée et ses fich
 }
 ```
 
-- `id` : 2 à 32 caractères, minuscules et chiffres. Le modèle voit les outils sous le nom `<id>_<outil>`.
-- `tools[].kind` : `local` (l'outil s'exécute dans le cadre de l'extension, capacité `tools`) ou `interaction` (une demande affichée dans la conversation, capacité `interactions`). Une interaction `blocking` fait attendre le tour et doit dire quel schéma la réponse respecte : `response_schema`, où `{"$args": "/chemin/*/x"}` est remplacé par les valeurs trouvées dans les arguments de l'appel, ou `response_schema_from`, le chemin d'un argument qui contient lui-même le schéma.
-- `panels`, `menus`, `actions` : `{ id, title, slot?, exclusive? }`. Emplacements de panneau : `files` et `terminal` (ceux du noyau, qu'un panneau `exclusive` remplace), `side` (emplacement libre, valeur par défaut). Un emplacement exclusif demandé par plusieurs extensions va à la priorité la plus haute, réglée dans l'administration.
-- `renderers` : `[{ "tool": "write_file" }]` ou `[{ "role": "assistant" }]`, pour afficher autrement un résultat d'outil ou un message.
-- `compaction: true` : l'extension résume la partie ancienne de la conversation.
-- `viewers` : `[{ "id": "pdf", "title": "PDF", "suffixes": [".pdf"] }]`, capacité `viewers`. L'éditeur ouvre dans le cadre de l'extension les fichiers dont le nom finit par l'un des suffixes, sans tenir compte de la casse. Un suffixe s'écrit en minuscules et commence par un point. Si plusieurs extensions déclarent le même suffixe, la priorité la plus haute l'emporte.
-- `instructions` : un texte de 4 000 caractères au plus, ajouté aux instructions de l'agent après `AGENTS.md`. Capacité `context`.
-- `context_files` : jusqu'à 4 chemins relatifs du workspace, comme `["MEMORY.md"]`. Le serveur ajoute le contenu publié de chacun aux instructions de l'agent, 16 Kio au plus par fichier. Un fichier absent est ignoré. Capacité `context`. Ces textes guident l'agent sans lui donner de droit.
+- `id` has 2 to 32 characters, lowercase letters and digits. The model sees the tools as `<id>_<tool>`.
+- `tools[].kind` is `local` or `interaction`. A `local` tool runs in the extension's frame and needs the `tools` capability. An `interaction` tool is a request shown in the conversation and needs the `interactions` capability. A `blocking` interaction makes the turn wait, and must state which schema the response follows. It uses either `response_schema`, where `{"$args": "/path/*/x"}` is replaced by the values found in the call's arguments, or `response_schema_from`, the path of an argument that holds the schema itself.
+- `panels`, `menus` and `actions` take `{ id, title, slot?, exclusive? }`. The panel slots are `files` and `terminal`, which belong to the core and which an `exclusive` panel replaces, and `side`, a free slot and the default. When several extensions request an exclusive slot, it goes to the highest priority, which you set in the administration.
+- `renderers` takes `[{ "tool": "write_file" }]` or `[{ "role": "assistant" }]`, to display a tool result or a message in another way.
+- `compaction: true` makes the extension summarize the older part of the conversation.
+- `viewers` takes `[{ "id": "pdf", "title": "PDF", "suffixes": [".pdf"] }]` and needs the `viewers` capability. The editor opens files whose name ends with one of the suffixes in the extension's frame, ignoring case. A suffix is lowercase and starts with a dot. If several extensions declare the same suffix, the highest priority wins.
+- `instructions` is a text of at most 4,000 characters, added to the agent's instructions after `AGENTS.md`. It needs the `context` capability.
+- `context_files` lists up to 4 relative workspace paths, such as `["MEMORY.md"]`. The server adds the published content of each file to the agent's instructions, at most 16 KiB per file. It skips a missing file. It needs the `context` capability. These texts guide the agent without granting it any right.
 
-Le serveur sert les fichiers avec une CSP qui interdit tout réseau et tout script en ligne : chaque script est un fichier, chargé par `<script type="module" src="…">`. Pas de CDN, pas de police distante.
+The server serves the files with a CSP that blocks all network access and all inline scripts. Each script is a file, loaded with `<script type="module" src="…">`. No CDN, no remote font.
 
-L'administrateur installe le paquet (`/admin/extensions`), approuve ses capacités, puis la politique d'un rôle l'autorise (`extensions.allow`). Une version qui demande une capacité nouvelle repasse par l'approbation.
+The administrator installs the package (`/admin/extensions`) and approves its capabilities. A role's policy then allows it (`extensions.allow`). A version that requests a new capability goes through approval again.
 
-## Capacités
+## Capabilities
 
-| Capacité | Ce qu'elle permet |
+| Capability | What it allows |
 | --- | --- |
-| `interactions` | rendre et clore les demandes de ses outils `interaction` |
-| `tools` | traiter ses outils `local` |
-| `compaction` | proposer un résumé de la conversation |
-| `panels`, `menus`, `actions` | ses panneaux, entrées de menu, actions de la barre |
-| `renderers` | ses rendus de résultats d'outils et de messages |
-| `files.read` | lire et lister les fichiers du workspace |
-| `files.write` | écrire un fichier, avec l'origine `plugin` : un fichier existant doit avoir été lu par l'agent dans sa version actuelle |
-| `conversation.read` | lire les messages de la conversation |
-| `viewers` | ses afficheurs de fichiers dans l'éditeur |
-| `preview` | obtenir l'adresse d'aperçu d'un fichier publié avec `files.preview` |
-| `context` | ses `instructions` et ses `context_files` dans les instructions de l'agent |
+| `interactions` | render and close the requests of its `interaction` tools |
+| `tools` | handle its `local` tools |
+| `compaction` | propose a summary of the conversation |
+| `panels`, `menus`, `actions` | its panels, menu entries and bar actions |
+| `renderers` | its renderers for tool results and messages |
+| `files.read` | read and list workspace files |
+| `files.write` | write a file, with the origin `plugin`. The agent must have read the current version of an existing file. |
+| `conversation.read` | read the conversation's messages |
+| `viewers` | its file viewers in the editor |
+| `preview` | get the preview address of a published file with `files.preview` |
+| `context` | its `instructions` and `context_files` in the agent's instructions |
 
-Un appel dont la capacité n'a pas été approuvée est refusé avec le code `capability_denied`.
+A call whose capability was not approved is rejected with the code `capability_denied`.
 
 ## API
 
@@ -70,63 +70,63 @@ import { connect } from "./lightness-sdk.js";
 const lightness = await connect();
 lightness.context.mode; // "background" | "interaction" | "panel" | "renderer" | "viewer"
 
-// Une demande de la conversation. render est rappelée à chaque changement
-// (réponse acceptée, annulation, réponse refusée) : elle redessine tout.
+// A conversation request. render is called back on each change
+// (response accepted, cancellation, response rejected). It redraws everything.
 lightness.onInteraction("ask", (interaction, view) => {
   // interaction.request, interaction.status, interaction.response, view.error
 });
-await lightness.answer({ selected: ["pdf"] }); // rejette avec le code invalid_response si le serveur refuse
+await lightness.answer({ selected: ["pdf"] }); // rejects with the code invalid_response if the server refuses
 await lightness.cancel();
 
 lightness.registerTool("count", async (args) => ({ content: "3" }));
 lightness.onCompaction(async (request) => "résumé…");
-lightness.panel("notes", (panel) => { /* dessine le panneau */ });
+lightness.panel("notes", (panel) => { /* draws the panel */ });
 lightness.renderer("write_file", (data) => { /* data.call, data.result */ });
 lightness.onAction("export", async () => ({ notice: "Exporté." }));
 lightness.onMenu("aide", () => {});
-// Un afficheur. render est appelée à l'ouverture du fichier, puis à chaque
-// événement file, quand le fichier change ou qu'une révision est publiée.
+// A viewer. render is called when the file opens, then on each
+// file event, when the file changes or a revision is published.
 lightness.viewer("pdf", async (file) => {
-  const bytes = await lightness.files.readBytes(file.path); // Uint8Array, 16 Mio au plus
+  const bytes = await lightness.files.readBytes(file.path); // Uint8Array, 16 MiB at most
 });
 
 await lightness.files.read("notes.md");
 await lightness.files.list("docs");
 await lightness.files.write("notes.md", "…");
-await lightness.files.preview("site/index.html"); // "/preview/<jeton>/site/index.html"
-lightness.files.onChange(() => { /* un panneau relit ses fichiers après chaque publication */ });
+await lightness.files.preview("site/index.html"); // "/preview/<token>/site/index.html"
+lightness.files.onChange(() => { /* a panel reloads its files after each publication */ });
 await lightness.conversation.read();
 
-lightness.resize(); // la hauteur du cadre suit aussi le document tout seul
+lightness.resize(); // the frame height also follows the document on its own
 ```
 
-Le même fichier d'entrée sert tous les cadres de l'extension : un cadre caché d'arrière-plan (outils, compaction, menus, actions) et un cadre par chose affichée (chaque demande, chaque panneau, chaque rendu). Enregistrez tous les gestionnaires dès le chargement ; le SDK n'appelle que ceux qui concernent le cadre.
+The same entry file serves all of the extension's frames. There is one hidden background frame (tools, compaction, menus, actions) and one frame per displayed item (each request, each panel, each renderer). Register all handlers at load time. The SDK calls only the ones that concern the frame.
 
-Un cadre affiché doit avoir rendu son contenu dans les 5 secondes, sinon le noyau affiche la demande lui-même (rendu de secours) et propose de l'annuler. Un afficheur qui manque ce délai laisse l'éditeur afficher le fichier comme sans extension.
+A displayed frame must render its content within 5 seconds. Otherwise the core displays the request itself (fallback rendering) and offers to cancel it. When a viewer misses this deadline, the editor displays the file as it would without an extension.
 
-Un afficheur remplit la zone de l'éditeur. Il ne demande pas de hauteur, et le SDK n'en envoie pas en mode `viewer`.
+A viewer fills the editor area. It does not request a height, and the SDK sends none in `viewer` mode.
 
-`files.preview` rend une adresse relative à la racine de l'instance, sous laquelle le serveur sert la dernière révision publiée du workspace. Ouvrez-la dans un `<iframe sandbox="allow-scripts">`, où la page tourne sans origine, sans réseau et sans formulaire. Elle ne montre pas les modifications que l'onglet n'a pas encore publiées. Rechargez-la à l'événement `file`. Le cadre de l'extension ne peut afficher que des adresses de l'instance (`frame-src 'self'`).
+`files.preview` returns an address relative to the instance root, under which the server serves the latest published revision of the workspace. Open it in an `<iframe sandbox="allow-scripts">`, where the page runs with no origin, no network and no forms. It does not show changes that the tab has not published yet. Reload it on the `file` event. The extension's frame can display only addresses of the instance (`frame-src 'self'`).
 
-Le cadre n'a pas `allow-forms` : l'événement `submit` d'un formulaire n'arrive jamais. Gardez `<form>` pour la sémantique et réagissez au clic du bouton et à Entrée.
+The frame lacks `allow-forms`, so a form's `submit` event never fires. Keep `<form>` for semantics, and react to the button click and to Enter.
 
-## Protocole (version 1)
+## Protocol (version 1)
 
-Messages `postMessage` de la forme `{ "lightness": 1, "type": …, … }`, entre le cadre et la fenêtre parente. L'hôte n'écoute que les cadres qu'il a créés (`event.source`) et d'origine opaque (`"null"`).
+The frame and the parent window exchange `postMessage` messages of the form `{ "lightness": 1, "type": …, … }`. The host listens only to frames it created (`event.source`) that have an opaque origin (`"null"`).
 
-| Sens | Type | Contenu |
+| Direction | Type | Content |
 | --- | --- | --- |
-| cadre vers hôte | `hello` | `{ sdk }` ; l'hôte répond `welcome` |
-| hôte vers cadre | `welcome` | `{ context: { extension, version, sdk, capabilities, mode, interaction?, panel?, renderer?, viewer? } }`, où `viewer` vaut `{ id, title, path }` |
-| cadre vers hôte | `request` | `{ id, method, params }` : `files.read`, `files.list`, `files.write`, `files.readBytes` (rend du base64), `files.preview`, `conversation.read`, `interaction.answer`, `interaction.cancel` |
-| hôte vers cadre | `response` | `{ id, ok, result }` ou `{ id, ok: false, error: { code, message } }` |
-| hôte vers cadre | `call` | `{ id, method, params }` : `tool { name, arguments }`, `compaction { request }`, `action { id }`, `menu { id }` |
-| cadre vers hôte | `result` | `{ id, ok, result }` ou `{ id, ok: false, error }` |
-| hôte vers cadre | `event` | `{ name: "interaction", data }` quand la demande change |
-| hôte vers cadre | `event` | `{ name: "theme", data }` quand le thème change : `"light"` ou `"dark"` |
-| hôte vers cadre | `event` | `{ name: "file", data: { path } }` quand le fichier d'un afficheur change ou qu'une révision est publiée |
-| hôte vers cadre | `event` | `{ name: "files" }` quand une révision est publiée, pour les panneaux d'une extension qui a `files.read` |
-| cadre vers hôte | `ready` | le contenu est rendu |
-| cadre vers hôte | `resize` | `{ height }`, bornée par l'hôte entre 32 et 1200 pixels, ignorée pour un afficheur |
+| frame to host | `hello` | `{ sdk }`. The host replies with `welcome`. |
+| host to frame | `welcome` | `{ context: { extension, version, sdk, capabilities, mode, interaction?, panel?, renderer?, viewer? } }`, where `viewer` is `{ id, title, path }` |
+| frame to host | `request` | `{ id, method, params }`, where `method` is `files.read`, `files.list`, `files.write`, `files.readBytes` (returns base64), `files.preview`, `conversation.read`, `interaction.answer` or `interaction.cancel` |
+| host to frame | `response` | `{ id, ok, result }` or `{ id, ok: false, error: { code, message } }` |
+| host to frame | `call` | `{ id, method, params }`, where the method is `tool { name, arguments }`, `compaction { request }`, `action { id }` or `menu { id }` |
+| frame to host | `result` | `{ id, ok, result }` or `{ id, ok: false, error }` |
+| host to frame | `event` | `{ name: "interaction", data }` when the request changes |
+| host to frame | `event` | `{ name: "theme", data }` when the theme changes, with `"light"` or `"dark"` |
+| host to frame | `event` | `{ name: "file", data: { path } }` when a viewer's file changes or a revision is published |
+| host to frame | `event` | `{ name: "files" }` when a revision is published, for the panels of an extension that has `files.read` |
+| frame to host | `ready` | the content is rendered |
+| frame to host | `resize` | `{ height }`, clamped by the host between 32 and 1200 pixels, ignored for a viewer |
 
-Un cadre de demande ne peut répondre qu'à la demande qu'il affiche, et seulement tant qu'elle attend.
+A request frame can answer only the request it displays, and only while that request is pending.

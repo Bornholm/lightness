@@ -18,9 +18,9 @@ sha256sum ../dist/plugins/wordcount
 
 ## Deploy
 
-The operator copies the binary to the server, out of reach of the account
-that runs lightness for writing, and drops a descriptor in
-`LIGHTNESS_PLUGINS_DIR`, for instance `wordcount.yaml`:
+The operator copies the binary to the server, into a directory that the
+account running lightness cannot write to. The operator then drops a
+descriptor in `LIGHTNESS_PLUGINS_DIR`, for instance `wordcount.yaml`:
 
 ```yaml
 id: wordcount
@@ -34,14 +34,14 @@ limits:
 
 At its next start, lightness checks the checksum and the contract version,
 launches the plugin in its isolation and reads its tools. The tool then
-appears in the administration, disabled: an administrator enables it per role,
-for the agent. The tool declares no external
-effect, so no destination and no confirmation are needed.
+appears in the administration interface, disabled. An administrator enables it
+per role, for the agent. The tool declares no external effect, so it needs no
+destination and no confirmation.
 
 ## What the plugin sees
 
 A call carries the validated arguments (`{"text": "..."}`), the files
 explicitly attached to it, and an opaque correlation identifier. The plugin
 never receives a token, a user identifier, a storage path or the environment
-of the server, has no network and can only write to its ephemeral working
+of the server. It has no network and can write only to its ephemeral working
 directory.

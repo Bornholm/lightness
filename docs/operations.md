@@ -1,0 +1,392 @@
+# Operations
+
+This document describes how to configure and run a lightness instance. It follows the code of the current V1. Known gaps with the plan are flagged where they matter.
+
+## Overview
+
+`bin/lightness` is a single binary. It serves the admin pages, the API, the workspace application and the WebAssembly module, all embedded. The default command is `serve`. The maintenance commands (`backup`, `restore`, `verify`) are described in [backup.md](backup.md).
+
+```sh
+bin/lightness help
+```
+
+The process listens over plain HTTP. TLS terminates on a reverse proxy (see [Reverse proxy](#reverse-proxy)). The `GET /healthz` route answers `ok` when the database responds, and 503 otherwise.
+
+## Environment variables
+
+All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid value stops startup with a `[FATAL]` message.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `LIGHTNESS_HTTP_ADDRESS` | `:3000` | Listen address of the HTTP server. |
+| `LIGHTNESS_HTTP_BASE_URL` | `http://localhost:3000` | Public URL of the instance, absolute. OAuth2 callback addresses are built from it, never from the request. If it starts with `https://`, cookies carry the `Secure` attribute. A trailing slash is removed. |
+| `LIGHTNESS_STORAGE_DATABASE_DSN` | `data/lightness.sqlite` | Application database. A SQLite file path, or a `postgres://` or `postgresql://` URL. |
+| `LIGHTNESS_SESSION_TTL` | `12h` | Session lifetime, in Go duration format (`30m`, `8h`, `72h`). |
+| `LIGHTNESS_LOGGER_LEVEL` | `info` | Log level, one of `debug`, `info`, `warn` and `error`. An unknown value falls back to `info`. |
+| `LIGHTNESS_LOGGER_FORMAT` | `text` | `json` for JSON logs, any other value for text. Logs go to standard error. |
+| `LIGHTNESS_BOOTSTRAP_ADMINS` | empty | Comma-separated email addresses that get the `admin` role whatever the affiliation rules say. |
+| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens. Needed only for providers in user token mode. |
+| `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
+| `LIGHTNESS_DEFAULT_EXTENSIONS` | `true` | Installs and approves at startup the Web extensions shipped with the binary. See [extensions.md](extensions.md#built-in-extensions). |
+| `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
+| `LIGHTNESS_IDPS` | empty | Comma-separated names of the identity providers. |
+| `LIGHTNESS_IDP_<NAME>_TYPE` | `oidc` | `oidc` or `github`. |
+| `LIGHTNESS_IDP_<NAME>_LABEL` | the name | Text of the sign-in button. |
+| `LIGHTNESS_IDP_<NAME>_ISSUER` | empty | OIDC issuer URL. Required for the `oidc` type, ignored for `github`. |
+| `LIGHTNESS_IDP_<NAME>_CLIENT_ID` | empty | OAuth2 client ID. Required. |
+| `LIGHTNESS_IDP_<NAME>_CLIENT_SECRET_REF` | empty | Secret reference to the client secret. |
+| `LIGHTNESS_IDP_<NAME>_SCOPES` | `openid,profile,email` | Comma-separated requested scopes. `oidc` type only. |
+
+Without an identity provider, the server starts and writes a warning to its logs. The sign-in page then says that nobody can sign in.
+
+## Secret references
+
+Neither the configuration nor the database holds a secret. They hold references, which the server resolves when it needs them. There are two forms.
+
+- `env:NAME` reads the environment variable `NAME`. A missing variable is an error.
+- `file:/path` reads the file. Trailing line endings are removed.
+
+```sh
+install -m 600 -o lightness /dev/null /etc/lightness/forge-client-secret
+printf '%s' "secret-du-client" > /etc/lightness/forge-client-secret
+export LIGHTNESS_IDP_FORGE_CLIENT_SECRET_REF=file:/etc/lightness/forge-client-secret
+```
+
+The same references serve for LLM provider keys and storage location credentials. The admin forms reject a value that is not of the form `env:` or `file:`. The client secret of an identity provider is read at startup. The others are read on each use, so a changed file applies without a restart.
+
+The user token encryption key is 32 bytes, written as 64 hexadecimal digits.
+
+```sh
+openssl rand -hex 32 > /etc/lightness/token-key
+chmod 600 /etc/lightness/token-key
+export LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF=file:/etc/lightness/token-key
+```
+
+If you lose this key, the tokens already stored become unreadable. Users will have to link their account to the provider again.
+
+## Identity providers
+
+Each name listed in `LIGHTNESS_IDPS` reads its `LIGHTNESS_IDP_<NAME>_*` variables. The name is uppercased, and `-` or `.` become `_`. So `ma-forge` reads `LIGHTNESS_IDP_MA_FORGE_*`. Several providers can coexist, each with its own button.
+
+The callback address to register with the provider is `<LIGHTNESS_HTTP_BASE_URL>/auth/<name>/callback`, with the name in lowercase.
+
+Sign-in uses the authorization code flow with PKCE and `state`. The `oidc` type adds a `nonce` and checks the ID token. A person is identified by the issuer and subject pair, never by their email. The email serves only for affiliation, and only if the provider has verified it. An unverified email matches no rule.
+
+OIDC discovery happens at the first sign-in, not at startup. An unreachable provider therefore does not prevent the server from starting.
+
+### Gitea
+
+In Gitea, create an OAuth2 application (user or organization settings, Applications section). Set the callback address to `https://lightness.exemple.fr/auth/forge/callback` and keep the client confidential.
+
+```sh
+export LIGHTNESS_IDPS=forge
+export LIGHTNESS_IDP_FORGE_LABEL="Forge de l'organisation"
+export LIGHTNESS_IDP_FORGE_ISSUER=https://forge.exemple.fr/
+export LIGHTNESS_IDP_FORGE_CLIENT_ID=identifiant-donne-par-gitea
+export LIGHTNESS_IDP_FORGE_CLIENT_SECRET_REF=file:/etc/lightness/forge-client-secret
+```
+
+The issuer must match the `issuer` field of the discovery document character for character. Check it before you configure.
+
+```sh
+curl -s https://forge.exemple.fr/.well-known/openid-configuration | jq -r .issuer
+```
+
+Depending on its version, Gitea puts the email only in the `userinfo` response. lightness reads it when the ID token has no email or no `email_verified` flag.
+
+### GitLab, Google and other OIDC providers
+
+The `oidc` type covers any provider that publishes a discovery document. Only the issuer and the client change.
+
+```sh
+export LIGHTNESS_IDPS=gitlab,google
+export LIGHTNESS_IDP_GITLAB_ISSUER=https://gitlab.com
+export LIGHTNESS_IDP_GITLAB_CLIENT_ID=identifiant-gitlab
+export LIGHTNESS_IDP_GITLAB_CLIENT_SECRET_REF=env:GITLAB_CLIENT_SECRET
+export LIGHTNESS_IDP_GOOGLE_ISSUER=https://accounts.google.com
+export LIGHTNESS_IDP_GOOGLE_CLIENT_ID=identifiant-google
+export LIGHTNESS_IDP_GOOGLE_CLIENT_SECRET_REF=env:GOOGLE_CLIENT_SECRET
+```
+
+For GitLab, the application must have the `openid`, `profile` and `email` scopes. For a self-hosted GitLab instance or a Keycloak, the issuer is the URL of the instance or realm, as given by the `issuer` field of the discovery document.
+
+### GitHub
+
+GitHub speaks only OAuth2. The `github` type needs neither issuer nor scopes.
+
+```sh
+export LIGHTNESS_IDPS=github
+export LIGHTNESS_IDP_GITHUB_TYPE=github
+export LIGHTNESS_IDP_GITHUB_LABEL=GitHub
+export LIGHTNESS_IDP_GITHUB_CLIENT_ID=identifiant-de-l-application-oauth
+export LIGHTNESS_IDP_GITHUB_CLIENT_SECRET_REF=file:/etc/lightness/github-client-secret
+```
+
+Create an OAuth App in the GitHub developer settings, with the callback URL `https://lightness.exemple.fr/auth/github/callback`. lightness requests the `read:user` and `user:email` scopes. The stored issuer is `https://github.com`, and the subject is the numeric account ID. Only the primary address counts, with its verification status. A verified secondary address does not open the affiliation of its domain.
+
+The `github` type targets github.com. GitHub Enterprise Server addresses cannot be set through environment variables.
+
+## First administrator and recovery
+
+The only built-in role is `admin`. It gives access to the `/admin` pages. The administrator creates the other roles.
+
+`LIGHTNESS_BOOTSTRAP_ADMINS` gives the `admin` role to specific addresses, provided the identity provider has verified them. These addresses take precedence over the affiliation rules. This is how you get into a new instance, and how you regain control after rules that lock everyone out. If you remove an address from the variable and restart, that address loses the role on its next request.
+
+The `admin` role follows policies like any other role. As long as no policy is published for it, an administrator can administer but cannot create a workspace or choose a model.
+
+## Database
+
+The application database holds users, sessions, rules, policies, the LLM catalog, workspaces and their revisions, conversations, extensions and the audit log. Workspace files live in the storage locations, not in the database.
+
+### SQLite
+
+SQLite is the default. The path can be relative to the current directory. The parent directory is created with `0750` permissions. The database opens in WAL mode, with foreign keys on and a single connection. The `-wal` and `-shm` files next to the database are part of it.
+
+```sh
+export LIGHTNESS_STORAGE_DATABASE_DSN=/var/lib/lightness/lightness.sqlite
+```
+
+### PostgreSQL
+
+A DSN that starts with `postgres://` or `postgresql://` selects PostgreSQL. The database must exist. The account must be able to create tables.
+
+```sh
+export LIGHTNESS_STORAGE_DATABASE_DSN='postgres://lightness@db.exemple.fr:5432/lightness?sslmode=verify-full'
+```
+
+The password can come from `~/.pgpass` or `PGPASSWORD` instead of the URL.
+
+### Schema
+
+Every command (`serve`, `backup`, `restore`, `verify`) creates and updates the schema when it opens the database. There is no `migrate` command. The update adds tables and columns. It does not remove any.
+
+## Storage locations
+
+A storage location is a place where workspace files live. The administrator manages them in `/admin/storages`. A location has a name, a connector type, a configuration, an optional quota and an enabled or disabled state. The type cannot change after creation.
+
+| Type | Field | Required | Purpose |
+|---|---|---|---|
+| `local-server` | `root` | yes | Directory on the server, created with `0750` permissions. |
+| `s3` | `endpoint` | yes | Host and port, without scheme, for example `s3.exemple.fr:9000`. |
+| `s3` | `bucket` | yes | Existing bucket. lightness does not create it. |
+| `s3` | `prefix` | no | Key prefix reserved for lightness, to share a bucket. |
+| `s3` | `region` | no | Service region. |
+| `s3` | `secure` | no | `false` for HTTP. Any other value, or no value, gives HTTPS. |
+| `s3` | `access_key_ref` | yes | Secret reference to the access key. |
+| `s3` | `secret_key_ref` | yes | Secret reference to the secret key. |
+| `webdav` | `url` | yes | URL of the collection reserved for lightness. It is created on the first write if it does not exist. |
+| `webdav` | `username` | no | User, for Basic authentication. |
+| `webdav` | `password_ref` | no | Secret reference to the password. |
+
+The quota, in bytes, caps a workspace on this location. Zero leaves the limit to the policy.
+
+After saving, run the diagnostic. It writes, publishes, reads back and then deletes a test object. The failure message names the host or path at fault, never the credentials.
+
+You cannot delete a location that still holds workspaces. Disable it instead. Deleting a location does not touch its content.
+
+In a location, each workspace lives under `ws/<id>/`. Contents are stored by SHA-256 hash in `objects/`, pending uploads in `staging/` and a copy of each manifest in `revisions/`. Deleting a workspace first makes it inaccessible in the database, then cleans up the connector. A failed cleanup shows in `/admin/storages`, where the administrator can retry it.
+
+Who can create a workspace on a location is set in the policies, resource `storages`.
+
+## LLM providers and models
+
+You manage the catalog in `/admin/llm`. A provider has a name, a type, a base URL, an authentication mode and a state. The available types come from the genai library. They are `openai`, `openai-responses`, `mistral`, `openrouter`, `anthropic` and `gemini`. The `openai` type fits any OpenAI-compatible API.
+
+There are two authentication modes.
+
+- `api_key` uses an instance key, given by a secret reference.
+- With `user_token`, each user links their own account through an OAuth2 flow with PKCE, and the relay sends their access token as `Authorization: Bearer`. This mode exists only for `openai`, `openai-responses`, `mistral` and `openrouter`. It requires `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`.
+
+In `user_token` mode, the provider declares an OAuth2 client separate from the sign-in one. It gives an issuer with discovery or both the authorization and token URLs, the client ID, a reference to its secret, an audience and scopes. The audience goes into the `audience` and `resource` parameters of the authorization request. The callback address to register is `<LIGHTNESS_HTTP_BASE_URL>/llm/<provider id>/callback`. The ID is shown under the provider name once the provider is saved. The lightness sign-in token is never sent to the LLM provider.
+
+A model belongs to a provider. It has the name the provider gives it, a label, a context window and a maximum output smaller than the window. The window is used to compute compaction. A model shows up for a user only if their role's policy allows it, resource `models`. A disabled provider or model is no longer offered, and a send that targets it is rejected with the `model_not_allowed` error. There is never a fallback to another model.
+
+The relay rejects any redirect from the provider to an origin other than its base URL.
+
+## Affiliations
+
+Affiliation rules decide who gets in, and with which role. You manage them in `/admin/affiliations`.
+
+- A rule has a selector, either an exact email address or an exact domain. A domain does not cover its subdomains.
+- An active rule grants a role. An inactive rule explicitly denies.
+- Rules are ordered. The first one that matches decides. If none matches, access is denied.
+- An email the identity provider has not verified matches nothing.
+
+The administrator edits a draft, simulates it on an address, then publishes it. When a deny rule hides a lower rule that would have granted access, the simulation flags it. A published version also applies to open sessions, from their next request. Each protected request re-evaluates affiliation and policies.
+
+## Roles and policies
+
+You create roles in `/admin/policies`. A role ID is made of lowercase letters, digits, `-` and `_`. Deleting a role does not fix the affiliation rules that point to it.
+
+A policy is a versioned document, for the instance or for a role. Like affiliations, it goes through a draft and then a publication. It carries an allow list and a deny list per resource family, and execution limits.
+
+| Document key | Resource | Expected IDs |
+|---|---|---|
+| `models` | LLM models | catalog IDs (checkboxes) |
+| `storages` | storage locations | location IDs (checkboxes) |
+| `templates` | workspace templates | template keys (checkboxes) |
+| `tools` | core tools | `shell_exec`, `read_file`, `write_file`, `list_dir`, `load_skill` |
+| `shell_commands` | shell commands | command names, for both the agent and the terminal |
+| `extensions` | Web extensions | extension IDs |
+| `server_tools_agent` | server tools offered to the agent | qualified IDs, for example `documents.render_pdf` |
+| `server_tools_shell` | server tools exposed to the shell | no effect in V1 |
+
+Lists without checkboxes take one value per line. `*` in an allow list grants the whole family.
+
+### Evaluation order
+
+For a given resource, the engine decides in a fixed order.
+
+1. A deny in the instance policy refuses (`instance_deny`).
+2. Without a published policy for the role, everything is refused (`no_role`).
+3. A deny in the role policy refuses (`role_deny`).
+4. A resource missing from the role's allow list is refused (`role_not_allowed`).
+5. A workspace template that restricts the family refuses what it does not list (`template_restricted`).
+6. Otherwise, the resource is allowed.
+
+The instance policy only denies and caps. Its allow list is not read. A refusal carries the reference of the policy that decided, for example `instance@3` or `role:analyste@7`, without showing its content.
+
+### Shell commands
+
+An empty allow list allows no command. `*` allows them all, except denied commands. Instance and role denies add up.
+
+### Execution limits
+
+| Field | Default | Effect |
+|---|---|---|
+| `script_timeout_ms` | 10,000 | Maximum duration of a script. |
+| `max_commands` | 1,000 | Number of commands per script. |
+| `max_output_bytes` | 262,144 (256 KiB) | Output per stream. |
+| `max_file_bytes` | 16,777,216 (16 MiB) | Size of a file. |
+| `max_files` | 5,000 | Number of files in a workspace. |
+| `max_workspace_bytes` | 268,435,456 (256 MiB) | Total size of a workspace. |
+
+Zero means "not set here". The role replaces the defaults it sets. The instance caps the result.
+
+### Example
+
+An instance that denies `curl` to everyone, and an `analyste` role that uses one model, one location, the core tools and a few commands.
+
+- The instance policy denies `curl` in `shell_commands` and sets `script_timeout_ms` to 30,000.
+- The `analyste` role policy checks one model in `models` and one location in `storages`. It allows `*` in `tools`, `cat`, `grep`, `sed`, `sort`, `head` and `wc` in `shell_commands`, and `documents.render_pdf` in `server_tools_agent`.
+
+### Workspace templates and skills
+
+You publish workspace templates in `/admin/templates`, in JSON format. A published template is immutable. It provides initial files, required or optional dependencies, a suggested LLM model and restrictions. Restrictions are indexed by resource family (`model`, `storage`, `tool`, `shell_command`, `extension`, `server_tool_agent`, `server_tool_shell`, `template`) and can only restrict what the role grants.
+
+You publish administered skills in `/admin/skills`. The agent sees them under the ID `admin:<key>@<version>` and loads them on demand with the `load_skill` tool.
+
+## Where data goes
+
+Three destinations receive user data, and only these three.
+
+- The workspace's storage location receives the saved files.
+- The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned.
+- A server tool receives the arguments of its call. It receives no token, no user ID and no storage path.
+
+The application database keeps the conversation and the metadata.
+
+## HTTP security
+
+Every response carries these headers.
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+```
+
+When `LIGHTNESS_HTTP_BASE_URL` starts with `https://`, the server adds `Strict-Transport-Security: max-age=31536000`.
+
+Web extension files get their own, stricter policy (see [extensions.md](extensions.md)).
+
+The session is an opaque `lightness_session` cookie, `HttpOnly`, `SameSite=Lax`, and `Secure` when the base URL uses HTTPS. The database stores only a hash of the cookie. Every write request requires the session's CSRF token. A request that the browser flags as coming from another site (`Sec-Fetch-Site`) is rejected. The admin pages answer 404 to anyone who is not an administrator.
+
+## Audit log
+
+The audit log is in the database, table `audit_entries`. The `/admin/audit` page shows the 200 most recent entries. An entry gives the actor, the workspace, the action, the target, the decision, the status, the date and the duration. It holds no token, no secret and no business content.
+
+The following actions are recorded.
+
+- Denied sign-ins (`auth.sign_in`, decision `denied`), with the identity provider and the reason for the denial, without the email address.
+- Server tool calls (`tool.invoke`), with the decision `allowed`, `refused`, `confirmation_required`, `confirmed` or `declined`. A call that reached its plugin carries the correlation ID the plugin received, which the supervisor writes to its logs.
+- Takeover of a workspace's write lease by another tab (`workspace.lease.takeover`).
+- Affiliation and policy publications (`affiliation.publish`, `policy.publish`).
+- Role creation and deletion (`role.save`, `role.delete`).
+- LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.delete`).
+- Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
+- Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
+- Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).
+
+There is no export and no automatic retention. To extract the log, query the table directly.
+
+## Reverse proxy
+
+lightness expects a reverse proxy that terminates TLS. A few points matter.
+
+- `LIGHTNESS_HTTP_BASE_URL` must be the public URL, the one browsers see. The server does not read `X-Forwarded-*`.
+- Model responses arrive as an SSE stream (`text/event-stream`). The server sends `X-Accel-Buffering: no`, which nginx honors. Any other proxy must not buffer these responses.
+- Request bodies must be allowed up to the maximum file size (`max_file_bytes`, 16 MiB by default) and up to the size of the extension upload form (9 MiB at most, for an 8 MiB package).
+- The server sets no read or write timeout, because an agent turn can keep a response open for several minutes. The proxy must tolerate these durations.
+
+Here is an example for nginx.
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name lightness.exemple.fr;
+
+    ssl_certificate     /etc/ssl/lightness/fullchain.pem;
+    ssl_certificate_key /etc/ssl/lightness/privkey.pem;
+
+    client_max_body_size 32m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_read_timeout 600s;
+    }
+}
+```
+
+To listen only locally, set `LIGHTNESS_HTTP_ADDRESS=127.0.0.1:3000`.
+
+## systemd service
+
+An example unit, with an environment file readable by root only.
+
+```ini
+[Unit]
+Description=lightness
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lightness
+Group=lightness
+WorkingDirectory=/var/lib/lightness
+EnvironmentFile=/etc/lightness/lightness.env
+Environment=TMPDIR=/tmp
+ExecStart=/usr/local/bin/lightness serve
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`TMPDIR` must stay short if you deploy server plugins. Plugins also need user namespaces and Landlock. Do not add unit options that take them away from the service, such as `RestrictNamespaces=` or a too narrow `SystemCallFilter=` filter. The prerequisites are in [plugins.md](plugins.md).
+
+## Upgrading
+
+1. Take a backup with the binary in place (see [backup.md](backup.md)).
+2. Stop the service.
+3. Replace the binary, and the plugin binaries if needed, with their hashes in the descriptors.
+4. Start the service. The schema updates when the database opens.
+5. Check `/healthz`, then run `lightness verify`.
+
+An archive restores only into an instance with the same schema version. Keep the old binary as long as you might need to restore an archive from before the upgrade.
+
+The maintenance commands also migrate the database they open. So run `backup` and `verify` with the binary that serves the instance, not with a newer version.
