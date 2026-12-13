@@ -91,8 +91,9 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"skills":    view.Skills,
 		"limits":    view.Limits,
 
-		"extensions":   view.Extensions,
-		"interactions": interactions,
+		"extensions":     view.Extensions,
+		"interactions":   interactions,
+		"shell_commands": view.ShellCommands,
 	})
 }
 

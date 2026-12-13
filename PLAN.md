@@ -174,7 +174,7 @@ Le jeton d'identité de la connexion et le cookie de session ne quittent jamais 
 
 La famille `server_tools_shell` prend effet. Un outil serveur autorisé pour le shell devient une commande, pour l'agent comme pour le terminal.
 
-- Une commande par source, une sous-commande par outil : `documents render_pdf`, `crm search`. Le Worker confie l'appel à la page par `hostcmd` de hardness. La page appelle `POST /api/workspaces/{id}/shell-calls`, et le serveur autorise, journalise et exécute.
+- Une commande par source, une sous-commande par outil : `documents render_pdf`, `crm search`. Le Worker appelle lui-même `POST /api/workspaces/{id}/shell-calls/{commande}` par les commandes distantes de hardness (requête synchrone, jeton CSRF de la session en `Bearer`), et le serveur autorise, journalise et exécute. La page ne peut pas répondre de façon synchrone au Worker, d'où ce choix.
 - Arguments tirés du schéma d'entrée : `--cle valeur` pour un type simple, `--cle` pour un booléen, l'option répétée pour un tableau, `--json` pour passer l'objet entier. Une propriété peut recevoir l'entrée standard. `--help` est généré depuis le schéma et la description.
 - Sortie : le texte ou le JSON du résultat sur la sortie standard, l'erreur sur la sortie d'erreur avec un code de retour non nul. Un contenu binaire part sur la sortie standard, pour une redirection vers un fichier. La redirection passe par la garde *write after read* comme toute écriture du shell.
 - Seuls les outils classés `read` sont exposables au shell. Un script s'arrête au bout de 10 s et ne peut pas attendre une confirmation humaine. Les autres outils restent des outils de l'agent.
@@ -353,6 +353,25 @@ Terminé quand ces critères passent. Ils prolongent ceux de la spécification s
 | M-07 Shell | `crm search --q x \| grep y` fonctionne dans le terminal. Un outil non classé `read` est refusé dans le shell |
 | M-08 Arrêt | `Stop` pendant un appel lent à effet extérieur : requête annulée, « État de l'action externe inconnu » |
 | M-09 Jeton utilisateur | Jeton expiré non renouvelable : `reauth_required`, sans repli sur un autre mode |
+
+#### Livré
+
+Les étapes 1 à 5, 8 et 9 sont livrées. Restent les étapes 6 (mode `assertion`, `LIGHTNESS_MCP_SIGNING_KEY_REF`, `/.well-known/jwks.json`) et 7 (mode `oauth_user`), donc les critères M-03 et M-09. Le modèle garde le champ `AuthMode` et accepte déjà ces deux valeurs, que la page d'administration ne propose pas et que la déclaration refuse.
+
+- Code : `internal/core/model/mcp.go`, `internal/core/service/mcp.go`, `mcp_template.go` et `shell.go`, `internal/mcp` (client go-sdk), `internal/adapter/gorm/mcp.go`, `internal/http/mcp.go`, `internal/http/view/mcp.templ`, `internal/sandbox` (limite par script, noms de commandes pris). Documentation : `docs/mcp.md`.
+- Écarts : l'endpoint porte la commande dans le chemin (`shell-calls/{commande}`) et `GET shell-calls/` liste les commandes. La limite `shell_tool_calls` est appliquée par le module du shell, dans le Worker ; le serveur vérifie à chaque appel le droit, l'effet `read`, l'approbation et le workspace, mais ne compte pas les appels d'un script. Chaque opération MCP ouvre une connexion (`initialize`, puis l'appel), sans réutilisation.
+- Vérifié contre une instance amx réelle (`TestMCP_RealAMX`, lancé à la main) : liste des cinq outils, `amx search --query … | grep title` dans le shell.
+
+| Critère | Test |
+|---|---|
+| M-01 Ajout | `TestM01_AddServerApproveAllow` ; navigateur : `mcp.spec.ts` |
+| M-02 Révocation | `TestM02_Revocation` |
+| M-04 Argument imposé | `TestM04_ImposedArgument`, `TestModelSchemaHidesImposed` |
+| M-05 Changement de définition | `TestM05_DefinitionChange` : outil suspendu ni proposé ni appelable, empreinte périmée refusée |
+| M-06 Sortie réseau | `TestM06_NetworkGuard`, `TestMCP_DeclarationRules` |
+| M-07 Shell | `TestM07_Shell`, `TestM07_ShellPipe`, `TestShellArguments`, `TestToolHelp`, `TestHostCallsPerScript` ; navigateur : `mcp.spec.ts` |
+| M-08 Arrêt | `TestM08_StopDuringExternalCall` |
+| Secret jamais montré | `TestMCP_SecretNeverShown` : page, message, erreur d'actualisation, audit, journaux, sortie d'erreur du shell |
 
 #### Hors périmètre de la phase 6
 

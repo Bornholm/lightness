@@ -144,7 +144,6 @@ The server records each call before it runs it. An external-effect call that is 
 
 - A plugin has no network access. A tool with an external effect can therefore transmit nothing in V1, even with an approved destination. The checks on destinations, confirmation and unknown state are in place, but they would need an egress relay to the approved destinations, which is not written yet.
 - A dedicated account is possible only as root, and that case was not tried.
-- The `server_tools_shell` family exists in policies, but no server tool is exposed to the shell in V1. This right has no effect.
 - The SDK provides for attachments on a call, but the server sends none for now. A plugin receives only its arguments.
 - Adding, removing or updating a plugin requires a restart.
 

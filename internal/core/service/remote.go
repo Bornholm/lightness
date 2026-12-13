@@ -21,11 +21,16 @@ const (
 	EffectModify   = "modify_external"
 )
 
-// RemoteTool is a tool a server plugin provides. Its name is qualified and
-// is its identifier in the policies.
+// RemoteTool is a tool a server plugin or a remote MCP server provides.
+// Its name is qualified and is its identifier in the policies.
 type RemoteTool struct {
-	Name        string         `json:"name"`
-	Plugin      string         `json:"plugin"`
+	Name string `json:"name"`
+	// Plugin is the plugin or the MCP server the tool comes from, and
+	// Source says which: plugin, or mcp. Empty means plugin.
+	Plugin string `json:"plugin"`
+	Source string `json:"source,omitempty"`
+	// Label names an MCP server for people.
+	Label       string         `json:"label,omitempty"`
 	Description string         `json:"description"`
 	Input       map[string]any `json:"input"`
 	Effects     []string       `json:"effects"`
@@ -135,7 +140,7 @@ const (
 // invokeRemote runs a tool of a plugin and records its result. Whether the
 // tool may be used at all was checked just before, against the policy as it
 // is now.
-func (c *Conversations) invokeRemote(ctx context.Context, turn *model.Turn, call pendingCall, tool Tool, confirmed bool) (*ToolOutcome, error) {
+func (c *Conversations) invokeRemote(ctx context.Context, principal *Principal, workspace *model.Workspace, turn *model.Turn, call pendingCall, tool Tool, confirmed bool) (*ToolOutcome, error) {
 	remote := *tool.Remote
 	// correlation stays empty until the call is handed to the plugin: a
 	// refusal that never left the kernel has nothing to correlate with.
@@ -183,7 +188,7 @@ func (c *Conversations) invokeRemote(ctx context.Context, turn *model.Turn, call
 
 	correlation = id
 
-	result, err := c.Remote.Invoke(ctx, remote.Name, arguments, id)
+	result, err := c.callRemote(ctx, remote, arguments, id, principal, workspace)
 	if err != nil {
 		var failure *RemoteFailure
 		if !errors.As(err, &failure) {

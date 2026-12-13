@@ -243,6 +243,12 @@ export class Controller {
         workerURL,
         snapshot,
         config: this.sandbox,
+        // The server tools allowed in the shell are commands the server
+        // runs: the shell of the Worker asks it, with the token of the
+        // session, and waits no longer than a script may last.
+        remoteCommands: session.shell_commands?.length
+          ? { url: `/api/workspaces/${encodeURIComponent(this.config.workspace)}/shell-calls`, timeout: this.sandbox.timeout_ms || 10000, token: this.config.csrf }
+          : null,
         onChanges: () => this.emit(),
       });
 

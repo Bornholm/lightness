@@ -18,6 +18,10 @@
 // d'appoint", are there for the nominal journey and its variants. With
 // LIGHTNESS_DEV_CONTROL_FILE, the URL of a control server is written there:
 // it changes who the identity provider signs in.
+//
+// A fake MCP server is declared as "crm", its tools approved: analysts reach
+// crm.search and crm.image from the shell, and crm.search and crm.push from
+// the agent ("cherche dans le crm", "envoie au crm").
 package devserver
 
 import (
@@ -99,6 +103,8 @@ var demos = []struct {
 	{"sonde", "probe_check", map[string]any{}},
 	{"souvenir", "memory_recall", map[string]any{"query": "déploiement en production", "limit": 1}},
 	{"pdf", "documents_render_pdf", map[string]any{"markdown": "# Rapport\n\nCe document a été produit par le plugin de démonstration.\n"}},
+	{"cherche dans le crm", "crm_search", map[string]any{"query": "facture"}},
+	{"envoie au crm", "crm_push", map[string]any{"id": "42"}},
 }
 
 // respond is a model one can demonstrate with. It looks at the last message:
@@ -439,12 +445,21 @@ func TestServe(t *testing.T) {
 	// would, and trusts its certificate.
 	dav := testkit.NewWebDAV(t, devWebDAVUser, devWebDAVPassword)
 
+	// A fake MCP server on the loopback address, which the instance admits
+	// as LIGHTNESS_MCP_ALLOWED_HOSTS would.
+	crm := testkit.NewMCPServer(t)
+
+	var catalog *service.MCP
+
 	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) {
 		if plugins != nil {
 			opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
 		}
 
 		opts.Storages.Network = testkit.LoopbackGuard(dav.TLS())
+
+		testkit.MCPLoopback(opts.MCP)
+		catalog = opts.MCP
 	})
 	fake := testkit.NewLLM(t)
 	fake.Respond = respond
@@ -482,6 +497,8 @@ func TestServe(t *testing.T) {
 
 	extensions := installExtensions(t, app)
 
+	declareMCP(t, catalog, crm)
+
 	app.PublishRules(model.AffiliationRule{Kind: model.SelectorDomain, Value: "exemple.fr", Enabled: true, Role: "analyst"})
 	app.PublishPolicy("analyst", model.PolicyDocument{
 		Storages:      model.ListRule{Allow: []string{location.ID, model.PersonalStorages}},
@@ -490,8 +507,10 @@ func TestServe(t *testing.T) {
 		Tools:         model.ListRule{Allow: []string{model.Wildcard}},
 		ShellCommands: model.ListRule{Allow: []string{model.Wildcard}},
 		Extensions:    model.ListRule{Allow: extensions},
-		// The examples that act outside stay out: the PDF tool only.
-		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf"}},
+		// The examples of plugins that act outside stay out: the PDF tool
+		// only. The fake MCP server shows a tool to confirm.
+		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "crm.search", "crm.push"}},
+		ServerToolsShell: model.ListRule{Allow: []string{"crm.search", "crm.image", "crm.push"}},
 	})
 
 	user := os.Getenv("LIGHTNESS_DEV_USER")
@@ -520,6 +539,34 @@ func TestServe(t *testing.T) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
+}
+
+// declareMCP declares the fake MCP server as "crm" and approves its tools as
+// an administrator would: search and image read, push not classified.
+func declareMCP(t *testing.T, catalog *service.MCP, crm *testkit.MCPServer) {
+	t.Helper()
+
+	ctx := t.Context()
+
+	server := &model.MCPServer{ID: "crm", Label: "CRM de démonstration", URL: crm.Endpoint, AuthMode: model.MCPAuthNone, Enabled: true}
+	if err := catalog.SaveServer(ctx, server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := catalog.Refresh(ctx, nil, "crm"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	for name, effect := range map[string]string{"search": service.EffectRead, "image": service.EffectRead, "push": ""} {
+		tool, err := catalog.Store.GetMCPTool(ctx, "crm", name)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		if err := catalog.ApproveTool(ctx, "crm", name, tool.Fingerprint, effect, nil); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
 }
 
 // publishTemplate publishes the workspace template "Analyse CSV" of the

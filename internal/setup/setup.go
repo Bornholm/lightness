@@ -24,7 +24,9 @@ import (
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/defaults"
 	httpserver "github.com/bornholm/lightness/internal/http"
+	mcpclient "github.com/bornholm/lightness/internal/mcp"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
+	"github.com/bornholm/lightness/internal/sandbox"
 	"github.com/pkg/errors"
 )
 
@@ -183,6 +185,21 @@ func PersonalKinds(factory *storage.Factory) []service.StorageKind {
 	return kinds
 }
 
+// MCP builds the catalog of the remote MCP servers. Their requests go
+// through a network guard: the addresses inside the network of the server
+// are refused, except the hosts of LIGHTNESS_MCP_ALLOWED_HOSTS, which alone
+// may be reached over plain HTTP.
+func MCP(conf *config.Config, store *gormstore.Store, secrets port.SecretResolver) *service.MCP {
+	guard := &netguard.Guard{AllowedHosts: conf.MCP.AllowedHosts, PlainHTTP: true}
+
+	return &service.MCP{
+		Store:        store,
+		Client:       &mcpclient.Client{HTTP: guard.Client()},
+		Secrets:      secrets,
+		AllowedHosts: conf.MCP.AllowedHosts,
+	}
+}
+
 // Maintenance opens what the maintenance commands (backup, restore, verify)
 // need, without the identity providers and the HTTP server they do not
 // use. The caller closes the store.
@@ -252,13 +269,43 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		return extension.Status == model.ExtensionApproved, nil
 	}
 
+	mcp := MCP(conf, store, secrets)
+
 	conversations := &service.Conversations{
-		Store:       store,
-		Workspaces:  workspaces,
-		LLM:         llm,
-		Skills:      skills,
-		Extensions:  extensions,
-		ServerTools: []service.ServerTool{service.LoadSkillTool{Skills: skills}},
+		Store:        store,
+		Workspaces:   workspaces,
+		LLM:          llm,
+		Skills:       skills,
+		Extensions:   extensions,
+		ServerTools:  []service.ServerTool{service.LoadSkillTool{Skills: skills}},
+		MCP:          mcp,
+		CommandTaken: sandbox.CommandTaken,
+	}
+
+	// An MCP server cannot take the name of a command of the shell, nor
+	// the one of a plugin or of the namespace of its tools.
+	mcp.Taken = func(name string) bool {
+		if sandbox.CommandTaken(name) {
+			return true
+		}
+
+		if conversations.Remote == nil {
+			return false
+		}
+
+		for _, plugin := range conversations.Remote.Plugins() {
+			if plugin.ID == name {
+				return true
+			}
+
+			for _, tool := range plugin.Tools {
+				if namespace, _, _ := strings.Cut(tool.Name, "."); namespace == name {
+					return true
+				}
+			}
+		}
+
+		return false
 	}
 
 	personal := &service.PersonalStorages{
@@ -272,6 +319,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	return httpserver.Options{
 		Conversations:     conversations,
+		MCP:               mcp,
 		Extensions:        extensions,
 		Previews:          previews,
 		Workspaces:        workspaces,

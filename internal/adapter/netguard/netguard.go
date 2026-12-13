@@ -98,6 +98,10 @@ type Guard struct {
 	// TLS configures the TLS client, nil for the system defaults. Tests
 	// give the certificate of their server here.
 	TLS *tls.Config
+	// PlainHTTP admits requests without TLS to the allowed hosts, and to
+	// them only: a service inside the network of the operator may not
+	// have a certificate. Every other host still needs HTTPS.
+	PlainHTTP bool
 
 	// dial replaces the dialer of checked addresses, in the tests of this
 	// package.
@@ -215,7 +219,7 @@ func (g *Guard) Transport() http.RoundTripper {
 		}
 	})
 
-	return httpsOnly{next: g.transport}
+	return httpsOnly{next: g.transport, guard: g}
 }
 
 func (g *Guard) tlsConfig() *tls.Config {
@@ -250,12 +254,16 @@ func (g *Guard) Client() *http.Client {
 }
 
 // httpsOnly refuses a request in clear: the secrets of the user go with it.
+// With PlainHTTP, a host the operator admitted is the exception.
 type httpsOnly struct {
-	next http.RoundTripper
+	next  http.RoundTripper
+	guard *Guard
 }
 
 func (h httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" {
+	plain := req.URL.Scheme == "http" && h.guard.PlainHTTP && h.guard.allowed(req.URL.Hostname())
+
+	if req.URL.Scheme != "https" && !plain {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}

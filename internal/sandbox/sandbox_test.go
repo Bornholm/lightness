@@ -1,12 +1,14 @@
 package sandbox_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/bornholm/hardness/api"
+	"github.com/bornholm/hardness/hostcmd"
 	"github.com/bornholm/lightness/internal/sandbox"
 )
 
@@ -417,5 +419,48 @@ func TestWriteAfterRead_PluginOutput(t *testing.T) {
 	taken := b.call(map[string]any{"op": "war_take"})
 	if !strings.Contains(fmt.Sprint(taken.Mutations), "plugin") {
 		t.Errorf("the mutation of the plugin is not reported: %+v", taken.Mutations)
+	}
+}
+
+// A script makes at most shell_tool_calls calls of host commands. The count
+// starts again with each script.
+func TestHostCallsPerScript(t *testing.T) {
+	calls := 0
+	b := &box{t: t, m: &sandbox.Module{Host: func(_ context.Context, call hostcmd.Call) hostcmd.Result {
+		calls++
+
+		return hostcmd.Result{Stdout: []byte("ligne " + strings.Join(call.Args, " ") + "\n")}
+	}}}
+
+	if res := b.call(map[string]any{"op": "configure", "config": map[string]any{"shell_tool_calls": 3}}); !res.OK {
+		t.Fatalf("configure: %s", res.Error)
+	}
+
+	if res := b.call(map[string]any{"op": "register_commands", "commands": []map[string]any{{"name": "kb", "stdin": true}}}); !res.OK {
+		t.Fatalf("register: %s", res.Error)
+	}
+
+	res := b.call(map[string]any{"op": "exec", "script": "for i in 1 2 3 4 5; do kb search $i; done | grep -c ligne"})
+	if res.Result == nil || strings.TrimSpace(res.Result.Stdout) != "3" || !strings.Contains(res.Result.Stderr, "already made 3 calls") || calls != 3 {
+		t.Fatalf("the limit did not apply: %+v, %d calls", res.Result, calls)
+	}
+
+	res = b.call(map[string]any{"op": "exec", "script": "kb search again"})
+	if res.Result == nil || res.Result.ExitCode != 0 || calls != 4 {
+		t.Fatalf("the next script was refused: %+v", res.Result)
+	}
+}
+
+func TestCommandTaken(t *testing.T) {
+	for _, name := range []string{"grep", "cat", "echo", "cd", "help"} {
+		if !sandbox.CommandTaken(name) {
+			t.Errorf("%s is a command of the shell", name)
+		}
+	}
+
+	for _, name := range []string{"amx", "crm", "documents"} {
+		if sandbox.CommandTaken(name) {
+			t.Errorf("%s is free", name)
+		}
 	}
 }

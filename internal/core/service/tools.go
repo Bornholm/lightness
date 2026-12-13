@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
+
+	"github.com/pkg/errors"
 
 	"github.com/bornholm/lightness/internal/core/chat"
 	"github.com/bornholm/lightness/internal/core/model"
@@ -102,26 +106,28 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 		}
 	}
 
-	if c.Remote != nil {
-		for _, remote := range c.Remote.Tools() {
-			// Being shown to the agent is a right of its own, apart
-			// from being reachable from the shell.
-			if !principal.Policies.Evaluate(model.ResourceServerToolAgent, remote.Name, restriction).Allowed {
-				continue
-			}
+	remotes, err := c.remoteTools(ctx)
+	if err != nil {
+		return nil, err
+	}
 
-			// A name is one tool: a plugin cannot take the name of a
-			// tool of the kernel, or of another plugin, once dots are
-			// flattened.
-			if _, taken := findTool(tools, remoteName(remote.Name)); taken {
-				continue
-			}
-
-			tools = append(tools, Tool{
-				Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: remote.Description, Parameters: remote.Input},
-				Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),
-			})
+	for _, remote := range remotes {
+		// Being shown to the agent is a right of its own, apart from
+		// being reachable from the shell.
+		if !principal.Policies.Evaluate(model.ResourceServerToolAgent, remote.Name, restriction).Allowed {
+			continue
 		}
+
+		// A name is one tool: a plugin cannot take the name of a tool
+		// of the kernel, or of another plugin, once dots are flattened.
+		if _, taken := findTool(tools, remoteName(remote.Name)); taken {
+			continue
+		}
+
+		tools = append(tools, Tool{
+			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: remote.Description, Parameters: remote.Input},
+			Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),
+		})
 	}
 
 	extensions, err := c.Extensions.Active(ctx, principal.Policies, restriction)
@@ -157,6 +163,61 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 	return tools, nil
 }
 
+// remoteTools lists the tools of the server plugins, then those of the MCP
+// servers. A plugin keeps its names: an MCP tool whose server has the name
+// of the namespace of a plugin tool is left out.
+func (c *Conversations) remoteTools(ctx context.Context) ([]RemoteTool, error) {
+	var tools []RemoteTool
+
+	namespaces := map[string]bool{}
+
+	if c.Remote != nil {
+		for _, tool := range c.Remote.Tools() {
+			if tool.Source == "" {
+				tool.Source = SourcePlugin
+			}
+
+			namespace, _, _ := strings.Cut(tool.Name, ".")
+			namespaces[namespace], namespaces[tool.Plugin] = true, true
+			tools = append(tools, tool)
+		}
+	}
+
+	if c.MCP == nil {
+		return tools, nil
+	}
+
+	servers, err := c.MCP.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, tool := range servers {
+		if !namespaces[tool.Plugin] {
+			tools = append(tools, tool)
+		}
+	}
+
+	return tools, nil
+}
+
+// callRemote hands one call to the plugin or the MCP server of the tool.
+func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, arguments json.RawMessage, correlation string, principal *Principal, workspace *model.Workspace) (*RemoteResult, error) {
+	if remote.Source == SourceMCP {
+		if c.MCP == nil {
+			return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})
+		}
+
+		return c.MCP.Invoke(ctx, MCPCall{Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Principal: principal, Workspace: workspace})
+	}
+
+	if c.Remote == nil {
+		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})
+	}
+
+	return c.Remote.Invoke(ctx, remote.Name, arguments, correlation)
+}
+
 func findTool(tools []Tool, name string) (Tool, bool) {
 	for _, tool := range tools {
 		if tool.Spec.Name == name {
@@ -189,6 +250,8 @@ type SandboxConfig struct {
 	MaxFiles     int      `json:"max_files"`
 	Allow        []string `json:"allow,omitempty"`
 	Deny         []string `json:"deny,omitempty"`
+	// ShellToolCalls bounds the calls of server tools one script makes.
+	ShellToolCalls int `json:"shell_tool_calls,omitempty"`
 }
 
 // Sandbox returns the configuration of the sandbox for a principal.
@@ -202,9 +265,10 @@ func Sandbox(set policy.Set, restriction policy.Restriction) SandboxConfig {
 		MaxOutputBytes: limits.MaxOutputBytes,
 		// Twice the workspace quota: scratch files under /tmp are not
 		// published, and a script needs room to rewrite a file.
-		MaxFileBytes: 2 * limits.MaxWorkspaceBytes,
-		MaxFiles:     2 * limits.MaxFiles,
-		Allow:        allow,
-		Deny:         deny,
+		MaxFileBytes:   2 * limits.MaxWorkspaceBytes,
+		MaxFiles:       2 * limits.MaxFiles,
+		Allow:          allow,
+		Deny:           deny,
+		ShellToolCalls: limits.ShellToolCalls,
 	}
 }

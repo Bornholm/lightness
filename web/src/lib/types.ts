@@ -66,10 +66,13 @@ export interface ToolSpec {
   parameters: Record<string, unknown>;
 }
 
-/** A tool of a server plugin, as the catalog describes it. */
+/** A tool of a server plugin or of an MCP server, as the catalog describes it. */
 export interface RemoteTool {
   name: string;
+  /** The plugin, or the MCP server, the tool comes from. */
   plugin: string;
+  source?: "plugin" | "mcp";
+  label?: string;
   effects?: string[] | null;
   /** The places the operator approved for the plugin. */
   destinations?: string[] | null;
@@ -166,6 +169,8 @@ export interface SandboxConfig {
   max_files?: number;
   allow?: string[];
   deny?: string[];
+  /** The most calls of server tools one script makes. */
+  shell_tool_calls?: number;
 }
 
 export interface CatalogEntry {
@@ -191,6 +196,8 @@ export interface Session {
   limits: Record<string, number>;
   extensions?: ExtensionInfo[] | null;
   interactions?: Interaction[] | null;
+  /** Commands of server tools the shell offers, run by the server. */
+  shell_commands?: string[] | null;
 }
 
 export interface Lease {

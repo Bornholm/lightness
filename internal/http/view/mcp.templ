@@ -1,0 +1,310 @@
+package view
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
+)
+
+type MCPData struct {
+	Page
+	Servers   []service.MCPServerView
+	Variables []string
+	FlashKind string
+	Flash     string
+}
+
+func mcpToolState(tool service.MCPToolView) (string, string) {
+	switch tool.State {
+	case service.MCPToolApproved:
+		return "", "Approuvé"
+	case service.MCPToolNew:
+		return "draft", "Suspendu : nouveau"
+	case service.MCPToolChanged:
+		return "draft", "Suspendu : définition modifiée"
+	case service.MCPToolRemoved:
+		return "server", "Retiré par le serveur"
+	default:
+		return "server", "Refusé"
+	}
+}
+
+func mcpEffect(effect string) string {
+	if effect == "" {
+		return "non classé : confirmation à chaque appel"
+	}
+
+	return effectLabels[effect]
+}
+
+// mcpChosen is the effect the form proposes: the one decided, or the one the
+// annotations suggest for a tool never approved.
+func mcpChosen(tool service.MCPToolView) string {
+	if tool.Approved != nil || tool.Effect != "" {
+		return tool.Effect
+	}
+
+	return tool.Suggested
+}
+
+func mcpAuth(mode model.MCPAuthMode) string {
+	if mode == model.MCPAuthStatic {
+		return "En-têtes fixes"
+	}
+
+	return "Aucune"
+}
+
+func indentJSON(raw string) string {
+	var out bytes.Buffer
+	if err := json.Indent(&out, []byte(raw), "", "  "); err != nil {
+		return raw
+	}
+
+	return out.String()
+}
+
+func headerLines(headers []model.MCPHeader) string {
+	lines := make([]string, 0, len(headers))
+	for _, header := range headers {
+		lines = append(lines, header.Name+": "+header.Value)
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+func imposedLines(imposed map[string]string) string {
+	lines := make([]string, 0, len(imposed))
+	for name, value := range imposed {
+		lines = append(lines, name+" = "+value)
+	}
+
+	slices.Sort(lines)
+
+	return strings.Join(lines, "\n")
+}
+
+func variableList(variables []string) string {
+	out := make([]string, 0, len(variables))
+	for _, name := range variables {
+		out = append(out, "{{"+name+"}}")
+	}
+
+	return strings.Join(out, " ")
+}
+
+templ mcpServerFields(server model.MCPServer, creating bool, variables []string) {
+	<div class="grid">
+		if creating {
+			<label>Identifiant<input type="text" name="id" required pattern="[a-z][a-z0-9\-]{0,31}" placeholder="amx"/><span class="hint">Préfixe des outils et nom de la commande du shell.</span></label>
+		}
+		<label>Libellé<input type="text" name="label" value={ server.Label }/></label>
+		<label>URL<input type="url" name="url" value={ server.URL } required placeholder="https://amx.exemple.fr/mcp"/></label>
+		<label>
+			Authentification
+			<select name="auth_mode">
+				<option value="none" selected?={ server.AuthMode != model.MCPAuthStatic }>Aucune</option>
+				<option value="static" selected?={ server.AuthMode == model.MCPAuthStatic }>En-têtes fixes</option>
+			</select>
+		</label>
+		<label>Référence du secret<input type="text" name="secret_ref" value={ server.SecretRef } placeholder="env:AMX_API_KEY"/><span class="hint">Mode « En-têtes fixes ». <code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span></label>
+	</div>
+	<label>
+		En-têtes
+		<textarea name="headers" rows="3" placeholder="Authorization: Bearer {{secret}}">{ headerLines(server.Headers) }</textarea>
+		<span class="hint">Un par ligne, « Nom: valeur ». Variables : <code>{ variableList(variables) }</code>. Sans en-tête, le mode « En-têtes fixes » envoie <code>{ "Authorization: Bearer {{secret}}" }</code>.</span>
+	</label>
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ server.Enabled }/> Serveur activé</label>
+}
+
+templ mcpTool(d MCPData, server service.MCPServerView, tool service.MCPToolView) {
+	<tr>
+		<td><code>{ server.ID }.{ tool.Name }</code></td>
+		<td>
+			{ tool.Definition.Description }
+			if tool.Invalid != "" {
+				<br/><span class="muted">{ tool.Invalid }</span>
+			}
+		</td>
+		<td>
+			{{ kind, label := mcpToolState(tool) }}
+			<span class={ "tag", kind }>{ label }</span>
+		</td>
+		<td>{ mcpEffect(tool.Effect) }</td>
+	</tr>
+	if tool.Listed && tool.Invalid == "" {
+		<tr>
+			<td colspan="4">
+				<details open?={ tool.State == service.MCPToolChanged }>
+					<summary>
+						if tool.State == service.MCPToolApproved {
+							Classement et arguments imposés de { tool.Name }
+						} else {
+							Examiner et approuver { tool.Name }
+						}
+					</summary>
+					<div class="stack" style="margin-top: 12px">
+						if tool.State == service.MCPToolChanged && tool.Approved != nil {
+							<div class="grid">
+								<div class="stack tight">
+									<h3>Version approuvée</h3>
+									<p>{ tool.Approved.Description }</p>
+									<pre>{ indentJSON(tool.Approved.Input) }</pre>
+								</div>
+								<div class="stack tight">
+									<h3>Version proposée</h3>
+									<p>{ tool.Definition.Description }</p>
+									<pre>{ indentJSON(tool.Definition.Input) }</pre>
+								</div>
+							</div>
+						} else {
+							<pre>{ indentJSON(tool.Definition.Input) }</pre>
+						}
+						<form method="post" action="/admin/mcp/tools/approve" class="stack">
+							@csrf(d.Page)
+							<input type="hidden" name="server" value={ server.ID }/>
+							<input type="hidden" name="tool" value={ tool.Name }/>
+							<input type="hidden" name="fingerprint" value={ tool.Fingerprint }/>
+							<div class="grid">
+								<label>
+									Effet
+									{{ chosen := mcpChosen(tool) }}
+									<select name="effect">
+										<option value="read" selected?={ chosen == service.EffectRead }>Lecture</option>
+										<option value="transmit" selected?={ chosen == service.EffectTransmit }>Transmission de données à l'extérieur</option>
+										<option value="modify_external" selected?={ chosen == service.EffectModify }>Modification à l'extérieur</option>
+										<option value="" selected?={ chosen == "" }>Non classé</option>
+									</select>
+									if tool.Annotations.ReadOnly {
+										<span class="hint">Le serveur annonce un outil en lecture seule.</span>
+									}
+								</label>
+								<label>
+									Arguments imposés
+									<textarea name="imposed" rows="2" placeholder="workspace_id = {{workspace.id}}">{ imposedLines(tool.Imposed) }</textarea>
+									<span class="hint">« argument = valeur », un par ligne. Le modèle ne voit pas ces arguments.</span>
+								</label>
+							</div>
+							<div class="row">
+								<button class="btn primary">
+									if tool.State == service.MCPToolApproved {
+										Enregistrer
+									} else {
+										Approuver
+									}
+								</button>
+							</div>
+						</form>
+						if tool.Approved != nil {
+							<form method="post" action="/admin/mcp/tools/suspend">
+								@csrf(d.Page)
+								<input type="hidden" name="server" value={ server.ID }/>
+								<input type="hidden" name="tool" value={ tool.Name }/>
+								<button class="btn">Suspendre</button>
+							</form>
+						}
+					</div>
+				</details>
+			</td>
+		</tr>
+	}
+}
+
+templ MCP(d MCPData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Serveurs MCP</h1>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, server := range d.Servers {
+			<section class="card" data-mcp-server={ server.ID }>
+				<div class="row between">
+					<div class="stack tight">
+						<h2>
+							if server.Label != "" {
+								{ server.Label }
+							} else {
+								{ server.ID }
+							}
+						</h2>
+						<span class="muted"><code>{ server.ID }</code> · { server.URL } · { mcpAuth(server.AuthMode) }</span>
+					</div>
+					if server.Enabled {
+						<span class="yes">Activé</span>
+					} else {
+						<span class="no">Désactivé</span>
+					}
+				</div>
+				if server.RefreshError != "" {
+					<p class="notice danger">{ server.RefreshError }</p>
+				}
+				<p>
+					Données d'identité transmises :
+					if len(server.Transmitted) == 0 {
+						aucune.
+					} else {
+						{ strings.Join(server.Transmitted, " ; ") }.
+					}
+				</p>
+				<div class="row">
+					<form method="post" action="/admin/mcp/servers/refresh">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ server.ID }/>
+						<button class="btn primary">Actualiser</button>
+					</form>
+					<form method="post" action="/admin/mcp/servers/toggle">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ server.ID }/>
+						if server.Enabled {
+							<input type="hidden" name="enabled" value="false"/>
+							<button class="btn">Désactiver</button>
+						} else {
+							<input type="hidden" name="enabled" value="true"/>
+							<button class="btn">Activer</button>
+						}
+					</form>
+				</div>
+				if len(server.Tools) > 0 {
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th>Outil</th><th>Description</th><th>État</th><th>Effet</th></tr></thead>
+							<tbody>
+								for _, tool := range server.Tools {
+									@mcpTool(d, server, tool)
+								}
+							</tbody>
+						</table>
+					</div>
+				} else if server.RefreshedAt == nil {
+					<p class="muted">Outils jamais listés.</p>
+				}
+				<details>
+					<summary>Modifier le serveur</summary>
+					<form method="post" action="/admin/mcp/servers" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="existing" value={ server.ID }/>
+						@mcpServerFields(server.MCPServer, false, d.Variables)
+						<div class="row">
+							<button class="btn primary">Enregistrer</button>
+						</div>
+					</form>
+					<form method="post" action="/admin/mcp/servers/delete" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ server.ID }/>
+						<button class="btn danger">Supprimer le serveur et ses outils</button>
+					</form>
+				</details>
+			</section>
+		}
+		<form method="post" action="/admin/mcp/servers" class="card">
+			@csrf(d.Page)
+			<h2>Nouveau serveur</h2>
+			@mcpServerFields(model.MCPServer{Enabled: true, AuthMode: model.MCPAuthStatic}, true, d.Variables)
+			<div><button class="btn primary">Ajouter le serveur</button></div>
+		</form>
+	}
+}

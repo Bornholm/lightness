@@ -27,6 +27,7 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_BOOTSTRAP_ADMINS` | empty | Comma-separated email addresses that get the `admin` role whatever the affiliation rules say. |
 | `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens and the secrets of personal storage locations. Needed for providers in user token mode and for personal locations. |
 | `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that personal storage locations may reach even when they resolve to an internal address. See [Network guard](#network-guard). |
+| `LIGHTNESS_MCP_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that MCP servers may use even when they resolve to an internal address. Only these hosts may use `http://`. See [mcp.md](mcp.md#network-guard). |
 | `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
 | `LIGHTNESS_DEFAULT_EXTENSIONS` | `true` | Installs and approves at startup the Web extensions shipped with the binary. See [extensions.md](extensions.md#built-in-extensions). |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
@@ -267,8 +268,8 @@ A policy is a versioned document, for the instance or for a role. Like affiliati
 | `tools` | core tools | `shell_exec`, `read_file`, `write_file`, `list_dir`, `load_skill` |
 | `shell_commands` | shell commands | command names, for both the agent and the terminal |
 | `extensions` | Web extensions | extension IDs |
-| `server_tools_agent` | server tools offered to the agent | qualified IDs, for example `documents.render_pdf` |
-| `server_tools_shell` | server tools exposed to the shell | no effect in V1 |
+| `server_tools_agent` | server tools offered to the agent | qualified IDs, for example `documents.render_pdf` or `amx.search` |
+| `server_tools_shell` | server tools exposed to the shell, for the agent and the terminal | qualified IDs of tools without external effect, for example `amx.search`. See [mcp.md](mcp.md#tools-in-the-shell) |
 
 Lists without checkboxes take one value per line. `*` in an allow list grants the whole family.
 
@@ -308,6 +309,7 @@ An empty allow list allows no command. `*` allows them all, except denied comman
 | `max_file_bytes` | 16,777,216 (16 MiB) | Size of a file. |
 | `max_files` | 5,000 | Number of files in a workspace. |
 | `max_workspace_bytes` | 268,435,456 (256 MiB) | Total size of a workspace. |
+| `shell_tool_calls` | 20 | Calls of server tools per script. |
 
 Zero means "not set here". The role replaces the defaults it sets. The instance caps the result.
 
@@ -326,11 +328,12 @@ You publish administered skills in `/admin/skills`. The agent sees them under th
 
 ## Where data goes
 
-Three destinations receive user data, and only these three.
+Four destinations receive user data, and only these four.
 
 - The workspace's storage location receives the saved files. For a personal location, it is the service the user chose.
 - The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned.
-- A server tool receives the arguments of its call. It receives no token, no user ID and no storage path.
+- A server plugin receives the arguments of its call. It receives no token, no user ID and no storage path.
+- A remote MCP server receives the arguments of its calls and the headers its declaration sets. The page `/admin/mcp` lists the identity data each server receives. See [mcp.md](mcp.md).
 
 The application database keeps the conversation and the metadata.
 
@@ -359,6 +362,8 @@ The audit log is in the database, table `audit_entries`. The `/admin/audit` page
 The following actions are recorded.
 
 - Denied sign-ins (`auth.sign_in`, decision `denied`), with the identity provider and the reason for the denial, without the email address.
+- Server tool calls of the shell (`tool.shell`), with the tool, the decision and the correlation ID.
+- Remote MCP servers (`mcp.server.save`, `mcp.server.toggle`, `mcp.server.delete`, `mcp.server.refresh`, `mcp.tool.approve`, `mcp.tool.suspend`). The entry holds no header value and no secret.
 - Server tool calls (`tool.invoke`), with the decision `allowed`, `refused`, `confirmation_required`, `confirmed` or `declined`. A call that reached its plugin carries the correlation ID the plugin received, which the supervisor writes to its logs.
 - Takeover of a workspace's write lease by another tab (`workspace.lease.takeover`).
 - Affiliation and policy publications (`affiliation.publish`, `policy.publish`).

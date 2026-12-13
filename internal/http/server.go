@@ -44,8 +44,10 @@ type Options struct {
 	Access *service.Access
 	LLM    *service.LLM
 
-	Workspaces     *service.Workspaces
-	Conversations  *service.Conversations
+	Workspaces    *service.Workspaces
+	Conversations *service.Conversations
+	// MCP is the catalog of the remote MCP servers.
+	MCP            *service.MCP
 	Extensions     *service.Extensions
 	Previews       *service.Previews
 	WorkspaceStore port.WorkspaceStore
@@ -117,6 +119,7 @@ func New(opts Options) (*Server, error) {
 	s.mountPreview()
 	s.mountAPI()
 	s.mountAdmin()
+	s.mountMCP()
 
 	for _, mount := range opts.Extra {
 		mount(s)

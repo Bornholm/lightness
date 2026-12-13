@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
-import type { Message, ToolCall, ToolStatus, Turn } from "../lib/types";
+import type { Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
@@ -61,6 +61,10 @@ function formatBytes(n: number): string {
   return `${n} o`;
 }
 
+function sourceLabel(remote: RemoteTool): string {
+  return remote.source === "mcp" ? ` du serveur MCP « ${remote.label || remote.plugin} »` : ` du plugin « ${remote.plugin} »`;
+}
+
 /** A server action that waits for the user's decision (SRV-04). */
 function ConfirmCard({ pending }: { pending: PendingConfirmation }) {
   const c = useController();
@@ -77,7 +81,7 @@ function ConfirmCard({ pending }: { pending: PendingConfirmation }) {
         </p>
       )}
       <p>
-        Cet outil{remote ? ` du plugin « ${remote.plugin} »` : ""} agit à l'extérieur de l'instance. Il ne s'exécute qu'avec votre accord.
+        Cet outil{remote ? sourceLabel(remote) : ""} agit à l'extérieur de l'instance. Il ne s'exécute qu'avec votre accord.
       </p>
       <dl class="confirm-facts">
         <dt>Effets déclarés</dt>

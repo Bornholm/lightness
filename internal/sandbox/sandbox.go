@@ -1,14 +1,16 @@
 // Package sandbox is the shell session the browser runs: a hardness session
 // on a guarded filesystem, driven by JSON requests.
 //
-// It speaks the protocol of hardness, with three additions. Every request
+// It speaks the protocol of hardness, with four additions. Every request
 // may name its actor, three requests give access to what the guard knows
-// (war_state, war_load and war_take), and write_bytes writes a file that is
-// not text. The package has no WebAssembly in it, so
+// (war_state, war_load and war_take), write_bytes writes a file that is not
+// text, and the configuration may bound the calls of host commands one exec
+// request makes (shell_tool_calls). The package has no WebAssembly in it, so
 // the server tests exercise the exact code the browser runs.
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -27,6 +29,10 @@ type Module struct {
 
 	session *api.Session
 	guard   *guardfs.FS
+	// maxHostCalls bounds the calls of host commands of one exec request,
+	// hostCalls counts them. Zero means no bound.
+	maxHostCalls int
+	hostCalls    int
 }
 
 // head is what the module reads of a request before the session does.
@@ -39,6 +45,13 @@ type head struct {
 	// Path and Data are read for write_bytes.
 	Path string `json:"path"`
 	Data []byte `json:"data"`
+}
+
+// extraConfig is what lightness adds to the configuration of hardness.
+type extraConfig struct {
+	// ShellToolCalls bounds the calls of host commands, the server tools,
+	// that one script makes.
+	ShellToolCalls int `json:"shell_tool_calls"`
 }
 
 // warResponse answers the requests about the guard.
@@ -74,6 +87,13 @@ func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 		opts := api.Options{}
 		if configure && h.Config != nil {
 			opts = h.Config.Options()
+
+			var extra struct {
+				Config extraConfig `json:"config"`
+			}
+			if err := json.Unmarshal(raw, &extra); err == nil && extra.Config.ShellToolCalls > 0 {
+				m.maxHostCalls = extra.Config.ShellToolCalls
+			}
 		}
 
 		m.guard = guardfs.New(vfs.NewMemory(vfs.MemoryOptions{MaxBytes: opts.MaxBytes, MaxFiles: opts.MaxFiles}))
@@ -82,7 +102,9 @@ func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 		m.guard.SetActor(war.System)
 
 		opts.FS = m.guard
-		opts.Host = m.Host
+		if m.Host != nil {
+			opts.Host = m.host
+		}
 
 		session, err := api.NewSession(opts)
 		if err != nil {
@@ -118,11 +140,31 @@ func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 		return out, nil
 	}
 
+	// The bound on calls of server tools is per script.
+	if h.Op == "exec" {
+		m.hostCalls = 0
+	}
+
 	out, answer := m.session.HandleJSONWithPayload(raw, payload)
 	// What this request read counts from the next one on.
 	m.guard.EndRequest()
 
 	return out, answer
+}
+
+// host hands a call of a host command to the page, within the bound of the
+// script.
+func (m *Module) host(ctx context.Context, call hostcmd.Call) hostcmd.Result {
+	if m.maxHostCalls > 0 && m.hostCalls >= m.maxHostCalls {
+		return hostcmd.Result{
+			Stderr:   []byte(fmt.Sprintf("%s: this script already made %d calls of server tools, the most it may make\n", call.Name, m.maxHostCalls)),
+			ExitCode: 1,
+		}
+	}
+
+	m.hostCalls++
+
+	return m.Host(ctx, call)
 }
 
 // writeBytes writes a file that is not text: a PDF a server tool rendered, a

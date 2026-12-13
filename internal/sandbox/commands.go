@@ -1,0 +1,34 @@
+package sandbox
+
+import (
+	"sync"
+
+	"github.com/bornholm/hardness/api"
+	"github.com/bornholm/hardness/shell"
+	"github.com/bornholm/hardness/vfs"
+)
+
+var (
+	commandsOnce sync.Once
+	commands     *shell.Shell
+)
+
+// CommandTaken tells whether name is already a command or a builtin of the
+// shell. A host command cannot take such a name: hardness refuses to
+// register it, and the module would not start.
+func CommandTaken(name string) bool {
+	if shell.IsBuiltin(name) {
+		return true
+	}
+
+	commandsOnce.Do(func() {
+		session, err := api.NewSession(api.Options{FS: vfs.NewMemory(vfs.MemoryOptions{})})
+		if err == nil {
+			commands = session.Shell()
+		}
+	})
+
+	// Without the list, every name counts as taken: a refusal is better
+	// than a module that does not start.
+	return commands == nil || commands.Has(name)
+}

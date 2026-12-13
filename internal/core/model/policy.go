@@ -73,6 +73,8 @@ type Limits struct {
 	MaxFileBytes      int64 `json:"max_file_bytes,omitempty"`
 	MaxFiles          int   `json:"max_files,omitempty"`
 	MaxWorkspaceBytes int64 `json:"max_workspace_bytes,omitempty"`
+	// ShellToolCalls bounds the calls of server tools one script makes.
+	ShellToolCalls int `json:"shell_tool_calls,omitempty"`
 }
 
 // DefaultLimits are the values proposed when neither the role nor the
@@ -85,6 +87,7 @@ func DefaultLimits() Limits {
 		MaxFileBytes:      16 << 20,
 		MaxFiles:          5_000,
 		MaxWorkspaceBytes: 256 << 20,
+		ShellToolCalls:    20,
 	}
 }
 

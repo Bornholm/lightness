@@ -463,7 +463,7 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ServerToolsAgent },
 		},
 		{
-			Key: "server_tools_shell", Label: "Outils serveur exposés au shell", Hint: "Désactivé par défaut : laissez vide pour ne rien exposer.",
+			Key: "server_tools_shell", Label: "Outils serveur exposés au shell", Hint: "Outils sans effet extérieur seulement, par exemple amx.search. Laissez vide pour ne rien exposer.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ServerToolsShell },
 		},
 	}
@@ -595,6 +595,7 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 		MaxFileBytes:      formInt(r, "max_file_bytes"),
 		MaxFiles:          int(formInt(r, "max_files")),
 		MaxWorkspaceBytes: formInt(r, "max_workspace_bytes"),
+		ShellToolCalls:    int(formInt(r, "shell_tool_calls")),
 	}
 
 	target := "/admin/policies/instance"

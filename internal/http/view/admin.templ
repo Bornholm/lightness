@@ -295,6 +295,7 @@ templ Policy(d PolicyData) {
 					<label>Taille d'un fichier (octets)<input type="number" min="0" name="max_file_bytes" value={ num(d.Limits.MaxFileBytes) }/></label>
 					<label>Nombre de fichiers<input type="number" min="0" name="max_files" value={ num(d.Limits.MaxFiles) }/></label>
 					<label>Taille d'un workspace (octets)<input type="number" min="0" name="max_workspace_bytes" value={ num(d.Limits.MaxWorkspaceBytes) }/></label>
+					<label>Appels d'outils serveur par script<input type="number" min="0" name="shell_tool_calls" value={ num(d.Limits.ShellToolCalls) }/></label>
 				</div>
 			</section>
 			<div class="row">

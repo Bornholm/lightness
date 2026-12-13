@@ -99,6 +99,9 @@ func overlay(base, over model.Limits) model.Limits {
 	if over.MaxWorkspaceBytes > 0 {
 		base.MaxWorkspaceBytes = over.MaxWorkspaceBytes
 	}
+	if over.ShellToolCalls > 0 {
+		base.ShellToolCalls = over.ShellToolCalls
+	}
 
 	return base
 }
@@ -110,6 +113,7 @@ func capTo(limits, ceiling model.Limits) model.Limits {
 	limits.MaxFileBytes = capValue(limits.MaxFileBytes, ceiling.MaxFileBytes)
 	limits.MaxFiles = capValue(limits.MaxFiles, ceiling.MaxFiles)
 	limits.MaxWorkspaceBytes = capValue(limits.MaxWorkspaceBytes, ceiling.MaxWorkspaceBytes)
+	limits.ShellToolCalls = capValue(limits.ShellToolCalls, ceiling.ShellToolCalls)
 
 	return limits
 }

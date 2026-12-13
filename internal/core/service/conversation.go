@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,10 +65,15 @@ type Conversations struct {
 	// Extensions gives the Web extensions a principal runs. It may be
 	// nil: there are none then.
 	Extensions *Extensions
-	// ServerTools are the tools of the kernel that run on the server, and
-	// Remote the tools of the server plugins. Remote may be nil.
+	// ServerTools are the tools of the kernel that run on the server,
+	// Remote the tools of the server plugins and MCP those of the remote
+	// MCP servers. Remote and MCP may be nil.
 	ServerTools []ServerTool
 	Remote      RemoteTools
+	MCP         *MCP
+	// CommandTaken tells whether a name is a command of the shell itself:
+	// a source of server tools by that name is not offered to the shell.
+	CommandTaken func(name string) bool
 	// Summarizers are tried in order before the native strategy.
 	Summarizers []Summarizer
 	Now         func() time.Time
@@ -97,6 +103,8 @@ type SessionView struct {
 	// every request shown in the conversation, answered or not.
 	Extensions   []ExtensionView     `json:"extensions"`
 	Interactions []model.Interaction `json:"-"`
+	// ShellCommands are the commands of server tools the shell offers.
+	ShellCommands []string `json:"shell_commands"`
 }
 
 // Session returns the state of a workspace for a tab that opens it. A turn
@@ -123,13 +131,31 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
+	commands, err := c.shellCommands(ctx, principal, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	sandbox := Sandbox(principal.Policies, Restriction(workspace))
 	view := &SessionView{
-		Workspace:  workspace,
-		Manifest:   manifest,
-		Tools:      tools,
-		Sandbox:    Sandbox(principal.Policies, Restriction(workspace)),
-		Limits:     principal.Policies.Limits(),
-		Extensions: viewExtensions(extensions),
+		Workspace:     workspace,
+		Manifest:      manifest,
+		Tools:         tools,
+		Sandbox:       sandbox,
+		Limits:        principal.Policies.Limits(),
+		Extensions:    viewExtensions(extensions),
+		ShellCommands: make([]string, 0, len(commands)),
+	}
+
+	for _, command := range commands {
+		view.ShellCommands = append(view.ShellCommands, command.Name)
+	}
+
+	// The right to a server tool in the shell is its own: the command it
+	// becomes does not have to be in the allow list of shell commands.
+	// The deny list still wins.
+	if len(view.Sandbox.Allow) > 0 {
+		view.Sandbox.Allow = append(slices.Clone(view.Sandbox.Allow), view.ShellCommands...)
 	}
 
 	turn, err := c.Store.LastTurn(ctx, workspaceID)
@@ -691,7 +717,7 @@ func (c *Conversations) InvokeServerTool(ctx context.Context, principal *Princip
 	}
 
 	if tool, _ := findTool(tools, call.Call.Name); tool.Remote != nil {
-		return c.invokeRemote(ctx, turn, call, tool, confirmed)
+		return c.invokeRemote(ctx, principal, workspace, turn, call, tool, confirmed)
 	}
 
 	tool, ok := c.serverTool(call.Call.Name)

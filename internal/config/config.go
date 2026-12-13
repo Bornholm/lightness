@@ -22,6 +22,7 @@ type Config struct {
 	Plugins Plugins `envPrefix:"PLUGINS_"`
 
 	UserStorage UserStorage `envPrefix:"USER_STORAGE_"`
+	MCP         MCP         `envPrefix:"MCP_"`
 
 	// DefaultExtensions installs and approves the Web extensions the
 	// binary ships with (PDF viewer, HTML preview, memory) at start.
@@ -75,6 +76,14 @@ type UserStorage struct {
 	// AllowedHosts lists the host names or addresses a personal location
 	// may reach even when they resolve to an internal address. Empty, a
 	// personal location reaches the public Internet only.
+	AllowedHosts []string `env:"ALLOWED_HOSTS" envSeparator:","`
+}
+
+// MCP configures the outgoing connections to the remote MCP servers.
+type MCP struct {
+	// AllowedHosts lists the host names or addresses an MCP server may
+	// have even when they resolve to an internal address. Only these may
+	// be reached over plain HTTP.
 	AllowedHosts []string `env:"ALLOWED_HOSTS" envSeparator:","`
 }
 
