@@ -49,7 +49,7 @@ export class NodeWorker implements WorkerLike {
   async #spawn(restore: boolean) {
     this.#module = await Hardness.load(readFileSync(wasmPath), { config: this.#config as any });
     if (restore) {
-      const restored = this.#module.call({ op: "restore", snapshot: this.snapshot() });
+      const restored = this.#module.restore(this.snapshot() as any);
       this.#generation = restored.generation;
       this.#syncedDir = restored.cwd;
     } else {
@@ -65,11 +65,16 @@ export class NodeWorker implements WorkerLike {
 
   #changesSince(response: any) {
     if (response.generation === this.#generation && response.cwd === this.#syncedDir) return undefined;
-    const answer: any = this.#module.callRaw({ op: "changes", since: this.#generation });
-    if (!answer.ok) return undefined;
-    this.#generation = answer.changes.generation;
-    this.#syncedDir = answer.changes.cwd;
-    return answer.changes;
+    let changes: any;
+    try {
+      changes = this.#module.changes(this.#generation);
+    } catch (err) {
+      if (this.#module.crashed) throw err;
+      return undefined;
+    }
+    this.#generation = changes.generation;
+    this.#syncedDir = changes.cwd;
+    return changes;
   }
 
   #apply(changes: any) {

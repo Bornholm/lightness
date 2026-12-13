@@ -7,6 +7,7 @@
 package guardfs
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -422,6 +423,26 @@ type file struct {
 func (f *file) Read(p []byte) (int, error) {
 	n, err := f.File.Read(p)
 	f.read += int64(n)
+
+	if err == io.EOF {
+		f.eof = true
+	}
+
+	return n, err
+}
+
+// ReadAt reads at an offset, which is how the application reads a file in
+// parts. A read that reaches the end of the file counts like any other.
+func (f *file) ReadAt(p []byte, off int64) (int, error) {
+	at, ok := f.File.(io.ReaderAt)
+	if !ok {
+		return 0, errors.ErrUnsupported
+	}
+
+	n, err := at.ReadAt(p, off)
+	if end := off + int64(n); end > f.read {
+		f.read = end
+	}
 
 	if err == io.EOF {
 		f.eof = true

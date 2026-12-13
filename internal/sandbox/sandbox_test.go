@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/lightness/internal/sandbox"
 )
 
@@ -63,6 +64,28 @@ func (b *box) call(request map[string]any) response {
 }
 
 // exec runs a script as an actor and returns its exit code and stderr.
+// caller sends the requests of the hardness client helpers to the module,
+// the content beside the JSON as the page does.
+func (b *box) caller() api.Caller {
+	return func(req api.Request) (api.Response, error) {
+		raw, err := json.Marshal(req)
+		if err != nil {
+			return api.Response{}, err
+		}
+
+		out, payload := b.m.HandleWithPayload(raw, req.Payload)
+
+		var res api.Response
+		if err := json.Unmarshal(out, &res); err != nil {
+			return api.Response{}, err
+		}
+
+		res.Payload = payload
+
+		return res, nil
+	}
+}
+
 func (b *box) exec(actor, script string) (int, string) {
 	b.t.Helper()
 
@@ -250,26 +273,25 @@ func TestReadsSurviveARestart(t *testing.T) {
 	b.write("human", "rapport.md", "v1")
 	b.read("agent", "rapport.md")
 
-	snapshot := b.m.Handle([]byte(`{"op":"snapshot"}`))
+	snapshot, contents, err := api.ReadSnapshot(b.caller())
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
 	reads := b.call(map[string]any{"op": "war_state"}).Reads
 
 	if len(reads) != 1 || reads["/home/user/rapport.md"] == "" {
 		t.Fatalf("unexpected reads: %v", reads)
 	}
 
-	var saved struct {
-		Snapshot json.RawMessage `json:"snapshot"`
-	}
-	if err := json.Unmarshal(snapshot, &saved); err != nil {
-		t.Fatalf("%+v", err)
-	}
-
 	// A new module, as after a crash of the worker.
 	restarted := newBox(t, nil)
-	restore, _ := json.Marshal(map[string]any{"op": "restore", "snapshot": saved.Snapshot})
+	if _, err := api.Restore(restarted.caller(), snapshot, contents); err != nil {
+		t.Fatalf("restore failed: %+v", err)
+	}
 
-	if raw := restarted.m.Handle(restore); !strings.Contains(string(raw), `"ok":true`) {
-		t.Fatalf("restore failed: %s", raw)
+	if got := restarted.read("human", "rapport.md"); got != "v1" {
+		t.Errorf("the restored file holds %q", got)
 	}
 
 	// Loading the files is not a change by anybody.

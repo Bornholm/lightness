@@ -51,6 +51,16 @@ type warResponse struct {
 
 // Handle runs one JSON request and returns the JSON response.
 func (m *Module) Handle(raw []byte) []byte {
+	out, _ := m.HandleWithPayload(raw, nil)
+
+	return out
+}
+
+// HandleWithPayload is Handle for the requests and responses that carry raw
+// bytes besides their JSON: the content a restore_write request writes, and
+// the one a read_chunk request reads. The payload returned stays valid until
+// the next request.
+func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 	var h head
 	// A request the session cannot decode is answered by the session.
 	_ = json.Unmarshal(raw, &h)
@@ -58,7 +68,7 @@ func (m *Module) Handle(raw []byte) []byte {
 	if m.session == nil {
 		configure := h.Op == "configure"
 		if configure && h.Version != 0 && h.Version != api.ProtocolVersion {
-			return failure(fmt.Sprintf("unsupported protocol version %d: this module speaks version %d", h.Version, api.ProtocolVersion))
+			return failure(fmt.Sprintf("unsupported protocol version %d: this module speaks version %d", h.Version, api.ProtocolVersion)), nil
 		}
 
 		opts := api.Options{}
@@ -78,25 +88,25 @@ func (m *Module) Handle(raw []byte) []byte {
 		if err != nil {
 			m.guard = nil
 
-			return failure("could not create the session: " + err.Error())
+			return failure("could not create the session: " + err.Error()), nil
 		}
 
 		m.session = session
 
 		if configure {
-			return encode(api.Response{Version: api.ProtocolVersion, OK: true, Dir: session.Shell().Dir()})
+			return encode(api.Response{Version: api.ProtocolVersion, OK: true, Dir: session.Shell().Dir()}), nil
 		}
 	}
 
 	switch h.Op {
 	case "war_state":
-		return encode(warResponse{Version: api.ProtocolVersion, OK: true, Reads: m.guard.Reads()})
+		return encode(warResponse{Version: api.ProtocolVersion, OK: true, Reads: m.guard.Reads()}), nil
 	case "war_load":
 		m.guard.LoadReads(h.Reads)
 
-		return encode(warResponse{Version: api.ProtocolVersion, OK: true})
+		return encode(warResponse{Version: api.ProtocolVersion, OK: true}), nil
 	case "war_take":
-		return encode(warResponse{Version: api.ProtocolVersion, OK: true, Mutations: m.guard.TakeMutations()})
+		return encode(warResponse{Version: api.ProtocolVersion, OK: true, Mutations: m.guard.TakeMutations()}), nil
 	}
 
 	m.guard.SetActor(actorOf(h))
@@ -105,14 +115,14 @@ func (m *Module) Handle(raw []byte) []byte {
 		out := m.writeBytes(h)
 		m.guard.EndRequest()
 
-		return out
+		return out, nil
 	}
 
-	out := m.session.HandleJSON(raw)
+	out, answer := m.session.HandleJSONWithPayload(raw, payload)
 	// What this request read counts from the next one on.
 	m.guard.EndRequest()
 
-	return out
+	return out, answer
 }
 
 // writeBytes writes a file that is not text: a PDF a server tool rendered, a
@@ -147,7 +157,7 @@ func (m *Module) writeBytes(h head) []byte {
 // says otherwise, the agent being the actor with the fewest rights.
 func actorOf(h head) war.Actor {
 	switch h.Op {
-	case "restore", "snapshot", "changes", "configure", "register_commands":
+	case "snapshot", "changes", "read_chunk", "restore_begin", "restore_write", "restore_commit", "configure", "register_commands":
 		return war.System
 	default:
 		return war.ParseActor(h.Actor)

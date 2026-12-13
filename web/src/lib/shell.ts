@@ -4,8 +4,11 @@
 // has read (war_state): the mutations go to the publisher, the reads are kept
 // to bring them back into a module that replaces this one.
 
-import type { ShellSnapshot } from "./files";
+import { decodeBase64, type ShellSnapshot } from "./files";
 import type { Mutation, Origin } from "./types";
+
+/** The most a restore_write request carries: the 1 MiB of hardness. */
+const RESTORE_CHUNK_BYTES = 1 << 20;
 
 /** What the shell needs of a HardnessWorker. */
 export interface WorkerLike {
@@ -96,7 +99,21 @@ export class Shell {
    */
   restoreWith(snapshot: ShellSnapshot, changed: Record<string, Mutation>): Promise<void> {
     return this.#serial(async () => {
-      await this.#worker.call({ op: "restore", snapshot });
+      // The content travels beside the JSON, in parts: see restore in hardness.js.
+      const contents = new Map<string, Uint8Array>();
+      const entries = snapshot.entries.map(({ data, ...entry }) => {
+        if (entry.is_dir) return entry;
+        const bytes = decodeBase64(data);
+        contents.set(entry.path, bytes);
+        return { ...entry, size: bytes.length };
+      });
+      await this.#worker.call({ op: "restore_begin", snapshot: { cwd: snapshot.cwd, entries } });
+      for (const [path, bytes] of contents) {
+        for (let offset = 0; offset < bytes.length; offset += RESTORE_CHUNK_BYTES) {
+          await this.#worker.call({ op: "restore_write", path, offset, payload: bytes.subarray(offset, offset + RESTORE_CHUNK_BYTES) });
+        }
+      }
+      await this.#worker.call({ op: "restore_commit" });
       // A restore removes every file first, which forgets the reads.
       await this.#worker.call({ op: "war_load", reads: this.reads });
       this.#sink.addMutations(changed);
