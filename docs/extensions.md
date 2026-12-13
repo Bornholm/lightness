@@ -170,6 +170,8 @@ Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inlin
 
 La page affichée exécute ses scripts, mais sans origine : elle ne lit ni cookie ni document de l'application, ne joint aucun réseau et ne soumet aucun formulaire. Les fichiers d'une extension qui a la capacité `preview` sont servis avec `frame-src 'self'` en plus de leur politique habituelle. Le cadre de l'aperçu ne peut donc pas naviguer hors de l'instance, ce qui ferme la sortie de données par une redirection.
 
+L'aperçu ne porte pas `frame-ancestors`. Son parent est le cadre de l'extension, qui n'a pas d'origine, et aucune valeur de cette règle n'accepte un tel parent. Une page qui connaît l'adresse peut donc la cadrer, sans rien pouvoir y lire. Le jeton de l'adresse est le seul accès, il expire au bout d'une heure et n'apparaît dans aucun journal.
+
 ### Instructions pour l'agent
 
 Une extension qui a la capacité `context` peut déclarer `instructions`, un texte fixe de 4 000 caractères au plus, et `context_files`, jusqu'à 4 fichiers du workspace. Pour chaque personne chez qui l'extension est active, le serveur ajoute ce texte aux instructions de l'agent, après `AGENTS.md`, puis le contenu publié de chaque fichier, 16 Kio au plus chacun. Un fichier plus long est tronqué avec une mention, un fichier absent est ignoré. Le texte de chaque extension paraît sous un titre qui la nomme.

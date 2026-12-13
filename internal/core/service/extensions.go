@@ -92,22 +92,24 @@ func (e *Extensions) InstallDefaults(ctx context.Context, packages [][]byte) err
 	for _, archive := range packages {
 		sum := sha256.Sum256(archive)
 
-		if extension, same := bySum[hex.EncodeToString(sum[:])]; same {
-			ids[extension.ID] = true
+		extension, same := bySum[hex.EncodeToString(sum[:])]
+		if !same {
+			installed, err := e.Install(ctx, archive)
+			if err != nil {
+				return errors.Wrap(err, "default extension")
+			}
 
-			continue
-		}
-
-		extension, err := e.Install(ctx, archive)
-		if err != nil {
-			return errors.Wrap(err, "default extension")
+			extension = *installed
 		}
 
 		ids[extension.ID] = true
 
-		// Pending means new, or a version that asks for more: both are
-		// approved. Disabled is the administrator's word and stays, even
-		// when the new version asks for more.
+		// Pending means new, a version that asks for more, or a start
+		// that stopped before the approval: all are approved. Disabled is
+		// the administrator's word and stays, even when the new version
+		// asks for more.
+		var err error
+
 		switch {
 		case disabled[extension.ID]:
 			if extension.Status != model.ExtensionDisabled {

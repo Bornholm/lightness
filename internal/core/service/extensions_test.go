@@ -228,4 +228,29 @@ func TestInstallDefaults(t *testing.T) {
 	if err != nil || len(active) != 1 || active[0].Version != "1.2.0" || !slices.Contains(active[0].Approved, "preview") {
 		t.Fatalf("the new version is not active with its capabilities: %+v %v", active, err)
 	}
+
+	// The same package found pending, as after a start that stopped before
+	// the approval, is approved by the next start.
+	pending := packExtension(t, map[string]any{
+		"id": "late", "name": "Late", "version": "1.0.0", "sdk": "1", "entry": "index.html",
+		"capabilities": []string{"files.read"},
+	})
+
+	if _, err := extensions.Install(ctx, pending); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := extensions.InstallDefaults(ctx, [][]byte{pending}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if list, err := extensions.List(ctx); err != nil || !slices.ContainsFunc(list, func(extension model.Extension) bool {
+		return extension.ID == "late" && extension.Status == model.ExtensionApproved
+	}) {
+		t.Fatalf("a pending default is not approved: %+v %v", list, err)
+	}
+
+	if err := extensions.Delete(ctx, "late"); err != nil {
+		t.Fatalf("%+v", err)
+	}
 }

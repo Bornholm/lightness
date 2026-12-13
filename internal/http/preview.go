@@ -15,8 +15,11 @@ import (
 
 // PreviewCSP is the policy of every answer of the preview. The page runs
 // without origin, so it reads no cookie and reaches no document of the
-// application; its scripts reach no network, it submits no form, and only
-// the instance may frame it.
+// application; its scripts reach no network and it submits no form. It
+// carries no frame-ancestors: its parent is the frame of an extension, which
+// has no origin, and no value of that directive accepts such a parent. Any
+// page that holds the address may therefore frame it, and gets nothing from
+// it: the token in the address is the credential.
 const PreviewCSP = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'none'"
 
 func (s *Server) mountPreview() {
