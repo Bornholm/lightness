@@ -43,6 +43,12 @@ const ERRNO_NOSYS = 52;
 
 export class HardnessError extends Error {}
 
+// crashReason returns the reason of a crash when line gives one, as in
+// "fatal error: out of memory", or "".
+function crashReason(line) {
+  return /^\s*(?:fatal error|panic): (.*\S)/.exec(line)?.[1] ?? "";
+}
+
 // HardnessInterrupted is thrown by the calls that HardnessWorker.interrupt cut short.
 export class HardnessInterrupted extends HardnessError {}
 
@@ -107,8 +113,10 @@ export class Hardness {
   // { timeout_ms: 30000, deny: ["rm"] }: see Config in hardness.d.ts.
   static async load(source, { commands = {}, config = null } = {}) {
     let memory;
-    // The last thing the Go runtime printed: the reason of a crash.
-    const runtime = { said: "" };
+    // What the Go runtime printed: the line it is printing, since a crash
+    // prints its reason in several writes, the last line, and the first
+    // reason of a crash, which the stacks printed after it would push out.
+    const runtime = { said: "", line: "", reason: "" };
     const view = () => new DataView(memory.buffer);
     const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
     const decoder = new TextDecoder();
@@ -124,9 +132,13 @@ export class Hardness {
           text += decoder.decode(bytes(ptr, len).slice());
           total += len;
         }
-        if (text.trim() !== "") {
-          console.error("[hardness.wasm]", text.trimEnd());
-          runtime.said = text.trim();
+        const lines = (runtime.line + text).split("\n");
+        runtime.line = lines.pop().slice(-4096);
+        for (const line of lines) {
+          if (line.trim() === "") continue;
+          console.error("[hardness.wasm]", line);
+          runtime.said = line.trim();
+          runtime.reason ||= crashReason(line);
         }
         view().setUint32(nwritten, total, true);
         return 0;
@@ -257,7 +269,8 @@ export class Hardness {
       if (payloadPtr !== 0) hardness_free(payloadPtr);
     } catch (err) {
       if (!(err instanceof WebAssembly.RuntimeError)) throw err;
-      this.#crashed = this.#runtime.said.replace(/^(fatal error|panic): /, "") || err.message;
+      const { reason, said, line } = this.#runtime;
+      this.#crashed = reason || crashReason(line) || line.trim() || said || err.message;
       throw new HardnessError(`the hardness module crashed: ${this.#crashed}`);
     }
     const outPtr = Number(located >> 32n);
@@ -296,6 +309,11 @@ export class Hardness {
     const contents = new Map();
     const entries = (snapshot.entries ?? []).map(({ data, ...entry }) => {
       if (entry.is_dir) return entry;
+      // Protocol 1 left out the data of an empty file, and stores keep
+      // what it gave; a file with a size and no data lost its content.
+      if (data === undefined && entry.size > 0) {
+        throw new HardnessError(`restore: no content for ${entry.path}`);
+      }
       const bytes = decodeBase64(data);
       contents.set(entry.path, bytes);
       return { ...entry, size: bytes.length };

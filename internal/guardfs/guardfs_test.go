@@ -1,0 +1,75 @@
+package guardfs_test
+
+import (
+	"io"
+	"os"
+	"testing"
+
+	"github.com/bornholm/hardness/vfs"
+	"github.com/bornholm/lightness/internal/guardfs"
+	"github.com/bornholm/lightness/internal/war"
+)
+
+// A restore swaps the tree at once: the new files are there, what the agent
+// had read is forgotten, and only the application may do it.
+func TestReplaceWith(t *testing.T) {
+	guard := guardfs.New(vfs.NewMemory(vfs.MemoryOptions{}))
+
+	guard.SetActor(war.Human)
+
+	if err := vfs.WriteFile(guard, "/old.md", []byte("v1"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.SetActor(war.Agent)
+
+	f, err := guard.OpenFile("/old.md", os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := io.ReadAll(f); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := f.Close(); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+
+	if len(guard.Reads()) != 1 {
+		t.Fatalf("the read was not recorded: %v", guard.Reads())
+	}
+
+	staged := guard.Sibling()
+	if err := vfs.WriteFile(staged, "/new.md", []byte("v2"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := guard.ReplaceWith(staged); err == nil {
+		t.Fatalf("the agent replaced the files")
+	}
+
+	guard.SetActor(war.System)
+
+	if err := guard.ReplaceWith(staged); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := guard.Stat("/old.md"); err == nil {
+		t.Errorf("the old file is still there")
+	}
+
+	if got, err := vfs.ReadFile(guard, "/new.md"); err != nil || string(got) != "v2" {
+		t.Errorf("the new file holds %q, %v", got, err)
+	}
+
+	if reads := guard.Reads(); len(reads) != 0 {
+		t.Errorf("the reads survived the replacement: %v", reads)
+	}
+
+	if taken := guard.TakeMutations(); len(taken) != 1 {
+		t.Errorf("the mutation of the human was lost or a restore was reported: %v", taken)
+	}
+}

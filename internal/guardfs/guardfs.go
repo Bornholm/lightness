@@ -373,6 +373,44 @@ func (g *FS) Chmod(p string, mode fs.FileMode) error {
 	return g.inner.Chmod(p, mode)
 }
 
+// Sibling and ReplaceWith let a restore swap the whole tree at once, without
+// the copy hardness makes of a filesystem that cannot do it.
+func (g *FS) Sibling() *vfs.Memory {
+	if replaceable, ok := g.inner.(vfs.Replaceable); ok {
+		return replaceable.Sibling()
+	}
+
+	return vfs.NewMemory(vfs.MemoryOptions{})
+}
+
+// ReplaceWith puts the tree of other in place of the files. Only the
+// application may do it: it goes around every check of the guard. The files
+// are all new, so what the agent had read is forgotten, as when a restore
+// removed them one by one. The mutations not yet reported are kept.
+func (g *FS) ReplaceWith(other *vfs.Memory) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.actor != war.System {
+		return errors.New("only the application replaces the files")
+	}
+
+	replaceable, ok := g.inner.(vfs.Replaceable)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+
+	if err := replaceable.ReplaceWith(other); err != nil {
+		return err
+	}
+
+	g.versions = map[string]string{}
+	g.pending = map[string]string{}
+	g.reads.Load(nil)
+
+	return nil
+}
+
 // Generation and ChangedSince pass the change tracking of the inner
 // filesystem through, so the session still reports what changed.
 func (g *FS) Generation() uint64 {
@@ -403,6 +441,7 @@ func (g *FS) Now() time.Time {
 var (
 	_ vfs.FileSystem    = &FS{}
 	_ vfs.ChangeTracker = &FS{}
+	_ vfs.Replaceable   = &FS{}
 	_ vfs.Clock         = &FS{}
 )
 
