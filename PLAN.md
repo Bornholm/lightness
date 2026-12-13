@@ -1,6 +1,6 @@
 # Plan d'implémentation de `lightness` V1
 
-Ce plan découpe `SPECS.md` en six phases livrables. Chaque phase se termine par des tests verts et un ou plusieurs commits. Les identifiants entre parenthèses (IAM-01, AC-06) renvoient aux exigences et aux critères d'acceptation de la spécification.
+Ce plan découpe `SPECS.md` en six phases livrables, puis ajoute une phase 6 qui sort du périmètre de la spécification : les serveurs MCP. Chaque phase se termine par des tests verts et un ou plusieurs commits. Les identifiants entre parenthèses (IAM-01, AC-06) renvoient aux exigences et aux critères d'acceptation de la spécification.
 
 ## 1. Contraintes de départ
 
@@ -139,6 +139,47 @@ Hardness ne suit ni les lectures ni les versions de fichiers. Son module WASM cr
 
 Chaque invocation d'outil serveur, publication de politique, connexion refusée et reprise de bail écrit une ligne d'audit : identifiant de corrélation, acteur, workspace, outil, décision, statut, dates, durée. Ni jeton, ni secret, ni contenu métier.
 
+### 2.13 Serveurs MCP distants
+
+Un serveur MCP est une source d'outils serveur de plus, à côté des plugins. Ses outils entrent dans le même catalogue, sous les mêmes politiques, le même audit et les mêmes confirmations.
+
+- Le navigateur ne parle jamais à un serveur MCP. Le serveur `lightness` porte le client, les secrets et le journal, comme pour le relais LLM.
+- Transport : Streamable HTTP seulement, par le SDK officiel `modelcontextprotocol/go-sdk`. Le client n'ouvre pas le flux SSE permanent et ne s'appuie sur aucune session du protocole, que la version 2026-07-28 de la spécification retire. Il n'utilise que `tools/list` et `tools/call`. Les ressources, les prompts, le sampling et l'élicitation restent hors périmètre, tout comme le transport stdio.
+- Déclaration : l'administrateur ajoute un serveur dans `/admin/mcp`, comme un fournisseur LLM. Il n'y a pas de binaire à déployer, donc pas d'étape d'opérateur. Un secret reste une référence `env:NOM` ou `file:/chemin`, que l'opérateur provisionne.
+- Sortie réseau : le serveur `lightness` n'appelle que l'origine déclarée et refuse toute redirection vers une autre. Il refuse aussi les adresses de bouclage, privées et de lien local, après résolution du nom, sauf pour les hôtes que l'opérateur liste dans `LIGHTNESS_MCP_ALLOWED_HOSTS`. Sans cette garde, la page d'administration permettrait d'atteindre le réseau interne.
+- Découverte : « Actualiser » appelle `tools/list` et enregistre un instantané de chaque outil, avec son nom, sa description, son schéma d'entrée et leur empreinte. Un outil nouveau ou dont l'empreinte change reste suspendu jusqu'à l'approbation de l'administrateur, qui voit la différence. Le serveur distant ne peut donc pas changer une description après coup pour détourner l'agent.
+- Identifiant : `<serveur>.<outil>`, dans l'espace de noms des outils serveur. Un identifiant de serveur MCP ne peut pas reprendre celui d'un plugin.
+- Effet : l'administrateur classe chaque outil en `read`, `transmit` ou `modify_external`. Les annotations MCP (`readOnlyHint`, `destructiveHint`) préremplissent le choix sans jamais le décider. Un outil non classé vaut `modify_external`, donc une confirmation humaine à chaque appel. La destination approuvée est l'origine du serveur.
+- Résultat : le texte et le contenu structuré reviennent comme résultat d'outil. `isError` donne une erreur d'outil. Un contenu binaire devient un fichier produit, proposé à l'enregistrement et écrit par la couche de mutation. Budgets par défaut des plugins : 8 Mio et 30 s par appel.
+- Annulation et incident : `Stop` annule la requête HTTP. Un appel à effet extérieur sans réponse reçoit « État de l'action externe inconnu » et n'est jamais relancé.
+
+#### Identité transmise au serveur MCP
+
+Le jeton d'identité de la connexion et le cookie de session ne quittent jamais `lightness` (SRV-06). Chaque serveur MCP choisit un mode d'authentification parmi quatre.
+
+| Mode | Ce que le serveur MCP reçoit | Usage |
+|---|---|---|
+| `none` | rien | serveur public ou de test |
+| `static` | des en-têtes fixes, dont un secret par référence | clé d'API partagée par l'instance |
+| `assertion` | un JWT signé par `lightness`, valable 60 s | passer l'identité de l'utilisateur et le workspace à un service de l'organisation |
+| `oauth_user` | le jeton OAuth de l'utilisateur pour ce serveur | service qui a ses propres comptes |
+
+- Mode `assertion`. Le JWT porte `iss` (URL de l'instance), `aud` (URL du serveur MCP), `sub` (identifiant interne de l'utilisateur), `email`, `role`, `workspace`, `tool` et `jti` (identifiant de l'appel). La clé de signature vient de `LIGHTNESS_MCP_SIGNING_KEY_REF`, en Ed25519. `/.well-known/jwks.json` publie les clés publiques, avec deux clés pendant une rotation. Le serveur MCP vérifie la signature, l'audience et l'expiration.
+- Mode `oauth_user`. Il reprend le mécanisme du jeton utilisateur des fournisseurs LLM (2.5) : flux code d'autorisation avec PKCE, paramètre `resource` fixé à l'URL du serveur MCP (RFC 8707), jetons chiffrés et renouvelés, erreur typée `reauth_required`. Les endpoints sont configurés à la main. La découverte par les métadonnées de ressource protégée viendra ensuite.
+- Gabarits. Les valeurs d'en-tête acceptent des variables d'une liste fermée, sans logique : `{{user.id}}`, `{{user.email}}`, `{{user.name}}`, `{{user.role}}`, `{{workspace.id}}`, `{{workspace.name}}`, `{{call.id}}` et `{{secret}}`. Une variable inconnue fait refuser la configuration. Une valeur qui contient un retour à la ligne ou un caractère hors ASCII est encodée ou refusée avant l'envoi. Un en-tête d'identité non signé ne vaut que si le serveur MCP fait confiance à l'appelant par un autre moyen, par exemple le secret du mode `static`. La documentation recommande `assertion`.
+- Arguments imposés. L'administrateur peut lier un argument d'un outil à une variable, par exemple `workspace_id` à `{{workspace.id}}`. L'argument disparaît du schéma montré au modèle et `lightness` le pose lui-même à chaque appel. Le modèle ne peut donc pas viser le workspace d'un autre.
+- Transparence. La page d'administration liste, par serveur, les données d'identité transmises. La confirmation d'un appel à effet extérieur nomme la destination.
+
+#### Outils serveur dans le shell
+
+La famille `server_tools_shell` prend effet. Un outil serveur autorisé pour le shell devient une commande, pour l'agent comme pour le terminal.
+
+- Une commande par source, une sous-commande par outil : `documents render_pdf`, `crm search`. Le Worker confie l'appel à la page par `hostcmd` de hardness. La page appelle `POST /api/workspaces/{id}/shell-calls`, et le serveur autorise, journalise et exécute.
+- Arguments tirés du schéma d'entrée : `--cle valeur` pour un type simple, `--cle` pour un booléen, l'option répétée pour un tableau, `--json` pour passer l'objet entier. Une propriété peut recevoir l'entrée standard. `--help` est généré depuis le schéma et la description.
+- Sortie : le texte ou le JSON du résultat sur la sortie standard, l'erreur sur la sortie d'erreur avec un code de retour non nul. Un contenu binaire part sur la sortie standard, pour une redirection vers un fichier. La redirection passe par la garde *write after read* comme toute écriture du shell.
+- Seuls les outils classés `read` sont exposables au shell. Un script s'arrête au bout de 10 s et ne peut pas attendre une confirmation humaine. Les autres outils restent des outils de l'agent.
+- Le temps d'un appel compte dans le délai du script. Une limite `shell_tool_calls` par script s'ajoute aux limites d'exécution des politiques.
+
 ## 3. Arborescence cible
 
 ```
@@ -155,6 +196,7 @@ internal/adapter/storage/ connecteurs local, s3, webdav et suite storagetest
 internal/adapter/identity/ fournisseurs oidc et github
 internal/adapter/llm/     fabrique de clients genai, transport Bearer
 internal/plugin/          superviseur go-plugin
+internal/mcp/             client MCP, découverte, gabarits et assertion signée
 internal/http/            serveur, middlewares, handlers API et pages templ
 internal/setup/           composition
 sdk/plugin/               SDK des plugins serveur (module Go séparé)
@@ -266,6 +308,47 @@ Dans le navigateur (Chromium, même poste, `LIGHTNESS_MEASURE=1 npx playwright t
 - Le corps d'un formulaire de page est borné à 9 Mio avant toute lecture, que le jeton voyage dans le corps ou dans un en-tête. HSTS ne part qu'en HTTPS.
 - Les pages déclarent une icône vide tant que le projet n'en a pas, pour que le navigateur ne demande pas `/favicon.ico`.
 
+### Phase 6 : serveurs MCP et outils dans le shell
+
+Cette phase répond à un besoin apparu après la V1 : brancher des services existants sans écrire un plugin pour chacun. Elle s'appuie sur la section 2.13.
+
+1. Outils serveur dans le shell, pour les plugins existants : endpoint `shell-calls`, commande hôte, arguments depuis le schéma, `--help`, limite par script. `server_tools_shell` prend effet.
+2. Catalogue des serveurs MCP : modèle, migrations, page `/admin/mcp`, garde de sortie réseau et `LIGHTNESS_MCP_ALLOWED_HOSTS`.
+3. Client MCP et découverte : instantané des outils, empreinte, suspension et approbation d'un changement.
+4. Invocation : conversion du résultat, classement des effets, confirmation, annulation, état inconnu, audit, fichier produit.
+5. Modes `none` et `static`, gabarits d'en-têtes, arguments imposés.
+6. Mode `assertion` : clé de signature, JWT par appel, `/.well-known/jwks.json`, rotation.
+7. Mode `oauth_user` : liaison du compte, renouvellement, `reauth_required`.
+8. Exposition des outils MCP classés `read` au shell.
+9. Faux serveur MCP dans `internal/devserver`, tests navigateur, `docs/mcp.md` pour l'administrateur et pour qui écrit un serveur MCP.
+
+Terminé quand ces critères passent. Ils prolongent ceux de la spécification sans en faire partie.
+
+| Critère | Test |
+|---|---|
+| M-01 Ajout | Un administrateur ajoute le faux serveur, approuve ses outils, autorise un rôle. L'agent de ce rôle appelle l'outil, un autre rôle est refusé par appel direct |
+| M-02 Révocation | Outil retiré de la politique : l'appel suivant est refusé et le faux serveur ne reçoit rien |
+| M-03 Identité | Le faux serveur enregistre ce qu'il reçoit : une assertion valide pour le bon utilisateur et le bon workspace, jamais le cookie ni le jeton de connexion |
+| M-04 Argument imposé | Le modèle fournit un autre `workspace_id` : le serveur MCP reçoit celui du workspace courant |
+| M-05 Changement de définition | Le faux serveur change la description d'un outil : l'outil est suspendu jusqu'à l'approbation |
+| M-06 Sortie réseau | Une URL vers une adresse privée ou une redirection vers une autre origine est refusée |
+| M-07 Shell | `crm search --q x \| grep y` fonctionne dans le terminal. Un outil non classé `read` est refusé dans le shell |
+| M-08 Arrêt | `Stop` pendant un appel lent à effet extérieur : requête annulée, « État de l'action externe inconnu » |
+| M-09 Jeton utilisateur | Jeton expiré non renouvelable : `reauth_required`, sans repli sur un autre mode |
+
+#### Hors périmètre de la phase 6
+
+- Le transport stdio, les ressources, les prompts, le sampling et l'élicitation de MCP.
+- L'intégration d'eskiss. Ce n'est pas un serveur MCP mais une CLI, et `eskiss use` écrit dans le projet. Elle passerait par un plugin dédié et une extension de prévisualisation, à planifier à part.
+- La découverte automatique du serveur d'autorisation en mode `oauth_user`.
+
+#### Décisions à confirmer
+
+1. L'administrateur déclare les serveurs MCP dans l'interface. L'opérateur ne garde que les secrets et la liste des hôtes internes admis.
+2. Un outil non classé demande une confirmation à chaque appel.
+3. Le shell ne reçoit que les outils classés `read`.
+4. L'assertion est un JWT signé en Ed25519, valable 60 s, avec l'email de l'utilisateur. Un serveur qui n'a pas besoin de l'email peut être configuré pour ne recevoir que `sub`.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |
@@ -318,3 +401,7 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Isolation des plugins impossible sur l'hôte | Le superviseur teste les contrôles et refuse de démarrer. La documentation liste les prérequis du noyau Linux |
 | Extension Web qui sort de son bac | Iframe sans origine, CSP sans réseau, test qui tente d'atteindre `parent.document` et `fetch` |
 | Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.1.1` |
+| Description d'outil MCP qui détourne l'agent | Instantané approuvé par l'administrateur, suspension au moindre changement, description bornée en taille |
+| Serveur MCP utilisé pour atteindre le réseau interne | Garde sur les adresses résolues, redirections refusées, liste d'hôtes tenue par l'opérateur |
+| Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |
+| Évolution de la spécification MCP | Usage limité à `tools/list` et `tools/call`, sans session, par le SDK officiel |
