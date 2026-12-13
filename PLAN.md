@@ -366,6 +366,51 @@ Terminé quand ces critères passent. Ils prolongent ceux de la spécification s
 3. Le shell ne reçoit que les outils classés `read`.
 4. L'assertion est un JWT signé en Ed25519, valable 60 s, avec l'email de l'utilisateur. Un serveur qui n'a pas besoin de l'email peut être configuré pour ne recevoir que `sub`.
 
+### Phase 7 : extensions par défaut
+
+Trois extensions livrées avec `lightness` : un afficheur de PDF, un afficheur de pages HTML et une mémoire de l'agent. Elles n'utilisent que le SDK public. Le noyau gagne quatre mécanismes pour les rendre possibles.
+
+#### Ce que le noyau ajoute
+
+- **Afficheurs de fichiers.** Contribution `viewers` et capacité du même nom. Un afficheur déclare un identifiant, un titre et les suffixes de fichiers qu'il ouvre (`.pdf`). Quand un fichier ouvert dans l'éditeur correspond à l'afficheur d'une extension active, l'onglet montre le cadre de l'extension. Pour un fichier texte, un bouton bascule entre « Aperçu » et « Source ». Le cadre s'ouvre en mode `viewer`, avec le chemin du fichier dans son contexte, et remplit la zone de l'éditeur. L'hôte lui envoie l'événement `file` chaque fois que ce fichier change ou qu'une révision est publiée. Si plusieurs extensions ouvrent le même suffixe, la priorité décide.
+- **Lecture binaire.** Requête `files.readBytes`, sous la capacité `files.read`. Elle rend le contenu en base64, 16 Mio au plus.
+- **Aperçu servi par le serveur.** Capacité `preview` et requête `files.preview`, qui rend une adresse `/preview/<jeton>/<chemin>`. Le serveur y sert les fichiers de la dernière révision publiée du workspace, donc les liens relatifs d'une page (feuilles de style, images, scripts, autres pages) fonctionnent sans rien réécrire.
+  - Le jeton est aléatoire, lié à l'utilisateur et au workspace, valable une heure et gardé en mémoire du serveur. Chaque requête revérifie les droits de l'utilisateur sur le workspace.
+  - Les fichiers partent avec `Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'`. La page tourne donc sans origine, sans cookie, et ses scripts ne peuvent appeler aucun réseau.
+  - Les fichiers d'une extension qui a la capacité `preview` sont servis avec `frame-src 'self'` en plus. Le cadre de l'aperçu ne peut alors pas naviguer hors de l'instance, ce qui ferme la sortie de données par une redirection.
+- **Contexte de l'agent.** Capacité `context` et deux contributions. `instructions` est un texte fixe du manifeste, 4 000 caractères au plus. `context_files` liste des fichiers du workspace, 16 Kio chacun au plus. Le serveur ajoute les deux aux instructions de l'agent, après `AGENTS.md`, pour les personnes chez qui l'extension est active. Ce texte guide l'agent sans lui donner de droit, comme un skill.
+
+#### Les trois extensions
+
+- **`pdf`.** Afficheur des `.pdf`, avec `pdf.js` embarqué dans le paquet (licence Apache 2.0). Pages rendues à la demande, navigation, zoom, texte sélectionnable. Sous la politique des extensions, `pdf.js` tourne sans Worker ni réseau : les polices non embarquées dans un document retombent sur celles du système.
+- **`html`.** Afficheur des `.html` et `.htm`. Il demande une adresse d'aperçu, l'ouvre dans un cadre `sandbox="allow-scripts"`, et le recharge à chaque révision publiée. Barre d'outils : recharger, largeur de bureau ou de mobile. Les scripts de la page s'exécutent.
+- **`memory`.** La mémoire vit dans les fichiers du workspace : `MEMORY.md`, une ligne par souvenir, et `memory/<nom>.md`, un fichier par souvenir avec un en-tête (nom, description, type). L'extension déclare `MEMORY.md` en fichier de contexte et ses règles d'usage en instructions. L'agent écrit les souvenirs lui-même, avec ses outils de fichiers, sous la garde *write after read*. L'extension lui donne un outil `memory_recall`, qui classe les souvenirs par pertinence pour une requête et rend le contenu des meilleurs. Un panneau liste les souvenirs pour l'utilisateur.
+
+#### Étapes
+
+1. Noyau : contribution `viewers`, mode `viewer`, événement `file`, lecture binaire. SDK et documentation.
+2. Noyau : jetons et route d'aperçu, capacité `preview`, politique de contenu.
+3. Noyau : capacité `context`, instructions et fichiers de contexte dans le prompt.
+4. Extensions `pdf`, `html` et `memory`, construites par `make extensions`.
+5. Tests : service et HTTP pour l'aperçu et le contexte, tests navigateur pour les trois extensions, audit axe.
+
+Terminé quand ces critères passent.
+
+| Critère | Test |
+|---|---|
+| X-01 PDF | Un PDF importé s'affiche dans l'onglet, page par page, sans requête réseau |
+| X-02 HTML | Une page qui charge une feuille de style, une image et un script du workspace s'affiche complète, et se met à jour après une modification par l'agent |
+| X-03 Isolation de l'aperçu | La page ne lit ni cookie ni document parent, `fetch` échoue, une navigation hors de l'instance est bloquée, un jeton d'un autre utilisateur ou expiré est refusé |
+| X-04 Mémoire | Le contenu de `MEMORY.md` figure dans les instructions envoyées au modèle. `memory_recall` rend le souvenir pertinent avant les autres |
+| X-05 Droits | Sans la capacité `preview`, `context` ou `viewers`, la requête ou la contribution est refusée |
+
+#### Décisions prises
+
+- La page HTML affichée exécute ses scripts. La politique de contenu et le cadre sans origine bornent ce qu'ils peuvent faire.
+- L'aperçu montre la dernière révision publiée, pas les modifications en cours dans le navigateur. La publication suit chaque écriture, donc l'écart est court.
+- L'agent choisit lui-même les souvenirs à charger, à partir de l'index et de `memory_recall`. Aucun appel de modèle ne s'ajoute.
+- Les extensions restent soumises à l'approbation de l'administrateur. Les livrer « par défaut » veut dire qu'elles sont construites et installables avec le reste, pas qu'elles contournent l'approbation.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |
