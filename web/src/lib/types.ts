@@ -1,5 +1,7 @@
 // Shapes of the JSON the server sends and receives. See internal/http.
 
+import type { ShellModule } from "./modules";
+
 export type Origin = "agent" | "human" | "plugin";
 
 export interface FileEntry {
@@ -200,6 +202,8 @@ export interface Session {
   interactions?: Interaction[] | null;
   /** Commands of server tools the shell offers, run by the server. */
   shell_commands?: string[] | null;
+  /** WebAssembly modules the page adds to the shell as commands. */
+  shell_modules?: ShellModule[] | null;
   /** MCP servers whose tools wait for a credential of the user. */
   mcp_connections?: { server: string; label: string }[] | null;
 }

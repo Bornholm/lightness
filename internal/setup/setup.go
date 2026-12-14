@@ -266,6 +266,8 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	mcp := MCP(conf, store, secrets)
 
+	modules := &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}
+
 	conversations := &service.Conversations{
 		Store:        store,
 		Workspaces:   workspaces,
@@ -275,6 +277,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		ServerTools:  []service.ServerTool{service.LoadSkillTool{Skills: skills}},
 		MCP:          mcp,
 		CommandTaken: sandbox.CommandTaken,
+		Modules:      modules,
 	}
 
 	// An MCP server cannot take the name of a command of the shell, nor
@@ -321,6 +324,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		WorkspaceStore:    store,
 		Storages:          storages,
 		PersonalStorages:  personal,
+		ShellModules:      modules,
 		BaseURL:           conf.HTTP.BaseURL,
 		Access:            access,
 		LLM:               llm,

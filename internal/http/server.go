@@ -47,8 +47,10 @@ type Options struct {
 	Workspaces    *service.Workspaces
 	Conversations *service.Conversations
 	// MCP is the catalog of the remote MCP servers.
-	MCP            *service.MCP
-	Extensions     *service.Extensions
+	MCP        *service.MCP
+	Extensions *service.Extensions
+	// ShellModules is the catalogue of WebAssembly modules of the shell.
+	ShellModules   *service.ShellModules
 	Previews       *service.Previews
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
@@ -114,6 +116,7 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
 	s.mountPersonalStorages()
+	s.mountShellModules()
 	s.mountConversation()
 	s.mountExtensions()
 	s.mountPreview()

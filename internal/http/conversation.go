@@ -94,6 +94,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"extensions":      view.Extensions,
 		"interactions":    interactions,
 		"shell_commands":  view.ShellCommands,
+		"shell_modules":   view.ShellModules,
 		"mcp_connections": view.Connections,
 	})
 }

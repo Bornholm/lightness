@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/pkg/errors"
 )
@@ -173,7 +174,13 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, principal *se
 	// anything reads it, wherever the token travels. The API bounds its
 	// own bodies, which can be files.
 	if !wantsJSON(r) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+		limit := int64(maxFormBytes)
+		// The upload of a shell module is the one larger form.
+		if r.URL.Path == shellModulesPage {
+			limit = model.MaxShellModuleBytes + 1<<20
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}
 
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {

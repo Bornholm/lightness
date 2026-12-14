@@ -7,6 +7,7 @@ import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { Api, ApiError, type InteractionOutcome } from "../lib/api";
 import { compactor, compactWithExtension, ExtensionHost, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
+import { loadShellModules } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
 import { Publisher, type SaveState } from "../lib/publisher";
 import { Shell } from "../lib/shell";
@@ -238,6 +239,7 @@ export class Controller {
 
       this.loadStep = "Démarrage du shell…";
       this.emit();
+      const loaded = await loadShellModules(session.shell_modules);
       this.#worker = await HardnessWorker.start({
         wasmURL: "/app/lightness.wasm",
         workerURL,
@@ -249,6 +251,7 @@ export class Controller {
         remoteCommands: session.shell_commands?.length
           ? { url: `/api/workspaces/${encodeURIComponent(this.config.workspace)}/shell-calls`, timeout: this.sandbox.timeout_ms || 10000, token: this.config.csrf }
           : null,
+        modules: loaded.modules,
         onChanges: () => this.emit(),
       });
 
@@ -318,6 +321,17 @@ export class Controller {
               ? `Les outils du serveur ${names} attendent votre connexion personnelle.`
               : `Les outils des serveurs ${names} attendent votre connexion personnelle.`,
           link: { href: "/connections", label: "Mes connexions" },
+        };
+      }
+
+      if (loaded.failed.length) {
+        const names = loaded.failed.map((name) => `« ${name} »`).join(", ");
+        this.notice = {
+          kind: "warn",
+          text:
+            loaded.failed.length === 1
+              ? `Le module ${names} n'a pas pu être chargé : cette commande manque au shell.`
+              : `Les modules ${names} n'ont pas pu être chargés : ces commandes manquent au shell.`,
         };
       }
 

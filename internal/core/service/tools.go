@@ -100,6 +100,70 @@ func runsModules(set policy.Set, restriction policy.Restriction) bool {
 	return !slices.Contains(deny, model.WasmCommand) && (allow == nil || slices.Contains(allow, model.WasmCommand))
 }
 
+// moduleHint completes the description of shell_exec with the commands the
+// administrator added as modules, and with the right to run a module held
+// as a file.
+func (c *Conversations) moduleHint(ctx context.Context, principal *Principal, workspace *model.Workspace) (string, error) {
+	var hint strings.Builder
+
+	modules, err := c.shellModules(ctx, principal, workspace, nil)
+	if err != nil {
+		return "", err
+	}
+
+	for i, module := range modules {
+		if i == 0 {
+			hint.WriteString(" It also has these commands: ")
+		} else {
+			hint.WriteString("; ")
+		}
+
+		hint.WriteString(module.Name)
+
+		if module.Description != "" {
+			hint.WriteString(" (" + module.Description + ")")
+		}
+	}
+
+	if len(modules) > 0 {
+		hint.WriteString(".")
+	}
+
+	if runsModules(principal.Policies, Restriction(workspace)) {
+		hint.WriteString(wasmHint)
+	}
+
+	return hint.String(), nil
+}
+
+// shellModules returns the modules of the catalogue the shell of the
+// principal offers in a workspace. commands are the commands of server
+// tools, which keep their names; nil computes them.
+func (c *Conversations) shellModules(ctx context.Context, principal *Principal, workspace *model.Workspace, commands []ShellCommand) ([]model.ShellModule, error) {
+	if c.Modules == nil {
+		return nil, nil
+	}
+
+	// Most instances have no module: nothing else is worth computing then.
+	if all, err := c.Modules.List(ctx); err != nil || len(all) == 0 {
+		return nil, err
+	}
+
+	if commands == nil {
+		var err error
+		if commands, err = c.shellCommands(ctx, principal, workspace); err != nil {
+			return nil, err
+		}
+	}
+
+	reserved := make([]string, 0, len(commands))
+	for _, command := range commands {
+		reserved = append(reserved, command.Name)
+	}
+
+	return c.Modules.Usable(ctx, principal.Policies, Restriction(workspace), reserved)
+}
+
 // Tools returns the tools the principal may use in a workspace: the model
 // is told about these and no other.
 func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]Tool, error) {
@@ -111,9 +175,14 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 			continue
 		}
 
-		// The model learns it may run modules only when it may.
-		if spec.Name == "shell_exec" && runsModules(principal.Policies, restriction) {
-			spec.Description += wasmHint
+		// The model learns of the modules it may run, and of no other.
+		if spec.Name == "shell_exec" {
+			hint, err := c.moduleHint(ctx, principal, workspace)
+			if err != nil {
+				return nil, err
+			}
+
+			spec.Description += hint
 		}
 
 		tools = append(tools, Tool{Spec: spec, Side: model.ToolLocal})

@@ -1,0 +1,313 @@
+package http_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/testkit"
+)
+
+// wasmModule assembles a small WebAssembly binary: a program that imports
+// one function from importFrom and, unless start is "", exports its entry
+// point under that name.
+func wasmModule(importFrom, start string) []byte {
+	name := func(s string) []byte { return append([]byte{byte(len(s))}, s...) }
+	section := func(id byte, payload ...[]byte) []byte {
+		body := bytes.Join(payload, nil)
+
+		return append([]byte{id, byte(len(body))}, body...)
+	}
+
+	out := []byte("\x00asm\x01\x00\x00\x00")
+	out = append(out, section(1, []byte{1, 0x60, 0, 0})...)                                // one type: () -> ()
+	out = append(out, section(2, []byte{1}, name(importFrom), name("f"), []byte{0, 0})...) // one imported function
+	out = append(out, section(3, []byte{1, 0})...)                                         // one function of that type
+
+	if start != "" {
+		out = append(out, section(7, []byte{1}, name(start), []byte{0, 1})...)
+	}
+
+	return append(out, section(10, []byte{1, 2, 0, 0x0b})...) // its empty body
+}
+
+const wasi = "wasi_snapshot_preview1"
+
+type modulesOut struct {
+	Modules []struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		SHA256      string `json:"sha256"`
+	} `json:"shell_modules"`
+	Tools []struct {
+		Spec struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"spec"`
+	} `json:"tools"`
+}
+
+// An administrator adds a WebAssembly module to the shell as a command: the
+// session of a user lists it when the policy allows its name, and the page
+// fetches its code by digest.
+func TestShellModules(t *testing.T) {
+	a := newAgentApp(t, 8000)
+	admin := a.Login(testkit.Verified(testkit.AdminEmail))
+
+	post := func(client *testkit.Client, name, description string, code []byte) int {
+		t.Helper()
+
+		var body bytes.Buffer
+
+		form := multipart.NewWriter(&body)
+		_ = form.WriteField("_csrf", client.CSRF)
+		_ = form.WriteField("name", name)
+		_ = form.WriteField("description", description)
+
+		part, _ := form.CreateFormFile("module", name+".wasm")
+		_, _ = part.Write(code)
+		_ = form.Close()
+
+		res := client.Do(http.MethodPost, "/admin/modules", form.FormDataContentType(), &body)
+		defer func() { _ = res.Body.Close() }()
+
+		return res.StatusCode
+	}
+
+	installed := func() []string {
+		t.Helper()
+
+		modules, err := a.Store.ListShellModules(t.Context())
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		names := make([]string, 0, len(modules))
+		for _, module := range modules {
+			names = append(names, module.Name)
+		}
+
+		return names
+	}
+
+	session := func() modulesOut {
+		t.Helper()
+
+		var out modulesOut
+		if status := a.client.JSON(http.MethodGet, "/api/workspaces/"+a.ws+"/session?holder=tab", nil, &out); status != http.StatusOK {
+			t.Fatalf("the session answered %d", status)
+		}
+
+		return out
+	}
+
+	shellExec := func(out modulesOut) string {
+		for _, tool := range out.Tools {
+			if tool.Spec.Name == "shell_exec" {
+				return tool.Spec.Description
+			}
+		}
+
+		return ""
+	}
+
+	good := wasmModule(wasi, "_start")
+
+	// What the shell could not run is refused at the door.
+	for name, attempt := range map[string]struct {
+		command string
+		code    []byte
+	}{
+		"a command of the shell":         {"cat", good},
+		"a builtin of the interpreter":   {"cd", good},
+		"the name of the file modules":   {model.WasmCommand, good},
+		"an upper case name":             {"Sonde", good},
+		"a name with a slash":            {"a/b", good},
+		"not WebAssembly":                {"sonde", []byte("#!/bin/sh\necho no\n")},
+		"an import outside WASI":         {"sonde", wasmModule("env", "_start")},
+		"a library without _start":       {"sonde", wasmModule(wasi, "")},
+		"an entry point of another name": {"sonde", wasmModule(wasi, "main")},
+		"a truncated file":               {"sonde", good[:len(good)-3]},
+		"an empty file":                  {"sonde", nil},
+	} {
+		post(admin, attempt.command, "", attempt.code)
+
+		if names := installed(); len(names) != 0 {
+			t.Fatalf("%s: the module was installed: %v", name, names)
+		}
+	}
+
+	// Only an administrator installs.
+	if status := post(a.client, "sonde", "", good); status != http.StatusForbidden && status != http.StatusNotFound {
+		t.Errorf("a user posting a module got %d", status)
+	}
+
+	if names := installed(); len(names) != 0 {
+		t.Fatalf("a user installed a module: %v", names)
+	}
+
+	post(admin, "sonde", "Sonde de test", good)
+
+	if names := installed(); len(names) != 1 || names[0] != "sonde" {
+		t.Fatalf("the module was not installed: %v", names)
+	}
+
+	if _, page := admin.Raw(http.MethodGet, "/admin/modules", nil); !strings.Contains(string(page), "Sonde de test") {
+		t.Errorf("the administration does not list the module")
+	}
+
+	// The role allows every command: the wildcard covers a module of the
+	// catalogue, and the model is told of the command.
+	out := session()
+	if len(out.Modules) != 1 || out.Modules[0].Name != "sonde" || out.Modules[0].Description != "Sonde de test" {
+		t.Fatalf("the session does not list the module: %+v", out.Modules)
+	}
+
+	if description := shellExec(out); !strings.Contains(description, "sonde (Sonde de test)") || strings.Contains(description, "WebAssembly") {
+		t.Errorf("unexpected description of shell_exec: %q", description)
+	}
+
+	// The page fetches the code by digest, signed in.
+	path := "/api/shell-modules/" + out.Modules[0].SHA256
+
+	res := a.client.Do(http.MethodGet, path, "", nil)
+	code := new(bytes.Buffer)
+	_, _ = code.ReadFrom(res.Body)
+	_ = res.Body.Close()
+
+	if res.StatusCode != http.StatusOK || !bytes.Equal(code.Bytes(), good) || res.Header.Get("Content-Type") != "application/wasm" {
+		t.Errorf("the code answered %d, %q, %d bytes", res.StatusCode, res.Header.Get("Content-Type"), code.Len())
+	}
+
+	if status, _ := a.NewClient().Raw(http.MethodGet, path, nil); status == http.StatusOK {
+		t.Errorf("the code is served to a visitor who is not signed in")
+	}
+
+	// The policy speaks of a module by its name, like of any command.
+	for name, rule := range map[string]model.ListRule{
+		"an allow list without it": {Allow: []string{"cat", "grep"}},
+		"a deny":                   {Allow: []string{model.Wildcard}, Deny: []string{"sonde"}},
+		"no command at all":        {},
+	} {
+		a.PublishPolicy("analyst", model.PolicyDocument{
+			Storages: model.ListRule{Allow: []string{a.storage.ID}}, Models: model.ListRule{Allow: []string{a.modelID}},
+			Tools: model.ListRule{Allow: allTools}, ShellCommands: rule,
+		})
+
+		if out := session(); len(out.Modules) != 0 || strings.Contains(shellExec(out), "sonde") {
+			t.Errorf("%s: the module is still offered: %+v", name, out.Modules)
+		}
+	}
+
+	a.PublishPolicy("analyst", model.PolicyDocument{
+		Storages: model.ListRule{Allow: []string{a.storage.ID}}, Models: model.ListRule{Allow: []string{a.modelID}},
+		Tools: model.ListRule{Allow: allTools}, ShellCommands: model.ListRule{Allow: []string{"cat", "sonde", model.WasmCommand}},
+	})
+
+	out = session()
+	if len(out.Modules) != 1 {
+		t.Fatalf("a module named in the allow list is not offered: %+v", out.Modules)
+	}
+
+	// This role also names the right to run the modules held as files.
+	if description := shellExec(out); !strings.Contains(description, "sonde") || !strings.Contains(description, "WebAssembly") {
+		t.Errorf("unexpected description of shell_exec: %q", description)
+	}
+
+	// Installing under the same name replaces the code and keeps the state.
+	other := wasmModule(wasi, "_start")
+	other = append(other, 0, 1, 0) // an empty custom section: other bytes, same program
+	post(admin, "sonde", "Sonde, seconde version", other)
+
+	out = session()
+	if len(out.Modules) != 1 || out.Modules[0].Description != "Sonde, seconde version" || "/api/shell-modules/"+out.Modules[0].SHA256 == path {
+		t.Fatalf("the module was not replaced: %+v", out.Modules)
+	}
+
+	if status, _ := a.client.Raw(http.MethodGet, path, nil); status != http.StatusNotFound {
+		t.Errorf("the replaced code answered %d", status)
+	}
+
+	// A disabled module is offered to nobody, and its code is not served.
+	admin.Form("/admin/modules/disable", url.Values{"name": {"sonde"}})
+
+	if len(session().Modules) != 0 {
+		t.Errorf("a disabled module is still offered")
+	}
+
+	if status, _ := a.client.Raw(http.MethodGet, "/api/shell-modules/"+out.Modules[0].SHA256, nil); status != http.StatusNotFound {
+		t.Errorf("the code of a disabled module answered %d", status)
+	}
+
+	admin.Form("/admin/modules/enable", url.Values{"name": {"sonde"}})
+
+	if len(session().Modules) != 1 {
+		t.Errorf("the module did not come back once enabled")
+	}
+
+	// A module is larger than the other forms of the administration: one of
+	// 10 MiB goes through, one past the limit does not.
+	padded := func(size int) []byte {
+		custom := append([]byte{1, 'x'}, make([]byte, size)...)
+		length := binary.AppendUvarint(nil, uint64(len(custom)))
+
+		return slices.Concat(good, []byte{0}, length, custom)
+	}
+
+	post(admin, "gros", "", padded(10<<20))
+	post(admin, "enorme", "", padded(model.MaxShellModuleBytes))
+
+	if names := installed(); !slices.Equal(names, []string{"gros", "sonde"}) {
+		t.Errorf("unexpected catalogue after the large uploads: %v", names)
+	}
+
+	admin.Form("/admin/modules/delete", url.Values{"name": {"gros"}})
+	admin.Form("/admin/modules/delete", url.Values{"name": {"sonde"}})
+
+	if names := installed(); len(names) != 0 || len(session().Modules) != 0 {
+		t.Errorf("the module was not deleted: %v", names)
+	}
+}
+
+// The policy form of the shell commands keeps the free text for the names
+// the server cannot list, besides the boxes of the modules.
+func TestShellCommandsPolicyForm(t *testing.T) {
+	a := newAgentApp(t, 8000)
+	admin := a.Login(testkit.Verified(testkit.AdminEmail))
+
+	if err := a.Store.SaveShellModule(t.Context(), &model.ShellModule{Name: "sonde", SHA256: "abc", Enabled: true}, []byte("x"), model.MaxShellModules); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	admin.Form("/admin/policies/role/admin", url.Values{
+		"shell_commands_allow":       {"*\ncat"},
+		"shell_commands_allow_known": {model.WasmCommand},
+		"shell_commands_deny":        {"rm"},
+		"shell_commands_deny_known":  {"sonde"},
+	})
+
+	_, raw := admin.Raw(http.MethodGet, "/admin/policies/role/admin", nil)
+	page := string(raw)
+
+	for _, want := range []string{
+		`name="shell_commands_allow" spellcheck="false">*` + "\ncat</textarea>",
+		`name="shell_commands_allow_known" value="wasm" checked`,
+		`name="shell_commands_allow_known" value="sonde"`,
+		`name="shell_commands_deny" spellcheck="false">rm</textarea>`,
+		`name="shell_commands_deny_known" value="sonde" checked`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the policy form lacks %q", want)
+		}
+	}
+
+	if strings.Contains(page, `name="shell_commands_allow_known" value="sonde" checked`) {
+		t.Errorf("a module that is only denied shows as allowed")
+	}
+}

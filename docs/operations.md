@@ -324,6 +324,10 @@ This runs code nobody reviewed, so `*` does not allow it. A role gets it by nami
 
 A module gets its arguments, the exported variables, its standard input and the files of the workspace. It has no network and sees nothing of the machine. What it writes follows the same rules as a command: the agent cannot overwrite through a module a file it has not read, and the limits on file sizes and on the size of the workspace apply.
 
+An administrator can also add modules to the shell as commands, under **Modules du shell** in the administration: a name, a description and the `.wasm` file. The catalogue holds 20 modules of 32 MiB at most. The server checks that the file is a program for WASI preview 1 and refuses a name the shell already uses. It only stores the module. The browser of each user runs it, with the same isolation as a module of the workspace.
+
+A module of the catalogue is a command like `grep`. A policy allows or denies it by its name in `shell_commands`, and `*` covers it, because an administrator chose it. `help` lists it, and the agent is told of it. The page downloads the modules a user may run when it starts the shell, so a long catalogue slows every page down. A module that does not load is left out, with a notice. Installing, disabling and deleting a module are written to the audit log, and reach the open pages at their next load.
+
 The browser runs the module, at the speed of compiled code. `script_timeout_ms` stops it at its next file or output operation. A module that computes without any is stopped 5 seconds after the timeout, when the page restarts the shell: the script is then lost, and the files stay as the last completed command left them.
 
 ### Execution limits

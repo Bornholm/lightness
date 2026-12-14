@@ -71,6 +71,9 @@ type Conversations struct {
 	ServerTools []ServerTool
 	Remote      RemoteTools
 	MCP         *MCP
+	// Modules is the catalogue of WebAssembly modules added to the shell
+	// as commands. It may be nil.
+	Modules *ShellModules
 	// CommandTaken tells whether a name is a command of the shell itself:
 	// a source of server tools by that name is not offered to the shell.
 	CommandTaken func(name string) bool
@@ -85,6 +88,14 @@ func (c *Conversations) now() time.Time {
 	}
 
 	return time.Now()
+}
+
+// ShellModuleView is a module of the catalogue as the page needs it: its
+// command, and the digest it fetches the code by.
+type ShellModuleView struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	SHA256      string `json:"sha256"`
 }
 
 // SessionView is everything a tab needs to open a workspace.
@@ -105,6 +116,9 @@ type SessionView struct {
 	Interactions []model.Interaction `json:"-"`
 	// ShellCommands are the commands of server tools the shell offers.
 	ShellCommands []string `json:"shell_commands"`
+	// ShellModules are the WebAssembly modules the page adds to the shell
+	// as commands.
+	ShellModules []ShellModuleView `json:"shell_modules"`
 	// Connections are the MCP servers whose tools wait for a credential of
 	// the user, for the tab to say so.
 	Connections []MCPConnectionNeeded `json:"mcp_connections"`
@@ -158,6 +172,16 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 
 	for _, command := range commands {
 		view.ShellCommands = append(view.ShellCommands, command.Name)
+	}
+
+	modules, err := c.shellModules(ctx, principal, workspace, commands)
+	if err != nil {
+		return nil, err
+	}
+
+	view.ShellModules = make([]ShellModuleView, 0, len(modules))
+	for _, module := range modules {
+		view.ShellModules = append(view.ShellModules, ShellModuleView{Name: module.Name, Description: module.Description, SHA256: module.SHA256})
 	}
 
 	// The right to a server tool in the shell is its own: the command it

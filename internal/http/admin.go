@@ -411,6 +411,8 @@ type PolicyKindSpec struct {
 	// Known returns the existing resources of the family, when the server
 	// can enumerate them.
 	Known func(r *http.Request) ([]view.KnownResource, error)
+	// Open tells the family holds identifiers besides the known ones.
+	Open bool
 }
 
 func (s *Server) policyKinds() []PolicyKindSpec {
@@ -467,11 +469,9 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Tools },
 		},
 		{
-			Key: "shell_commands", Label: "Commandes shell", Hint: "Commandes admises dans le shell, pour l'agent comme pour le terminal. « Tout » ne couvre pas l'exécution de modules WebAssembly.",
-			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ShellCommands },
-			Known: func(*http.Request) ([]view.KnownResource, error) {
-				return []view.KnownResource{{ID: model.WasmCommand, Label: "Exécuter les modules WebAssembly du workspace"}}, nil
-			},
+			Key: "shell_commands", Label: "Commandes shell", Hint: "Commandes admises dans le shell, pour l'agent comme pour le terminal. « * » ne couvre pas l'exécution des modules WebAssembly du workspace.",
+			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.ShellCommands },
+			Known: s.knownShellCommands, Open: true,
 		},
 		{
 			Key: "extensions", Label: "Extensions Web", Hint: "Identifiants d'extensions installées.",
@@ -541,7 +541,7 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 	data.Limits = doc.Limits
 
 	for _, spec := range s.policyKinds() {
-		kind := view.PolicyKind{Key: spec.Key, Label: spec.Label, Hint: spec.Hint, Rule: *spec.Get(&doc)}
+		kind := view.PolicyKind{Key: spec.Key, Label: spec.Label, Hint: spec.Hint, Rule: *spec.Get(&doc), Open: spec.Open}
 
 		if spec.Known != nil {
 			known, err := spec.Known(r)

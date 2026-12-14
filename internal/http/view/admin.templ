@@ -180,6 +180,27 @@ type PolicyKind struct {
 	Rule  model.ListRule
 	// Known lists the identifiers that exist, to tick instead of type.
 	Known []KnownResource
+	// Open tells the family also holds identifiers the server cannot list:
+	// the form then shows a free text besides the boxes.
+	Open bool
+}
+
+// unlisted returns the values no box of the form stands for.
+func unlisted(values []string, known []KnownResource) []string {
+	var rest []string
+
+	for _, value := range values {
+		listed := false
+		for _, k := range known {
+			listed = listed || k.ID == value
+		}
+
+		if !listed {
+			rest = append(rest, value)
+		}
+	}
+
+	return rest
 }
 
 type KnownResource struct {
@@ -260,7 +281,24 @@ templ Policy(d PolicyData) {
 						<h2>{ kind.Label }</h2>
 						<span class="hint">{ kind.Hint }</span>
 					</div>
-					if len(kind.Known) > 0 && d.Scope == model.ScopeRole {
+					if kind.Open && len(kind.Known) > 0 {
+						if d.Scope == model.ScopeRole {
+							<label>Autoriser<textarea name={ kind.Key + "_allow" } spellcheck="false">{ lines(unlisted(kind.Rule.Allow, kind.Known)) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
+							<fieldset>
+								<legend>Autoriser aussi</legend>
+								for _, known := range kind.Known {
+									<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value={ known.ID } checked?={ contains(kind.Rule.Allow, known.ID) }/> { known.Label }</label>
+								}
+							</fieldset>
+						}
+						<label>Interdire<textarea name={ kind.Key + "_deny" } spellcheck="false">{ lines(unlisted(kind.Rule.Deny, kind.Known)) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
+						<fieldset>
+							<legend>Interdire aussi</legend>
+							for _, known := range kind.Known {
+								<label class="inline"><input type="checkbox" name={ kind.Key + "_deny_known" } value={ known.ID } checked?={ contains(kind.Rule.Deny, known.ID) }/> { known.Label }</label>
+							}
+						</fieldset>
+					} else if len(kind.Known) > 0 && d.Scope == model.ScopeRole {
 						<fieldset>
 							<legend>Autoriser</legend>
 							<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value="*" checked?={ contains(kind.Rule.Allow, "*") }/> Tout (<code>*</code>)</label>
@@ -271,7 +309,8 @@ templ Policy(d PolicyData) {
 					} else if d.Scope == model.ScopeRole {
 						<label>Autoriser<textarea name={ kind.Key + "_allow" } spellcheck="false">{ lines(kind.Rule.Allow) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
 					}
-					if len(kind.Known) > 0 {
+					if kind.Open && len(kind.Known) > 0 {
+					} else if len(kind.Known) > 0 {
 						<fieldset>
 							<legend>Interdire</legend>
 							for _, known := range kind.Known {
@@ -521,5 +560,79 @@ templ Pending(p Page, title string) {
 	@Admin(p) {
 		<h1>{ title }</h1>
 		<p class="lead">Cette section n'est pas encore livrée.</p>
+	}
+}
+
+type ShellModulesData struct {
+	Page
+	Modules   []model.ShellModule
+	Max       int
+	MaxMiB    int
+	FlashKind string
+	Flash     string
+}
+
+// moduleSize prints the size of a module in mebibytes, one decimal.
+func moduleSize(size int64) string {
+	return strings.Replace(strconv.FormatFloat(float64(size)/(1<<20), 'f', 1, 64), ".", ",", 1) + " Mio"
+}
+
+templ ShellModules(d ShellModulesData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Modules du shell</h1>
+			<p class="hint">Un module est un programme WebAssembly (WASI preview 1) ajouté au shell comme commande. Le navigateur de chaque utilisateur l'exécute : il voit les fichiers du workspace, sans réseau. Une politique l'autorise ou l'interdit par son nom, dans la famille « Commandes shell », et <code>*</code> le couvre.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, module := range d.Modules {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2><code>{ module.Name }</code></h2>
+						<span class="muted">{ moduleSize(module.Size) } · empreinte <code>{ module.SHA256[:12] }</code></span>
+					</div>
+					if module.Enabled {
+						<span class="tag">Activé</span>
+					} else {
+						<span class="tag draft">Désactivé</span>
+					}
+				</div>
+				if module.Description != "" {
+					<p>{ module.Description }</p>
+				}
+				<div class="row">
+					if module.Enabled {
+						<form method="post" action="/admin/modules/disable">
+							@csrf(d.Page)
+							<input type="hidden" name="name" value={ module.Name }/>
+							<button class="btn" aria-label={ "Désactiver " + module.Name }>Désactiver</button>
+						</form>
+					} else {
+						<form method="post" action="/admin/modules/enable">
+							@csrf(d.Page)
+							<input type="hidden" name="name" value={ module.Name }/>
+							<button class="btn primary" aria-label={ "Activer " + module.Name }>Activer</button>
+						</form>
+					}
+					<form method="post" action="/admin/modules/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="name" value={ module.Name }/>
+						<button class="btn danger" aria-label={ "Supprimer " + module.Name }>Supprimer</button>
+					</form>
+				</div>
+			</section>
+		}
+		if len(d.Modules) == 0 {
+			<p class="muted">Aucun module n'est installé.</p>
+		}
+		<form method="post" action="/admin/modules" enctype="multipart/form-data" class="card">
+			@csrf(d.Page)
+			<h2>Installer un module</h2>
+			<p class="hint">{ strconv.Itoa(d.Max) } modules au plus, { strconv.Itoa(d.MaxMiB) } Mio chacun. Installer sous un nom existant remplace le module. Chaque page télécharge les modules au démarrage du shell : gardez le catalogue court.</p>
+			<label>Commande<input type="text" name="name" required pattern="[a-z][a-z0-9_-]{0,31}" spellcheck="false" autocomplete="off"/><span class="hint">Le nom tapé dans le shell, en minuscules.</span></label>
+			<label>Description<input type="text" name="description" maxlength="200"/><span class="hint">Montrée par <code>help</code> et donnée à l'agent.</span></label>
+			<label>Module <input type="file" name="module" accept=".wasm,application/wasm" required/></label>
+			<div><button class="btn primary">Installer</button></div>
+		</form>
 	}
 }
