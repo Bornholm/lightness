@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 
@@ -71,7 +72,7 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 		return nil, refuseModule("Le nom « %s » n'est pas valide : une lettre minuscule, puis des minuscules, des chiffres, « - » ou « _ », 32 caractères au plus.", name)
 	case m.taken(name):
 		return nil, refuseModule("« %s » est déjà une commande du shell.", name)
-	case len(description) > 200:
+	case utf8.RuneCountInString(description) > 200:
 		return nil, refuseModule("La description dépasse 200 caractères.")
 	case len(code) > model.MaxShellModuleBytes:
 		return nil, refuseModule("Le module dépasse %d Mio.", model.MaxShellModuleBytes>>20)
@@ -86,12 +87,6 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 	module := &model.ShellModule{
 		Name: name, Description: description, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(code)),
 		Enabled: true, CreatedAt: now, UpdatedAt: now,
-	}
-
-	if existing, err := m.Store.GetShellModule(ctx, name); err == nil {
-		module.Enabled = existing.Enabled
-	} else if !errors.Is(err, port.ErrNotFound) {
-		return nil, errors.WithStack(err)
 	}
 
 	switch err := m.Store.SaveShellModule(ctx, module, code, model.MaxShellModules); {
@@ -116,27 +111,16 @@ func (m *ShellModules) Delete(ctx context.Context, name string) error {
 
 // Code returns the code whose digest is sha256, for an enabled module.
 func (m *ShellModules) Code(ctx context.Context, sha256 string) ([]byte, error) {
-	module, code, err := m.Store.GetShellModuleCode(ctx, sha256)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
+	_, code, err := m.Store.GetShellModuleCode(ctx, sha256)
 
-	if !module.Enabled {
-		return nil, errors.WithStack(port.ErrNotFound)
-	}
-
-	return code, nil
+	return code, errors.WithStack(err)
 }
 
-// Usable returns the modules the shell of a principal offers: enabled,
-// allowed by the policy under their name, and not hidden by another command.
-// reserved lists the commands of server tools, which keep their names.
-func (m *ShellModules) Usable(ctx context.Context, set policy.Set, restriction policy.Restriction, reserved []string) ([]model.ShellModule, error) {
-	modules, err := m.Store.ListShellModules(ctx)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
+// Usable returns, among the modules of the catalogue, those the shell of a
+// principal offers: enabled, allowed by the policy under their name, and not
+// hidden by another command. reserved lists the commands of server tools,
+// which keep their names.
+func (m *ShellModules) Usable(modules []model.ShellModule, set policy.Set, restriction policy.Restriction, reserved []string) []model.ShellModule {
 	allow, deny := set.ShellCommands(restriction)
 	usable := make([]model.ShellModule, 0, len(modules))
 
@@ -153,7 +137,7 @@ func (m *ShellModules) Usable(ctx context.Context, set policy.Set, restriction p
 		}
 	}
 
-	return usable, nil
+	return usable
 }
 
 const wasiModule = "wasi_snapshot_preview1"

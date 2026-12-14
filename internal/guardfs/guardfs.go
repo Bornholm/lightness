@@ -476,6 +476,12 @@ type file struct {
 // are the only ways to change an open file: the wrapper shows no other
 // method of the file it holds.
 func (f *file) change(op string) error {
+	// A file opened for reading was not checked: the guard refuses the
+	// change itself, whatever the file it holds would answer.
+	if !f.writing && !f.deferred {
+		return &fs.PathError{Op: op, Path: f.path, Err: fs.ErrPermission}
+	}
+
 	if !f.deferred {
 		return nil
 	}

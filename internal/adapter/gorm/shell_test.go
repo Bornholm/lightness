@@ -63,8 +63,43 @@ func TestShellModules(t *testing.T) {
 		t.Errorf("the code outlived its module: %v", err)
 	}
 
+	if _, _, err := store.GetShellModuleCode(ctx, "d2"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
 	if modules, err := store.ListShellModules(ctx); err != nil || len(modules) != 1 || modules[0].Name != "b" {
 		t.Errorf("unexpected catalogue: %+v, %v", modules, err)
+	}
+
+	// The same code under two names is served while one of them is enabled,
+	// whichever comes first by name.
+	if err := save("a", "d2"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	for _, disabled := range []string{"a", "b"} {
+		for _, name := range []string{"a", "b"} {
+			if err := store.SetShellModuleEnabled(ctx, name, name != disabled); err != nil {
+				t.Fatalf("%+v", err)
+			}
+		}
+
+		if _, code, err := store.GetShellModuleCode(ctx, "d2"); err != nil || string(code) != "code of d2" {
+			t.Errorf("with %s disabled, the shared code is not served: %q, %v", disabled, code, err)
+		}
+	}
+
+	// A replaced module keeps its state: b is disabled here.
+	if err := save("b", "d5"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, _, err := store.GetShellModuleCode(ctx, "d5"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("replacing a disabled module enabled it: %v", err)
+	}
+
+	if err := store.DeleteShellModule(ctx, "a"); err != nil {
+		t.Fatalf("%+v", err)
 	}
 
 	// One slot is free again.

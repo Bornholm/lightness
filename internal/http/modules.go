@@ -8,6 +8,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/http/view"
 )
@@ -67,6 +68,13 @@ func (s *Server) shellModuleError(w http.ResponseWriter, r *http.Request, err er
 	var refused *service.ShellModuleError
 	if errors.As(err, &refused) {
 		flashRedirect(w, r, shellModulesPage, "danger", refused.Message)
+
+		return
+	}
+
+	// Another administrator deleted it, or the page was stale.
+	if errors.Is(err, port.ErrNotFound) {
+		flashRedirect(w, r, shellModulesPage, "danger", "Ce module n'existe plus.")
 
 		return
 	}

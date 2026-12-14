@@ -145,12 +145,12 @@ func (c *Conversations) shellModules(ctx context.Context, principal *Principal, 
 	}
 
 	// Most instances have no module: nothing else is worth computing then.
-	if all, err := c.Modules.List(ctx); err != nil || len(all) == 0 {
+	all, err := c.Modules.List(ctx)
+	if err != nil || len(all) == 0 {
 		return nil, err
 	}
 
 	if commands == nil {
-		var err error
 		if commands, err = c.shellCommands(ctx, principal, workspace); err != nil {
 			return nil, err
 		}
@@ -161,7 +161,7 @@ func (c *Conversations) shellModules(ctx context.Context, principal *Principal, 
 		reserved = append(reserved, command.Name)
 	}
 
-	return c.Modules.Usable(ctx, principal.Policies, Restriction(workspace), reserved)
+	return c.Modules.Usable(all, principal.Policies, Restriction(workspace), reserved), nil
 }
 
 // Tools returns the tools the principal may use in a workspace: the model

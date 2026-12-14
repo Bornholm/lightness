@@ -10,12 +10,14 @@ import (
 // to the shell.
 type ShellModuleStore interface {
 	// SaveShellModule adds a module or replaces the one of the same name,
-	// with its code, in one step. Adding one past max fails with
+	// with its code, in one step. A replaced module keeps its creation
+	// date and whether it is enabled. Adding one past max fails with
 	// ErrConflict.
 	SaveShellModule(ctx context.Context, module *model.ShellModule, code []byte, max int) error
 	ListShellModules(ctx context.Context) ([]model.ShellModule, error)
 	GetShellModule(ctx context.Context, name string) (*model.ShellModule, error)
-	// GetShellModuleCode returns the code whose digest is sha256.
+	// GetShellModuleCode returns the code whose digest is sha256, when an
+	// enabled module has it.
 	GetShellModuleCode(ctx context.Context, sha256 string) (*model.ShellModule, []byte, error)
 	SetShellModuleEnabled(ctx context.Context, name string, enabled bool) error
 	DeleteShellModule(ctx context.Context, name string) error

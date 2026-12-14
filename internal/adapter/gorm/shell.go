@@ -16,13 +16,17 @@ func (s *Store) SaveShellModule(ctx context.Context, module *model.ShellModule, 
 
 		switch err := tx.First(&existing, "name = ?", module.Name).Error; {
 		case err == nil:
-			module.CreatedAt = existing.CreatedAt
+			// Read here, in the transaction, so that a module disabled
+			// while its new code arrives stays disabled.
+			module.CreatedAt, module.Enabled = existing.CreatedAt, existing.Enabled
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			var count int64
 			if err := tx.Model(&model.ShellModule{}).Count(&count).Error; err != nil {
 				return err
 			}
 
+			// Two additions at once may both pass: the cap keeps the
+			// catalogue short, it does not have to be exact.
 			if count >= int64(max) {
 				return port.ErrConflict
 			}
@@ -60,7 +64,9 @@ func (s *Store) GetShellModule(ctx context.Context, name string) (*model.ShellMo
 
 func (s *Store) GetShellModuleCode(ctx context.Context, sha256 string) (*model.ShellModule, []byte, error) {
 	var module model.ShellModule
-	if err := s.db.WithContext(ctx).First(&module, "sha256 = ?", sha256).Error; err != nil {
+	// The same code may be installed under two names: an enabled one is
+	// enough to serve it.
+	if err := s.db.WithContext(ctx).Where("sha256 = ? AND enabled = ?", sha256, true).Order("name").First(&module).Error; err != nil {
 		return nil, nil, translate(err)
 	}
 

@@ -151,3 +151,46 @@ func TestReadWriteHandleIsCheckedAtItsFirstWrite(t *testing.T) {
 		t.Fatalf("unexpected content: %q", content)
 	}
 }
+
+// A file opened for reading cannot be changed through the methods a
+// WebAssembly module writes with.
+func TestReadOnlyHandleCannotChangeItsFile(t *testing.T) {
+	guard := guardfs.New(vfs.NewMemory(vfs.MemoryOptions{}))
+
+	guard.SetActor(war.Human)
+
+	if err := vfs.WriteFile(guard, "/rapport.md", []byte("version humaine"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+	guard.TakeMutations()
+	guard.SetActor(war.Agent)
+
+	f, err := guard.OpenFile("/rapport.md", os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := f.Write([]byte("x")); err == nil {
+		t.Errorf("Write through a read-only handle was allowed")
+	}
+
+	if _, err := f.(io.WriterAt).WriteAt([]byte("x"), 0); err == nil {
+		t.Errorf("WriteAt through a read-only handle was allowed")
+	}
+
+	if err := f.(interface{ Truncate(int64) error }).Truncate(0); err == nil {
+		t.Errorf("Truncate through a read-only handle was allowed")
+	}
+
+	_ = f.Close()
+
+	if content, _ := vfs.ReadFile(guard, "/rapport.md"); string(content) != "version humaine" {
+		t.Errorf("the file changed: %q", content)
+	}
+
+	if mutations := guard.TakeMutations(); len(mutations) != 0 {
+		t.Errorf("a change was reported: %v", mutations)
+	}
+}
