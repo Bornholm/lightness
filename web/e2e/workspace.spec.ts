@@ -245,3 +245,65 @@ test("the conversation takes the room, and the terminal waits folded under the f
   await expect(command).toBeVisible();
   await expect(activity.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the parts of the workspace are resized, and come back at their size", async ({ page }) => {
+  await signIn(page);
+  await createWorkspace(page, `Tailles ${Date.now()}`);
+  await openTerminal(page);
+
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+  const handle = (name: string) => page.getByRole("separator", { name });
+  const drag = async (name: string, dx: number, dy: number) => {
+    const at = (await handle(name).boundingBox())!;
+    const x = at.x + at.width / 2;
+    const y = at.y + at.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y + dy / 2);
+    await page.mouse.move(x + dx, y + dy);
+    await page.mouse.up();
+  };
+
+  // The side column, dragged by its right edge.
+  const side = await box(".ws-side");
+  await drag("Largeur de la colonne des fichiers", 120, 0);
+  expect((await box(".ws-side")).width).toBeCloseTo(side.width + 120, 0);
+
+  // The terminal, dragged by its top edge, then moved with the keyboard.
+  const terminal = await box(".ws-side-terminal");
+  await drag("Hauteur du terminal", 0, 80);
+  expect((await box(".ws-side-terminal")).height).toBeCloseTo(terminal.height - 80, 0);
+  await handle("Hauteur du terminal").focus();
+  await page.keyboard.press("ArrowUp");
+  expect((await box(".ws-side-terminal")).height).toBeCloseTo(terminal.height - 64, 0);
+  await expect(handle("Hauteur du terminal")).toHaveAttribute("aria-valuenow", String(Math.round(terminal.height - 64)));
+
+  // Beside an open file, the conversation has a handle of its own.
+  await expect(handle("Largeur de la conversation")).toHaveCount(0);
+  const command = page.getByRole("textbox", { name: /Commande/ });
+  await command.fill("echo bonjour > notes.md");
+  await command.press("Enter");
+  await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
+  const chat = await box(".ws-chat");
+  await drag("Largeur de la conversation", 60, 0);
+  expect((await box(".ws-chat")).width).toBeCloseTo(chat.width - 60, 0);
+
+  // A handle stops where its neighbour would have no room left.
+  await drag("Largeur de la conversation", 2000, 0);
+  expect((await box(".ws-chat")).width).toBeCloseTo(320, 0);
+  await drag("Largeur de la conversation", -100, 0);
+
+  // After a reload the parts are where they were left.
+  const before = { side: await box(".ws-side"), terminal: await box(".ws-side-terminal") };
+  await page.reload();
+  await expect(command).toBeVisible();
+  expect((await box(".ws-side")).width).toBe(before.side.width);
+  expect((await box(".ws-side-terminal")).height).toBe(before.terminal.height);
+  await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
+  await expect(handle("Largeur de la conversation")).toBeVisible();
+  expect((await box(".ws-chat")).width).toBeCloseTo(420, 0);
+
+  // A double click gives a size back to the page.
+  await handle("Largeur de la colonne des fichiers").dblclick();
+  expect((await box(".ws-side")).width).toBe(side.width);
+});

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { useController, useMediaQuery } from "../app/hooks";
 import { resolvePanels } from "../lib/extensions";
 import { Composer, Messages } from "./Chat";
@@ -7,6 +7,7 @@ import { BackgroundFrames, ExtensionPanel, ExtensionsView } from "./Extensions";
 import { Editors, Files } from "./Files";
 import { Header, StatusBar } from "./Header";
 import { Icon, type IconName } from "./Icon";
+import { Splitter } from "./Splitter";
 import { Terminal } from "./Terminal";
 
 type View = "chat" | "files" | "terminal" | "extensions";
@@ -82,6 +83,35 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
   );
 }
 
+/**
+ * The sizes someone gave to the parts of the wide view, in pixels: the width
+ * of the side column, the height of the terminal in it, and the width of the
+ * conversation beside an open file. A part without a size has the one the
+ * page chooses.
+ */
+interface Layout {
+  side?: number;
+  terminal?: number;
+  chat?: number;
+}
+
+/** Where the browser remembers these sizes. */
+const LAYOUT_KEY = "lightness.layout";
+
+function savedLayout(): Layout {
+  const layout: Layout = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") as Record<string, unknown>;
+    for (const part of ["side", "terminal", "chat"] as const) {
+      const px = saved?.[part];
+      if (typeof px === "number" && Number.isFinite(px) && px > 0) layout[part] = px;
+    }
+  } catch {
+    // Without storage, or with something else in it, the page chooses.
+  }
+  return layout;
+}
+
 /** Where the browser remembers that the terminal was unfolded. */
 const TERMINAL_KEY = "lightness.terminal";
 
@@ -151,6 +181,18 @@ export function App() {
       // Without storage the terminal is folded again at the next load.
     }
   }, [shown.terminal]);
+  const [layout, setLayout] = useState<Layout>(savedLayout);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    } catch {
+      // Without storage the sizes last as long as the page.
+    }
+  }, [layout]);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const sideRef = useRef<HTMLElement>(null);
+  const terminalRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<string[]>([]);
   const [active, setActive] = useState<string | null>(null);
 
@@ -230,6 +272,19 @@ export function App() {
     terminalBody: !narrow && !shown.terminal,
     chat: narrow ? view !== "chat" : !chatShown,
   };
+  // The sizes apply to the wide view only, and each one where the part has
+  // a neighbour to take the room from.
+  const width = (el: { current: HTMLElement | null }) => el.current?.getBoundingClientRect().width ?? 0;
+  const height = (el: { current: HTMLElement | null }) => el.current?.getBoundingClientRect().height ?? 0;
+  const resize = (part: keyof Layout) => ({
+    onSize: (px: number) => setLayout((l) => ({ ...l, [part]: px })),
+    onReset: () => setLayout((l) => ({ ...l, [part]: undefined })),
+  });
+  const sized = {
+    side: !narrow,
+    terminal: !narrow && !hide.terminalBody && !(hide.files && hide.extensions),
+    chat: !narrow && !hide.editor && !hide.chat,
+  };
   const panel = (id: View) => (narrow ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}` } : { id: `panel-${id}` });
 
   return (
@@ -239,10 +294,16 @@ export function App() {
       </a>
       <Header />
       {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={{ ...shown, chat: chatShown }} toggle={toggle} />}
-      <div class="ws-body">
+      <div class="ws-body" ref={bodyRef}>
         {/* Focusable with the extensions: the bar scrolls, and their panels are
             frames the keyboard would otherwise not scroll to. */}
-        <aside class="ws-side" aria-label="Fichiers, extensions et terminal" hidden={hide.files && hide.extensions && hide.terminal}>
+        <aside
+          class="ws-side"
+          ref={sideRef}
+          aria-label="Fichiers, extensions et terminal"
+          style={sized.side && layout.side ? { width: `${layout.side}px` } : undefined}
+          hidden={hide.files && hide.extensions && hide.terminal}
+        >
           <div class="ws-side-files" {...panel("files")} hidden={hide.files}>
             {slot("files", <Files active={file} onOpen={openFile} />)}
           </div>
@@ -251,7 +312,17 @@ export function App() {
           <div class="ws-side-extensions" {...panel("extensions")} tabIndex={hide.extensions ? undefined : 0} hidden={hide.extensions}>
             <ExtensionsView side={side} />
           </div>
-          <div class="ws-side-terminal" data-open={hide.terminalBody ? undefined : "true"} {...panel("terminal")} hidden={hide.terminal}>
+          <div
+            class="ws-side-terminal"
+            ref={terminalRef}
+            data-open={hide.terminalBody ? undefined : "true"}
+            style={sized.terminal && layout.terminal ? { flex: `0 0 ${layout.terminal}px` } : undefined}
+            {...panel("terminal")}
+            hidden={hide.terminal}
+          >
+            {sized.terminal && (
+              <Splitter label="Hauteur du terminal" edge="top" size={() => height(terminalRef)} limits={() => [120, height(sideRef) - 96]} {...resize("terminal")} />
+            )}
             {!narrow && (
               <button type="button" class="side-fold" aria-expanded={shown.terminal} aria-controls="terminal-body" onClick={() => toggle("terminal")}>
                 <Icon name="chevron" size={14} />
@@ -262,13 +333,23 @@ export function App() {
               {slot("terminal", <Terminal narrow={narrow} />)}
             </div>
           </div>
+          {sized.side && <Splitter label="Largeur de la colonne des fichiers" edge="right" size={() => width(sideRef)} limits={() => [200, width(bodyRef) - 360]} {...resize("side")} />}
         </aside>
         <div class="ws-center" hidden={hide.editor}>
           <div class="ws-editor">
             <Editors open={open} active={file} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
           </div>
         </div>
-        <div class="ws-chat" {...panel("chat")} hidden={hide.chat}>
+        <div class="ws-chat" ref={chatRef} style={sized.chat && layout.chat ? { flex: `0 1 ${layout.chat}px` } : undefined} {...panel("chat")} hidden={hide.chat}>
+          {sized.chat && (
+            <Splitter
+              label="Largeur de la conversation"
+              edge="left"
+              size={() => width(chatRef)}
+              limits={() => [320, width(bodyRef) - (sideRef.current?.hidden ? 0 : width(sideRef)) - 240]}
+              {...resize("chat")}
+            />
+          )}
           <main class="ws-chat-main" aria-label="Conversation">
             <Notice />
             <Messages />

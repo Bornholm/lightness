@@ -41,7 +41,7 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 
 /* Side column: the files or the extensions, and under them the terminal,
    folded to its title until someone opens it. */
-.ws-side { flex: none; width: clamp(260px, 24vw, 380px); min-height: 0; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.ws-side { position: relative; flex: none; min-width: 200px; max-width: calc(100% - 360px); width: clamp(260px, 24vw, 380px); min-height: 0; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
 .ws-side-files, .ws-side-extensions { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .side-fold { flex: none; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 0 12px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; text-align: left; cursor: pointer; }
 .side-fold:hover { color: var(--ink); }
@@ -81,7 +81,7 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .field-error { color: var(--danger-ink); font-size: 12px; }
 
 /* Middle: the open files over the terminal */
-.ws-center { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ws-center { flex: 1 1 0; min-width: min(240px, 100%); min-height: 0; display: flex; flex-direction: column; }
 .ws-editor { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .tabs { flex: none; display: flex; min-height: 36px; overflow-x: auto; background: var(--tab-idle); border-bottom: 1px solid var(--line); }
 .tab { flex: none; display: flex; align-items: center; padding-right: 4px; border-top: 2px solid transparent; border-right: 1px solid var(--line); color: var(--muted); }
@@ -102,10 +102,18 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .key-row { flex: none; display: flex; gap: 8px; padding: 8px 8px; background: var(--surface); border-top: 1px solid var(--line); }
 .key-row .btn { flex: 1 1 0; padding: 0; font-size: 15px; }
 
-.ws-side-terminal { flex: none; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--ground); }
-.ws-side-terminal[data-open] { flex: 0 0 45%; min-height: 200px; }
+.ws-side-terminal { position: relative; flex: none; max-height: calc(100% - 96px); min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--ground); }
+.ws-side-terminal[data-open] { flex: 0 0 45%; min-height: 120px; }
 /* Alone in the column, it takes it all. */
-.ws-side-files[hidden] + .ws-side-extensions[hidden] + .ws-side-terminal { flex: 1 1 0; border-top: 0; }
+.ws-side-files[hidden] + .ws-side-extensions[hidden] + .ws-side-terminal { flex: 1 1 0; max-height: none; border-top: 0; }
+
+/* Handles that resize a part, on the edge they move. */
+.splitter { position: absolute; z-index: 5; touch-action: none; }
+.splitter[data-edge="right"] { top: 0; bottom: 0; right: -4px; width: 7px; cursor: col-resize; }
+.splitter[data-edge="left"] { top: 0; bottom: 0; left: -4px; width: 7px; cursor: col-resize; }
+.splitter[data-edge="top"] { left: 0; right: 0; top: -4px; height: 7px; cursor: row-resize; }
+.splitter:hover, .splitter:focus-visible, .splitter[data-drag] { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.splitter:focus-visible { outline-offset: -2px; }
 .ws-side-terminal-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 /* The fold button is the title of the terminal in the wide view. */
 .ws:not([data-narrow]) .ws-side-terminal .terminal > .side-head { display: none; }
@@ -121,7 +129,7 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .terminal > .hint { padding: 0 16px 8px; }
 
 /* Conversation */
-.ws-chat { flex: 1 1 0; min-width: min(360px, 100%); min-height: 0; display: flex; border-left: 1px solid var(--line); }
+.ws-chat { position: relative; flex: 1 1 0; min-width: min(320px, 100%); min-height: 0; display: flex; border-left: 1px solid var(--line); }
 .ws-center[hidden] + .ws-chat { border-left: 0; }
 .ws-chat-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ws-chat-main > .notice { margin: 12px 12px 0; }
@@ -218,9 +226,9 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 @media (max-width: 720px) {
   .ws { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-areas: "title" "body" "status" "activity"; }
   .ws-tabs { position: static; }
-  .ws-side { flex: 1 1 0; width: auto; border-right: 0; }
+  .ws-side { flex: 1 1 0; width: auto; min-width: 0; max-width: none; border-right: 0; }
   .ws-chat { flex: 1 1 0; border-left: 0; }
-  .ws-side-terminal { flex: 1 1 0; border-top: 0; }
+  .ws-side-terminal { flex: 1 1 0; max-height: none; border-top: 0; }
   .msg { font-size: 14px; }
   .composer > .hint { display: none; }
   .model-pick select { max-width: 100%; }

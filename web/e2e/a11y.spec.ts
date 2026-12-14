@@ -133,14 +133,16 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
       const blurred = look();
       el.focus();
       const name = el.getAttribute("aria-label") || el.textContent?.trim() || el.getAttribute("title") || el.tagName;
-      const zone = el.closest("header") ? "en-tête" : el.closest(".ws-activity") ? "activité" : el.closest(".ws-chat") ? "conversation" : el.closest(".ws-side-files") ? "fichiers" : el.closest(".ws-side-terminal") ? "terminal" : "autre";
+      const zone = el.matches(".ws-side > .splitter") ? "poignée" : el.closest("header") ? "en-tête" : el.closest(".ws-activity") ? "activité" : el.closest(".ws-chat") ? "conversation" : el.closest(".ws-side-files") ? "fichiers" : el.closest(".ws-side-terminal") ? "terminal" : "autre";
       return { name: name.slice(0, 40), zone, visible: focused !== blurred };
     });
     if (!step) continue;
     order.push(step.zone);
     if (!step.visible) unseen.push(step.name);
   }
-  const zones = order.filter((zone, i) => zone !== order[i - 1]);
+  // The handle of the side column sits on its edge, after what it holds.
+  const walked = order.filter((zone) => zone !== "poignée");
+  const zones = walked.filter((zone, i) => zone !== walked[i - 1]);
   expect(zones.slice(0, 6)).toEqual(["autre", "en-tête", "activité", "fichiers", "terminal", "conversation"]);
   expect(unseen, "focus without a visible indicator").toEqual([]);
 
