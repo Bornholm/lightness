@@ -2,8 +2,21 @@
 // colours its vector drawings and its text use. pdf.js is passed in, so that
 // the tests run this with the build of Node.
 
-/** What one answer holds of text, in characters. */
-export const MAX_TEXT = 60_000;
+/**
+ * What one answer holds of text, in bytes of UTF-8: the server cuts the
+ * result of a tool at 96 KiB, and the colours take a few more.
+ */
+export const MAX_TEXT = 80_000;
+
+const encoder = new TextEncoder();
+const bytes = (text) => encoder.encode(text).length;
+
+/** Cuts text to max bytes of UTF-8, on a character. */
+function cutBytes(text, max) {
+  let out = text.slice(0, max);
+  while (bytes(out) > max) out = out.slice(0, Math.floor(out.length * 0.9));
+  return out;
+}
 /** The time a call may take: the host gives up on a tool after 30 seconds. */
 export const BUDGET_MS = 20_000;
 /** How many colours the answer lists. */
@@ -56,7 +69,13 @@ export async function readPdf(pdfjs, data, opts = {}, loadOptions = {}) {
   const budget = opts.budget ?? BUDGET_MS;
   const start = now();
   const task = pdfjs.getDocument({ ...loadOptions, data });
-  const doc = await task.promise;
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (err) {
+    void task.destroy();
+    throw err;
+  }
   try {
     const wanted = parsePages(opts.pages, doc.numPages);
     const lines = [];
@@ -75,19 +94,22 @@ export async function readPdf(pdfjs, data, opts = {}, loadOptions = {}) {
         break;
       }
       const page = await doc.getPage(n);
-      const text = pageText(await page.getTextContent());
+      let text = pageText(await page.getTextContent());
       page.cleanup();
-      if (total + text.length > MAX_TEXT && read.length > 0) {
+      const size = bytes(text);
+      if (total + size > MAX_TEXT && read.length > 0) {
         cut = n;
         break;
       }
-      total += text.length;
+      // One page alone past the bound: its start only, and say so.
+      if (size > MAX_TEXT) text = `${cutBytes(text, MAX_TEXT)}\n\n(page ${n} is cut here: its text passes what one answer holds, the rest of it cannot be read)`;
+      total += Math.min(size, MAX_TEXT);
       read.push(n);
       lines.push("", `## Page ${n}`, "", text === "" ? "(no text: the page is drawn or is an image)" : text);
     }
     const rest = cut || late ? wanted.slice(wanted.indexOf(cut || late)) : [];
     if (rest.length) {
-      const why = cut ? `the answer holds ${MAX_TEXT} characters of text` : "reading took too long";
+      const why = cut ? `the answer holds ${MAX_TEXT / 1000} kB of text` : "reading took too long";
       lines.push("", `Stopped before page ${rest[0]}: ${why}. Call pdf_read again with pages "${ranges(rest)}".`);
     }
 

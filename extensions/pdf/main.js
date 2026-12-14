@@ -501,7 +501,11 @@ function start(lightness) {
   // pdf_read: the text and the colours of a PDF, for the agent. It runs in
   // the hidden frame of the extension.
   lightness.registerTool("read", async (args) => {
-    const file = String(args?.path ?? "").replace(/^\/+/, "");
+    // The workspace is /home/user in the shell: its absolute paths are
+    // relative ones here.
+    const file = String(args?.path ?? "")
+      .replace(/^\/home\/user(\/|$)/, "")
+      .replace(/^\.?\/+/, "");
     if (!/\.pdf$/i.test(file)) throw new Error("path must name a .pdf file of the workspace");
     let bytes;
     try {

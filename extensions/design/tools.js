@@ -98,7 +98,13 @@ export async function withWorkspace(state, files) {
   index.plugins = index.plugins.filter(isDesignSystem);
   const sources = new Map(state.sources);
   sources.set(WORKSPACE, source);
-  return { catalog: new Catalog([index, ...state.catalog.indexes.filter((i) => i.source !== WORKSPACE)]), sources };
+  // A design system of the workspace hides the one of the same id in the
+  // collections: the user's version is the one meant, everywhere.
+  const mine = new Set(index.plugins.map((entry) => entry.id));
+  const others = state.catalog.indexes
+    .filter((i) => i.source !== WORKSPACE)
+    .map((i) => (i.plugins.some((entry) => isDesignSystem(entry) && mine.has(entry.id)) ? { ...i, plugins: i.plugins.filter((entry) => !(isDesignSystem(entry) && mine.has(entry.id))) } : i));
+  return { catalog: new Catalog([index, ...others]), sources };
 }
 
 /** Reads every design collection the person may read into one catalogue. */

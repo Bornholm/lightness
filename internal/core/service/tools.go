@@ -113,11 +113,17 @@ func (c *Conversations) shellDescription(set policy.Set, restriction policy.Rest
 		return shellDescription
 	}
 
+	// A list that could not be read says nothing of the policy.
+	base := c.BaseCommands()
+	if len(base) == 0 {
+		return shellDescription
+	}
+
 	allow, deny := set.ShellCommands(restriction)
 
 	var names []string
 
-	for _, name := range c.BaseCommands() {
+	for _, name := range base {
 		if !slices.Contains(deny, name) && (allow == nil || slices.Contains(allow, name)) {
 			names = append(names, name)
 		}

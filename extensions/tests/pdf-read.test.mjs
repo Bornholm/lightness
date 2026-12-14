@@ -63,8 +63,14 @@ test("a call reads the pages asked for, and says what is left", async () => {
   assert.match(out, /## Page 2/);
   assert.match(out, /## Page 3/);
   assert.doesNotMatch(out, /## Page 4/);
-  assert.match(out, /Stopped before page 4: the answer holds 60000 characters of text\. Call pdf_read again with pages "4"\./);
+  assert.match(out, /Stopped before page 4: the answer holds 80 kB of text\. Call pdf_read again with pages "4"\./);
   assert.doesNotMatch(out, /## Colours/);
+
+  // One page past the bound alone, in accented text: its start, in bytes of UTF-8.
+  const heavy = Array.from({ length: Math.ceil(MAX_TEXT / 30) }, (_, i) => text(`\\351t\\351 ${"\\351".repeat(36)}`, 190 - (i % 180))).join(" ");
+  const one = await readPdf(pdfjs, pdf([heavy]), { colors: false }, options);
+  assert.match(one, /\(page 1 is cut here: its text passes what one answer holds, the rest of it cannot be read\)$/);
+  assert.ok(new TextEncoder().encode(one).length < MAX_TEXT + 500, `the answer holds ${new TextEncoder().encode(one).length} bytes`);
 
   // Past half of the time of a call, the text stops too.
   let clock = 0;

@@ -63,4 +63,9 @@ func TestShellDescription(t *testing.T) {
 	if general := (&Conversations{}).shellDescription(set([]string{model.Wildcard}, nil), nil); general != shellDescription {
 		t.Errorf("without the list of the commands, the description changed: %q", general)
 	}
+
+	unread := &Conversations{BaseCommands: func() []string { return nil }}
+	if general := unread.shellDescription(set([]string{model.Wildcard}, nil), nil); general != shellDescription {
+		t.Errorf("a list that could not be read is taken for a policy: %q", general)
+	}
 }

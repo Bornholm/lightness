@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseYaml } from "../design/yaml.js";
-import { parseFrontmatter } from "../design/plugin.js";
+import { isDesignSystem, parseFrontmatter } from "../design/plugin.js";
 import { Catalog, scan } from "../design/catalog.js";
 import { DIR, LIMITS, digest, readSettings, writeSettings } from "../design/compose.js";
 import { compose, loadCatalog, search, show, withWorkspace } from "../design/tools.js";
@@ -345,6 +345,10 @@ test("design_create writes a reference and a brief, and the new design system jo
   assert.deepEqual(again.catalog.indexes[0].plugins.map((p) => p.id).sort(), ["cadoles", "linear-app"]);
   assert.match(search(again, { kind: "design-system" }), /- cadoles \[design system\] Cadoles/);
   assert.equal(again.catalog.designSystem("linear-app").source, "workspace");
+  // The one of the collection is hidden: one answer, everywhere.
+  assert.equal(again.catalog.find("linear-app", isDesignSystem).source, "workspace");
+  assert.equal(search(again, { query: "linear", kind: "design-system" }).match(/- linear-app /g).length, 1);
+  assert.ok(state.catalog.find("linear-app", isDesignSystem), "the catalogue of the collections is left as it was");
 
   const used = await compose(again, ws, { plugin: "dashboard", design_system: "cadoles", brief: "Ventes", inputs: { topic: "ventes" } }, "fr");
   assert.match(used, /Design system: cadoles\./);
