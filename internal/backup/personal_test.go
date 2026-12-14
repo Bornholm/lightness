@@ -189,8 +189,22 @@ func TestPersonalLocation(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
+	// The fault is one of the database: it counts whether the location
+	// opens or not, and so does a revision the database does not hold.
+	for name, f := range map[string]*storage.Factory{"open": same, "closed": factory("")} {
+		report, err = backup.Verify(ctx, dst, f, backup.VerifyOptions{})
+		if err != nil || report.OK() || len(report.Problems) != 1 || report.Problems[0].WorkspaceID != "intrus" || !strings.Contains(report.Problems[0].Error, "another user") {
+			t.Fatalf("verify, location %s: %+v, %v", name, report, err)
+		}
+	}
+
+	lost := &model.Workspace{ID: "perdu", OwnerID: user.ID, Name: "Perdu", StorageID: location.ID, Status: model.WorkspaceActive, Revision: 7}
+	if err := dst.CreateWorkspace(ctx, lost); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
 	report, err = backup.Verify(ctx, dst, same, backup.VerifyOptions{})
-	if err != nil || len(report.Problems) != 1 || report.Problems[0].WorkspaceID != "intrus" || !strings.Contains(report.Problems[0].Error, "another user") {
-		t.Fatalf("verify: %+v, %v", report, err)
+	if err != nil || len(report.Problems) != 2 || report.Problems[1].WorkspaceID != "perdu" || report.Problems[1].Error == "" {
+		t.Fatalf("verify with a lost revision: %+v, %v", report, err)
 	}
 }

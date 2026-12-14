@@ -158,18 +158,19 @@ func Verify(ctx context.Context, store port.WorkspaceStore, factory port.Connect
 			locations[workspace.StorageID] = loc
 		}
 
-		if loc.connector == nil {
-			markDown(loc, workspace.StorageID, workspace.ID)
-
-			continue
-		}
-
-		// A personal location serves the workspaces of its owner only.
-		if loc.model.Personal() && loc.model.OwnerID != workspace.OwnerID {
+		// A personal location serves the workspaces of its owner only. The
+		// check needs no connector: it holds when the location is down too.
+		if loc.personal() && loc.model.OwnerID != workspace.OwnerID {
 			report.Problems = append(report.Problems, WorkspaceProblems{
 				WorkspaceID: workspace.ID, StorageID: workspace.StorageID,
 				Error: "the storage location belongs to another user",
 			})
+
+			continue
+		}
+
+		if loc.connector == nil {
+			markDown(loc, workspace.StorageID, workspace.ID)
 
 			continue
 		}
@@ -185,9 +186,11 @@ func Verify(ctx context.Context, store port.WorkspaceStore, factory port.Connect
 			}
 		}
 
+		// A manifest the database cannot give is a fault of the instance,
+		// wherever the files are.
 		switch {
 		case problems.empty():
-		case loc.personal():
+		case loc.personal() && problems.Error == "":
 			report.Personal.Problems = append(report.Personal.Problems, problems)
 		default:
 			report.Problems = append(report.Problems, problems)
