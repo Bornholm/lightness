@@ -31,8 +31,11 @@ func TestCollections(t *testing.T) {
 	writeDefinition(t, filepath.Join(base, ".git", "config"), "[core]")
 	writeDefinition(t, filepath.Join(dir, "collections", "autre", "note.md"), "autre")
 
-	if err := os.Symlink(outside, filepath.Join(base, "lien.txt")); err != nil {
-		t.Fatalf("%+v", err)
+	// Links: to a file outside, to what git keeps, to a directory inside.
+	for target, link := range map[string]string{outside: "lien.txt", ".git": "depot", "maison": "alias"} {
+		if err := os.Symlink(target, filepath.Join(base, link)); err != nil {
+			t.Fatalf("%+v", err)
+		}
 	}
 
 	if res := admin.Form("/admin/definitions/sync", nil); res.Request.URL.Query().Get("kind") != "ok" {
@@ -129,7 +132,10 @@ func TestCollections(t *testing.T) {
 		} `json:"files"`
 	}
 
-	asked := []string{"maison/DESIGN.md", "maison/logo.bin", "vide.txt", "absent.md", "lien.txt", ".git/config", "../chartes.yaml", "../autre/note.md", "/etc/hostname"}
+	asked := []string{
+		"maison/DESIGN.md", "maison/logo.bin", "vide.txt", "absent.md", "lien.txt", ".git/config", "depot/config", "alias/DESIGN.md",
+		"maison/DESIGN.md/x", "maison", "../chartes.yaml", "../autre/note.md", "/etc/hostname",
+	}
 	if status := a.client.JSON(http.MethodPost, api+"/chartes/read", map[string]any{"paths": asked}, &read); status != http.StatusOK || len(read.Files) != len(asked) {
 		t.Fatalf("the read answered %d: %+v", status, read)
 	}
@@ -161,8 +167,60 @@ func TestCollections(t *testing.T) {
 	// A file changed in the directory is served as it is now.
 	writeDefinition(t, filepath.Join(base, "maison", "DESIGN.md"), "# Maison, revue")
 
+	read.Files = nil
+
 	if a.client.JSON(http.MethodPost, api+"/chartes/read", map[string]any{"paths": []string{"maison/DESIGN.md"}}, &read); read.Files[0].Text != "# Maison, revue" {
 		t.Errorf("the change is not served: %+v", read.Files)
+	}
+
+	// A file past the bound of a file is not read. A request answers its
+	// bound and no more: what is left out is to ask again.
+	big := strings.Repeat("x", 4<<20)
+	large := []string{"gros/trop.txt"}
+
+	writeDefinition(t, filepath.Join(base, "gros", "trop.txt"), big+"x")
+
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		writeDefinition(t, filepath.Join(base, "gros", name+".txt"), big)
+		large = append(large, "gros/"+name+".txt")
+	}
+
+	large = append(large, "vide.txt")
+
+	// Decoding into a slice that holds values keeps their other fields.
+	read.Files = nil
+
+	if status := a.client.JSON(http.MethodPost, api+"/chartes/read", map[string]any{"paths": large}, &read); status != http.StatusOK {
+		t.Fatalf("the large read answered %d", status)
+	}
+
+	var outcome []string
+	for _, file := range read.Files {
+		outcome = append(outcome, file.Error)
+	}
+
+	if got := strings.Join(outcome, ","); got != "too_large,,,,,over_budget,over_budget" || len(read.Files[1].Text) != 4<<20 {
+		t.Errorf("unexpected outcome of the large read: %s", got)
+	}
+
+	// A collection that is wrong is left out. The others are still read.
+	writeDefinition(t, filepath.Join(dir, "collections", "autre.yaml"), "nom: Autre\n")
+	writeDefinition(t, filepath.Join(dir, "collections", "Mal Nommée", "x.md"), "x")
+
+	if _, out := list(); len(out.Collections) != 1 || out.Collections[0].Key != "chartes" {
+		t.Errorf("a wrong collection hides the others: %+v", out)
+	}
+
+	if _, page := admin.Raw(http.MethodGet, "/admin/collections", nil); !strings.Contains(string(page), "collections/autre.yaml") || !strings.Contains(string(page), "Activer Chartes") && !strings.Contains(string(page), "Désactiver Chartes") {
+		t.Errorf("the administration does not say which collection is wrong")
+	}
+
+	if err := os.RemoveAll(filepath.Join(dir, "collections", "Mal Nommée")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "collections", "autre.yaml")); err != nil {
+		t.Fatalf("%+v", err)
 	}
 
 	// Turned off, or gone from the directory, it is read no more.

@@ -70,6 +70,34 @@ A role uses them without naming them in its policy. You have three ways to remov
 
 "Supprimer" ("Delete") is not enough. The server reinstalls the extension at the next start. A workspace template that restricts extensions also applies to these ones.
 
+## The design extension
+
+`design` gives the agent methods to build designed deliverables, such as landing pages, dashboards, reports, prototypes and slide decks, and design systems to build them with. It is not built in: install `dist/extensions/design.zip`, approve its capabilities and allow it to the roles that use it. It brings the logic of [eskiss](https://forge.cadoles.com/wpetit/eskiss) into the workspace.
+
+It holds no content of its own. It reads the [collections](#collections) of kind `design`, in one of two layouts:
+
+- the layout of the [OpenDesign](https://github.com/nexu-io/open-design) repository, recognized by its `plugins/_official/` directory,
+- a repository of eskiss plugins: directories with a `SKILL.md` and an optional `eskiss.yaml`, design systems as `design-systems/<id>/DESIGN.md`, craft rules as `craft/<rule>.md`.
+
+```sh
+git clone --depth 1 https://github.com/nexu-io/open-design "$LIGHTNESS_DEFINITIONS_DIR/collections/opendesign"
+printf 'name: OpenDesign\nkind: design\n' > "$LIGHTNESS_DEFINITIONS_DIR/collections/opendesign.yaml"
+```
+
+Then synchronize the definitions, turn the collection on and allow it in the policy of the roles, family "Collections". Each plugin and each design system keeps its own licence, which `design_show` gives.
+
+The agent gets three tools. `design_search` lists the plugins and the design systems that match words. `design_show` describes one. `design_use` writes the method of a plugin, the design system and the craft rules under `.design/` in the workspace, and returns the brief the agent follows, `.design/BRIEF.md`. The agent writes the deliverable at the root of the workspace, and the HTML preview shows it.
+
+The panel "Design" lists the design systems and lets the person choose the one of the workspace, kept in `.design/settings.json`. `design_use` applies it unless the request names another.
+
+What to know:
+
+- A plugin that generates images, video or audio is not offered: the extension has no media generator.
+- The preview has no network. The brief tells the agent to load nothing from another site. A method that relies on a remote font or script gives a page that renders without it.
+- `design_use` writes text files only, 300 files and 6 MiB at most. It leaves out images and fonts, and says how many files it left out.
+- It does not replace a file of `.design/` the person changed, unless the agent passes `force`.
+- The extension reads the collections again at each load of the page, in a few requests. With the whole OpenDesign repository, the first tool call of a session takes a few seconds.
+
 ## Install and approve
 
 All steps happen in `/admin/extensions`.
@@ -169,7 +197,7 @@ The panels of an extension with `files.read` receive the `files` event at each p
 
 A collection is a tree of files the instance holds for the extensions: design systems, document models, reference data. The administrator puts it in the [definitions directory](operations.md#definitions-directory) and turns it on. The server knows nothing of what a collection holds. An extension gives it a purpose.
 
-An extension with the `collections.read` capability lists the collections, lists the files of one and reads them, 256 files a request. It never writes to one. A collection has an optional `kind`, a free label such as `design`, by which an extension recognizes the collections meant for it.
+An extension with the `collections.read` capability lists the collections, lists the files of one and reads them. It never writes to one. A request reads 256 files and 16 MiB at most, and a file of 4 MiB at most. The SDK asks again for what a request left out. A collection has an optional `kind`, a label such as `design` by which an extension recognizes the collections meant for it. It is written like a key: lower case letters, digits, `-` and `_`.
 
 The server answers for a collection only when all of these hold:
 
@@ -177,7 +205,7 @@ The server answers for a collection only when all of these hold:
 - the policy of the person's role allows it, in the family "Collections",
 - an extension active for the person in this workspace has the capability.
 
-The server serves the files from the directory as they are when asked for, without following links and without what git keeps in `.git`.
+The server serves the files from the directory as they are when asked for, without following links and without what git keeps in `.git`. A collection whose manifest is wrong is not served, and the administration says why. The others are.
 
 ### Preview of published files
 

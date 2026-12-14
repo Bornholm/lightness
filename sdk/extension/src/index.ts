@@ -40,15 +40,16 @@ export interface CollectionEntry {
 
 /**
  * A file read from a collection: text when it is UTF-8, base64 otherwise,
- * empty for an empty file, or error ("not_found", "too_large": past 4 MiB,
- * or past the 16 MiB of one request, to ask again).
+ * empty for an empty file, or error: "not_found", or "too_large" past
+ * 4 MiB. The host answers "over_budget" for a file past the 16 MiB of one
+ * request; collections.read asks for it again, so it never returns it.
  */
 export interface CollectionContent {
   path: string;
   text?: string;
   base64?: string;
   empty?: boolean;
-  error?: "not_found" | "too_large";
+  error?: "not_found" | "too_large" | "over_budget";
 }
 
 export type InteractionStatus = "pending" | "answered" | "cancelled" | "shown";
@@ -435,12 +436,25 @@ class Client implements Lightness {
     list: () => this.request<Collection[]>("collections.list"),
     files: (key: string) => this.request<{ files: CollectionEntry[]; truncated: boolean }>("collections.files", { key }),
     read: async (key: string, paths: string[]) => {
-      const out: CollectionContent[] = [];
-      // The host reads 256 files a request.
-      for (let i = 0; i < paths.length; i += 256) {
-        out.push(...(await this.request<CollectionContent[]>("collections.read", { key, paths: paths.slice(i, i + 256) })));
+      const read = new Map<string, CollectionContent>();
+      let pending = [...new Set(paths)];
+      // The host reads 256 files a request, and a request answers 16 MiB:
+      // what it left out for that reason is asked again.
+      while (pending.length > 0) {
+        const again: string[] = [];
+        for (const file of await this.request<CollectionContent[]>("collections.read", { key, paths: pending.slice(0, 256) })) {
+          if (file.error === "over_budget") again.push(file.path);
+          else read.set(file.path, file);
+        }
+        const rest = [...again, ...pending.slice(256)];
+        // Nothing was read: stop rather than ask the same thing forever.
+        if (rest.length === pending.length) {
+          for (const path of rest) read.set(path, { path, error: "too_large" as const });
+          break;
+        }
+        pending = rest;
       }
-      return out;
+      return paths.map((path): CollectionContent => read.get(path) ?? { path, error: "not_found" });
     },
   };
 

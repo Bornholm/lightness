@@ -291,7 +291,9 @@ func (l *loader) template(key string) (Template, bool) {
 
 	for _, dependency := range manifest.Dependencies {
 		kind := model.ResourceKind(dependency.Kind)
-		if dependency.ID == "" || !model.ValidResourceKind(kind) {
+		// A collection is read by an extension: a template restricts it,
+		// and depends on the extension.
+		if dependency.ID == "" || !model.ValidResourceKind(kind) || kind == model.ResourceCollection {
 			l.problem(where, "dépendance invalide : %s %s", dependency.Kind, dependency.ID)
 
 			continue

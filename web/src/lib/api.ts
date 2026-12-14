@@ -103,7 +103,7 @@ export interface CollectionContent {
   text?: string;
   base64?: string;
   empty?: boolean;
-  error?: "not_found" | "too_large";
+  error?: "not_found" | "too_large" | "over_budget";
 }
 
 export interface StepOutcome {

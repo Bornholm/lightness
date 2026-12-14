@@ -59,7 +59,7 @@ package() {
 }
 
 for dir in "$root"/extensions/qcm "$root"/extensions/form "$root"/extensions/diagram \
-  "$root"/extensions/pdf "$root"/extensions/html "$root"/extensions/memory; do
+  "$root"/extensions/pdf "$root"/extensions/html "$root"/extensions/memory "$root"/extensions/design; do
   package "$dir" "$out" yes
 done
 for dir in "$root"/extensions/examples/*/; do

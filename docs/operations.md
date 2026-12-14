@@ -447,7 +447,7 @@ description: Design plugins and design systems.
 kind: design
 ```
 
-`kind` is a free label by which an extension recognizes the collections meant for it. A collection differs from the other definitions on one point. The server does not copy it into the database: it reads the files from the directory when an extension asks. A file changed in the directory is changed at once for a collection that is on, without a synchronization. A synchronization only records a new collection, turned off, and forgets one that left. The server lists 50,000 files a collection and reads files of 4 MiB at most. It follows no link and hides `.git`.
+`kind` is a label by which an extension recognizes the collections meant for it, written like a key. A collection differs from the other definitions on one point. The server does not copy it into the database: it reads the files from the directory when an extension asks. A file changed in the directory is changed at once for a collection that is on, without a synchronization. A synchronization only records a new collection, turned off, and forgets one that left. The server lists 50,000 files a collection and reads files of 4 MiB at most. It follows no link and hides `.git`.
 
 A collection that is on is read by the extensions that have the `collections.read` capability, for the roles whose policy allows it in the family "Collections".
 

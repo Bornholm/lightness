@@ -1,0 +1,29 @@
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+input[type="search"] {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; min-height: 44px; padding: 8px 12px; width: 100%;
+}
+.systems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.systems li { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.systems li.chosen { border-color: var(--accent-ink); }
+.system-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.system-name { font-weight: 600; overflow-wrap: anywhere; }
+.system-id { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.system-description { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.category { font-size: 12px; font-weight: 600; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; }
+.swatches { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.swatches li { width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 1px solid var(--line-strong); }
+.chosen-line { font-weight: 600; }
+.empty { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+button.quiet:hover { background: var(--accent-soft); }
+button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* A panel sits in the side bar of the workspace: its controls follow the
+   compact size of that interface, and keep 44px targets on a touch screen. */
+body { font-size: 13px; }
+main { padding: 8px 12px 12px; gap: 8px; }
+.status { font-size: 13px; }
+@media (pointer: fine) {
+  button, input[type="search"] { min-height: 32px; }
+  button { padding: 0 12px; }
+  input[type="search"] { padding: 4px 8px; }
+}

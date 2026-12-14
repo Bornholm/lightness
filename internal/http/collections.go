@@ -43,10 +43,8 @@ func (s *Server) enabledCollections(r *http.Request) ([]definitions.Collection, 
 		return nil, errors.WithStack(err)
 	}
 
-	all, err := definitions.Collections(s.Definitions.Dir)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
+	// A collection whose manifest is wrong is left out, not the others.
+	all, _ := definitions.Collections(s.Definitions.Dir)
 
 	return slices.DeleteFunc(all, func(collection definitions.Collection) bool {
 		return !slices.ContainsFunc(entries, func(entry model.Definition) bool {
@@ -150,6 +148,10 @@ func (s *Server) handleCollectionFiles(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"files": files, "truncated": truncated})
 }
 
+// collectionOverBudget marks a file left out of an answer that reached its
+// bound: it can be asked again, unlike one that is too large.
+const collectionOverBudget = "over_budget"
+
 // collectionFileOut is one file of a read: its text, its bytes in base64
 // when it is not text, or why it was not read.
 type collectionFileOut struct {
@@ -190,7 +192,7 @@ func (s *Server) handleCollectionRead(w http.ResponseWriter, r *http.Request) {
 
 		// Past the bound of one answer, the rest is to ask again.
 		if total >= maxCollectionReadBytes {
-			file.Error = "too_large"
+			file.Error = collectionOverBudget
 			out = append(out, file)
 
 			continue
@@ -199,6 +201,8 @@ func (s *Server) handleCollectionRead(w http.ResponseWriter, r *http.Request) {
 		data, err := definitions.CollectionRead(s.Definitions.Dir, r.PathValue("key"), name)
 
 		switch {
+		case err == nil && total+len(data) > maxCollectionReadBytes:
+			file.Error, data = collectionOverBudget, nil
 		case errors.Is(err, definitions.ErrCollectionNotFound):
 			file.Error = "not_found"
 		case errors.Is(err, definitions.ErrCollectionTooLarge):
@@ -242,10 +246,8 @@ func (s *Server) handleCollectionsPage(w http.ResponseWriter, r *http.Request) {
 	data.FlashKind, data.Flash = flash(r)
 
 	if s.Definitions.Configured() {
-		all, err := definitions.Collections(s.Definitions.Dir)
-		if err != nil {
-			data.Problem = err.Error()
-		}
+		all, problems := definitions.Collections(s.Definitions.Dir)
+		data.Problems = problems
 
 		// Only what a synchronization recorded can be turned on.
 		for _, collection := range all {
@@ -266,11 +268,7 @@ func (s *Server) knownCollections(r *http.Request) ([]view.KnownResource, error)
 		return nil, nil
 	}
 
-	all, err := definitions.Collections(s.Definitions.Dir)
-	if err != nil {
-		// A directory that is wrong does not close the policy form.
-		return nil, nil
-	}
+	all, _ := definitions.Collections(s.Definitions.Dir)
 
 	known := make([]view.KnownResource, 0, len(all))
 	for _, collection := range all {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // A collection is a tree of files the extensions read: design systems, a
@@ -40,7 +41,8 @@ type Collection struct {
 	Name        string
 	Description string
 	// Kind says what the collection holds, for the extensions that look
-	// for it: "design" for one. It is free, and may be empty.
+	// for it: "design" for one. It has the form of a key, and may be
+	// empty.
 	Kind   string
 	Digest string
 }
@@ -83,13 +85,13 @@ func (l *loader) collection(key string) (Collection, bool) {
 
 	ok := true
 
-	if len(collection.Name) > 120 {
+	if utf8.RuneCountInString(collection.Name) > 120 {
 		l.problem(where, "le nom dépasse 120 caractères")
 
 		ok = false
 	}
 
-	if len(collection.Description) > MaxDescription {
+	if utf8.RuneCountInString(collection.Description) > MaxDescription {
 		l.problem(where, "la description dépasse %d caractères", MaxDescription)
 
 		ok = false
@@ -106,11 +108,11 @@ func (l *loader) collection(key string) (Collection, bool) {
 	return collection, ok
 }
 
-// Collections reads the collections of the directory as they are now.
-func Collections(root string) ([]Collection, error) {
+// Collections reads the collections of the directory as they are now. One
+// whose manifest is wrong is left out and named in the problems: the others
+// are still served.
+func Collections(root string) (collections []Collection, problems []string) {
 	l := &loader{root: root}
-
-	var collections []Collection
 
 	for _, key := range l.entries(CollectionsDir, Key) {
 		if collection, ok := l.collection(key); ok {
@@ -118,11 +120,7 @@ func Collections(root string) ([]Collection, error) {
 		}
 	}
 
-	if len(l.problems) > 0 {
-		return nil, errors.New(strings.Join(l.problems, " ; "))
-	}
-
-	return collections, nil
+	return collections, l.problems
 }
 
 // hidden tells whether a path of a collection is not served: what git
@@ -231,9 +229,29 @@ func CollectionRead(root, key, name string) ([]byte, error) {
 
 	local := filepath.FromSlash(name)
 
-	// A link is refused, even one that stays in the collection.
-	info, err := dir.Lstat(local)
-	if err != nil || !info.Mode().IsRegular() {
+	// No link is followed, even one that stays in the collection: each
+	// directory of the path is one, and the file is a regular file. A link
+	// to a directory would otherwise serve what git keeps under another
+	// name.
+	var info fs.FileInfo
+
+	for end := 0; end < len(name); {
+		next := strings.IndexByte(name[end:], '/')
+		if next < 0 {
+			end = len(name)
+		} else {
+			end += next
+		}
+
+		info, err = dir.Lstat(filepath.FromSlash(name[:end]))
+		if err != nil || (end < len(name) && !info.IsDir()) {
+			return nil, ErrCollectionNotFound
+		}
+
+		end++
+	}
+
+	if !info.Mode().IsRegular() {
 		return nil, ErrCollectionNotFound
 	}
 

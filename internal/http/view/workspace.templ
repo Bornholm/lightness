@@ -542,8 +542,8 @@ type CollectionsData struct {
 	Collections []CollectionView
 	States      map[string]DefinitionState
 	Definitions DefinitionsBanner
-	// Problem is what is wrong with the manifests, when they cannot be read.
-	Problem   string
+	// Problems are the collections left out, with what is wrong with them.
+	Problems  []string
 	FlashKind string
 	Flash     string
 }
@@ -557,8 +557,15 @@ templ Collections(d CollectionsData) {
 			<p class="hint">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ».</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
-		if d.Problem != "" {
-			<div class="notice danger" role="alert">{ d.Problem }</div>
+		if len(d.Problems) > 0 {
+			<div class="notice danger" role="alert">
+				<p>Ces collections ne sont pas servies tant que leur définition est invalide.</p>
+				<ul>
+					for _, problem := range d.Problems {
+						<li>{ problem }</li>
+					}
+				</ul>
+			</div>
 		}
 		for _, c := range d.Collections {
 			<section class="card">
@@ -717,6 +724,7 @@ var capabilityLabels = map[string]string{
 	model.CapabilityViewers:      "Afficher des fichiers dans l'éditeur",
 	model.CapabilityPreview:      "Servir un aperçu des fichiers publiés du workspace",
 	model.CapabilityContext:      "Ajouter du texte et des fichiers aux instructions de l'agent",
+	model.CapabilityCollections:  "Lire les collections de fichiers de l'instance",
 }
 
 func viewerLine(viewer model.ExtensionViewer) string {

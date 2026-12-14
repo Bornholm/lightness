@@ -110,6 +110,8 @@ var demos = []struct {
 	}},
 	{"notation", "rating_ask", map[string]any{"question": "Ce résumé vous convient-il ?", "low": "Pas du tout", "high": "Tout à fait"}},
 	{"sonde", "probe_check", map[string]any{}},
+	{"catalogue design", "design_search", map[string]any{"query": "dashboard"}},
+	{"brief design", "design_use", map[string]any{"plugin": "dashboard", "brief": "Suivi des ventes", "inputs": map[string]any{"topic": "ventes"}}},
 	{"souvenir", "memory_recall", map[string]any{"query": "déploiement en production", "limit": 1}},
 	{"pdf", "documents_render_pdf", map[string]any{"markdown": "# Rapport\n\nCe document a été produit par le plugin de démonstration.\n"}},
 	{"cherche dans le crm", "crm_search", map[string]any{"query": "facture"}},
@@ -546,7 +548,9 @@ func TestServe(t *testing.T) {
 		Storages:  model.ListRule{Allow: []string{location.ID, model.PersonalStorages}},
 		Models:    model.ListRule{Allow: []string{m.ID, spare.ID}},
 		Templates: model.ListRule{Allow: []string{model.Wildcard}},
-		Tools:     model.ListRule{Allow: []string{model.Wildcard}},
+		// The collections a browser test puts in the definitions directory.
+		Collections: model.ListRule{Allow: []string{model.Wildcard}},
+		Tools:       model.ListRule{Allow: []string{model.Wildcard}},
 		// The wildcard does not cover running WebAssembly modules.
 		ShellCommands: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}},
 		Extensions:    model.ListRule{Allow: extensions},
