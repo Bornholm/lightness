@@ -21,10 +21,13 @@ const PATHS = {
       <path d="M16.5 4v6M13.5 7h6" />
     </>
   ),
-  gear: (
+  // Sliders, not a cog: a cog drawn this small reads as the sun of the theme switch.
+  sliders: (
     <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
+      <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" />
+      <circle cx="15" cy="6" r="2" />
+      <circle cx="9" cy="12" r="2" />
+      <circle cx="17" cy="18" r="2" />
     </>
   ),
   home: <path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />,

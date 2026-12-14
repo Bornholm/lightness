@@ -106,7 +106,7 @@ function Activity({ shown, toggle }: { shown: Shown; toggle: (view: View) => voi
       <div class="activity-group">
         {c.config.admin && (
           <a class="activity-item" href="/admin/affiliations" title="Administration">
-            <Icon name="gear" size={22} />
+            <Icon name="sliders" size={22} />
             <span class="activity-label">Administration</span>
           </a>
         )}
