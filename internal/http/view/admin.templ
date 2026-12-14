@@ -351,6 +351,10 @@ type LLMData struct {
 	Providers []model.LLMProvider
 	Models    map[string][]model.LLMModel
 	Kinds     []string
+	// Discovered holds what a discovering provider lists for the
+	// administrator, DiscoveryNotes why a list is missing.
+	Discovered     map[string][]model.LLMModel
+	DiscoveryNotes map[string]string
 	FlashKind string
 	Flash     string
 }
@@ -431,7 +435,7 @@ templ LLM(d LLMData) {
 					}
 				</div>
 				if provider.DiscoverModels {
-					<p class="muted">Ce fournisseur liste lui-même ses modèles. Une politique les autorise tous par <code>{ model.DiscoveredID(provider.ID, model.DiscoveredAll) }</code>, ou un par un par <code>{ model.DiscoveredID(provider.ID, "nom-du-modèle") }</code>. Ils sont lus à l'ouverture d'un workspace et ne sont pas listés ici. Les modèles ci-dessous s'y ajoutent.</p>
+					<p class="muted">Ce fournisseur liste lui-même ses modèles. Une politique les autorise tous par <code>{ model.DiscoveredID(provider.ID, model.DiscoveredAll) }</code>, ou un par un par <code>{ model.DiscoveredID(provider.ID, "nom-du-modèle") }</code>. Ils sont marqués « Découvert » ci-dessous, et les modèles déclarés ici s'y ajoutent.</p>
 				}
 				<div class="table-wrap">
 					<table>
@@ -473,8 +477,22 @@ templ LLM(d LLMData) {
 									</td>
 								</tr>
 							}
-							if len(d.Models[provider.ID]) == 0 && provider.DiscoverModels {
-								<tr><td colspan="7" class="muted">Aucun modèle déclaré ici.</td></tr>
+							for _, m := range d.Discovered[provider.ID] {
+								<tr>
+									<td>{ m.Label }</td>
+									<td class="mono">{ m.Name }</td>
+									<td>{ strconv.Itoa(m.ContextWindow) }</td>
+									<td>{ strconv.Itoa(m.MaxOutputTokens) }</td>
+									<td><span class="yes">Découvert</span></td>
+									<td class="mono">{ m.ID }</td>
+									<td></td>
+								</tr>
+							}
+							if note := d.DiscoveryNotes[provider.ID]; note != "" {
+								<tr><td colspan="7" class="muted">{ note }</td></tr>
+							} else if provider.DiscoverModels && !provider.Enabled {
+								<tr><td colspan="7" class="muted">Activez le fournisseur pour lire la liste de ses modèles.</td></tr>
+							} else if len(d.Models[provider.ID]) == 0 && len(d.Discovered[provider.ID]) > 0 {
 							} else if len(d.Models[provider.ID]) == 0 {
 								<tr><td colspan="7" class="muted">Aucun modèle exposé. Ajoutez-en un, ou activez la découverte dans « Modifier le fournisseur ».</td></tr>
 							}

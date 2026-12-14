@@ -2,6 +2,7 @@ package http
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -667,11 +668,39 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 		Providers: providers,
 		Models:    map[string][]model.LLMModel{},
 		Kinds:     llmadapter.Kinds,
+
+		Discovered:     map[string][]model.LLMModel{},
+		DiscoveryNotes: map[string]string{},
 	}
 	data.FlashKind, data.Flash = flash(r)
 
 	for _, m := range models {
 		data.Models[m.ProviderID] = append(data.Models[m.ProviderID], m)
+	}
+
+	// What a discovering provider lists, as the administrator would get it
+	// in a workspace. A provider that does not answer keeps the page up.
+	for i := range providers {
+		provider := &providers[i]
+		if !provider.DiscoverModels || !provider.Enabled || s.LLM == nil {
+			continue
+		}
+
+		discovered, err := s.LLM.Discovered(r.Context(), PrincipalFrom(r.Context()), provider)
+
+		var reauth *service.ReauthRequiredError
+
+		switch {
+		case errors.As(err, &reauth):
+			data.DiscoveryNotes[provider.ID] = "Chaque utilisateur reçoit sa propre liste. Reliez votre compte à ce fournisseur pour voir la vôtre."
+		case err != nil:
+			slog.WarnContext(r.Context(), "could not list the models of a provider", "provider", provider.ID, "error", err.Error())
+			data.DiscoveryNotes[provider.ID] = "Le fournisseur n'a pas donné la liste de ses modèles. Vérifiez son URL de base et sa clé."
+		case len(discovered) == 0:
+			data.DiscoveryNotes[provider.ID] = "Le fournisseur ne liste aucun modèle de conversation."
+		default:
+			data.Discovered[provider.ID] = discovered
+		}
 	}
 
 	render(w, r, http.StatusOK, view.LLM(data))

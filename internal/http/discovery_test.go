@@ -235,6 +235,28 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 		t.Fatalf("expected a stream, got %d %s", status, raw)
 	}
 
+	// The administration lists what the provider gives, the models no
+	// policy allows included.
+	admin := app.Login(testkit.Verified(testkit.AdminEmail))
+
+	_, raw := admin.Raw(http.MethodGet, "/admin/llm", nil)
+	for _, id := range []string{model.DiscoveredID(provider.ID, "a"), model.DiscoveredID(provider.ID, "b")} {
+		if !strings.Contains(string(raw), `<td class="mono">`+id+`</td>`) {
+			t.Errorf("the administration does not list %s", id)
+		}
+	}
+
+	// A provider that refuses its key leaves the page up, with a note.
+	fake.Models = func(string) (int, []map[string]any) { return http.StatusInternalServerError, nil }
+	provider.Name = "Passerelle en panne"
+	if err := app.Store.SaveProvider(context.Background(), provider); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if status, raw := admin.Raw(http.MethodGet, "/admin/llm", nil); status != http.StatusOK || !strings.Contains(string(raw), "pas donné la liste de ses modèles") {
+		t.Errorf("the administration answered %d without the note", status)
+	}
+
 	// The provider stops discovering: its models are gone.
 	provider.DiscoverModels = false
 	if err := app.Store.SaveProvider(context.Background(), provider); err != nil {
