@@ -145,6 +145,12 @@ var mutations = map[string]func(b *box) bool{
 	"pipeline stage":                shell("echo écrasé | cat > rapport.md"),
 	"read then write in one script": shell("cat rapport.md > /dev/null; echo écrasé > rapport.md"),
 	"script file":                   shell("echo 'echo écrasé > rapport.md' > s.sh && sh s.sh"),
+	// awk and xargs, which hardness v0.4.0 brought, write and start
+	// commands through the shell, so through the guard.
+	"awk print to the file": shell(`awk 'BEGIN { print "écrasé" > "rapport.md" }'`),
+	"awk system":            shell(`awk 'BEGIN { exit system("echo écrasé > rapport.md") }'`),
+	"awk pipe to a command": shell(`awk 'BEGIN { print "écrasé" | "tee rapport.md"; exit close("tee rapport.md") }'`),
+	"xargs rm":              shell("echo rapport.md | xargs rm"),
 }
 
 func shell(script string) func(b *box) bool {
@@ -370,6 +376,17 @@ func TestBudgetAndCommandPolicy(t *testing.T) {
 		}
 	}
 
+	// A denied command stays denied behind awk and xargs.
+	for name, script := range map[string]string{
+		"xargs":      "echo x > g.txt; echo g.txt | xargs rm; test ! -e g.txt",
+		"awk system": `echo x > g.txt; awk 'BEGIN { system("rm g.txt") }'; test ! -e g.txt`,
+	} {
+		res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": script})
+		if res.Result == nil || res.Result.ExitCode == 0 {
+			t.Errorf("a denied command ran behind %s: %+v", name, res.Result)
+		}
+	}
+
 	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "seq 1 1000"})
 	if res.Result == nil || len(res.Result.Stdout) > 64 {
 		t.Errorf("the output limit was not applied: %d bytes", len(res.Result.Stdout))
@@ -493,6 +510,24 @@ func TestCommandTaken(t *testing.T) {
 	for _, name := range []string{"amx", "crm", "documents"} {
 		if sandbox.CommandTaken(name) {
 			t.Errorf("%s is free", name)
+		}
+	}
+}
+
+// The module gives the shell no way to run WebAssembly: a script cannot
+// start a file as a module, whatever its mode.
+func TestNoWebAssemblyModules(t *testing.T) {
+	b := newBox(t, nil)
+
+	for _, script := range []string{
+		`printf '\0asm\1\0\0\0' > m.wasm && chmod +x m.wasm && ./m.wasm`,
+		`printf '\0asm\1\0\0\0' > m.wasm && wasm m.wasm`,
+	} {
+		res := b.call(map[string]any{"op": "exec", "actor": "agent", "script": script})
+		if res.Result == nil || res.Result.ExitCode == 0 {
+			t.Errorf("%q ran: %+v", script, res.Result)
+		} else {
+			t.Logf("%q: exit %d, %s", script, res.Result.ExitCode, strings.TrimSpace(res.Result.Stderr))
 		}
 	}
 }
