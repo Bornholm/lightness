@@ -13,16 +13,20 @@ set -eu
 APP=${APP:-lightness}
 DOMAIN=${DOMAIN:?set DOMAIN}
 STORAGE=${STORAGE:-/var/lib/dokku/data/storage/$APP}
+WORKSPACES=${WORKSPACES:-/var/lib/dokku/data/storage/$APP-workspaces}
 IMAGE=${IMAGE:-ghcr.io/bornholm/lightness}
 
 dokku apps:exists "$APP" 2>/dev/null || dokku apps:create "$APP"
 
-# The database and, with a local storage location, the files of the
-# workspaces.
+# The database in /data, and a directory of its own for the files of the
+# workspaces: the root to give a local storage location.
 dokku storage:ensure-directory --chown false "$APP"
-mkdir -p "$STORAGE" && chown 10001:10001 "$STORAGE"
+mkdir -p "$STORAGE" "$WORKSPACES" && chown 10001:10001 "$STORAGE" "$WORKSPACES" && chmod 750 "$WORKSPACES"
 if ! dokku storage:list "$APP" | grep -q "$STORAGE:/data"; then
 	dokku storage:mount "$APP" "$STORAGE:/data"
+fi
+if ! dokku storage:list "$APP" | grep -q "$WORKSPACES:/workspaces"; then
+	dokku storage:mount "$APP" "$WORKSPACES:/workspaces"
 fi
 
 # One instance, and never two at once: the previous container stops before
@@ -57,5 +61,6 @@ echo "Application $APP is ready. Deploy a released version:"
 echo "  dokku git:from-image $APP $IMAGE:<version>"
 echo "Then turn TLS on, once the DNS of $DOMAIN points here:"
 echo "  dokku letsencrypt:set $APP email <address> && dokku letsencrypt:enable $APP"
+echo "Root of a local storage location, in the administration: /workspaces"
 echo "Callback URL to register in the GitHub OAuth App:"
 echo "  https://$DOMAIN/auth/github/callback"

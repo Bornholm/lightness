@@ -26,7 +26,7 @@ sh setup.sh
 
 The script does this:
 
-1. It creates the application and mounts `/var/lib/dokku/data/storage/<app>` on `/data`.
+1. It creates the application and mounts `/var/lib/dokku/data/storage/<app>` on `/data`, for the database, and `/var/lib/dokku/data/storage/<app>-workspaces` on `/workspaces`, for the files of the workspaces.
 2. It keeps the application to one instance and turns zero-downtime deploys off. The previous container stops before the next one starts, so a deploy costs a few seconds without service.
 3. It sets the domain and routes it to port 3000.
 4. It generates the encryption key once and keeps it in the configuration of the application. Losing that key makes the tokens and secrets users stored unreadable.
@@ -67,7 +67,7 @@ The session cookie is `Secure` because the public URL starts with `https://`. Si
 
 Anyone with a GitHub account can go through the GitHub screen, but lightness lets in only the people an affiliation rule matches. A new instance has none: the administrator signs in first, then publishes rules under `/admin/affiliations`, by address or by email domain. A rule reads the primary address of the GitHub account, and only if GitHub verified it.
 
-The administrator then declares a storage location, a model provider and the policy of each role. See [operations](../../docs/operations.md).
+The administrator then declares a storage location, a model provider and the policy of each role. For workspaces kept on the host, the location is of the local kind with `/workspaces` as its root. See [operations](../../docs/operations.md).
 
 ## Other settings
 
@@ -81,7 +81,7 @@ A secret goes in a variable of its own, and lightness is given its reference, `e
 
 ## Backup
 
-Everything is under `/var/lib/dokku/data/storage/<app>` on the host. For a consistent archive while the instance runs:
+Everything is under `/var/lib/dokku/data/storage/<app>` and `/var/lib/dokku/data/storage/<app>-workspaces` on the host. For a consistent archive while the instance runs:
 
 ```sh
 dokku run lightness backup -o /data/backup.lightness
