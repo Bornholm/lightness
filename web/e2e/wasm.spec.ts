@@ -2,7 +2,8 @@
 // the browser. The probe is a Go program built for WASI by make probe; the
 // role of the development server names the wasm command.
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { base, createWorkspace, device, fileRow, publishedBytes, saveStatus, signIn, signInNextAs } from "./helpers";
@@ -60,10 +61,14 @@ test("a module of the workspace runs in the terminal, without network, and one t
   expect(errors).toEqual([]);
 });
 
-test("a module the administrator installs is a command of the shell of every user", async ({ page, browser }) => {
+test("a module of the directory of definitions is a command of the shell once an administrator turns it on", async ({ page, browser }) => {
   test.setTimeout(90_000);
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
+
+  const definitions = process.env.E2E_DEFINITIONS_DIR;
+  if (!definitions) throw new Error("E2E_DEFINITIONS_DIR is not set: the global setup did not start the server");
+  const module = join(definitions, "modules", "sonde");
 
   // The administrator, on another device.
   const { context, page: admin } = await device(browser);
@@ -71,21 +76,27 @@ test("a module the administrator installs is a command of the shell of every use
   await signIn(admin);
   await signInNextAs(admin);
 
+  const sync = async () => {
+    await admin.goto(base() + "/admin/definitions");
+    await admin.getByRole("button", { name: "Synchroniser maintenant" }).click();
+  };
+
   try {
     await admin.goto(base() + "/admin/modules");
     await expect(admin.getByText("Aucun module n'est installé.")).toBeVisible();
 
-    // A file that is no program is refused with its reason.
-    await admin.getByLabel("Commande").fill("sonde");
-    await admin.locator('input[name="module"]').setInputFiles([{ name: "faux.wasm", mimeType: "application/wasm", buffer: Buffer.from("pas un module") }]);
-    await admin.getByRole("button", { name: "Installer" }).click();
-    await expect(admin.getByText("ce n'est pas un fichier WebAssembly")).toBeVisible();
+    // A file that is no program is refused with its reason, and nothing is applied.
+    mkdirSync(module, { recursive: true });
+    writeFileSync(join(module, "module.yaml"), "description: Sonde de démonstration\n");
+    writeFileSync(join(module, "sonde.wasm"), "pas un module");
+    await sync();
+    await expect(admin.getByText("Le dossier contient des erreurs")).toBeVisible();
+    await expect(admin.getByText(/modules\/sonde.*ce n'est pas un fichier WebAssembly/)).toBeVisible();
 
-    await admin.getByLabel("Commande").fill("sonde");
-    await admin.getByLabel("Description").fill("Sonde de démonstration");
-    await admin.locator('input[name="module"]').setInputFiles([{ name: "probe.wasm", mimeType: "application/wasm", buffer: probe() }]);
-    await admin.getByRole("button", { name: "Installer" }).click();
-    await expect(admin.getByText("Module « sonde » installé.")).toBeVisible();
+    writeFileSync(join(module, "sonde.wasm"), probe());
+    await sync();
+    await expect(admin.getByText("Définitions appliquées.")).toBeVisible();
+    await expect(admin.getByText("module sonde")).toBeVisible();
 
     await signIn(page);
     const id = await createWorkspace(page, { name: `Catalogue ${Date.now()}` });
@@ -96,6 +107,17 @@ test("a module the administrator installs is a command of the shell of every use
       await command.fill(script);
       await command.press("Enter");
     };
+
+    // A new module waits for the administrator.
+    await run("sonde args tôt; echo attente-$?");
+    await expect(output).toContainText("attente-127");
+
+    await admin.goto(base() + "/admin/modules");
+    await admin.getByRole("button", { name: "Activer sonde" }).click();
+    await expect(admin.getByText("Module « sonde » activé.")).toBeVisible();
+
+    await page.reload();
+    await expect(saveStatus(page)).toHaveText(/Enregistré/);
 
     // A command like another: in a pipeline, with the files of the workspace.
     await run("echo catalogue | sonde upper && sonde write note.txt 'par la sonde' && echo fait-$((2+3))");
@@ -116,10 +138,9 @@ test("a module the administrator installs is a command of the shell of every use
     await run("sonde args encore; echo statut-$?");
     await expect(output).toContainText("statut-127");
   } finally {
-    // The catalogue is the one of every test that follows.
-    await admin.goto(base() + "/admin/modules");
-    const remove = admin.getByRole("button", { name: "Supprimer sonde" });
-    if (await remove.count()) await remove.click();
+    // The definitions are those of every test that follows.
+    rmSync(join(definitions, "modules"), { recursive: true, force: true });
+    await sync();
     await context.close();
   }
 

@@ -1,9 +1,7 @@
 package http
 
 import (
-	"encoding/json"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -29,11 +27,9 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("POST /admin/storages/cleanup", s.Admin(s.handleStorageCleanup))
 
 	s.mux.Handle("GET /admin/templates", s.Admin(s.handleTemplates))
-	s.mux.Handle("POST /admin/templates", s.Admin(s.handleTemplatePublish))
 	s.mux.Handle("POST /admin/templates/delete", s.Admin(s.handleTemplateDelete))
 
 	s.mux.Handle("GET /admin/skills", s.Admin(s.handleSkills))
-	s.mux.Handle("POST /admin/skills", s.Admin(s.handleSkillPublish))
 	s.mux.Handle("POST /admin/skills/delete", s.Admin(s.handleSkillDelete))
 }
 
@@ -459,20 +455,6 @@ func (s *Server) handleStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, "/admin/storages", "ok", "Nettoyage terminé.")
 }
 
-const templateExample = `{
-  "description": "Analyse de fichiers CSV",
-  "files": [
-    {"path": "AGENTS.md", "content": "# Consignes\n"}
-  ],
-  "dependencies": [
-    {"kind": "tool", "id": "shell_exec", "required": true}
-  ],
-  "default_model": "",
-  "restrictions": {}
-}`
-
-var templateKey = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
-
 func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 	templates, err := s.WorkspaceStore.ListTemplates(r.Context())
 	if err != nil {
@@ -481,89 +463,28 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := view.TemplatesData{
-		Page: s.Page(r, "Modèles de workspace", "templates"), Templates: templates, Specs: map[string]string{}, Example: templateExample,
-	}
-
-	for _, template := range templates {
-		encoded, _ := json.MarshalIndent(template.Spec, "", "  ")
-		data.Specs[template.Key] = string(encoded)
-	}
-
-	data.FlashKind, data.Flash = flash(r)
-
-	render(w, r, http.StatusOK, view.Templates(data))
-}
-
-func (s *Server) handleTemplatePublish(w http.ResponseWriter, r *http.Request) {
-	const page = "/admin/templates"
-
-	now := time.Now()
-	template := &model.WorkspaceTemplate{
-		Key:         r.PostFormValue("key"),
-		Name:        strings.TrimSpace(r.PostFormValue("name")),
-		UpdatedAt:   now,
-		PublishedAt: &now,
-	}
-
-	decoder := json.NewDecoder(strings.NewReader(r.PostFormValue("spec")))
-	decoder.DisallowUnknownFields()
-
-	var problem string
-
-	switch err := decoder.Decode(&template.Spec); {
-	case !templateKey.MatchString(template.Key):
-		problem = "La clé doit être faite de minuscules, de chiffres et de tirets."
-	case template.Name == "":
-		problem = "Le modèle n'a pas de nom."
-	case err != nil:
-		problem = "Le contenu n'est pas un JSON valide : " + err.Error()
-	}
-
-	seen := map[string]bool{}
-
-	for _, file := range template.Spec.Files {
-		if problem != "" {
-			break
-		}
-
-		if _, err := service.NormalizePath(file.Path); err != nil || seen[file.Path] {
-			problem = "Chemin de fichier refusé ou en double : " + file.Path
-		}
-
-		seen[file.Path] = true
-	}
-
-	for _, dependency := range template.Spec.Dependencies {
-		if problem == "" && (dependency.ID == "" || !model.ValidResourceKind(dependency.Kind)) {
-			problem = "Dépendance invalide : " + string(dependency.Kind) + " " + dependency.ID
-		}
-	}
-
-	for kind := range template.Spec.Restrictions {
-		if problem == "" && !model.ValidResourceKind(kind) {
-			problem = "Famille de restriction inconnue : " + string(kind)
-		}
-	}
-
-	if problem != "" {
-		flashRedirect(w, r, page, "danger", problem)
-
-		return
-	}
-
-	if err := s.WorkspaceStore.PublishTemplate(r.Context(), template); err != nil {
+	states, banner, err := s.definitionStates(r, model.DefinitionTemplate)
+	if err != nil {
 		s.pageError(w, r, err)
 
 		return
 	}
 
-	s.audit(r, "template.publish", template.Key, "ok")
-	flashRedirect(w, r, page, "ok", "Modèle « "+template.Name+" » publié. Les workspaces existants ne changent pas.")
+	data := view.TemplatesData{Page: s.Page(r, "Modèles de workspace", "templates"), Templates: templates, States: states, Definitions: banner}
+	data.FlashKind, data.Flash = flash(r)
+
+	render(w, r, http.StatusOK, view.Templates(data))
 }
 
+// handleTemplateDelete removes a template that was made by hand, before the
+// directory of definitions. One that comes from the directory leaves with
+// its files.
 func (s *Server) handleTemplateDelete(w http.ResponseWriter, r *http.Request) {
 	key := r.PostFormValue("key")
+
+	if s.fromDefinitions(w, r, model.DefinitionTemplate, key, "/admin/templates") {
+		return
+	}
 
 	if err := s.WorkspaceStore.DeleteTemplate(r.Context(), key); err != nil {
 		s.pageError(w, r, err)
@@ -614,50 +535,25 @@ func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := view.SkillsData{Page: s.Page(r, "Skills administrés", "skills"), Skills: skills}
-	data.FlashKind, data.Flash = flash(r)
-
-	render(w, r, http.StatusOK, view.Skills(data))
-}
-
-func (s *Server) handleSkillPublish(w http.ResponseWriter, r *http.Request) {
-	const page = "/admin/skills"
-
-	skill := &model.Skill{
-		Key:         r.PostFormValue("key"),
-		Name:        strings.TrimSpace(r.PostFormValue("name")),
-		Description: strings.TrimSpace(r.PostFormValue("description")),
-		Content:     r.PostFormValue("content"),
-		PublishedAt: time.Now(),
-	}
-
-	switch {
-	case !templateKey.MatchString(skill.Key):
-		flashRedirect(w, r, page, "danger", "La clé doit être faite de minuscules, de chiffres et de tirets.")
-
-		return
-	case skill.Name == "" || skill.Description == "" || strings.TrimSpace(skill.Content) == "":
-		flashRedirect(w, r, page, "danger", "Un skill a un nom, une description et un contenu.")
-
-		return
-	case len(skill.Content) > 64<<10 || len(skill.Description) > 600:
-		flashRedirect(w, r, page, "danger", "Le contenu dépasse 64 Kio, ou la description est trop longue.")
-
-		return
-	}
-
-	if err := s.Conversations.Store.PublishSkill(r.Context(), skill); err != nil {
+	states, banner, err := s.definitionStates(r, model.DefinitionSkill)
+	if err != nil {
 		s.pageError(w, r, err)
 
 		return
 	}
 
-	s.audit(r, "skill.publish", skill.Key, "ok")
-	flashRedirect(w, r, page, "ok", "Skill « "+skill.Name+" » publié.")
+	data := view.SkillsData{Page: s.Page(r, "Skills administrés", "skills"), Skills: skills, States: states, Definitions: banner}
+	data.FlashKind, data.Flash = flash(r)
+
+	render(w, r, http.StatusOK, view.Skills(data))
 }
 
 func (s *Server) handleSkillDelete(w http.ResponseWriter, r *http.Request) {
 	key := r.PostFormValue("key")
+
+	if s.fromDefinitions(w, r, model.DefinitionSkill, key, "/admin/skills") {
+		return
+	}
 
 	if err := s.Conversations.Store.DeleteSkill(r.Context(), key); err != nil {
 		s.pageError(w, r, err)

@@ -109,9 +109,16 @@ func (s *Server) allowedTemplates(r *http.Request) ([]model.WorkspaceTemplate, e
 		return nil, errors.WithStack(err)
 	}
 
+	// A template of the directory of definitions nobody turned on is not
+	// offered, whatever the policies say.
+	disabled, err := s.WorkspaceStore.DefinitionsDisabled(r.Context(), model.DefinitionTemplate)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
 	allowed := make([]model.WorkspaceTemplate, 0, len(all))
 	for _, template := range all {
-		if principal.Policies.Evaluate(model.ResourceTemplate, template.Key, nil).Allowed {
+		if !disabled[template.Key] && principal.Policies.Evaluate(model.ResourceTemplate, template.Key, nil).Allowed {
 			allowed = append(allowed, template)
 		}
 	}

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -617,24 +617,29 @@ func TestTurn_NeedsAModel(t *testing.T) {
 }
 
 func TestAdmin_SkillsPage(t *testing.T) {
-	app := testkit.NewApp(t)
+	dir := t.TempDir()
+	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) { opts.Definitions.Dir = dir })
 	app.PublishRules(analystRules()...)
 
 	admin := app.Login(testkit.Verified(testkit.AdminEmail))
 
-	form := url.Values{"key": {"charte"}, "name": {"Charte"}, "description": {"Règles maison"}, "content": {"v1"}}
-	admin.Form("/admin/skills", form)
+	// A skill is a file of the directory of definitions: each change of the
+	// file is a new version.
+	file := filepath.Join(dir, "skills", "charte", "SKILL.md")
 
-	form.Set("content", "v2")
-	admin.Form("/admin/skills", form)
+	writeDefinition(t, file, "---\nname: Charte\ndescription: Règles maison\n---\nv1\n")
+	admin.Form("/admin/definitions/sync", nil)
+
+	writeDefinition(t, file, "---\nname: Charte\ndescription: Règles maison\n---\nv2\n")
+	admin.Form("/admin/definitions/sync", nil)
 
 	skills, err := app.Store.ListSkills(t.Context())
-	if err != nil || len(skills) != 1 || skills[0].Version != 2 || skills[0].Content != "v2" {
+	if err != nil || len(skills) != 1 || skills[0].Version != 2 || skills[0].Content != "v2\n" {
 		t.Fatalf("unexpected skills: %+v %v", skills, err)
 	}
 
 	// The first version stays loadable by its identifier.
-	if first, err := app.Store.GetSkill(t.Context(), "charte", 1); err != nil || first.Content != "v1" {
+	if first, err := app.Store.GetSkill(t.Context(), "charte", 1); err != nil || first.Content != "v1\n" {
 		t.Errorf("the first version is gone: %+v %v", first, err)
 	}
 

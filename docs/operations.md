@@ -29,6 +29,7 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that personal storage locations may reach even when they resolve to an internal address. See [Network guard](#network-guard). |
 | `LIGHTNESS_MCP_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that MCP servers may use even when they resolve to an internal address. Only these hosts may use `http://`. The OAuth endpoints of the `oauth_user` mode follow the same list. See [mcp.md](mcp.md#network-guard). |
 | `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
+| `LIGHTNESS_DEFINITIONS_DIR` | empty | Directory that holds the workspace templates, the skills and the modules of the shell as files. See [Definitions directory](#definitions-directory). |
 | `LIGHTNESS_DEFAULT_EXTENSIONS` | `true` | Installs and approves at startup the Web extensions shipped with the binary. See [extensions.md](extensions.md#built-in-extensions). |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
 | `LIGHTNESS_IDPS` | empty | Comma-separated names of the identity providers. |
@@ -340,13 +341,11 @@ This runs code nobody reviewed, so `*` does not allow it. A role gets it by nami
 
 A module gets its arguments, the exported variables, its standard input and the files of the workspace. It has no network and sees nothing of the machine. What it writes follows the same rules as a command: the agent cannot overwrite through a module a file it has not read, and the limits on file sizes and on the size of the workspace apply.
 
-An administrator can also add modules to the shell as commands, under **Modules du shell** in the administration: a name, a description and the `.wasm` file. The catalogue holds 20 modules of 32 MiB at most. The server checks that the file is a program for WASI preview 1 and refuses a name the shell already uses. It only stores the module. The browser of each user runs it, with the same isolation as a module of the workspace.
+An administrator can also add modules to the shell as commands. A module is a directory of the [definitions directory](#definitions-directory): `modules/<name>/module.yaml` with a description, and the `.wasm` file beside it. The name of the directory is the name of the command. There are 20 modules of 32 MiB at most. The server checks that the file is a program for WASI preview 1 and refuses a name the shell already uses. It only stores the module. The browser of each user runs it, with the same isolation as a module of the workspace. A new module arrives disabled: enable it under **Modules du shell** in the administration.
 
 A module of the catalogue is a command like `grep`. A policy allows or denies it by its name in `shell_commands`, and `*` covers it, because an administrator chose it. `help` lists it, and the agent is told of it. The page downloads the modules a user may run when it starts the shell, so a long catalogue slows every page down. A module that does not load is left out, with a notice. Installing, disabling and deleting a module are written to the audit log, and reach the open pages at their next load.
 
 The browser runs the module, at the speed of compiled code. `script_timeout_ms` stops it at its next file or output operation. A module that computes without any is stopped 5 seconds after the timeout, when the page restarts the shell: the script is then lost, and the files stay as the last completed command left them.
-
-The command line installs a module too, from a file on the server: `lightness module -name sqlite3 -description "SQLite databases" -i sqlite3.wasm`. It applies the same checks as the page, replaces a module of the same name, and can run while the server does. The audit log records it with the actor `cli`.
 
 A module learns of a refused write as an error code, and reports it in its own words. When a person changed a file since the agent read it, the agent's module fails on it with an input/output error, where a command of the shell says the file changed. The agent is told to read the file once, `cat file > /dev/null` for a binary one, and to run the command again.
 
@@ -355,8 +354,13 @@ A module learns of a refused write as an error code, and reports it in its own w
 The `sqlite3` shell runs as a module: databases are files of the workspace, saved and versioned like the others. `misc/modules/sqlite3/build.sh` builds it from the SQLite amalgamation with wasi-sdk, as a file of about 1.7 MB.
 
 ```sh
-WASI_SDK=/opt/wasi-sdk SQLITE=./sqlite-amalgamation-3550000 misc/modules/sqlite3/build.sh sqlite3.wasm
-lightness module -name sqlite3 -description "SQLite 3 databases held as files: sqlite3 base.db 'select 1'" -i sqlite3.wasm
+WASI_SDK=/opt/wasi-sdk SQLITE=./sqlite-amalgamation-3550000 misc/modules/sqlite3/build.sh "$LIGHTNESS_DEFINITIONS_DIR/modules/sqlite3/sqlite3.wasm"
+```
+
+with, beside it, `modules/sqlite3/module.yaml`:
+
+```yaml
+description: "SQLite 3 databases held as files: sqlite3 base.db 'select 1'"
 ```
 
 Queries, transactions, `.import --csv` and the `-json` and `-csv` outputs work. The build has no write-ahead log, no extension loading, and neither `.system` nor `.shell`. A database is read and written whole at each save of the workspace, so this suits databases of a few megabytes.
@@ -384,9 +388,53 @@ An instance that denies `curl` to everyone, and an `analyste` role that uses one
 
 ### Workspace templates and skills
 
-You publish workspace templates in `/admin/templates`, in JSON format. A published template is immutable. It provides initial files, required or optional dependencies, a suggested LLM model and restrictions. Restrictions are indexed by resource family (`model`, `storage`, `tool`, `shell_command`, `extension`, `server_tool_agent`, `server_tool_shell`, `template`) and can only restrict what the role grants.
+A workspace template is a directory of the [definitions directory](#definitions-directory). It provides initial files, required or optional dependencies, a suggested LLM model and restrictions. Each change of its files is a new version, and a workspace keeps the version it was created from. Restrictions are indexed by resource family (`model`, `storage`, `tool`, `shell_command`, `extension`, `server_tool_agent`, `server_tool_shell`, `template`) and can only restrict what the role grants.
 
-You publish administered skills in `/admin/skills`. The agent sees them under the ID `admin:<key>@<version>` and loads them on demand with the `load_skill` tool.
+A skill is a `SKILL.md` file of the same directory. The agent sees it under the ID `admin:<key>@<version>` and loads it on demand with the `load_skill` tool.
+
+## Definitions directory
+
+The workspace templates, the administered skills and the modules of the shell are files of one directory of the server, which `LIGHTNESS_DEFINITIONS_DIR` names. The administration has no form to write them. The directory is meant to be the clone of a git repository: people propose a template or a skill as a change to review, and a `git pull` on the server brings it in. lightness only reads the directory. Cloning and pulling are yours to set up, with a cron job or your deployment.
+
+```text
+templates/<key>/template.yaml   name, description, default_model, dependencies, restrictions
+templates/<key>/files/...       the files a new workspace starts with, as text
+skills/<key>/SKILL.md           a YAML front matter (name, description), then the skill
+modules/<name>/module.yaml      description, and file when the directory holds several .wasm
+modules/<name>/<file>.wasm      the WebAssembly module
+```
+
+The name of a directory is the key of the definition, the one the policies name: lower case letters, digits, `-` and `_`. Files beside the definitions, a README for one, are left alone.
+
+```yaml
+# templates/csv/template.yaml
+name: Analyse CSV
+description: Pour explorer des fichiers CSV.
+dependencies:
+  - kind: tool
+    id: shell_exec
+    required: true
+restrictions:
+  shell_command: [cat, ls, sqlite3]
+```
+
+```markdown
+---
+name: Charte
+description: La charte de rédaction de la maison.
+---
+
+Écrire court.
+```
+
+The server applies the directory when it starts. After a pull, apply it with "Synchroniser maintenant" on the page **Définitions** of the administration, or with `lightness definitions sync`, which can run while the server does. `lightness definitions check` reads the directory and reports what is wrong without changing anything: run it in the continuous integration of the repository.
+
+- Nothing is applied while one definition is wrong. The page and the command name the file and the reason. A server that starts on a wrong directory keeps what it had and logs the problems.
+- A definition that is new or whose files changed is published as a new version. One that did not change is left alone.
+- A new definition arrives turned off. An administrator turns it on, on the page of its family. A template that is on is offered to the roles whose policy allows it. A skill that is on is offered to the agent in every workspace. A module that is on is a command for the roles whose policy allows its name.
+- A definition that leaves the directory is removed. The workspaces created from a template keep their files.
+
+What an instance held before, made in the forms of an earlier version, stays in use and is marked "Hors dossier". It can only be removed. `lightness definitions export -o DIR` writes the templates, the skills and the modules of the database as a directory, to start the repository from them. A definition of the directory with the same key takes over the old one, still on.
 
 ## Where data goes
 

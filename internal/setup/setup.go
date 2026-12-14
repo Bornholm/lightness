@@ -24,6 +24,7 @@ import (
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/defaults"
+	"github.com/bornholm/lightness/internal/definitions"
 	httpserver "github.com/bornholm/lightness/internal/http"
 	mcpclient "github.com/bornholm/lightness/internal/mcp"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
@@ -139,6 +140,23 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 
 		if err := opts.Extensions.InstallDefaults(ctx, packages); err != nil {
 			return nil, err
+		}
+	}
+
+	// The directory of definitions is applied at start. A directory that
+	// is wrong does not keep the instance down: it runs with what it had,
+	// and the administration shows what to fix.
+	if opts.Definitions.Configured() {
+		outcome, err := opts.Definitions.Sync(ctx)
+
+		switch {
+		case err != nil:
+			return nil, err
+		case !outcome.OK:
+			slog.ErrorContext(ctx, "the directory of definitions was not applied", slog.String("dir", conf.DefinitionsDir), slog.Any("problems", outcome.Problems))
+		default:
+			slog.InfoContext(ctx, "definitions applied", slog.String("dir", conf.DefinitionsDir),
+				slog.Int("added", len(outcome.Added)), slog.Int("updated", len(outcome.Updated)), slog.Int("removed", len(outcome.Removed)))
 		}
 	}
 
@@ -325,6 +343,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Storages:          storages,
 		PersonalStorages:  personal,
 		ShellModules:      modules,
+		Definitions:       &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules},
 		BaseURL:           conf.HTTP.BaseURL,
 		Access:            access,
 		LLM:               llm,

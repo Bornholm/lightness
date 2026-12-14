@@ -762,6 +762,16 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 			return nil, errors.WithStack(err)
 		}
 
+		// A template that is turned off does not exist for a creation.
+		disabled, err := w.Store.DefinitionsDisabled(ctx, model.DefinitionTemplate)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		if disabled[req.TemplateKey] {
+			return nil, errors.Wrapf(port.ErrNotFound, "template %q is turned off", req.TemplateKey)
+		}
+
 		template, err := w.Store.PublishedTemplate(ctx, req.TemplateKey)
 		if err != nil {
 			return nil, errors.WithStack(err)

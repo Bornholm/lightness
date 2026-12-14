@@ -1,0 +1,255 @@
+package definitions_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/definitions"
+	"github.com/bornholm/lightness/internal/sandbox"
+)
+
+// tinyModule is the smallest program WASI runs: it exports _start and a
+// memory.
+var tinyModule = []byte{
+	0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+	0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+	0x03, 0x02, 0x01, 0x00,
+	0x05, 0x03, 0x01, 0x00, 0x01,
+	0x07, 0x13, 0x02, 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, 0x00, 0x06, '_', 's', 't', 'a', 'r', 't', 0x00, 0x00,
+	0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+}
+
+func write(t *testing.T, root, name, content string) {
+	t.Helper()
+
+	full := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+}
+
+func setup(t *testing.T) (*definitions.Syncer, *gormstore.Store, string) {
+	t.Helper()
+
+	store, err := gormstore.Open(filepath.Join(t.TempDir(), "base.sqlite"))
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	t.Cleanup(func() { _ = store.Close() })
+
+	dir := t.TempDir()
+
+	return &definitions.Syncer{Dir: dir, Store: store, Modules: &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}}, store, dir
+}
+
+func tree(t *testing.T, dir string) {
+	t.Helper()
+
+	write(t, dir, "README.md", "# Définitions\n")
+	write(t, dir, "templates/csv/template.yaml", `
+name: Analyse CSV
+description: Pour explorer des fichiers CSV.
+dependencies:
+  - kind: tool
+    id: shell_exec
+    required: true
+restrictions:
+  shell_command: [cat, ls]
+`)
+	write(t, dir, "templates/csv/files/AGENTS.md", "# Consignes\n")
+	write(t, dir, "templates/csv/files/data/exemple.csv", "a,b\n1,2\n")
+	write(t, dir, "skills/charte/SKILL.md", "---\nname: Charte\ndescription: La charte de rédaction.\n---\n\n# Charte\n\nÉcrire court.\n")
+	write(t, dir, "modules/outil/module.yaml", "description: Un outil\n")
+	write(t, dir, "modules/outil/outil.wasm", string(tinyModule))
+}
+
+// A directory is applied as a whole: every definition becomes a version in
+// the database, turned off until an administrator turns it on. Applying it
+// again changes nothing, a change publishes a new version, and what leaves
+// the directory is removed.
+func TestSync(t *testing.T) {
+	syncer, store, dir := setup(t)
+	ctx := t.Context()
+
+	tree(t, dir)
+
+	outcome, err := syncer.Sync(ctx)
+	if err != nil || !outcome.OK {
+		t.Fatalf("sync: %+v, %+v", outcome, err)
+	}
+
+	if want := []string{"template csv", "skill charte", "module outil"}; !slices.Equal(outcome.Added, want) {
+		t.Errorf("added %v, wanted %v", outcome.Added, want)
+	}
+
+	template, err := store.PublishedTemplate(ctx, "csv")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if template.Name != "Analyse CSV" || template.Version != 1 || len(template.Spec.Files) != 2 ||
+		template.Spec.Files[1].Path != "data/exemple.csv" || template.Spec.Files[1].Content != "a,b\n1,2\n" ||
+		!template.Spec.Dependencies[0].Required || !slices.Equal(template.Spec.Restrictions[model.ResourceShellCommand], []string{"cat", "ls"}) {
+		t.Errorf("template: %+v", template)
+	}
+
+	skills, _ := store.ListSkills(ctx)
+	if len(skills) != 1 || skills[0].Name != "Charte" || skills[0].Content != "# Charte\n\nÉcrire court.\n" {
+		t.Errorf("skills: %+v", skills)
+	}
+
+	modules, _ := store.ListShellModules(ctx)
+	if len(modules) != 1 || modules[0].Name != "outil" || modules[0].Enabled {
+		t.Errorf("modules: a new module must arrive disabled: %+v", modules)
+	}
+
+	for _, kind := range []model.DefinitionKind{model.DefinitionTemplate, model.DefinitionSkill} {
+		if disabled, _ := store.DefinitionsDisabled(ctx, kind); len(disabled) != 1 {
+			t.Errorf("%s: a new definition must arrive turned off: %v", kind, disabled)
+		}
+	}
+
+	// The same directory again: nothing to publish.
+	outcome, err = syncer.Sync(ctx)
+	if err != nil || !outcome.OK || len(outcome.Added)+len(outcome.Updated)+len(outcome.Removed) != 0 {
+		t.Fatalf("a second sync changed something: %+v, %+v", outcome, err)
+	}
+
+	// A change publishes a new version and keeps what the administrator chose.
+	if err := store.SetDefinitionEnabled(ctx, model.DefinitionTemplate, "csv", true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	write(t, dir, "templates/csv/files/AGENTS.md", "# Consignes\n\nRépondre en français.\n")
+
+	outcome, err = syncer.Sync(ctx)
+	if err != nil || !slices.Equal(outcome.Updated, []string{"template csv"}) || len(outcome.Added) != 0 {
+		t.Fatalf("after a change: %+v, %+v", outcome, err)
+	}
+
+	if template, _ := store.PublishedTemplate(ctx, "csv"); template.Version != 2 || !strings.Contains(template.Spec.Files[0].Content, "français") {
+		t.Errorf("the change was not published as version 2: %+v", template)
+	}
+
+	if disabled, _ := store.DefinitionsDisabled(ctx, model.DefinitionTemplate); disabled["csv"] {
+		t.Errorf("a change turned the template off again")
+	}
+
+	// A definition that is wrong stops everything: nothing is applied.
+	write(t, dir, "skills/charte/SKILL.md", "---\nname: Charte v2\ndescription: Autre.\n---\n\nNouveau.\n")
+	write(t, dir, "templates/cassé/template.yaml", "name: x\n")
+	write(t, dir, "templates/vide/template.yaml", "nom: faute de frappe\n")
+	write(t, dir, "templates/sorti/template.yaml", "name: Sorti\n")
+	write(t, dir, "templates/sorti/files/binaire.bin", "\xff\xfe")
+	write(t, dir, "modules/faux/module.yaml", "description: Pas un module\n")
+	write(t, dir, "modules/faux/faux.wasm", "pas un module")
+	write(t, dir, "modules/ls/module.yaml", "description: Nom pris\n")
+	write(t, dir, "modules/ls/ls.wasm", string(tinyModule))
+
+	outcome, err = syncer.Sync(ctx)
+	if err != nil || outcome.OK {
+		t.Fatalf("a wrong directory was applied: %+v, %+v", outcome, err)
+	}
+
+	problems := strings.Join(outcome.Problems, "\n")
+	for _, want := range []string{"templates/cassé", "templates/vide/template.yaml", "templates/sorti/files/binaire.bin", "modules/faux", "modules/ls"} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("no problem reported for %s in:\n%s", want, problems)
+		}
+	}
+
+	if skills, _ := store.ListSkills(ctx); skills[0].Name != "Charte" {
+		t.Errorf("a wrong directory changed a skill: %+v", skills)
+	}
+
+	if last, err := store.LastDefinitionSync(ctx); err != nil || last.OK || len(last.Problems) == 0 {
+		t.Errorf("the failed sync was not recorded: %+v, %+v", last, err)
+	}
+
+	// What leaves the directory is removed; what was made by hand stays.
+	for _, gone := range []string{"templates/cassé", "templates/vide", "templates/sorti", "modules/faux", "modules/ls", "modules/outil", "skills/charte"} {
+		if err := os.RemoveAll(filepath.Join(dir, filepath.FromSlash(gone))); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
+
+	if err := store.PublishSkill(ctx, &model.Skill{Key: "ancien", Name: "Ancien", Description: "Fait à la main", Content: "x"}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	outcome, err = syncer.Sync(ctx)
+	if err != nil || !outcome.OK || !slices.Equal(outcome.Removed, []string{"module outil", "skill charte"}) {
+		t.Fatalf("after removals: %+v, %+v", outcome, err)
+	}
+
+	if skills, _ := store.ListSkills(ctx); len(skills) != 1 || skills[0].Key != "ancien" {
+		t.Errorf("skills after removals: %+v", skills)
+	}
+
+	if modules, _ := store.ListShellModules(ctx); len(modules) != 0 {
+		t.Errorf("modules after removals: %+v", modules)
+	}
+
+	// A definition of the directory takes over one made by hand, in use.
+	write(t, dir, "skills/ancien/SKILL.md", "---\nname: Ancien\ndescription: Repris par le dossier\n---\n\ny\n")
+
+	if outcome, err = syncer.Sync(ctx); err != nil || !outcome.OK {
+		t.Fatalf("taking over: %+v, %+v", outcome, err)
+	}
+
+	if disabled, _ := store.DefinitionsDisabled(ctx, model.DefinitionSkill); disabled["ancien"] {
+		t.Errorf("a skill that was in use came back turned off")
+	}
+
+	if skills, _ := store.ListSkills(ctx); len(skills) != 1 || skills[0].Version != 2 || skills[0].Description != "Repris par le dossier" {
+		t.Errorf("skills after taking over: %+v", skills)
+	}
+}
+
+// What an instance holds is written as a directory that reads back the same.
+func TestExport(t *testing.T) {
+	syncer, store, dir := setup(t)
+	ctx := t.Context()
+
+	tree(t, dir)
+
+	if outcome, err := syncer.Sync(ctx); err != nil || !outcome.OK {
+		t.Fatalf("sync: %+v, %+v", outcome, err)
+	}
+
+	want, problems, err := definitions.Load(dir, syncer.Modules)
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("load: %v, %+v", problems, err)
+	}
+
+	out := filepath.Join(t.TempDir(), "export")
+
+	count, err := definitions.Export(ctx, store, out)
+	if err != nil || count != 3 {
+		t.Fatalf("export: %d, %+v", count, err)
+	}
+
+	got, problems, err := definitions.Load(out, syncer.Modules)
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("load of the export: %v, %+v", problems, err)
+	}
+
+	if got.Templates[0].Digest != want.Templates[0].Digest || got.Skills[0].Digest != want.Skills[0].Digest || got.Modules[0].Digest != want.Modules[0].Digest {
+		t.Errorf("the export does not read back the same:\n%+v\n%+v", got, want)
+	}
+
+	if _, err := definitions.Export(ctx, store, out); err == nil {
+		t.Errorf("an export into a directory that is not empty was accepted")
+	}
+}

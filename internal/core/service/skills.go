@@ -127,7 +127,7 @@ func (s *Skills) Catalog(ctx context.Context, workspace *model.Workspace, manife
 		entries = append(entries, SkillEntry{ID: SkillSourceWorkspace + ":" + name, Name: name, Description: description, Source: SkillSourceWorkspace})
 	}
 
-	administered, err := s.Store.ListSkills(ctx)
+	administered, err := s.enabled(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -228,8 +228,32 @@ func (s *Skills) Load(ctx context.Context, workspace *model.Workspace, manifest 
 	}
 }
 
-func (s *Skills) latest(ctx context.Context, key string) (*model.Skill, error) {
+// enabled returns the latest version of the administered skills, without
+// those of the directory of definitions nobody turned on.
+func (s *Skills) enabled(ctx context.Context) ([]model.Skill, error) {
 	skills, err := s.Store.ListSkills(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	disabled, err := s.Store.DefinitionsDisabled(ctx, model.DefinitionSkill)
+	if err != nil {
+		return nil, err
+	}
+
+	kept := skills[:0]
+
+	for _, skill := range skills {
+		if !disabled[skill.Key] {
+			kept = append(kept, skill)
+		}
+	}
+
+	return kept, nil
+}
+
+func (s *Skills) latest(ctx context.Context, key string) (*model.Skill, error) {
+	skills, err := s.enabled(ctx)
 	if err != nil {
 		return nil, err
 	}

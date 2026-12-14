@@ -377,35 +377,91 @@ templ Storages(d StoragesData) {
 	}
 }
 
-type TemplatesData struct {
-	Page
-	Templates []model.WorkspaceTemplate
-	// Specs holds the JSON of each template's latest version, by key.
-	Specs     map[string]string
-	Example   string
-	FlashKind string
-	Flash     string
+// DefinitionState is what the directory of definitions says of a
+// definition. The zero value is a definition made by hand, before it.
+type DefinitionState struct {
+	FromDir bool
+	Enabled bool
 }
 
-templ templateFields(key, name, spec string, existing bool) {
-	<div class="grid">
-		if existing {
-			<input type="hidden" name="key" value={ key }/>
+// DefinitionsBanner says where the definitions come from, and how the last
+// synchronization went.
+type DefinitionsBanner struct {
+	// Dir is the directory, empty when none is configured.
+	Dir  string
+	Last *model.DefinitionSync
+}
+
+func syncDate(sync *model.DefinitionSync) string {
+	return sync.At.Format("2006-01-02 15:04")
+}
+
+// definitionsNote opens a page whose content comes from the directory.
+templ definitionsNote(b DefinitionsBanner, what string) {
+	if b.Dir == "" {
+		<p class="hint">{ what } se définissent dans un dossier du serveur, que la variable <code>LIGHTNESS_DEFINITIONS_DIR</code> désigne. Aucun dossier n'est configuré : rien ne peut être ajouté.</p>
+	} else {
+		<p class="hint">
+			{ what } se définissent dans le dossier <code>{ b.Dir }</code> du serveur, et non ici. Une nouvelle définition arrive désactivée.
+			if b.Last != nil && !b.Last.OK {
+				<strong>La dernière synchronisation a échoué.</strong>
+			}
+			<a href="/admin/definitions">Voir la synchronisation</a>
+		</p>
+	}
+}
+
+// definitionActions turns a definition of the directory on or off, or
+// removes one that was made by hand.
+templ definitionActions(page Page, kind, key, name string, state DefinitionState) {
+	if state.FromDir {
+		if state.Enabled {
+			<form method="post" action={ templ.SafeURL("/admin/definitions/" + kind + "/disable") }>
+				@csrf(page)
+				<input type="hidden" name="key" value={ key }/>
+				<button class="btn" aria-label={ "Désactiver " + name }>Désactiver</button>
+			</form>
 		} else {
-			<label>Clé<input type="text" name="key" pattern="[a-z0-9][a-z0-9_-]*" required/><span class="hint">Minuscules, chiffres, tirets. Sert dans les politiques.</span></label>
+			<form method="post" action={ templ.SafeURL("/admin/definitions/" + kind + "/enable") }>
+				@csrf(page)
+				<input type="hidden" name="key" value={ key }/>
+				<button class="btn primary" aria-label={ "Activer " + name }>Activer</button>
+			</form>
 		}
-		<label>Nom affiché<input type="text" name="name" value={ name } required/></label>
-	</div>
-	<label>
-		Contenu (JSON)
-		<textarea name="spec" rows="14" spellcheck="false" required>{ spec }</textarea>
-	</label>
+	} else {
+		<form method="post" action={ templ.SafeURL("/admin/" + kind + "s/delete") }>
+			@csrf(page)
+			<input type="hidden" name="key" value={ key }/>
+			<button class="btn danger" aria-label={ "Supprimer " + name }>Supprimer</button>
+		</form>
+	}
+}
+
+templ definitionTag(state DefinitionState) {
+	if !state.FromDir {
+		<span class="tag server" title="Créé dans l'interface, avant le dossier des définitions">Hors dossier</span>
+	} else if state.Enabled {
+		<span class="tag">Activé</span>
+	} else {
+		<span class="tag draft">Désactivé</span>
+	}
+}
+
+type TemplatesData struct {
+	Page
+	Templates   []model.WorkspaceTemplate
+	States      map[string]DefinitionState
+	Definitions DefinitionsBanner
+	FlashKind   string
+	Flash       string
 }
 
 templ Templates(d TemplatesData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Modèles de workspace</h1>
+			@definitionsNote(d.Definitions, "Les modèles de workspace")
+			<p class="hint">Un modèle activé se propose aux rôles dont la politique l'autorise, dans la famille « Modèles de workspace ».</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, t := range d.Templates {
@@ -415,58 +471,37 @@ templ Templates(d TemplatesData) {
 						<h2>{ t.Name }</h2>
 						<span class="muted"><code>{ t.Key }</code> · version { strconv.Itoa(t.Version) } · { strconv.Itoa(len(t.Spec.Files)) } fichier(s) · { strconv.Itoa(len(t.Spec.Dependencies)) } dépendance(s)</span>
 					</div>
-					<form method="post" action="/admin/templates/delete">
-						@csrf(d.Page)
-						<input type="hidden" name="key" value={ t.Key }/>
-						<button class="btn danger">Supprimer</button>
-					</form>
+					@definitionTag(d.States[t.Key])
 				</div>
-				<details>
-					<summary>Publier une nouvelle version</summary>
-					<form method="post" action="/admin/templates" class="stack" style="margin-top: 12px">
-						@csrf(d.Page)
-						@templateFields(t.Key, t.Name, d.Specs[t.Key], true)
-						<div><button class="btn primary">Publier la version { strconv.Itoa(t.Version + 1) }</button></div>
-					</form>
-				</details>
+				if t.Spec.Description != "" {
+					<p>{ t.Spec.Description }</p>
+				}
+				<div class="row">
+					@definitionActions(d.Page, "template", t.Key, t.Name, d.States[t.Key])
+				</div>
 			</section>
 		}
-		<form method="post" action="/admin/templates" class="card">
-			@csrf(d.Page)
-			<h2>Nouveau modèle</h2>
-			@templateFields("", "", d.Example, false)
-			<div><button class="btn primary">Publier</button></div>
-		</form>
+		if len(d.Templates) == 0 {
+			<p class="muted">Aucun modèle de workspace n'est défini.</p>
+		}
 	}
 }
 
 type SkillsData struct {
 	Page
-	Skills    []model.Skill
-	FlashKind string
-	Flash     string
-}
-
-templ skillFields(skill model.Skill, existing bool) {
-	<div class="grid">
-		if existing {
-			<input type="hidden" name="key" value={ skill.Key }/>
-		} else {
-			<label>Clé<input type="text" name="key" pattern="[a-z0-9][a-z0-9_-]*" required/><span class="hint">Minuscules, chiffres, tirets.</span></label>
-		}
-		<label>Nom affiché<input type="text" name="name" value={ skill.Name } required/></label>
-		<label>Description<input type="text" name="description" value={ skill.Description } maxlength="300" required/><span class="hint">Le modèle s'en sert pour décider de charger le skill.</span></label>
-	</div>
-	<label>
-		Contenu
-		<textarea name="content" rows="12" required>{ skill.Content }</textarea>
-	</label>
+	Skills      []model.Skill
+	States      map[string]DefinitionState
+	Definitions DefinitionsBanner
+	FlashKind   string
+	Flash       string
 }
 
 templ Skills(d SkillsData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Skills administrés</h1>
+			@definitionsNote(d.Definitions, "Les skills")
+			<p class="hint">Un skill activé se propose à l'agent dans tous les workspaces.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, skill := range d.Skills {
@@ -474,30 +509,101 @@ templ Skills(d SkillsData) {
 				<div class="row between">
 					<div class="stack tight">
 						<h2>{ skill.Name }</h2>
-						<span class="muted"><code>{ "admin:" + skill.Key + "@" + strconv.Itoa(skill.Version) }</code> · { skill.Description }</span>
+						<span class="muted"><code>{ "admin:" + skill.Key + "@" + strconv.Itoa(skill.Version) }</code></span>
 					</div>
-					<form method="post" action="/admin/skills/delete">
-						@csrf(d.Page)
-						<input type="hidden" name="key" value={ skill.Key }/>
-						<button class="btn danger">Supprimer</button>
-					</form>
+					@definitionTag(d.States[skill.Key])
 				</div>
+				<p>{ skill.Description }</p>
 				<details>
-					<summary>Publier une nouvelle version</summary>
-					<form method="post" action="/admin/skills" class="stack" style="margin-top: 12px">
-						@csrf(d.Page)
-						@skillFields(skill, true)
-						<div><button class="btn primary">Publier la version { strconv.Itoa(skill.Version + 1) }</button></div>
-					</form>
+					<summary>Contenu</summary>
+					<pre class="mono" style="white-space: pre-wrap; margin-top: 12px">{ skill.Content }</pre>
 				</details>
+				<div class="row">
+					@definitionActions(d.Page, "skill", skill.Key, skill.Name, d.States[skill.Key])
+				</div>
 			</section>
 		}
-		<form method="post" action="/admin/skills" class="card">
-			@csrf(d.Page)
-			<h2>Nouveau skill</h2>
-			@skillFields(model.Skill{}, false)
-			<div><button class="btn primary">Publier</button></div>
-		</form>
+		if len(d.Skills) == 0 {
+			<p class="muted">Aucun skill n'est défini.</p>
+		}
+	}
+}
+
+type DefinitionsData struct {
+	Page
+	Definitions DefinitionsBanner
+	FlashKind   string
+	Flash       string
+}
+
+const definitionsLayout = `templates/<clé>/template.yaml   nom, description, dépendances, restrictions
+templates/<clé>/files/...       les fichiers d'un nouveau workspace
+skills/<clé>/SKILL.md           un en-tête YAML (name, description), puis le skill
+modules/<nom>/module.yaml       description de la commande
+modules/<nom>/<fichier>.wasm    le module WebAssembly`
+
+templ definitionsList(title string, names []string) {
+	if len(names) > 0 {
+		<div>
+			<strong>{ title }</strong>
+			<ul>
+				for _, name := range names {
+					<li><code>{ name }</code></li>
+				}
+			</ul>
+		</div>
+	}
+}
+
+templ Definitions(d DefinitionsData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Définitions</h1>
+			<p class="hint">Les modèles de workspace, les skills et les modules du shell se définissent par des fichiers dans un dossier du serveur, par exemple le clone d'un dépôt git. Le serveur applique ce dossier à son démarrage, et ici à la demande. Il n'applique rien tant qu'une définition est invalide.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<section class="card">
+			<h2>Dossier</h2>
+			if d.Definitions.Dir == "" {
+				<p>Aucun dossier n'est configuré. Donnez son chemin dans la variable <code>LIGHTNESS_DEFINITIONS_DIR</code>, puis redémarrez le serveur. La commande <code>lightness definitions export -o DOSSIER</code> écrit ce que l'instance contient déjà sous cette forme.</p>
+			} else {
+				<p><code>{ d.Definitions.Dir }</code></p>
+				<form method="post" action="/admin/definitions/sync">
+					@csrf(d.Page)
+					<button class="btn primary">Synchroniser maintenant</button>
+				</form>
+			}
+			<pre class="mono">{ definitionsLayout }</pre>
+		</section>
+		if d.Definitions.Last != nil {
+			<section class="card">
+				<div class="row between">
+					<h2>Dernière synchronisation</h2>
+					if d.Definitions.Last.OK {
+						<span class="tag">Appliquée</span>
+					} else {
+						<span class="tag draft">Refusée</span>
+					}
+				</div>
+				<p class="muted">{ syncDate(d.Definitions.Last) }</p>
+				if !d.Definitions.Last.OK {
+					<div class="notice danger" role="alert">
+						<p>Rien n'a été appliqué. Corrigez le dossier, puis synchronisez.</p>
+						<ul>
+							for _, problem := range d.Definitions.Last.Problems {
+								<li>{ problem }</li>
+							}
+						</ul>
+					</div>
+				} else if len(d.Definitions.Last.Added) + len(d.Definitions.Last.Updated) + len(d.Definitions.Last.Removed) == 0 {
+					<p>Rien n'avait changé.</p>
+				} else {
+					@definitionsList("Ajouté, à activer", d.Definitions.Last.Added)
+					@definitionsList("Mis à jour", d.Definitions.Last.Updated)
+					@definitionsList("Retiré", d.Definitions.Last.Removed)
+				}
+			</section>
+		}
 	}
 }
 

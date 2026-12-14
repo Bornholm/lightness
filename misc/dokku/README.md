@@ -79,6 +79,22 @@ dokku config:set lightness LIGHTNESS_MCP_ALLOWED_HOSTS=mcp.example.org
 
 A secret goes in a variable of its own, and lightness is given its reference, `env:NAME`.
 
+## Templates, skills and modules
+
+The workspace templates, the skills and the modules of the shell are files of `/var/lib/dokku/data/storage/<app>-definitions` on the host, mounted read-only on `/definitions`. Make it the clone of a git repository, readable by everyone on the host:
+
+```sh
+git clone https://github.com/example/lightness-definitions /var/lib/dokku/data/storage/lightness-definitions
+```
+
+After a `git pull`, apply the directory from the page "Définitions" of the administration, or with:
+
+```sh
+dokku enter lightness web /usr/local/bin/lightness definitions sync
+```
+
+A new definition arrives turned off: an administrator turns it on in the administration. The layout of the directory is in [docs/operations.md](../../docs/operations.md#definitions-directory).
+
 ## Backup
 
 Everything is under `/var/lib/dokku/data/storage/<app>` and `/var/lib/dokku/data/storage/<app>-workspaces` on the host. For a consistent archive while the instance runs:

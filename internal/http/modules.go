@@ -1,7 +1,6 @@
 package http
 
 import (
-	"io"
 	"net/http"
 	"strconv"
 
@@ -25,7 +24,6 @@ func (s *Server) mountShellModules() {
 	s.mux.Handle("GET /api/shell-modules/{digest}", s.Authenticated(s.handleShellModuleCode))
 
 	s.mux.Handle("GET "+shellModulesPage, s.Admin(s.handleShellModules))
-	s.mux.Handle("POST "+shellModulesPage, s.Admin(s.handleShellModuleInstall))
 	s.mux.Handle("POST "+shellModulesPage+"/{action}", s.Admin(s.handleShellModuleAction))
 }
 
@@ -55,10 +53,14 @@ func (s *Server) handleShellModules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := view.ShellModulesData{
-		Page: s.Page(r, "Modules du shell", "modules"), Modules: modules,
-		Max: model.MaxShellModules, MaxMiB: model.MaxShellModuleBytes >> 20,
+	states, banner, err := s.definitionStates(r, model.DefinitionModule)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
 	}
+
+	data := view.ShellModulesData{Page: s.Page(r, "Modules du shell", "modules"), Modules: modules, States: states, Definitions: banner}
 	data.FlashKind, data.Flash = flash(r)
 
 	render(w, r, http.StatusOK, view.ShellModules(data))
@@ -82,35 +84,6 @@ func (s *Server) shellModuleError(w http.ResponseWriter, r *http.Request, err er
 	s.pageError(w, r, err)
 }
 
-func (s *Server) handleShellModuleInstall(w http.ResponseWriter, r *http.Request) {
-	file, _, err := r.FormFile("module")
-	if err != nil {
-		flashRedirect(w, r, shellModulesPage, "danger", "Choisissez un module WebAssembly (.wasm).")
-
-		return
-	}
-	defer func() { _ = file.Close() }()
-
-	// One byte past the limit tells a module that is too large from one
-	// that fits exactly.
-	code, err := io.ReadAll(io.LimitReader(file, model.MaxShellModuleBytes+1))
-	if err != nil {
-		flashRedirect(w, r, shellModulesPage, "danger", "Le module n'a pas pu être lu.")
-
-		return
-	}
-
-	module, err := s.ShellModules.Install(r.Context(), r.PostFormValue("name"), r.PostFormValue("description"), code)
-	if err != nil {
-		s.shellModuleError(w, r, err)
-
-		return
-	}
-
-	s.audit(r, "shell_module.install", module.Name+"@"+module.SHA256[:12], "ok")
-	flashRedirect(w, r, shellModulesPage, "ok", "Module « "+module.Name+" » installé. Les pages déjà ouvertes le reçoivent à leur prochain chargement.")
-}
-
 func (s *Server) handleShellModuleAction(w http.ResponseWriter, r *http.Request) {
 	name, action := r.PostFormValue("name"), r.PathValue("action")
 
@@ -125,6 +98,12 @@ func (s *Server) handleShellModuleAction(w http.ResponseWriter, r *http.Request)
 	case "disable":
 		err, done = s.ShellModules.SetEnabled(r.Context(), name, false), "Module « "+name+" » désactivé."
 	case "delete":
+		// Only a module installed by hand, before the directory of
+		// definitions: one that comes from the directory leaves with it.
+		if s.fromDefinitions(w, r, model.DefinitionModule, name, shellModulesPage) {
+			return
+		}
+
 		err, done = s.ShellModules.Delete(r.Context(), name), "Module « "+name+" » supprimé."
 	default:
 		http.NotFound(w, r)

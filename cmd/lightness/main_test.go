@@ -53,60 +53,72 @@ func TestMaintenanceCommands(t *testing.T) {
 	}
 }
 
-// The module command installs a WebAssembly module of the shell in the
-// database of the configuration, and refuses what the administration page
-// refuses.
-func TestModuleCommand(t *testing.T) {
+// The definitions commands check a directory, apply it to the database of
+// the configuration, and write a database back as a directory.
+func TestDefinitionsCommands(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "base.sqlite")
+	tree := filepath.Join(dir, "definitions")
 
 	t.Setenv("LIGHTNESS_STORAGE_DATABASE_DSN", dsn)
 
-	// The smallest module WASI runs: it exports _start and a memory.
-	code := []byte{
-		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-		0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
-		0x03, 0x02, 0x01, 0x00,
-		0x05, 0x03, 0x01, 0x00, 0x01,
-		0x07, 0x13, 0x02, 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, 0x00, 0x06, '_', 's', 't', 'a', 'r', 't', 0x00, 0x00,
-		0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+	if err := run([]string{"definitions", "check"}); !errors.Is(err, errUsage) {
+		t.Errorf("check without a directory: expected a usage error, got %v", err)
 	}
 
-	good := filepath.Join(dir, "outil.wasm")
-	if err := os.WriteFile(good, code, 0o600); err != nil {
+	t.Setenv("LIGHTNESS_DEFINITIONS_DIR", tree)
+
+	skill := filepath.Join(tree, "skills", "charte", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
-	bad := filepath.Join(dir, "faux.wasm")
-	if err := os.WriteFile(bad, []byte("pas un module"), 0o600); err != nil {
+	if err := os.WriteFile(skill, []byte("---\nname: Charte\n---\n\nSans description.\n"), 0o600); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
-	if err := run([]string{"module", "-name", "outil", "-description", "Un outil", "-i", good}); err != nil {
-		t.Fatalf("module: %+v", err)
+	for _, action := range []string{"check", "sync"} {
+		if err := run([]string{"definitions", action}); !errors.Is(err, errProblems) {
+			t.Errorf("%s of a wrong directory: expected a refusal, got %v", action, err)
+		}
 	}
 
-	if err := run([]string{"module", "-name", "faux", "-i", bad}); !errors.Is(err, errProblems) {
-		t.Errorf("a file that is no module: expected a refusal, got %v", err)
+	if err := os.WriteFile(skill, []byte("---\nname: Charte\ndescription: La charte.\n---\n\nÉcrire court.\n"), 0o600); err != nil {
+		t.Fatalf("%+v", err)
 	}
 
-	// The name of a command of the shell is taken.
-	if err := run([]string{"module", "-name", "ls", "-i", good}); !errors.Is(err, errProblems) {
-		t.Errorf("the name of a command of the shell: expected a refusal, got %v", err)
-	}
-
-	if err := run([]string{"module", "-name", "outil"}); !errors.Is(err, errUsage) {
-		t.Errorf("module without -i: expected a usage error, got %v", err)
+	for _, action := range []string{"check", "sync"} {
+		if err := run([]string{"definitions", action}); err != nil {
+			t.Fatalf("%s: %+v", action, err)
+		}
 	}
 
 	store, err := gormstore.Open(dsn)
 	if err != nil {
 		t.Fatalf("%+v", err)
 	}
-	defer func() { _ = store.Close() }()
 
-	modules, err := store.ListShellModules(t.Context())
-	if err != nil || len(modules) != 1 || modules[0].Name != "outil" || modules[0].Description != "Un outil" || !modules[0].Enabled {
-		t.Fatalf("modules: %+v, %+v", modules, err)
+	skills, err := store.ListSkills(t.Context())
+	_ = store.Close()
+
+	if err != nil || len(skills) != 1 || skills[0].Key != "charte" {
+		t.Fatalf("skills: %+v, %+v", skills, err)
+	}
+
+	out := filepath.Join(dir, "export")
+	if err := run([]string{"definitions", "export", "-o", out}); err != nil {
+		t.Fatalf("export: %+v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(out, "skills", "charte", "SKILL.md")); err != nil {
+		t.Errorf("the export lacks the skill: %v", err)
+	}
+
+	if err := run([]string{"definitions", "export"}); !errors.Is(err, errUsage) {
+		t.Errorf("export without -o: expected a usage error, got %v", err)
+	}
+
+	if err := run([]string{"definitions", "autre"}); !errors.Is(err, errUsage) {
+		t.Errorf("unknown action: expected a usage error, got %v", err)
 	}
 }

@@ -78,6 +78,15 @@ func (s *Store) GetShellModuleCode(ctx context.Context, sha256 string) (*model.S
 	return &module, code.Data, nil
 }
 
+func (s *Store) ShellModuleCode(ctx context.Context, name string) ([]byte, error) {
+	var code model.ShellModuleCode
+	if err := s.db.WithContext(ctx).First(&code, "name = ?", name).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return code.Data, nil
+}
+
 func (s *Store) SetShellModuleEnabled(ctx context.Context, name string, enabled bool) error {
 	result := s.db.WithContext(ctx).Model(&model.ShellModule{}).Where("name = ?", name).Update("enabled", enabled)
 	if result.Error != nil {

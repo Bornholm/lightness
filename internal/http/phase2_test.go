@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -434,7 +436,8 @@ func TestWorkspace_PolicyWithdrawsStorage(t *testing.T) {
 }
 
 func TestAdmin_StorageAndTemplatePages(t *testing.T) {
-	app := testkit.NewApp(t)
+	definitionsDir := t.TempDir()
+	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) { opts.Definitions.Dir = definitionsDir })
 	app.PublishRules(analystRules()...)
 	t.Setenv("LIGHTNESS_TEST_S3_SECRET", "s3cr3t-value")
 
@@ -466,17 +469,32 @@ func TestAdmin_StorageAndTemplatePages(t *testing.T) {
 		t.Errorf("a refused location was stored")
 	}
 
-	// A template with a path leaving the workspace is refused.
-	res = admin.Form("/admin/templates", url.Values{"key": {"csv"}, "name": {"CSV"}, "spec": {`{"files":[{"path":"../x","content":""}]}`}})
+	// The template comes from the directory of definitions. A manifest that
+	// is wrong applies nothing.
+	manifest := filepath.Join(definitionsDir, "templates", "csv", "template.yaml")
+	writeDefinition(t, manifest, "nom: CSV\n")
+	writeDefinition(t, filepath.Join(definitionsDir, "templates", "csv", "files", "AGENTS.md"), "# CSV")
+
+	res = admin.Form("/admin/definitions/sync", nil)
 	if res.Request.URL.Query().Get("kind") != "danger" {
-		t.Errorf("a template escaping the workspace was accepted")
+		t.Errorf("a template with a wrong manifest was accepted")
 	}
 
-	admin.Form("/admin/templates", url.Values{"key": {"csv"}, "name": {"CSV"}, "spec": {`{"files":[{"path":"AGENTS.md","content":"# CSV"}]}`}})
+	if _, page := admin.Raw(http.MethodGet, "/admin/definitions", nil); !strings.Contains(string(page), "templates/csv/template.yaml") {
+		t.Errorf("the page does not say which file is wrong")
+	}
+
+	writeDefinition(t, manifest, "name: CSV\n")
+	admin.Form("/admin/definitions/sync", nil)
 
 	template, err := app.Store.PublishedTemplate(t.Context(), "csv")
 	if err != nil || template.Version != 1 || len(template.Spec.Files) != 1 {
 		t.Fatalf("the template was not published: %+v %v", template, err)
+	}
+
+	// The page has no form to publish one by hand any more.
+	if res := admin.Form("/admin/templates", url.Values{"key": {"autre"}, "name": {"Autre"}, "spec": {"{}"}}); res.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("publishing a template by hand answered %d", res.StatusCode)
 	}
 
 	// An analyst creates from it through the page.
@@ -487,6 +505,37 @@ func TestAdmin_StorageAndTemplatePages(t *testing.T) {
 
 	analyst := app.Login(testkit.Verified("alice@exemple.fr"))
 
+	// A new template is turned off: the policy alone does not offer it.
+	var offered struct {
+		Templates []struct {
+			Key string `json:"key"`
+		} `json:"templates"`
+	}
+
+	listed := func() int {
+		t.Helper()
+
+		if status := analyst.JSON(http.MethodGet, "/api/templates", nil, &offered); status != http.StatusOK {
+			t.Fatalf("the templates answered %d", status)
+		}
+
+		return len(offered.Templates)
+	}
+
+	if listed() != 0 {
+		t.Errorf("a template nobody turned on is offered: %+v", offered.Templates)
+	}
+
+	if res := analyst.Form("/workspaces", url.Values{"name": {"Tôt"}, "storage_id": {locations[0].ID}, "template_key": {"csv"}}); strings.HasPrefix(res.Request.URL.Path, "/w/") {
+		t.Errorf("a workspace was created from a template that is turned off")
+	}
+
+	admin.Form("/admin/definitions/template/enable", url.Values{"key": {"csv"}})
+
+	if listed() != 1 {
+		t.Errorf("the template is not offered once turned on")
+	}
+
 	res = analyst.Form("/workspaces", url.Values{"name": {"Analyse"}, "storage_id": {locations[0].ID}, "template_key": {"csv"}})
 	if !strings.HasPrefix(res.Request.URL.Path, "/w/") {
 		t.Fatalf("the creation did not open the workspace: %s", res.Request.URL)
@@ -496,5 +545,18 @@ func TestAdmin_StorageAndTemplatePages(t *testing.T) {
 	// was built into the binary or not.
 	if _, page := analyst.Raw(http.MethodGet, strings.TrimSuffix(res.Request.URL.Path, "/settings")+"/settings", nil); !strings.Contains(string(page), "AGENTS.md") {
 		t.Errorf("the workspace page does not list the template file")
+	}
+}
+
+// writeDefinition writes a file of a directory of definitions.
+func writeDefinition(t *testing.T, name, content string) {
+	t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+		t.Fatalf("%+v", err)
 	}
 }

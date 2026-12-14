@@ -15,10 +15,12 @@ import (
 	"syscall"
 	"time"
 
+	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/config"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/definitions"
 	"github.com/bornholm/lightness/internal/sandbox"
 	"github.com/bornholm/lightness/internal/setup"
 	"github.com/pkg/errors"
@@ -39,8 +41,11 @@ Commandes :
   restore -i FICHIER [-force]
                              restaure une archive dans une base vide
   verify [-deep]             vérifie que les objets des révisions courantes sont présents
-  module -name NOM -i FICHIER [-description TEXTE]
-                             installe ou remplace un module WebAssembly du shell
+  definitions check          vérifie le dossier des définitions, sans rien changer
+  definitions sync           applique le dossier des définitions à la base
+  definitions export -o DOSSIER
+                             écrit les modèles de workspace, skills et modules de la base
+                             sous la forme d'un dossier de définitions
 
 La configuration est lue dans les variables d'environnement LIGHTNESS_*.
 Arrêtez le serveur avant une restauration.
@@ -110,21 +115,33 @@ func run(args []string) error {
 		}, func(ctx context.Context, conf *config.Config) error {
 			return runVerify(ctx, conf, deep)
 		})
-	case "module":
-		var name, description, input string
+	case "definitions":
+		action := ""
+		if len(args) > 0 {
+			action, args = args[0], args[1:]
+		}
 
-		return withConfig(args, "module", func(fs *flag.FlagSet) {
-			fs.StringVar(&name, "name", "", "nom de la commande que le module ajoute au shell")
-			fs.StringVar(&description, "description", "", "ce que fait la commande, pour l'aide du shell et pour l'agent")
-			fs.StringVar(&input, "i", "", "fichier du module WebAssembly (.wasm)")
+		var output string
+
+		return withConfig(args, "definitions "+action, func(fs *flag.FlagSet) {
+			if action == "export" {
+				fs.StringVar(&output, "o", "", "dossier à écrire, vide ou absent")
+			}
 		}, func(ctx context.Context, conf *config.Config) error {
-			if name == "" || input == "" {
-				fmt.Fprintln(os.Stderr, "Les options -name et -i sont obligatoires.")
+			switch {
+			case action == "export" && output != "":
+				return runDefinitionsExport(ctx, conf, output)
+			case action == "export":
+				fmt.Fprintln(os.Stderr, "L'option -o est obligatoire.")
+
+				return errUsage
+			case action == "check" || action == "sync":
+				return runDefinitions(ctx, conf, action == "sync")
+			default:
+				fmt.Fprintln(os.Stderr, "Utilisation : lightness definitions check | sync | export -o DOSSIER")
 
 				return errUsage
 			}
-
-			return runModule(ctx, conf, name, description, input)
 		})
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(os.Stdout, usage)
@@ -329,51 +346,103 @@ func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
 	return nil
 }
 
-// runModule installs a module of the shell from a file, as the page of the
-// administration does from an upload. The server may be running: the next
-// workspace opened gets the command.
-func runModule(ctx context.Context, conf *config.Config, name, description, input string) error {
-	info, err := os.Stat(input)
+// syncer builds what reads the directory of definitions, on the database of
+// the configuration.
+func syncer(conf *config.Config) (*definitions.Syncer, func(), error) {
+	store, _, err := setup.Maintenance(conf)
+	if err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+
+	modules := &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}
+
+	return &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules}, func() { _ = store.Close() }, nil
+}
+
+// runDefinitions checks the directory of definitions and, with apply,
+// applies it as the server does at start. The server may be running: the
+// next workspace opened sees the change.
+func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error {
+	if conf.DefinitionsDir == "" {
+		fmt.Fprintf(os.Stderr, "La variable %sDEFINITIONS_DIR ne désigne aucun dossier.\n", config.Prefix)
+
+		return errUsage
+	}
+
+	s, done, err := syncer(conf)
+	if err != nil {
+		return err
+	}
+	defer done()
+
+	if !apply {
+		tree, problems, err := s.Check()
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		if len(problems) > 0 {
+			printProblems(problems)
+
+			return errProblems
+		}
+
+		fmt.Fprintf(os.Stdout, "Définitions valides : %d modèles de workspace, %d skills, %d modules.\n", len(tree.Templates), len(tree.Skills), len(tree.Modules))
+
+		return nil
+	}
+
+	outcome, err := s.Sync(ctx)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	if info.Size() > model.MaxShellModuleBytes {
-		return errors.Errorf("the module is larger than %d MiB", model.MaxShellModuleBytes>>20)
+	if !outcome.OK {
+		printProblems(outcome.Problems)
+
+		return errProblems
 	}
 
-	code, err := os.ReadFile(input)
-	if err != nil {
-		return errors.WithStack(err)
+	_ = s.Store.(*gormstore.Store).AppendAudit(ctx, &model.AuditEntry{
+		Actor: "cli", Action: "definitions.sync", Target: conf.DefinitionsDir,
+		Decision: "allowed", Status: "ok", StartedAt: time.Now(),
+	})
+
+	for label, names := range map[string][]string{"ajouté": outcome.Added, "mis à jour": outcome.Updated, "retiré": outcome.Removed} {
+		for _, name := range names {
+			fmt.Fprintf(os.Stdout, "%s : %s\n", label, name)
+		}
 	}
 
+	fmt.Fprintf(os.Stdout, "Définitions appliquées : %d ajoutées, %d mises à jour, %d retirées. Une nouvelle définition arrive désactivée.\n",
+		len(outcome.Added), len(outcome.Updated), len(outcome.Removed))
+
+	return nil
+}
+
+func printProblems(problems []string) {
+	fmt.Fprintf(os.Stderr, "%d problème(s), rien n'est appliqué :\n", len(problems))
+
+	for _, problem := range problems {
+		fmt.Fprintln(os.Stderr, "  "+problem)
+	}
+}
+
+// runDefinitionsExport writes what the database holds as a directory of
+// definitions.
+func runDefinitionsExport(ctx context.Context, conf *config.Config, output string) error {
 	store, _, err := setup.Maintenance(conf)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	defer func() { _ = store.Close() }()
 
-	modules := &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}
-
-	module, err := modules.Install(ctx, name, description, code)
-
-	var refused *service.ShellModuleError
-	if errors.As(err, &refused) {
-		fmt.Fprintln(os.Stderr, refused.Message)
-
-		return errProblems
-	}
+	count, err := definitions.Export(ctx, store, output)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	// The audit log names the command line as the actor.
-	_ = store.AppendAudit(ctx, &model.AuditEntry{
-		Actor: "cli", Action: "shell_module.install", Target: module.Name + "@" + module.SHA256[:12],
-		Decision: "allowed", Status: "ok", StartedAt: time.Now(),
-	})
-
-	fmt.Fprintf(os.Stdout, "Module %s installé (%d octets, empreinte %s).\n", module.Name, module.Size, module.SHA256[:12])
+	fmt.Fprintf(os.Stdout, "%d définitions écrites dans %s.\n", count, output)
 
 	return nil
 }

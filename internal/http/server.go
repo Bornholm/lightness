@@ -12,6 +12,7 @@ import (
 	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/definitions"
 	"github.com/pkg/errors"
 )
 
@@ -49,6 +50,9 @@ type Options struct {
 	// MCP is the catalog of the remote MCP servers.
 	MCP        *service.MCP
 	Extensions *service.Extensions
+	// Definitions applies the directory of definitions: the templates,
+	// the skills and the modules of the shell.
+	Definitions *definitions.Syncer
 	// ShellModules is the catalogue of WebAssembly modules of the shell.
 	ShellModules   *service.ShellModules
 	Previews       *service.Previews
@@ -123,6 +127,7 @@ func New(opts Options) (*Server, error) {
 	s.mountAPI()
 	s.mountAdmin()
 	s.mountUsers()
+	s.mountDefinitions()
 	s.mountMCP()
 	s.mountConnections()
 

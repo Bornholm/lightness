@@ -19,6 +19,8 @@ type ShellModuleStore interface {
 	// GetShellModuleCode returns the code whose digest is sha256, when an
 	// enabled module has it.
 	GetShellModuleCode(ctx context.Context, sha256 string) (*model.ShellModule, []byte, error)
+	// ShellModuleCode returns the code of a module, enabled or not.
+	ShellModuleCode(ctx context.Context, name string) ([]byte, error)
 	SetShellModuleEnabled(ctx context.Context, name string, enabled bool) error
 	DeleteShellModule(ctx context.Context, name string) error
 }

@@ -99,6 +99,8 @@ var models = []any{
 	&model.MCPCredential{},
 	&model.ShellModule{},
 	&model.ShellModuleCode{},
+	&model.Definition{},
+	&model.DefinitionSync{},
 }
 
 // Close releases the database.

@@ -593,10 +593,10 @@ templ Pending(p Page, title string) {
 
 type ShellModulesData struct {
 	Page
-	Modules   []model.ShellModule
-	Max       int
-	MaxMiB    int
-	FlashKind string
+	Modules     []model.ShellModule
+	States      map[string]DefinitionState
+	Definitions DefinitionsBanner
+	FlashKind   string
 	Flash     string
 }
 
@@ -611,6 +611,7 @@ templ ShellModules(d ShellModulesData) {
 			<h1>Modules du shell</h1>
 			<p class="hint">Un module est un programme WebAssembly (WASI preview 1) ajouté au shell comme commande. Le navigateur de chaque utilisateur l'exécute : il voit les fichiers du workspace, sans réseau. Une politique l'autorise ou l'interdit par son nom, dans la famille « Commandes shell », et <code>*</code> le couvre.</p>
 		</div>
+		@definitionsNote(d.Definitions, "Les modules du shell")
 		@Flash(d.FlashKind, d.Flash)
 		for _, module := range d.Modules {
 			<section class="card">
@@ -642,26 +643,20 @@ templ ShellModules(d ShellModulesData) {
 							<button class="btn primary" aria-label={ "Activer " + module.Name }>Activer</button>
 						</form>
 					}
-					<form method="post" action="/admin/modules/delete">
-						@csrf(d.Page)
-						<input type="hidden" name="name" value={ module.Name }/>
-						<button class="btn danger" aria-label={ "Supprimer " + module.Name }>Supprimer</button>
-					</form>
+					if !d.States[module.Name].FromDir {
+						<span class="tag server" title="Installé à la main, avant le dossier des définitions">Hors dossier</span>
+						<form method="post" action="/admin/modules/delete">
+							@csrf(d.Page)
+							<input type="hidden" name="name" value={ module.Name }/>
+							<button class="btn danger" aria-label={ "Supprimer " + module.Name }>Supprimer</button>
+						</form>
+					}
 				</div>
 			</section>
 		}
 		if len(d.Modules) == 0 {
 			<p class="muted">Aucun module n'est installé.</p>
 		}
-		<form method="post" action="/admin/modules" enctype="multipart/form-data" class="card">
-			@csrf(d.Page)
-			<h2>Installer un module</h2>
-			<p class="hint">{ strconv.Itoa(d.Max) } modules au plus, { strconv.Itoa(d.MaxMiB) } Mio chacun. Installer sous un nom existant remplace le module. Chaque page télécharge les modules au démarrage du shell : gardez le catalogue court.</p>
-			<label>Commande<input type="text" name="name" required pattern="[a-z][a-z0-9_-]{0,31}" spellcheck="false" autocomplete="off"/><span class="hint">Le nom tapé dans le shell, en minuscules.</span></label>
-			<label>Description<input type="text" name="description" maxlength="200"/><span class="hint">Montrée par <code>help</code> et donnée à l'agent.</span></label>
-			<label>Module <input type="file" name="module" accept=".wasm,application/wasm" required/></label>
-			<div><button class="btn primary">Installer</button></div>
-		</form>
 	}
 }
 

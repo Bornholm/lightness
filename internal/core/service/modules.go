@@ -67,19 +67,8 @@ func (m *ShellModules) List(ctx context.Context) ([]model.ShellModule, error) {
 func (m *ShellModules) Install(ctx context.Context, name, description string, code []byte) (*model.ShellModule, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 
-	switch {
-	case !model.ValidShellModuleName(name):
-		return nil, refuseModule("Le nom « %s » n'est pas valide : une lettre minuscule, puis des minuscules, des chiffres, « - » ou « _ », 32 caractères au plus.", name)
-	case m.taken(name):
-		return nil, refuseModule("« %s » est déjà une commande du shell.", name)
-	case utf8.RuneCountInString(description) > 200:
-		return nil, refuseModule("La description dépasse 200 caractères.")
-	case len(code) > model.MaxShellModuleBytes:
-		return nil, refuseModule("Le module dépasse %d Mio.", model.MaxShellModuleBytes>>20)
-	}
-
-	if err := checkWASI(code); err != nil {
-		return nil, refuseModule("Ce fichier n'est pas un module utilisable : %s.", err)
+	if err := m.Check(name, description, code); err != nil {
+		return nil, err
 	}
 
 	sum := sha256.Sum256(code)
@@ -97,6 +86,27 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 	}
 
 	return module, nil
+}
+
+// Check tells whether a module can be installed, without installing it. A
+// refusal is a *ShellModuleError.
+func (m *ShellModules) Check(name, description string, code []byte) error {
+	switch {
+	case !model.ValidShellModuleName(name):
+		return refuseModule("Le nom « %s » n'est pas valide : une lettre minuscule, puis des minuscules, des chiffres, « - » ou « _ », 32 caractères au plus.", name)
+	case m.taken(name):
+		return refuseModule("« %s » est déjà une commande du shell.", name)
+	case utf8.RuneCountInString(description) > 200:
+		return refuseModule("La description dépasse 200 caractères.")
+	case len(code) > model.MaxShellModuleBytes:
+		return refuseModule("Le module dépasse %d Mio.", model.MaxShellModuleBytes>>20)
+	}
+
+	if err := checkWASI(code); err != nil {
+		return refuseModule("Ce fichier n'est pas un module utilisable : %s.", err)
+	}
+
+	return nil
 }
 
 // SetEnabled turns a module on or off for everyone.

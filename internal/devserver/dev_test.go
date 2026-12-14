@@ -467,6 +467,9 @@ func TestServe(t *testing.T) {
 
 		opts.Storages.Network = testkit.LoopbackGuard(dav.TLS())
 
+		// The directory of definitions a browser test fills.
+		opts.Definitions.Dir = os.Getenv("LIGHTNESS_DEV_DEFINITIONS_DIR")
+
 		testkit.MCPLoopback(opts.MCP)
 		catalog = opts.MCP
 	})

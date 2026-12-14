@@ -67,6 +67,9 @@ type ConversationStore interface {
 
 	// ListSkills returns the latest version of each administered skill.
 	ListSkills(ctx context.Context) ([]model.Skill, error)
+	// DefinitionsDisabled returns the keys of the definitions of a kind
+	// that came from the directory of definitions and are turned off.
+	DefinitionsDisabled(ctx context.Context, kind model.DefinitionKind) (map[string]bool, error)
 	GetSkill(ctx context.Context, key string, version int) (*model.Skill, error)
 	// PublishSkill stores a new version, with the next number.
 	PublishSkill(ctx context.Context, skill *model.Skill) error

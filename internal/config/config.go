@@ -21,6 +21,11 @@ type Config struct {
 	Session Session `envPrefix:"SESSION_"`
 	Plugins Plugins `envPrefix:"PLUGINS_"`
 
+	// DefinitionsDir is the directory that holds the workspace templates,
+	// the skills and the modules of the shell, as files. Empty, the
+	// instance keeps what its database holds and nothing can be added.
+	DefinitionsDir string `env:"DEFINITIONS_DIR"`
+
 	UserStorage UserStorage `envPrefix:"USER_STORAGE_"`
 	MCP         MCP         `envPrefix:"MCP_"`
 

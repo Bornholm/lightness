@@ -14,6 +14,8 @@ APP=${APP:-lightness}
 DOMAIN=${DOMAIN:?set DOMAIN}
 STORAGE=${STORAGE:-/var/lib/dokku/data/storage/$APP}
 WORKSPACES=${WORKSPACES:-/var/lib/dokku/data/storage/$APP-workspaces}
+# The clone of the repository of definitions: templates, skills, modules.
+DEFINITIONS=${DEFINITIONS:-/var/lib/dokku/data/storage/$APP-definitions}
 IMAGE=${IMAGE:-ghcr.io/bornholm/lightness}
 
 dokku apps:exists "$APP" 2>/dev/null || dokku apps:create "$APP"
@@ -21,12 +23,16 @@ dokku apps:exists "$APP" 2>/dev/null || dokku apps:create "$APP"
 # The database in /data, and a directory of its own for the files of the
 # workspaces: the root to give a local storage location.
 dokku storage:ensure-directory --chown false "$APP"
-mkdir -p "$STORAGE" "$WORKSPACES" && chown 10001:10001 "$STORAGE" "$WORKSPACES" && chmod 750 "$WORKSPACES"
+mkdir -p "$STORAGE" "$WORKSPACES" "$DEFINITIONS" && chown 10001:10001 "$STORAGE" "$WORKSPACES" && chmod 750 "$WORKSPACES"
 if ! dokku storage:list "$APP" | grep -q "$STORAGE:/data"; then
 	dokku storage:mount "$APP" "$STORAGE:/data"
 fi
 if ! dokku storage:list "$APP" | grep -q "$WORKSPACES:/workspaces"; then
 	dokku storage:mount "$APP" "$WORKSPACES:/workspaces"
+fi
+# The application only reads the definitions.
+if ! dokku storage:list "$APP" | grep -q "$DEFINITIONS:/definitions"; then
+	dokku storage:mount "$APP" "$DEFINITIONS:/definitions:ro"
 fi
 
 # One instance, and never two at once: the previous container stops before
@@ -48,6 +54,7 @@ fi
 # Secrets are read from variables of the application, by reference.
 dokku config:set --no-restart "$APP" \
 	LIGHTNESS_HTTP_BASE_URL="https://$DOMAIN" \
+	LIGHTNESS_DEFINITIONS_DIR=/definitions \
 	LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF=env:LIGHTNESS_TOKEN_ENCRYPTION_KEY \
 	LIGHTNESS_BOOTSTRAP_ADMINS="${ADMIN_EMAIL:?set ADMIN_EMAIL (the primary, verified address of the GitHub account)}" \
 	LIGHTNESS_IDPS=github \

@@ -3,14 +3,17 @@ package http_test
 import (
 	"bytes"
 	"encoding/binary"
-	"mime/multipart"
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bornholm/lightness/internal/core/model"
+	httpserver "github.com/bornholm/lightness/internal/http"
 	"github.com/bornholm/lightness/internal/testkit"
 )
 
@@ -57,25 +60,34 @@ type modulesOut struct {
 // session of a user lists it when the policy allows its name, and the page
 // fetches its code by digest.
 func TestShellModules(t *testing.T) {
-	a := newAgentApp(t, 8000)
+	dir := t.TempDir()
+	a := newAgentApp(t, 8000, func(opts *httpserver.Options) { opts.Definitions.Dir = dir })
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
 
+	// post puts a module in the directory of definitions and asks for a
+	// synchronization, as client. A module the synchronization refuses is
+	// taken out again: a directory that is wrong applies nothing.
 	post := func(client *testkit.Client, name, description string, code []byte) int {
 		t.Helper()
 
-		var body bytes.Buffer
+		module := filepath.Join(dir, "modules", filepath.FromSlash(name))
+		if err := os.MkdirAll(module, 0o755); err != nil {
+			t.Fatalf("%+v", err)
+		}
 
-		form := multipart.NewWriter(&body)
-		_ = form.WriteField("_csrf", client.CSRF)
-		_ = form.WriteField("name", name)
-		_ = form.WriteField("description", description)
+		manifest, _ := json.Marshal(map[string]string{"description": description})
+		for file, content := range map[string][]byte{"module.yaml": manifest, "module.wasm": code} {
+			if err := os.WriteFile(filepath.Join(module, file), content, 0o644); err != nil {
+				t.Fatalf("%+v", err)
+			}
+		}
 
-		part, _ := form.CreateFormFile("module", name+".wasm")
-		_, _ = part.Write(code)
-		_ = form.Close()
+		res := client.Form("/admin/definitions/sync", nil)
 
-		res := client.Do(http.MethodPost, "/admin/modules", form.FormDataContentType(), &body)
-		defer func() { _ = res.Body.Close() }()
+		if last, err := a.Store.LastDefinitionSync(t.Context()); res.StatusCode != http.StatusOK || err != nil || !last.OK {
+			top, _, _ := strings.Cut(name, "/")
+			_ = os.RemoveAll(filepath.Join(dir, "modules", top))
+		}
 
 		return res.StatusCode
 	}
@@ -143,7 +155,7 @@ func TestShellModules(t *testing.T) {
 		}
 	}
 
-	// Only an administrator installs.
+	// Only an administrator synchronizes.
 	if status := post(a.client, "sonde", "", good); status != http.StatusForbidden && status != http.StatusNotFound {
 		t.Errorf("a user posting a module got %d", status)
 	}
@@ -157,6 +169,13 @@ func TestShellModules(t *testing.T) {
 	if names := installed(); len(names) != 1 || names[0] != "sonde" {
 		t.Fatalf("the module was not installed: %v", names)
 	}
+
+	// A new module waits for an administrator to turn it on.
+	if out := session(); len(out.Modules) != 0 {
+		t.Fatalf("a module nobody turned on is offered: %+v", out.Modules)
+	}
+
+	admin.Form("/admin/modules/enable", url.Values{"name": {"sonde"}})
 
 	if _, page := admin.Raw(http.MethodGet, "/admin/modules", nil); !strings.Contains(string(page), "Sonde de test") {
 		t.Errorf("the administration does not list the module")
@@ -272,8 +291,19 @@ func TestShellModules(t *testing.T) {
 		t.Errorf("unexpected catalogue after the large uploads: %v", names)
 	}
 
+	// A module of the directory is not removed by hand: it leaves with
+	// its files.
 	admin.Form("/admin/modules/delete", url.Values{"name": {"gros"}})
-	admin.Form("/admin/modules/delete", url.Values{"name": {"sonde"}})
+
+	if names := installed(); !slices.Equal(names, []string{"gros", "sonde"}) {
+		t.Errorf("a module of the directory was deleted by hand: %v", names)
+	}
+
+	if err := os.RemoveAll(filepath.Join(dir, "modules")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	admin.Form("/admin/definitions/sync", nil)
 
 	if names := installed(); len(names) != 0 || len(session().Modules) != 0 {
 		t.Errorf("the module was not deleted: %v", names)

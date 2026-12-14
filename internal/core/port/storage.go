@@ -100,6 +100,9 @@ type WorkspaceStore interface {
 	TouchLease(ctx context.Context, workspaceID, holder string, now time.Time) error
 
 	ListTemplates(ctx context.Context) ([]model.WorkspaceTemplate, error)
+	// DefinitionsDisabled returns the keys of the definitions of a kind
+	// that came from the directory of definitions and are turned off.
+	DefinitionsDisabled(ctx context.Context, kind model.DefinitionKind) (map[string]bool, error)
 	// PublishedTemplate returns the latest published version of a
 	// template, or ErrNotFound.
 	PublishedTemplate(ctx context.Context, key string) (*model.WorkspaceTemplate, error)
