@@ -39,9 +39,16 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 
 .link-button { background: none; border: 0; padding: 0; min-height: var(--ctl); color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; }
 
-/* Side bar: the files, or the extensions */
-.ws-side { flex: none; width: 260px; min-height: 0; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
-.ws-side-files, .ws-side-extensions { display: flex; flex-direction: column; flex: 1 0 auto; }
+/* Side column: the files or the extensions, and under them the terminal,
+   folded to its title until someone opens it. */
+.ws-side { flex: none; width: clamp(260px, 24vw, 380px); min-height: 0; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.ws-side-files, .ws-side-extensions { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.side-fold { flex: none; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 0 12px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.side-fold:hover { color: var(--ink); }
+.side-fold:focus-visible { outline-offset: -2px; }
+.side-fold .icon { transition: transform .12s; }
+.side-fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .side-fold .icon { transition: none; } }
 .side-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; min-height: 36px; padding: 0 8px 0 16px; }
 .side-head h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .side-head .muted, .side-head .hint { padding-right: 8px; }
@@ -95,8 +102,13 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .key-row { flex: none; display: flex; gap: 8px; padding: 8px 8px; background: var(--surface); border-top: 1px solid var(--line); }
 .key-row .btn { flex: 1 1 0; padding: 0; font-size: 15px; }
 
-.ws-side-terminal { flex: none; height: 240px; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
-.ws-side-terminal[data-alone] { flex: 1 1 0; height: auto; border-top: 0; }
+.ws-side-terminal { flex: none; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--ground); }
+.ws-side-terminal[data-open] { flex: 0 0 45%; min-height: 200px; }
+/* Alone in the column, it takes it all. */
+.ws-side-files[hidden] + .ws-side-extensions[hidden] + .ws-side-terminal { flex: 1 1 0; border-top: 0; }
+.ws-side-terminal-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+/* The fold button is the title of the terminal in the wide view. */
+.ws:not([data-narrow]) .ws-side-terminal .terminal > .side-head { display: none; }
 .terminal { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .term-out { flex: 1 1 0; min-height: 0; overflow: auto; margin: 0; padding: 4px 16px 12px; font-family: var(--mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .term-out:focus-visible { outline-offset: -2px; }
@@ -109,8 +121,8 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .terminal > .hint { padding: 0 16px 8px; }
 
 /* Conversation */
-.ws-chat { flex: 0 0 clamp(340px, 32vw, 520px); min-width: 0; min-height: 0; display: flex; border-left: 1px solid var(--line); }
-.ws-center[hidden] + .ws-chat { flex: 1 1 0; border-left: 0; }
+.ws-chat { flex: 1 1 0; min-width: min(360px, 100%); min-height: 0; display: flex; border-left: 1px solid var(--line); }
+.ws-center[hidden] + .ws-chat { border-left: 0; }
 .ws-chat-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ws-chat-main > .notice { margin: 12px 12px 0; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -208,7 +220,7 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
   .ws-tabs { position: static; }
   .ws-side { flex: 1 1 0; width: auto; border-right: 0; }
   .ws-chat { flex: 1 1 0; border-left: 0; }
-  .ws-side-terminal { flex: 1 1 0; height: auto; border-top: 0; }
+  .ws-side-terminal { flex: 1 1 0; border-top: 0; }
   .msg { font-size: 14px; }
   .composer > .hint { display: none; }
   .model-pick select { max-width: 100%; }

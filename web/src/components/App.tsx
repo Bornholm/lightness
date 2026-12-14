@@ -82,7 +82,22 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
   );
 }
 
-/** What the wide view shows: a side bar or none, the terminal, the conversation. */
+/** Where the browser remembers that the terminal was unfolded. */
+const TERMINAL_KEY = "lightness.terminal";
+
+function terminalWasOpen(): boolean {
+  try {
+    return localStorage.getItem(TERMINAL_KEY) === "open";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the wide view shows. The conversation is the place of work: it takes
+ * the room. The side column holds the files or the extensions, and under
+ * them the terminal, folded until someone asks for it.
+ */
 interface Shown {
   side: "files" | "extensions" | null;
   terminal: boolean;
@@ -126,9 +141,16 @@ export function App() {
   // The side bar opens on its own only where it leaves room for the rest.
   const [shown, setShown] = useState<Shown>(() => ({
     side: typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches ? "files" : null,
-    terminal: true,
+    terminal: terminalWasOpen(),
     chat: true,
   }));
+  useEffect(() => {
+    try {
+      localStorage.setItem(TERMINAL_KEY, shown.terminal ? "open" : "folded");
+    } catch {
+      // Without storage the terminal is folded again at the next load.
+    }
+  }, [shown.terminal]);
   const [open, setOpen] = useState<string[]>([]);
   const [active, setActive] = useState<string | null>(null);
 
@@ -176,11 +198,7 @@ export function App() {
   const toggle = (id: View) =>
     setShown((s) => {
       if (id === "files" || id === "extensions") return { ...s, side: s.side === id ? null : id };
-      const next = id === "terminal" ? { ...s, terminal: !s.terminal } : { ...s, chat: !s.chat };
-      // Something stays in the middle: the conversation comes back when
-      // nothing else is left, and the terminal when the conversation goes.
-      if (!next.chat && !next.terminal && open.length === 0) return id === "chat" ? { ...next, terminal: true } : { ...next, chat: true };
-      return next;
+      return id === "terminal" ? { ...s, terminal: !s.terminal } : { ...s, chat: !s.chat };
     });
 
   // Panels of the extensions: in place of a panel of the kernel, or added
@@ -196,14 +214,21 @@ export function App() {
   );
   const side = [...(slots.side.replace ? [slots.side.replace] : []), ...slots.side.extra];
 
+  // The conversation only leaves the room to an open file: without one it
+  // stays, whatever was asked.
+  const chatShown = shown.chat || open.length === 0;
+
   // The same tree serves both views, so that the frames of the extensions
   // are never moved: only what is hidden changes.
   const hide = {
     files: narrow ? view !== "files" || file !== null : shown.side !== "files",
     extensions: narrow ? view !== "extensions" : shown.side !== "extensions",
     editor: narrow ? view !== "files" || file === null : open.length === 0,
-    terminal: narrow ? view !== "terminal" : !shown.terminal,
-    chat: narrow ? view !== "chat" : !shown.chat,
+    // In the wide view the terminal keeps its title in the side column
+    // when the files or the extensions are shown, and only its body folds.
+    terminal: narrow ? view !== "terminal" : shown.side === null && !shown.terminal,
+    terminalBody: !narrow && !shown.terminal,
+    chat: narrow ? view !== "chat" : !chatShown,
   };
   const panel = (id: View) => (narrow ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}` } : { id: `panel-${id}` });
 
@@ -213,24 +238,34 @@ export function App() {
         Aller au message
       </a>
       <Header />
-      {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={shown} toggle={toggle} />}
+      {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={{ ...shown, chat: chatShown }} toggle={toggle} />}
       <div class="ws-body">
         {/* Focusable with the extensions: the bar scrolls, and their panels are
             frames the keyboard would otherwise not scroll to. */}
-        <aside class="ws-side" aria-label="Fichiers et extensions" tabIndex={hide.extensions ? undefined : 0} hidden={hide.files && hide.extensions}>
+        <aside class="ws-side" aria-label="Fichiers, extensions et terminal" hidden={hide.files && hide.extensions && hide.terminal}>
           <div class="ws-side-files" {...panel("files")} hidden={hide.files}>
             {slot("files", <Files active={file} onOpen={openFile} />)}
           </div>
-          <div class="ws-side-extensions" {...panel("extensions")} hidden={hide.extensions}>
+          {/* Focusable: the panels of the extensions are frames the keyboard
+              would otherwise not scroll to. */}
+          <div class="ws-side-extensions" {...panel("extensions")} tabIndex={hide.extensions ? undefined : 0} hidden={hide.extensions}>
             <ExtensionsView side={side} />
           </div>
-        </aside>
-        <div class="ws-center" hidden={hide.editor && hide.terminal}>
-          <div class="ws-editor" hidden={hide.editor}>
-            <Editors open={open} active={file} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
+          <div class="ws-side-terminal" data-open={hide.terminalBody ? undefined : "true"} {...panel("terminal")} hidden={hide.terminal}>
+            {!narrow && (
+              <button type="button" class="side-fold" aria-expanded={shown.terminal} aria-controls="terminal-body" onClick={() => toggle("terminal")}>
+                <Icon name="chevron" size={14} />
+                <span>Terminal</span>
+              </button>
+            )}
+            <div id="terminal-body" class="ws-side-terminal-body" hidden={hide.terminalBody}>
+              {slot("terminal", <Terminal narrow={narrow} />)}
+            </div>
           </div>
-          <div class="ws-side-terminal" data-alone={hide.editor ? "true" : undefined} {...panel("terminal")} hidden={hide.terminal}>
-            {slot("terminal", <Terminal narrow={narrow} />)}
+        </aside>
+        <div class="ws-center" hidden={hide.editor}>
+          <div class="ws-editor">
+            <Editors open={open} active={file} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
           </div>
         </div>
         <div class="ws-chat" {...panel("chat")} hidden={hide.chat}>

@@ -3,6 +3,7 @@
 // "écris <fichier>: <texte>" with a write_file call.
 
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminal } from "./helpers";
 
 const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -50,6 +51,7 @@ test("chat, files and terminal of a workspace", async ({ page }) => {
 
   await signIn(page);
   const id = await createWorkspace(page, `Essai ${Date.now()}`);
+  await openTerminal(page);
 
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);
   await expect(page.getByRole("combobox", { name: "Modèle" })).toHaveValue(/.+/);
@@ -151,6 +153,7 @@ test("a second tab reads only until it takes the writing over", async ({ browser
   const first = await context.newPage();
   await signIn(first);
   const id = await createWorkspace(first, `Onglets ${Date.now()}`);
+  await openTerminal(first);
   await expect(saveStatus(first)).toHaveText(/Enregistré · révision 1/);
 
   const second = await context.newPage();
@@ -192,4 +195,53 @@ test("the workspace page asks for nothing that is missing, apart from the favico
   await expect(fileRow(page, "notes.md")).toBeVisible();
 
   expect(failed.filter((entry) => !entry.endsWith("/favicon.ico"))).toEqual([]);
+});
+
+test("the conversation takes the room, and the terminal waits folded under the files", async ({ page }) => {
+  await signIn(page);
+  await createWorkspace(page, `Disposition ${Date.now()}`);
+
+  const fold = page.getByRole("button", { name: "Terminal", exact: true }).and(page.locator("[aria-expanded]"));
+  const command = page.getByRole("textbox", { name: /Commande/ });
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+
+  // Folded, the terminal is one line under the files, and the conversation
+  // has the rest of the width.
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(command).toBeHidden();
+  const side = await box(".ws-side");
+  const chat = await box(".ws-chat");
+  expect(chat.width).toBeGreaterThan(side.width * 2);
+  expect((await box(".ws-side-terminal")).height).toBeLessThan(48);
+
+  // Unfolded, it runs in the same column, under the files.
+  await fold.click();
+  await expect(command).toBeVisible();
+  const files = await box(".ws-side-files");
+  const terminal = await box(".ws-side-terminal");
+  expect(terminal.x).toBe(side.x);
+  // The column has a border on its right.
+  expect(Math.abs(terminal.width - side.width)).toBeLessThanOrEqual(1);
+  expect(terminal.y).toBeGreaterThanOrEqual(files.y + files.height - 1);
+  expect((await box(".ws-chat")).width).toBe(chat.width);
+  await command.fill("echo ouvert-$((6*7))");
+  await command.press("Enter");
+  await expect(page.getByRole("log", { name: "Sortie du terminal" })).toContainText("ouvert-42");
+
+  // The browser remembers it, one way and the other.
+  await page.reload();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(command).toBeVisible();
+  await fold.click();
+  await expect(command).toBeHidden();
+  await page.reload();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+
+  // Without the files, the button of the activity bar shows it alone.
+  const activity = page.getByRole("navigation", { name: "Vues du workspace" });
+  await activity.getByRole("button", { name: "Fichiers" }).click();
+  await expect(page.locator(".ws-side")).toBeHidden();
+  await activity.getByRole("button", { name: "Terminal" }).click();
+  await expect(command).toBeVisible();
+  await expect(activity.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });

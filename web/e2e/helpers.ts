@@ -33,7 +33,20 @@ export async function createWorkspace(page: Page, creation: Creation): Promise<s
   await page.getByRole("button", { name: "Créer le workspace" }).click();
   await page.waitForURL(/\/w\/[0-9a-f-]+/);
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);
+  await openTerminal(page);
   return new URL(page.url()).pathname.split("/")[2]!;
+}
+
+/**
+ * Unfolds the terminal of the wide view, folded until someone opens it. The
+ * browser remembers it: a reload of the same context keeps it open.
+ */
+export async function openTerminal(page: Page) {
+  // The page is ready once it shows its views, as a bar or as tabs. The
+  // narrow view has the terminal as a tab: there is nothing to unfold.
+  await expect(page.locator(".ws-activity, .ws-tabs").first()).toBeVisible();
+  const button = page.locator(".ws-activity").getByRole("button", { name: "Terminal" });
+  if ((await button.count()) && (await button.getAttribute("aria-pressed")) === "false") await button.click();
 }
 
 export const saveStatus = (page: Page) => page.locator("[data-save]");

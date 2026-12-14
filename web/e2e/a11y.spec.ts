@@ -106,6 +106,11 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
   await signIn(page);
   await createWorkspace(page, { name: `Clavier ${Date.now()}` });
 
+  // Unfolding the terminal put the focus on it: the page is loaded again,
+  // so that the walk starts from its top. The terminal stays unfolded.
+  await page.reload();
+  await expect(page.locator("[data-save]")).toHaveText(/Enregistré/);
+
   // The order of the focus follows the page: the skip link first, then the
   // header, the activity bar, the files, the terminal and the conversation.
   const order: string[] = [];
