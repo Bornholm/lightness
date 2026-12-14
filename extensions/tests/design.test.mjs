@@ -7,7 +7,8 @@ import { parseYaml } from "../design/yaml.js";
 import { parseFrontmatter } from "../design/plugin.js";
 import { Catalog, scan } from "../design/catalog.js";
 import { DIR, LIMITS, digest, readSettings, writeSettings } from "../design/compose.js";
-import { compose, loadCatalog, search, show } from "../design/tools.js";
+import { compose, loadCatalog, search, show, withWorkspace } from "../design/tools.js";
+import { create } from "../design/create.js";
 
 /** A collections API of the SDK over maps of path to text, or to bytes. */
 function collections(all) {
@@ -46,6 +47,17 @@ function workspace(files = {}) {
       if (path in files && !read.has(path)) throw Object.assign(new Error(`${path} a changé.`), { code: "stale" });
       files[path] = content;
       read.add(path);
+    },
+    async list(dir) {
+      const prefix = `${dir}/`;
+      const names = new Map();
+      for (const path of Object.keys(files)) {
+        if (!path.startsWith(prefix)) continue;
+        const [name, ...rest] = path.slice(prefix.length).split("/");
+        names.set(name, rest.length ? { name, dir: true, size: 0 } : { name, dir: false, size: files[path].length });
+      }
+      if (names.size === 0) throw Object.assign(new Error(`${dir} n'existe pas.`), { code: "not_found" });
+      return [...names.values()];
     },
   };
 }
@@ -306,4 +318,40 @@ test("design_use names what an earlier use left, and writes nothing when it fail
   const out = await compose(state, ws, { plugin: "rapport-annuel", brief: "B", inputs: { organisation: "x" } }, "en");
   assert.match(out, /file\(s\) of an earlier use are still under \.design\/ and are not part of this brief, do not read them: .*\.design\/skills\/charts\/SKILL\.md/);
   assert.ok(!JSON.parse(ws.files[`${DIR}/manifest.json`]).files["skills/charts/SKILL.md"]);
+});
+
+test("design_create writes a reference and a brief, and the new design system joins the catalogue", async () => {
+  const ws = workspace({ "Charte.pdf": "%PDF" });
+  const state = await withWorkspace(await loadCatalog(collections({ opendesign: openDesign })), ws);
+  await assert.rejects(create(state, ws, { id: "Cadoles SA" }), /id must be/);
+
+  const out = await create(state, ws, { id: "cadoles", name: "Cadoles", brief: "Le design system des applications web de Cadoles, d'après la charte." });
+  assert.match(out, /^Wrote \d+ files under \.design\/\. This is \.design\/BRIEF\.md: follow it now\./);
+  assert.match(out, /Task: create the design system Cadoles \(cadoles\), in `design-systems\/cadoles\/`\./);
+  assert.match(out, /Read a PDF with pdf_read/);
+  assert.match(out, /`\.design\/reference\/` holds one of them, linear-app/);
+  assert.match(out, /check the result against `\.design\/craft\/color\.md`, `\.design\/craft\/typography\.md`/);
+  assert.equal(ws.files[`${DIR}/reference/tokens.css`], ":root { --bg: #0f0f10; --accent: #5e6ad2; }");
+  assert.ok(!(`${DIR}/reference/preview/colors.html` in ws.files));
+  assert.equal(JSON.parse(ws.files[`${DIR}/manifest.json`]).design_system, "cadoles");
+
+  // The agent writes it: the catalogue holds it, first, and design_use takes it.
+  ws.files["design-systems/cadoles/DESIGN.md"] = "# Cadoles\n\n> Category: Brand\n> Bleu nuit et orange.\n";
+  ws.files["design-systems/cadoles/tokens.css"] = ":root { --color-primary: #142e3d; --color-accent: #ff944c; }";
+  ws.files["design-systems/linear-app/DESIGN.md"] = "# Linear, the user's\n";
+  ws.files["design-systems/notes/SKILL.md"] = skill("notes", "Not a design system.");
+  const again = await withWorkspace(await loadCatalog(collections({ opendesign: openDesign })), ws);
+  assert.equal(again.catalog.indexes[0].source, "workspace");
+  assert.deepEqual(again.catalog.indexes[0].plugins.map((p) => p.id).sort(), ["cadoles", "linear-app"]);
+  assert.match(search(again, { kind: "design-system" }), /- cadoles \[design system\] Cadoles/);
+  assert.equal(again.catalog.designSystem("linear-app").source, "workspace");
+
+  const used = await compose(again, ws, { plugin: "dashboard", design_system: "cadoles", brief: "Ventes", inputs: { topic: "ventes" } }, "fr");
+  assert.match(used, /Design system: cadoles\./);
+  assert.equal(ws.files[`${DIR}/design-system/tokens.css`], ":root { --color-primary: #142e3d; --color-accent: #ff944c; }");
+  assert.match(used, /file\(s\) of an earlier use are still under \.design\/.*\.design\/reference\/DESIGN\.md/);
+
+  // Without a workspace design system, nothing is added.
+  const bare = await withWorkspace(await loadCatalog(collections({ opendesign: openDesign })), workspace());
+  assert.ok(bare.catalog.indexes.every((index) => index.source !== "workspace"));
 });

@@ -1,11 +1,18 @@
 {
   "id": "design",
   "name": "Design",
-  "description": "Donne à l'agent des méthodes de design (pages, tableaux de bord, prototypes, présentations) et des design systems, lus dans les collections de type « design » de l'instance. L'agent choisit une méthode, l'extension en écrit le brief dans .design/, et un panneau permet de choisir le design system du workspace.",
-  "version": "1.0.0",
+  "description": "Donne à l'agent des méthodes de design (pages, tableaux de bord, prototypes, présentations) et des design systems, lus dans les collections de type « design » de l'instance. L'agent choisit une méthode, l'extension en écrit le brief dans .design/, et un panneau permet de choisir le design system du workspace. L'agent peut aussi créer un design system pour le workspace, à partir d'une charte par exemple.",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
-  "capabilities": ["tools", "panels", "files.read", "files.write", "collections.read", "context"],
+  "capabilities": [
+    "tools",
+    "panels",
+    "files.read",
+    "files.write",
+    "collections.read",
+    "context"
+  ],
   "contributions": {
     "tools": [
       {
@@ -16,11 +23,36 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "query": { "type": "string", "maxLength": 200, "description": "Words to look for in the ids, titles, tags and descriptions, in English. Every word must match. Leave empty to list everything." },
-            "kind": { "type": "string", "enum": ["plugin", "design-system"], "description": "Only plugins, or only design systems. Both when omitted." },
-            "mode": { "type": "string", "maxLength": 40, "description": "Only the plugins of this mode: prototype, deck, live-artifact." },
-            "tag": { "type": "string", "maxLength": 60, "description": "Only the entries with this exact tag." },
-            "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "How many matches to return. 20 by default." }
+            "query": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Words to look for in the ids, titles, tags and descriptions, in English. Every word must match. Leave empty to list everything."
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "plugin",
+                "design-system"
+              ],
+              "description": "Only plugins, or only design systems. Both when omitted."
+            },
+            "mode": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "Only the plugins of this mode: prototype, deck, live-artifact."
+            },
+            "tag": {
+              "type": "string",
+              "maxLength": 60,
+              "description": "Only the entries with this exact tag."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "description": "How many matches to return. 20 by default."
+            }
           }
         }
       },
@@ -30,10 +62,17 @@
         "description": "Describe one design plugin or design system: its licence, what it is for, the inputs it takes and its steps. Call it when design_search leaves a doubt between two plugins.",
         "parameters": {
           "type": "object",
-          "required": ["id"],
+          "required": [
+            "id"
+          ],
           "additionalProperties": false,
           "properties": {
-            "id": { "type": "string", "minLength": 1, "maxLength": 120, "description": "The id of the plugin or of the design system, as design_search gives it." }
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "The id of the plugin or of the design system, as design_search gives it."
+            }
           }
         }
       },
@@ -43,20 +82,100 @@
         "description": "Start a design work with a plugin. Writes the plugin's method, the design system and the craft rules under .design/ in the workspace, and returns the brief (.design/BRIEF.md) to follow: the request, the method to read, the steps and the deliverable. Follow the brief right after the call. Calling it again replaces the brief and the files of the same path; the result names the files an earlier call left behind, which are not to be read.",
         "parameters": {
           "type": "object",
-          "required": ["plugin"],
+          "required": [
+            "plugin"
+          ],
           "additionalProperties": false,
           "properties": {
-            "plugin": { "type": "string", "minLength": 1, "maxLength": 120, "description": "The id of the plugin, as design_search gives it." },
-            "brief": { "type": "string", "maxLength": 4000, "description": "What the user asked for, in their words and with every detail they gave." },
-            "design_system": { "type": "string", "maxLength": 120, "description": "The id of a design system. Omit it to use the one chosen for the workspace, if any. \"none\" for no design system." },
-            "inputs": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] }, "description": "Values of the inputs the plugin takes, by name, as design_show lists them." },
-            "craft": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 60 }, "description": "Craft rules to add to those the plugin asks for, by name." },
-            "force": { "type": "boolean", "description": "Replace the files of .design/ the user changed. Only after the user agreed." }
+            "plugin": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "The id of the plugin, as design_search gives it."
+            },
+            "brief": {
+              "type": "string",
+              "maxLength": 4000,
+              "description": "What the user asked for, in their words and with every detail they gave."
+            },
+            "design_system": {
+              "type": "string",
+              "maxLength": 120,
+              "description": "The id of a design system. Omit it to use the one chosen for the workspace, if any. \"none\" for no design system."
+            },
+            "inputs": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "Values of the inputs the plugin takes, by name, as design_show lists them."
+            },
+            "craft": {
+              "type": "array",
+              "maxItems": 12,
+              "items": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "description": "Craft rules to add to those the plugin asks for, by name."
+            },
+            "force": {
+              "type": "boolean",
+              "description": "Replace the files of .design/ the user changed. Only after the user agreed."
+            }
+          }
+        }
+      },
+      {
+        "name": "create",
+        "kind": "local",
+        "description": "Start a design system of the workspace, or rework one: when the user asks to create, adapt or extract a design system, a theme, a style guide or a UI kit, from a brand charter, a PDF or a description. Writes a reference design system and the craft rules under .design/, and returns the brief to follow (.design/BRIEF.md). The design system is written under design-systems/<id>/, and then serves design_use like the design systems of the collections.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "description": "The name of the design system as a key, such as \"cadoles\": its directory under design-systems/."
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 120,
+              "description": "Its name as people write it, such as \"Cadoles\"."
+            },
+            "brief": {
+              "type": "string",
+              "maxLength": 4000,
+              "description": "What the user asks, in their words: what the design system serves, its sources, what to keep."
+            },
+            "reference": {
+              "type": "string",
+              "maxLength": 120,
+              "description": "A design system of the catalogue whose format to follow. The design system of the workspace, or one with tokens and components, by default."
+            },
+            "force": {
+              "type": "boolean",
+              "description": "Replace the files of .design/ the user changed."
+            }
           }
         }
       }
     ],
-    "panels": [{ "id": "gallery", "title": "Design", "slot": "side" }],
-    "instructions": "You can build designed deliverables with the design tools: web pages, landing pages, dashboards, reports, prototypes, slide decks.\n\nWhen the user asks for one, or asks to restyle one:\n1. Call design_search with a few English words that describe the deliverable, and pick the plugin that fits. Call design_show when two plugins seem to fit.\n2. Call design_use with the plugin and the user's request as brief. Pass a design system only when the user named one or asked for a style one matches; otherwise the one chosen for the workspace applies.\n3. Follow the brief design_use returns. Read the files it names under .design/ with read_file when a step asks for them, not all at once.\n\nWrite the deliverable at the root of the workspace, never under .design/. Do not edit the files of .design/: they are replaced at the next design_use.\n\nThe preview of the workspace has no network: load no font, script, stylesheet or image from another site.\n\nFor a small change to a page that already exists, edit the page directly: the tools are for starting a deliverable or redoing its design."
+    "panels": [
+      {
+        "id": "gallery",
+        "title": "Design",
+        "slot": "side"
+      }
+    ],
+    "instructions": "You can build designed deliverables with the design tools: web pages, landing pages, dashboards, reports, prototypes, slide decks.\n\nWhen the user asks for one, or asks to restyle one:\n1. Call design_search with a few English words that describe the deliverable, and pick the plugin that fits. Call design_show when two plugins seem to fit.\n2. Call design_use with the plugin and the user's request as brief. Pass a design system only when the user named one or asked for a style one matches; otherwise the one chosen for the workspace applies.\n3. Follow the brief design_use returns. Read the files it names under .design/ with read_file when a step asks for them, not all at once.\n\nWhen the user asks to create, adapt or extract a design system, a theme, a style guide or a UI kit, for example from a brand charter, call design_create instead, then follow its brief. The design systems of the workspace live under design-systems/<id>/ and design_use takes them like the others.\n\nWrite the deliverable at the root of the workspace, never under .design/. Do not edit the files of .design/: they are replaced at the next design_use or design_create.\n\nThe preview of the workspace has no network: load no font, script, stylesheet or image from another site.\n\nFor a small change to a page that already exists, edit the page directly: the tools are for starting a deliverable or redoing its design."
   }
 }

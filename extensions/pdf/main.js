@@ -9,6 +9,7 @@ import { fatal, h, mount } from "./dom.js";
 // uses on this thread instead of starting a Worker.
 import "./pdfjs/pdf.worker.min.mjs";
 import * as pdfjs from "./pdfjs/pdf.min.mjs";
+import { readPdf } from "./read.js";
 
 const root = /** @type {HTMLElement} */ (document.getElementById("root"));
 
@@ -496,6 +497,29 @@ function start(lightness) {
     goTo(current, false);
     for (const p of pages) observer.observe(p.el);
   }
+
+  // pdf_read: the text and the colours of a PDF, for the agent. It runs in
+  // the hidden frame of the extension.
+  lightness.registerTool("read", async (args) => {
+    const file = String(args?.path ?? "").replace(/^\/+/, "");
+    if (!/\.pdf$/i.test(file)) throw new Error("path must name a .pdf file of the workspace");
+    let bytes;
+    try {
+      bytes = await lightness.files.readBytes(file);
+    } catch (err) {
+      const e = /** @type {any} */ (err);
+      if (e?.code === "too_large") throw new Error(`${file} is over 16 MiB: it cannot be read here`);
+      throw err;
+    }
+    try {
+      return await readPdf(pdfjs, bytes, { path: file, pages: args?.pages, colors: args?.colors }, OPTIONS);
+    } catch (err) {
+      const e = /** @type {any} */ (err);
+      if (e?.name === "PasswordException") throw new Error(`${file} is protected by a password`);
+      if (e?.name === "InvalidPDFException") throw new Error(`${file} is not a readable PDF`);
+      throw err;
+    }
+  });
 
   // The host waits for the first view a few seconds only: a long document
   // says it is loading, and shows itself when ready.

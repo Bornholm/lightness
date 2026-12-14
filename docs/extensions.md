@@ -60,7 +60,7 @@ An extension gets only the capabilities that the administrator approved. The app
 
 ## Built-in extensions
 
-The server ships three extensions. `pdf` is a PDF reader, `html` previews HTML pages, and `memory` gives the agent a memory. At each start, the server installs the version carried by the binary and approves its capabilities. These extensions work with no action from the administrator.
+The server ships three extensions. `pdf` is a PDF reader, `html` previews HTML pages, and `memory` gives the agent a memory. `pdf` also gives the agent `pdf_read`, which returns the text of the pages of a PDF and the colours its shapes and its text use, most used first: `read_file` and the shell read text only. A long document takes several calls, by ranges of pages. At each start, the server installs the version carried by the binary and approves its capabilities. These extensions work with no action from the administrator.
 
 A role uses them without naming them in its policy. You have three ways to remove them.
 
@@ -86,7 +86,9 @@ printf 'name: OpenDesign\nkind: design\n' > "$LIGHTNESS_DEFINITIONS_DIR/collecti
 
 Then synchronize the definitions, turn the collection on and allow it in the policy of the roles, family "Collections". Each plugin and each design system keeps its own licence, which `design_show` gives.
 
-The agent gets three tools. `design_search` lists the plugins and the design systems that match words. `design_show` describes one. `design_use` writes the method of a plugin, the design system and the craft rules under `.design/` in the workspace, and returns the brief the agent follows, `.design/BRIEF.md`. The agent writes the deliverable at the root of the workspace, and the HTML preview shows it.
+The agent gets four tools. `design_search` lists the plugins and the design systems that match words. `design_show` describes one. `design_use` writes the method of a plugin, the design system and the craft rules under `.design/` in the workspace, and returns the brief the agent follows, `.design/BRIEF.md`. The agent writes the deliverable at the root of the workspace, and the HTML preview shows it.
+
+`design_create` starts a design system of the workspace, when the user asks for one, from a brand charter for example. It writes a design system of the collections as a reference of the format, and the craft rules, under `.design/`, and returns the brief: read the sources (`pdf_read` for a PDF), ask what they leave open, then write `DESIGN.md`, `tokens.css`, `components.html`, `manifest.json` and `USAGE.md` under `design-systems/<id>/`. The brief asks for the contrast ratios of the palette. Once written, the design system of the workspace joins the catalogue, ahead of the collections: `design_use` and the panel take it like the others.
 
 The panel "Design" lists the design systems and lets the person choose the one of the workspace, kept in `.design/settings.json`. `design_use` applies it unless the request names another.
 

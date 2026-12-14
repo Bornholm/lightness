@@ -266,7 +266,7 @@ function staged(plan, sources) {
  * Refuses to replace a file of .design/ the user changed since it was
  * written. Reading them also lets the host accept that they be replaced.
  */
-async function checkOwned(workspace, force) {
+export async function checkOwned(workspace, force) {
   const text = await readOptional(workspace, `${DIR}/${MANIFEST_FILE}`);
   if (text === null) return [];
   let previous;
@@ -333,6 +333,15 @@ export async function use(catalog, sources, workspace, entry, opts = {}) {
   if (skipped) plan.result.warnings.push(`${skipped} file(s) left out: images, fonts and other files that are not text, or text past ${LIMITS.fileChars >> 10} KiB`);
   if (left) plan.result.warnings.push(`${left} file(s) left out: the plugin and its context exceed what one use writes (${LIMITS.files} files, ${LIMITS.chars >> 20} MiB)`);
   if (!(`plugin/${entry.skill_path}` in manifest.files)) throw new Error(`the method of ${entry.id} (${entry.skill_path}) could not be read from its collection`);
+  plan.result.files = await writeOut(workspace, previous, manifest, writes, plan.result.brief, plan.result.warnings);
+  return plan.result;
+}
+
+/**
+ * Writes what a use chose, then its brief and its manifest, and returns the
+ * paths written. manifest.files already holds the digests of writes.
+ */
+export async function writeOut(workspace, previous, manifest, writes, brief, warnings) {
   for (const [dst, text] of writes) await writeFile(workspace, `${DIR}/${dst}`, text);
 
   // An extension deletes no file: what an earlier use wrote and this one
@@ -340,12 +349,11 @@ export async function use(catalog, sources, workspace, entry, opts = {}) {
   const stale = previous.filter((path) => !Object.hasOwn(manifest.files, path) && path !== BRIEF_FILE).sort();
   if (stale.length) {
     const named = stale.slice(0, 20).map((path) => `${DIR}/${path}`).join(", ");
-    plan.result.warnings.push(`${stale.length} file(s) of an earlier use are still under ${DIR}/ and are not part of this brief, do not read them: ${named}${stale.length > 20 ? ", …" : ""}`);
+    warnings.push(`${stale.length} file(s) of an earlier use are still under ${DIR}/ and are not part of this brief, do not read them: ${named}${stale.length > 20 ? ", …" : ""}`);
   }
 
-  await writeFile(workspace, `${DIR}/${BRIEF_FILE}`, plan.result.brief);
-  manifest.files[BRIEF_FILE] = digest(plan.result.brief);
+  await writeFile(workspace, `${DIR}/${BRIEF_FILE}`, brief);
+  manifest.files[BRIEF_FILE] = digest(brief);
   await writeFile(workspace, `${DIR}/${MANIFEST_FILE}`, JSON.stringify(manifest, null, 2) + "\n");
-  plan.result.files = Object.keys(manifest.files).sort().map((path) => `${DIR}/${path}`);
-  return plan.result;
+  return Object.keys(manifest.files).sort().map((path) => `${DIR}/${path}`);
 }

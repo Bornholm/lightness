@@ -89,6 +89,14 @@ test("PDF: an uploaded document shows page by page, without network (X-01)", asy
   await viewer.getByRole("button", { name: "Zoom avant" }).click();
   await expect(viewer.getByRole("button", { name: "Ajuster à la largeur" })).toHaveAttribute("aria-pressed", "false");
 
+  // The agent reads it with pdf_read, in the hidden frame of the extension.
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  await send(page, "donne-moi le texte du pdf");
+  await expect
+    .poll(async () => (await session(page, id)).messages.find((m: any) => m.role === "tool" && m.tool_name === "pdf_read")?.content ?? "")
+    .toMatch(/^doc\.pdf: 2 page\(s\)\.[\s\S]*## Page 1\n\nBonjour PDF[\s\S]*## Page 2\n\nSeconde page[\s\S]*## Colours/);
+  await turnDone(page, id);
+
   await accessible(page);
   // The file that is not text has no note asking to download it.
   await expect(page.getByText("Ce fichier n'est pas du texte")).toHaveCount(0);

@@ -1,6 +1,6 @@
 // What the agent's tools answer, as text. Kept apart from the page so that
 // it runs without one.
-import { Catalog, kindOf, scan } from "./catalog.js";
+import { Catalog, WORKSPACE, kindOf, scan } from "./catalog.js";
 import { NO_DESIGN_SYSTEM, readSettings, use } from "./compose.js";
 import { atomsOf, briefOf, isDesignSystem } from "./plugin.js";
 
@@ -32,12 +32,85 @@ export async function openSource(api, collection) {
   };
 }
 
+/** Where the design systems of a workspace live. */
+export const WORKSPACE_DIR = "design-systems";
+const MAX_WORKSPACE_FILES = 2000;
+
+/**
+ * Opens the design systems of the workspace, design-systems/<id>/, as a
+ * source of the catalogue. files is the files API of the SDK. Null when
+ * the workspace holds none.
+ */
+export async function openWorkspace(files) {
+  const listed = [];
+  const walk = async (dir, depth) => {
+    let entries;
+    try {
+      entries = await files.list(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (listed.length >= MAX_WORKSPACE_FILES || entry.name.startsWith(".")) continue;
+      const path = `${dir}/${entry.name}`;
+      if (entry.dir) {
+        if (depth < 3) await walk(path, depth + 1);
+      } else listed.push({ path, size: entry.size });
+    }
+  };
+  await walk(WORKSPACE_DIR, 0);
+  if (!listed.some((file) => /^design-systems\/[^/]+\/DESIGN\.md$/.test(file.path))) return null;
+  const known = new Set(listed.map((file) => file.path));
+  return {
+    key: WORKSPACE,
+    name: "Ce workspace",
+    files: listed,
+    async read(paths) {
+      const out = new Map();
+      for (const path of new Set(paths)) {
+        if (!known.has(path)) continue;
+        try {
+          out.set(path, await files.read(path));
+        } catch {
+          out.set(path, null);
+        }
+      }
+      return out;
+    },
+  };
+}
+
+/**
+ * Adds the design systems of the workspace, read now, to a catalogue of the
+ * collections. The collections are read once; the workspace changes.
+ */
+export async function withWorkspace(state, files) {
+  const source = await openWorkspace(files);
+  if (!source) return state;
+  let index;
+  try {
+    index = await scan(source);
+  } catch (err) {
+    index = { source: WORKSPACE, name: source.name, plugins: [], craft: [], frames: "", atoms: {}, skills: {}, problems: [String(err?.message ?? err)] };
+  }
+  // Only design systems come from the workspace: a SKILL.md there is the
+  // user's, not a method of this extension.
+  index.plugins = index.plugins.filter(isDesignSystem);
+  const sources = new Map(state.sources);
+  sources.set(WORKSPACE, source);
+  return { catalog: new Catalog([index, ...state.catalog.indexes.filter((i) => i.source !== WORKSPACE)]), sources };
+}
+
 /** Reads every design collection the person may read into one catalogue. */
 export async function loadCatalog(api) {
   const collections = (await api.list()).filter((collection) => collection.kind === KIND);
   const sources = new Map();
   const indexes = [];
   for (const collection of collections) {
+    if (collection.key === WORKSPACE) {
+      indexes.push({ source: `${WORKSPACE}-collection`, name: collection.name, plugins: [], craft: [], frames: "", atoms: {}, skills: {}, problems: [`the key "${WORKSPACE}" names the design systems of the workspace: give this collection another key`] });
+      continue;
+    }
     const source = await openSource(api, collection);
     sources.set(collection.key, source);
     // A collection that cannot be read does not hide the others.

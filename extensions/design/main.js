@@ -5,7 +5,8 @@
 // system of the workspace. The logic comes from eskiss.
 import { connect } from "./lightness-sdk.js";
 import { fatal, h, mount } from "./dom.js";
-import { compose, loadCatalog, search, show } from "./tools.js";
+import { compose, loadCatalog, search, show, withWorkspace } from "./tools.js";
+import { create } from "./create.js";
 import { readSettings, writeSettings } from "./compose.js";
 import { join } from "./plugin.js";
 
@@ -26,7 +27,9 @@ function catalog(lightness, refresh = false) {
       loading = null;
     });
   }
-  return loading;
+  // The collections are read once, the design systems of the workspace at
+  // each call: the agent writes them.
+  return loading.then((state) => withWorkspace(state, lightness.files));
 }
 
 function explain(err) {
@@ -181,6 +184,7 @@ if (root) {
       lightness.registerTool("search", (args) => answer(async () => search(await catalog(lightness), args ?? {})));
       lightness.registerTool("show", (args) => answer(async () => show(await catalog(lightness), args ?? {})));
       lightness.registerTool("use", (args) => answer(async () => compose(await catalog(lightness), lightness.files, args ?? {}, lang)));
+      lightness.registerTool("create", (args) => answer(async () => create(await catalog(lightness), lightness.files, args ?? {})));
       lightness.panel("gallery", () => showPanel(lightness));
     })
     .catch(fatal);

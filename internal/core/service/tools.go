@@ -64,7 +64,7 @@ func str(description string) map[string]any {
 var coreTools = []chat.ToolSpec{
 	{
 		Name:        "shell_exec",
-		Description: "Run a shell script in the workspace sandbox and return its output and exit code. The sandbox has the usual text commands (cat, grep, sed, sort, head, wc, find...) and no network. Exit code 124 means the script ran out of time, 127 that a command is unknown or not allowed.",
+		Description: shellDescription,
 		Parameters:  object(map[string]any{"script": str("The script to run. The working directory persists between calls.")}, "script"),
 	},
 	{
@@ -105,6 +105,38 @@ func runsModules(set policy.Set, restriction policy.Restriction) bool {
 
 	return !slices.Contains(deny, model.WasmCommand) && (allow == nil || slices.Contains(allow, model.WasmCommand))
 }
+
+// shellDescription says what the shell is, and names the commands the role
+// may run: a model that knows no list probes for one, call after call.
+func (c *Conversations) shellDescription(set policy.Set, restriction policy.Restriction) string {
+	if c.BaseCommands == nil {
+		return shellDescription
+	}
+
+	allow, deny := set.ShellCommands(restriction)
+
+	var names []string
+
+	for _, name := range c.BaseCommands() {
+		if !slices.Contains(deny, name) && (allow == nil || slices.Contains(allow, name)) {
+			names = append(names, name)
+		}
+	}
+
+	if len(names) == 0 {
+		return shellIntro + " No command is allowed to you, only the builtins of the shell (echo, printf, test, cd...)." + shellOutro
+	}
+
+	return shellIntro + " Its commands: " + strings.Join(names, ", ") + ", and the builtins of the shell (echo, printf, test, cd, read...). " +
+		"They are small implementations built into the shell: they take the common options, not every option of GNU, and no --help nor --version; help lists them. " +
+		"There is no /bin, /usr nor /proc, and command -v, which and type do not see these commands." + shellOutro
+}
+
+const (
+	shellIntro       = "Run a shell script in the workspace sandbox and return its output and exit code. The sandbox is not a Linux system and has no network."
+	shellOutro       = " Exit code 124 means the script ran out of time, 127 that a command is unknown or not allowed."
+	shellDescription = "Run a shell script in the workspace sandbox and return its output and exit code. The sandbox has the usual text commands (cat, grep, sed, sort, head, wc, find...) and no network." + shellOutro
+)
 
 // moduleHint completes the description of shell_exec with the commands the
 // administrator added as modules, and with the right to run a module held
@@ -193,7 +225,7 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 				return nil, err
 			}
 
-			spec.Description += hint
+			spec.Description = c.shellDescription(principal.Policies, restriction) + hint
 		}
 
 		tools = append(tools, Tool{Spec: spec, Side: model.ToolLocal})

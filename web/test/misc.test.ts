@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseInline, parseMarkdown, safeHref } from "../src/lib/markdown";
 import { readSSE } from "../src/lib/sse";
-import { clip, MAX_TOOL_OUTPUT } from "../src/lib/tools";
+import { binaryHint, clip, MAX_TOOL_OUTPUT } from "../src/lib/tools";
 import { checkPath } from "../src/lib/files";
 
 function stream(chunks: string[]): ReadableStream<Uint8Array> {
@@ -74,5 +74,14 @@ describe("checkPath", () => {
     expect(checkPath("../x")).toBeNull();
     expect(checkPath("/etc/passwd")).toBeNull();
     expect(checkPath("a//b")).toBeNull();
+  });
+});
+
+describe("binaryHint", () => {
+  it("sends a PDF to pdf_read and says the others cannot be read", () => {
+    expect(binaryHint("read_file", "read_file /home/user/Charte graphique V03.pdf: not a UTF-8 text file")).toMatch(/read a PDF with pdf_read/);
+    expect(binaryHint("read_file", "read_file /home/user/logo.png: not a UTF-8 text file")).toMatch(/ask the user for a text version/);
+    expect(binaryHint("read_file", "read_file /home/user/a.txt: no such file")).toBe("");
+    expect(binaryHint("shell_exec", "not a UTF-8 text file")).toBe("");
   });
 });

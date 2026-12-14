@@ -21,14 +21,30 @@ func CommandTaken(name string) bool {
 		return true
 	}
 
+	load()
+
+	// Without the list, every name counts as taken: a refusal is better
+	// than a module that does not start.
+	return commands == nil || commands.Has(name)
+}
+
+// Commands returns the sorted names of the commands of the shell, without
+// its builtins: the same hardness runs in the browser.
+func Commands() []string {
+	load()
+
+	if commands == nil {
+		return nil
+	}
+
+	return commands.Commands()
+}
+
+func load() {
 	commandsOnce.Do(func() {
 		session, err := api.NewSession(api.Options{FS: vfs.NewMemory(vfs.MemoryOptions{})})
 		if err == nil {
 			commands = session.Shell()
 		}
 	})
-
-	// Without the list, every name counts as taken: a refusal is better
-	// than a module that does not start.
-	return commands == nil || commands.Has(name)
 }

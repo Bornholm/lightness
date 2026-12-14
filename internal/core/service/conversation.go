@@ -77,6 +77,9 @@ type Conversations struct {
 	// CommandTaken tells whether a name is a command of the shell itself:
 	// a source of server tools by that name is not offered to the shell.
 	CommandTaken func(name string) bool
+	// BaseCommands lists the commands of the shell itself, for the
+	// description of shell_exec. Nil, the description stays general.
+	BaseCommands func() []string
 	// Summarizers are tried in order before the native strategy.
 	Summarizers []Summarizer
 	Now         func() time.Time

@@ -104,7 +104,7 @@ export async function runLocalTool(shell: Shell, name: string, argumentsJSON: st
         crashed: true,
       };
     }
-    return { content: `error: ${(err as Error).message}`, status: "error" };
+    return { content: `error: ${(err as Error).message}${binaryHint(name, (err as Error).message)}`, status: "error" };
   }
 
   switch (name) {
@@ -122,6 +122,18 @@ export async function runLocalTool(shell: Shell, name: string, argumentsJSON: st
       return { content: clip(lines.join("\n") || "(empty directory)"), status: "ok" };
     }
   }
+}
+
+/**
+ * What to do with a file read_file cannot read: a model told only that a
+ * PDF is not text sets out to decode it with the shell.
+ */
+export function binaryHint(name: string, message: string): string {
+  if (name !== "read_file" || !/not a UTF-8 text file/.test(message)) return "";
+  const pdf = /\.pdf$/i.test(message.split(":").slice(0, -1).join(":").trim());
+  return pdf
+    ? ". read_file and the shell read text only: read a PDF with pdf_read, if you have it."
+    : ". read_file and the shell read text only, and have no tool to decode this file: ask the user for a text version.";
 }
 
 /** True for an error of the module itself rather than its answer. */

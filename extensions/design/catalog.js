@@ -5,6 +5,8 @@ import { parseYaml } from "./yaml.js";
 import { DESIGN_FILE, PLUGIN_FILES, SKILL_FILE, base, clean, isDesignSystem, join, readPlugin, support } from "./plugin.js";
 
 export const INDEX_FILE = "eskiss-index.yaml";
+/** The source of the design systems the workspace holds, under design-systems/. */
+export const WORKSPACE = "workspace";
 
 const hiddenPart = (path) => path.split("/").some((part) => part === "node_modules" || part.startsWith("."));
 
@@ -243,11 +245,13 @@ export class Catalog {
   }
 
   designSystem(id, prefer = "") {
-    if (prefer !== "" && !id.includes("/")) {
+    // The design systems of the workspace come first: they are the user's.
+    for (const source of id.includes("/") ? [] : [WORKSPACE, prefer]) {
+      if (source === "" || !this.index(source)) continue;
       try {
-        return this.find(`${prefer}/${id}`, isDesignSystem, "design system");
+        return this.find(`${source}/${id}`, isDesignSystem, "design system");
       } catch {
-        // Not in the preferred collection: look in all of them.
+        // Not there: look further.
       }
     }
     return this.find(id, isDesignSystem, "design system");

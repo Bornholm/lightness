@@ -324,6 +324,10 @@ export function readPlugin(dir, files, names) {
     const { category, summary } = designSummary(files.get(DESIGN_FILE) ?? "");
     if (category !== "") plugin.category = category;
     if (plugin.description === "") plugin.description = summary;
+    // Without a manifest, the title of DESIGN.md names it, less the
+    // "Design System Inspired by" OpenDesign puts before some.
+    const heading = /^#\s+(.+)$/m.exec(files.get(DESIGN_FILE) ?? "")?.[1].trim() ?? "";
+    if (plugin.title === "" && heading !== "") plugin.title = heading.replace(/^design system (inspired by|for)\s+/i, "");
     plugin.look = readLook(plugin.look, has, names);
   }
   if (plugin.id === "") plugin.id = name;

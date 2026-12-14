@@ -1,12 +1,59 @@
 {
   "id": "pdf",
   "name": "Lecteur PDF",
-  "description": "Affiche les fichiers PDF du workspace dans l'éditeur, page par page, avec zoom et texte sélectionnable. Embarque pdf.js et n'utilise aucun réseau.",
-  "version": "1.0.0",
+  "description": "Affiche les fichiers PDF du workspace dans l'éditeur, page par page, avec zoom et texte sélectionnable, et en donne le texte et les couleurs à l'agent. Embarque pdf.js et n'utilise aucun réseau.",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
-  "capabilities": ["viewers", "files.read"],
+  "capabilities": [
+    "viewers",
+    "files.read",
+    "tools",
+    "context"
+  ],
   "contributions": {
-    "viewers": [{ "id": "pdf", "title": "PDF", "suffixes": [".pdf"] }]
+    "viewers": [
+      {
+        "id": "pdf",
+        "title": "PDF",
+        "suffixes": [
+          ".pdf"
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "read",
+        "kind": "local",
+        "description": "Read a PDF file of the workspace: the text of its pages, then the colours its shapes and its text use (hex, most used first), and the pages that hold images. read_file and the shell cannot read a PDF: use this. A long document is read in several calls with pages.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "description": "The path of the PDF in the workspace, as list_dir gives it."
+            },
+            "pages": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[0-9 ,-]*$",
+              "description": "The pages to read, such as \"1-3,5\" or \"4-\". Every page when empty."
+            },
+            "colors": {
+              "type": "boolean",
+              "default": true,
+              "description": "List the colours too. False reads the text only, faster."
+            }
+          }
+        }
+      }
+    ],
+    "instructions": "To read a PDF of the workspace, call pdf_read: it gives the text of the pages and the colours the document uses. read_file and the shell cannot read PDF files, do not try to decode one by hand."
   }
 }

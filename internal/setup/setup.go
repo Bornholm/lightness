@@ -295,6 +295,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		ServerTools:  []service.ServerTool{service.LoadSkillTool{Skills: skills}},
 		MCP:          mcp,
 		CommandTaken: sandbox.CommandTaken,
+		BaseCommands: sandbox.Commands,
 		Modules:      modules,
 	}
 

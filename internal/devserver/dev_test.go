@@ -110,6 +110,7 @@ var demos = []struct {
 	}},
 	{"notation", "rating_ask", map[string]any{"question": "Ce résumé vous convient-il ?", "low": "Pas du tout", "high": "Tout à fait"}},
 	{"sonde", "probe_check", map[string]any{}},
+	{"texte du pdf", "pdf_read", map[string]any{"path": "doc.pdf"}},
 	{"catalogue design", "design_search", map[string]any{"query": "dashboard"}},
 	{"brief design", "design_use", map[string]any{"plugin": "dashboard", "brief": "Suivi des ventes", "inputs": map[string]any{"topic": "ventes"}}},
 	{"souvenir", "memory_recall", map[string]any{"query": "déploiement en production", "limit": 1}},
