@@ -1,6 +1,8 @@
 package definitions_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/definitions"
 	"github.com/bornholm/lightness/internal/sandbox"
@@ -251,5 +254,86 @@ func TestExport(t *testing.T) {
 
 	if _, err := definitions.Export(ctx, store, out); err == nil {
 		t.Errorf("an export into a directory that is not empty was accepted")
+	}
+}
+
+// flaky fails the publication of the skills while broken is set.
+type flaky struct {
+	*gormstore.Store
+
+	broken bool
+}
+
+func (f *flaky) PublishSkill(ctx context.Context, skill *model.Skill) error {
+	if f.broken {
+		return errors.New("the database is away")
+	}
+
+	return f.Store.PublishSkill(ctx, skill)
+}
+
+// A publication that fails is tried again at the next synchronization, and
+// what it publishes then is still turned off. A skill that is turned off is
+// loaded neither by its key nor by a version.
+func TestSync_FailedPublication(t *testing.T) {
+	syncer, store, dir := setup(t)
+	ctx := t.Context()
+
+	tree(t, dir)
+
+	failing := &flaky{Store: store, broken: true}
+	syncer.Store = failing
+
+	if _, err := syncer.Sync(ctx); err == nil {
+		t.Fatalf("a failed publication was reported as applied")
+	}
+
+	if skills, err := store.ListSkills(ctx); err != nil || len(skills) != 0 {
+		t.Fatalf("unexpected skills after the failure: %+v %v", skills, err)
+	}
+
+	failing.broken = false
+
+	outcome, err := syncer.Sync(ctx)
+	if err != nil || !outcome.OK || !slices.Contains(outcome.Added, "skill charte") {
+		t.Fatalf("the failed publication was not tried again: %+v, %+v", outcome, err)
+	}
+
+	if skills, err := store.ListSkills(ctx); err != nil || len(skills) != 1 {
+		t.Fatalf("the skill was not published: %+v %v", skills, err)
+	}
+
+	disabled, err := store.DefinitionsDisabled(ctx, model.DefinitionSkill)
+	if err != nil || !disabled["charte"] {
+		t.Fatalf("the skill published at the second try is turned on: %v %v", disabled, err)
+	}
+
+	// The template, published before the failure, did not become one made
+	// by hand, which would be in use.
+	if disabled, err := store.DefinitionsDisabled(ctx, model.DefinitionTemplate); err != nil || !disabled["csv"] {
+		t.Errorf("the template published before the failure is turned on: %v %v", disabled, err)
+	}
+
+	// A new module is installed disabled.
+	if modules, err := store.ListShellModules(ctx); err != nil || len(modules) != 1 || modules[0].Enabled {
+		t.Errorf("unexpected modules: %+v %v", modules, err)
+	}
+
+	skills := &service.Skills{Store: store}
+
+	for _, id := range []string{"admin:charte", "admin:charte@1"} {
+		if _, err := skills.Load(ctx, &model.Workspace{}, model.Manifest{}, id); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("%s is loaded while turned off: %v", id, err)
+		}
+	}
+
+	if err := store.SetDefinitionEnabled(ctx, model.DefinitionSkill, "charte", true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	for _, id := range []string{"admin:charte", "admin:charte@1"} {
+		if content, err := skills.Load(ctx, &model.Workspace{}, model.Manifest{}, id); err != nil || content == "" {
+			t.Errorf("%s is not loaded once turned on: %v", id, err)
+		}
 	}
 }

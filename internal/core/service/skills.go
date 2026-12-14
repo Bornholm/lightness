@@ -213,7 +213,17 @@ func (s *Skills) Load(ctx context.Context, workspace *model.Workspace, manifest 
 				return "", errors.Wrapf(port.ErrNotFound, "skill %q", id)
 			}
 
-			skill, err = s.Store.GetSkill(ctx, key, version)
+			// A skill that is turned off is not loaded by a version
+			// either: its identifier is easy to guess.
+			var disabled map[string]bool
+
+			if disabled, err = s.Store.DefinitionsDisabled(ctx, model.DefinitionSkill); err == nil && disabled[key] {
+				err = errors.Wrapf(port.ErrNotFound, "skill %q", id)
+			}
+
+			if err == nil {
+				skill, err = s.Store.GetSkill(ctx, key, version)
+			}
 		} else {
 			skill, err = s.latest(ctx, key)
 		}

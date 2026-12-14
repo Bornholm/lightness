@@ -87,6 +87,19 @@ func TestDefinitionsCommands(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
+	// A check needs no database: it runs where there is only the directory.
+	t.Setenv("LIGHTNESS_STORAGE_DATABASE_DSN", filepath.Join(dir, "absent", "base.sqlite"))
+
+	if err := run([]string{"definitions", "check"}); err != nil {
+		t.Errorf("check without a database: %+v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "absent")); err == nil {
+		t.Errorf("check created a database")
+	}
+
+	t.Setenv("LIGHTNESS_STORAGE_DATABASE_DSN", dsn)
+
 	for _, action := range []string{"check", "sync"} {
 		if err := run([]string{"definitions", action}); err != nil {
 			t.Fatalf("%s: %+v", action, err)

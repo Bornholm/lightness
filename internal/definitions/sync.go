@@ -132,80 +132,100 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 	now := outcome.At
 	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}}
 
-	// record notes a definition of the directory, and tells whether it has
-	// to be published: it is new, or its content changed.
-	record := func(kind model.DefinitionKind, key, digest string) (publish, fresh bool, err error) {
+	// record notes a definition of the directory, and returns what to save
+	// once it is published: it is new, or its content changed. Nil when
+	// there is nothing to publish.
+	//
+	// A new definition is first saved without a digest, turned off unless
+	// it was in use. Its digest is saved by done, after the publication: a
+	// publication that fails is tried again at the next synchronization,
+	// and what it left behind is not taken for a definition made by hand.
+	record := func(kind model.DefinitionKind, key, digest string) (*model.Definition, error) {
 		entry, tracked := before[kind][key]
 		seen[kind][key] = entry
 
 		if tracked && entry.Digest == digest {
-			return false, false, nil
+			return nil, nil
 		}
 
 		label := string(kind) + " " + key
 
-		if tracked {
+		if tracked && entry.Digest != "" {
 			outcome.Updated = append(outcome.Updated, label)
 		} else {
 			outcome.Added = append(outcome.Added, label)
-			// Turned off until someone turns it on, unless it was in use.
-			entry = model.Definition{Kind: kind, Key: key, Enabled: legacy[kind][key]}
+		}
+
+		if !tracked {
+			entry = model.Definition{Kind: kind, Key: key, Enabled: legacy[kind][key], SyncedAt: now}
+			if err := s.Store.SaveDefinition(ctx, &entry); err != nil {
+				return nil, errors.WithStack(err)
+			}
 		}
 
 		entry.Digest, entry.SyncedAt = digest, now
 
-		return true, !tracked && !legacy[kind][key], errors.WithStack(s.Store.SaveDefinition(ctx, &entry))
+		return &entry, nil
+	}
+
+	done := func(entry *model.Definition) error {
+		return errors.WithStack(s.Store.SaveDefinition(ctx, entry))
 	}
 
 	for _, template := range tree.Templates {
-		publish, _, err := record(model.DefinitionTemplate, template.Key, template.Digest)
+		entry, err := record(model.DefinitionTemplate, template.Key, template.Digest)
 		if err != nil {
 			return err
 		}
 
-		if publish {
+		if entry != nil {
 			published := &model.WorkspaceTemplate{Key: template.Key, Name: template.Name, Spec: template.Spec, UpdatedAt: now, PublishedAt: &now}
 			if err := s.Store.PublishTemplate(ctx, published); err != nil {
 				return errors.WithStack(err)
+			}
+
+			if err := done(entry); err != nil {
+				return err
 			}
 		}
 	}
 
 	for _, skill := range tree.Skills {
-		publish, _, err := record(model.DefinitionSkill, skill.Key, skill.Digest)
+		entry, err := record(model.DefinitionSkill, skill.Key, skill.Digest)
 		if err != nil {
 			return err
 		}
 
-		if publish {
+		if entry != nil {
 			published := &model.Skill{Key: skill.Key, Name: skill.Name, Description: skill.Description, Content: skill.Content, PublishedAt: now}
 			if err := s.Store.PublishSkill(ctx, published); err != nil {
 				return errors.WithStack(err)
+			}
+
+			if err := done(entry); err != nil {
+				return err
 			}
 		}
 	}
 
 	for _, module := range tree.Modules {
-		publish, fresh, err := record(model.DefinitionModule, module.Name, module.Digest)
+		entry, err := record(model.DefinitionModule, module.Name, module.Digest)
 		if err != nil {
 			return err
 		}
 
-		if !publish {
+		if entry == nil {
 			continue
 		}
 
+		// A new module is installed disabled, and one that is replaced
+		// keeps its state: the module itself holds whether it is enabled.
 		if _, err := s.Modules.Install(ctx, module.Name, module.Description, module.Code); err != nil {
 			return errors.WithStack(err)
 		}
 
-		// A module is code that runs in the browser of the users: a new
-		// one waits for an administrator. The module itself holds whether
-		// it is enabled.
-		if fresh {
-			if err := s.Modules.SetEnabled(ctx, module.Name, false); err != nil {
-				return errors.WithStack(err)
-			}
+		if err := done(entry); err != nil {
+			return err
 		}
 	}
 

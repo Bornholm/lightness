@@ -427,7 +427,7 @@ description: La charte de rédaction de la maison.
 Écrire court.
 ```
 
-The server applies the directory when it starts. After a pull, apply it with "Synchroniser maintenant" on the page **Définitions** of the administration, or with `lightness definitions sync`, which can run while the server does. `lightness definitions check` reads the directory and reports what is wrong without changing anything: run it in the continuous integration of the repository.
+The server applies the directory when it starts. After a pull, apply it with "Synchroniser maintenant" on the page **Définitions** of the administration, or with `lightness definitions sync`, which can run while the server does. `lightness definitions check` reads the directory and reports what is wrong without changing anything and without opening the database: run it in the continuous integration of the repository.
 
 - Nothing is applied while one definition is wrong. The page and the command name the file and the reason. A server that starts on a wrong directory keeps what it had and logs the problems.
 - A definition that is new or whose files changed is published as a new version. One that did not change is left alone.

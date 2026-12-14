@@ -62,8 +62,9 @@ func (m *ShellModules) List(ctx context.Context) ([]model.ShellModule, error) {
 }
 
 // Install adds a module to the catalogue, or replaces the code and the
-// description of the one of that name. A new module starts enabled; a
-// replaced one keeps its state.
+// description of the one of that name. A new module starts disabled, for
+// an administrator to enable: it is code that runs in the browser of the
+// users. A replaced one keeps its state.
 func (m *ShellModules) Install(ctx context.Context, name, description string, code []byte) (*model.ShellModule, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 
@@ -75,7 +76,7 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 	now := m.now()
 	module := &model.ShellModule{
 		Name: name, Description: description, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(code)),
-		Enabled: true, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
 	}
 
 	switch err := m.Store.SaveShellModule(ctx, module, code, model.MaxShellModules); {

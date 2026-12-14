@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/config"
 	"github.com/bornholm/lightness/internal/core/model"
@@ -346,22 +345,10 @@ func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
 	return nil
 }
 
-// syncer builds what reads the directory of definitions, on the database of
-// the configuration.
-func syncer(conf *config.Config) (*definitions.Syncer, func(), error) {
-	store, _, err := setup.Maintenance(conf)
-	if err != nil {
-		return nil, nil, errors.WithStack(err)
-	}
-
-	modules := &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}
-
-	return &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules}, func() { _ = store.Close() }, nil
-}
-
 // runDefinitions checks the directory of definitions and, with apply,
 // applies it as the server does at start. The server may be running: the
-// next workspace opened sees the change.
+// next workspace opened sees the change. A check alone opens no database:
+// it runs where there is only the directory, as in continuous integration.
 func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error {
 	if conf.DefinitionsDir == "" {
 		fmt.Fprintf(os.Stderr, "La variable %sDEFINITIONS_DIR ne désigne aucun dossier.\n", config.Prefix)
@@ -369,14 +356,10 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 		return errUsage
 	}
 
-	s, done, err := syncer(conf)
-	if err != nil {
-		return err
-	}
-	defer done()
-
 	if !apply {
-		tree, problems, err := s.Check()
+		checker := &definitions.Syncer{Dir: conf.DefinitionsDir, Modules: &service.ShellModules{CommandTaken: sandbox.CommandTaken}}
+
+		tree, problems, err := checker.Check()
 		if err != nil {
 			return errors.WithStack(err)
 		}
@@ -392,25 +375,44 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 		return nil
 	}
 
-	outcome, err := s.Sync(ctx)
+	store, _, err := setup.Maintenance(conf)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
+	defer func() { _ = store.Close() }()
+
+	s := &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}}
+
+	audit := func(status string) {
+		_ = store.AppendAudit(ctx, &model.AuditEntry{
+			Actor: "cli", Action: "definitions.sync", Target: conf.DefinitionsDir,
+			Decision: "allowed", Status: status, StartedAt: time.Now(),
+		})
+	}
+
+	outcome, err := s.Sync(ctx)
+	if err != nil {
+		audit("error")
+
+		return errors.WithStack(err)
+	}
+
 	if !outcome.OK {
+		audit("refused")
 		printProblems(outcome.Problems)
 
 		return errProblems
 	}
 
-	_ = s.Store.(*gormstore.Store).AppendAudit(ctx, &model.AuditEntry{
-		Actor: "cli", Action: "definitions.sync", Target: conf.DefinitionsDir,
-		Decision: "allowed", Status: "ok", StartedAt: time.Now(),
-	})
+	audit("ok")
 
-	for label, names := range map[string][]string{"ajouté": outcome.Added, "mis à jour": outcome.Updated, "retiré": outcome.Removed} {
-		for _, name := range names {
-			fmt.Fprintf(os.Stdout, "%s : %s\n", label, name)
+	for _, group := range []struct {
+		label string
+		names []string
+	}{{"ajouté", outcome.Added}, {"mis à jour", outcome.Updated}, {"retiré", outcome.Removed}} {
+		for _, name := range group.names {
+			fmt.Fprintf(os.Stdout, "%s : %s\n", group.label, name)
 		}
 	}
 
