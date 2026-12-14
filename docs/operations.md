@@ -277,6 +277,16 @@ Affiliation rules decide who gets in, and with which role. You manage them in `/
 
 The administrator edits a draft, simulates it on an address, then publishes it. When a deny rule hides a lower rule that would have granted access, the simulation flags it. A published version also applies to open sessions, from their next request. Each protected request re-evaluates affiliation and policies.
 
+## Users
+
+The page `/admin/users` lists everyone who signed in at least once. For each account it shows the role the affiliation rules give it now, the first and the last sign-in, the last visit, how many workspaces it has and how many it created, the size of those it has, and the date one of them last changed. The last visit is kept to five minutes. The search filters on the name and the email address.
+
+"Bloquer" closes the sessions of an account at once and refuses its next sign-ins, whatever the affiliation rules say. The person lands on the sign-in page with a message that says the account is blocked. Their workspaces, files and conversations stay as they are, and "Débloquer" gives the access back. A refused sign-in does not change the dates of the account. The audit log records both actions as `user.block` and `user.unblock`, with the identifier of the account, which the page shows under the address.
+
+An administrator cannot block their own account. A bootstrap administrator of `LIGHTNESS_BOOTSTRAP_ADMINS` cannot be blocked either: remove the address from the configuration first.
+
+Blocking acts on one account of one identity provider. To keep a whole domain or an address out, use the affiliation rules.
+
 ## Roles and policies
 
 You create roles in `/admin/policies`. A role ID is made of lowercase letters, digits, `-` and `_`. Deleting a role does not fix the affiliation rules that point to it.

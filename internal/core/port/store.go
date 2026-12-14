@@ -24,9 +24,22 @@ var (
 // IdentityStore persists users and their sessions.
 type IdentityStore interface {
 	// UpsertUser finds the user of an identity by issuer and subject, or
-	// creates it, and refreshes the email and display name.
+	// creates it, and refreshes the email, the display name and the date of
+	// the last sign-in. A blocked user is returned as it is: a refused
+	// sign-in changes nothing.
 	UpsertUser(ctx context.Context, identity model.Identity, now time.Time) (*model.User, error)
 	GetUser(ctx context.Context, id string) (*model.User, error)
+	// ListUsers returns everyone who signed in at least once, the last
+	// sign-in first.
+	ListUsers(ctx context.Context) ([]model.User, error)
+	// UserUsage returns the use of the workspaces, by owner. A user
+	// without a workspace has no entry.
+	UserUsage(ctx context.Context) (map[string]model.UserUsage, error)
+	// TouchUser records that a user was seen at now.
+	TouchUser(ctx context.Context, id string, now time.Time) error
+	// SetUserBlocked blocks a user at the given time, in the name of by,
+	// and closes their sessions. A nil time unblocks.
+	SetUserBlocked(ctx context.Context, id string, at *time.Time, by string) (*model.User, error)
 
 	CreateSession(ctx context.Context, session *model.Session) error
 	GetSession(ctx context.Context, tokenHash string) (*model.Session, error)

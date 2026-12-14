@@ -11,6 +11,8 @@ func deniedMessage(reason string) string {
 		return ""
 	case "email_unverified":
 		return "Votre fournisseur d'identité n'a pas vérifié votre adresse email. Vérifiez-la chez lui, puis réessayez."
+	case "blocked":
+		return "Votre compte est bloqué sur cette instance. Contactez un administrateur."
 	case "rule_disabled":
 		return "Votre accès à cette instance est désactivé. Contactez un administrateur."
 	default:

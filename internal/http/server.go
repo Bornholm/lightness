@@ -122,6 +122,7 @@ func New(opts Options) (*Server, error) {
 	s.mountPreview()
 	s.mountAPI()
 	s.mountAdmin()
+	s.mountUsers()
 	s.mountMCP()
 	s.mountConnections()
 

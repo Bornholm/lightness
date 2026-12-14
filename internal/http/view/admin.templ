@@ -3,8 +3,10 @@ package view
 import (
 	"fmt"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Simulation is the outcome of trying an address against the rules shown.
@@ -660,5 +662,169 @@ templ ShellModules(d ShellModulesData) {
 			<label>Module <input type="file" name="module" accept=".wasm,application/wasm" required/></label>
 			<div><button class="btn primary">Installer</button></div>
 		</form>
+	}
+}
+
+// UserRow is one account of the users page.
+type UserRow struct {
+	service.UserView
+	// Self marks the account of the administrator who reads the page.
+	Self bool
+}
+
+type UsersData struct {
+	Page
+	Users []UserRow
+	// Total and Blocked count every account, whatever the search keeps.
+	Total     int
+	Blocked   int
+	Query     string
+	FlashKind string
+	Flash     string
+}
+
+// userDate writes a date of the users page, or a dash for none.
+func userDate(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+
+	return t.Format("2006-01-02 15:04")
+}
+
+// userName is how the page names an account.
+func userName(u model.User) string {
+	if u.DisplayName != "" {
+		return u.DisplayName
+	}
+
+	return u.Email
+}
+
+// userRole says what the affiliation rules give an account now.
+func userRole(a model.Affiliation) string {
+	if !a.Allowed {
+		return "Aucun accès"
+	}
+
+	return a.Role
+}
+
+func usersCount(d UsersData) string {
+	count := strconv.Itoa(d.Total) + " comptes"
+	if d.Total == 1 {
+		count = "1 compte"
+	}
+
+	if d.Blocked > 0 {
+		count += ", dont " + strconv.Itoa(d.Blocked) + " bloqué"
+		if d.Blocked > 1 {
+			count += "s"
+		}
+	}
+
+	if d.Query != "" {
+		count += " · " + strconv.Itoa(len(d.Users)) + " affiché"
+		if len(d.Users) > 1 {
+			count += "s"
+		}
+	}
+
+	return count
+}
+
+templ Users(d UsersData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Utilisateurs</h1>
+			<p class="hint">Toute personne qui s'est connectée au moins une fois. Le rôle est celui que les règles d'affiliation lui donnent maintenant. Bloquer un compte ferme ses sessions et refuse ses prochaines connexions, quelles que soient les règles. Ses workspaces restent en place.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<form method="get" action="/admin/users" class="row end" role="search">
+			<label>Rechercher<input type="text" name="q" value={ d.Query } placeholder="Nom ou adresse email" autocomplete="off"/></label>
+			<button class="btn">Filtrer</button>
+			if d.Query != "" {
+				<a class="btn ghost" href="/admin/users">Tout afficher</a>
+			}
+			<span class="muted">{ usersCount(d) }</span>
+		</form>
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Liste des utilisateurs">
+			<table>
+				<thead>
+					<tr>
+						<th>Utilisateur</th>
+						<th>Rôle</th>
+						<th>Première connexion</th>
+						<th>Dernière connexion</th>
+						<th>Dernière visite</th>
+						<th>Workspaces</th>
+						<th>État</th>
+						<th><span class="sr-only">Action</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, u := range d.Users {
+						<tr data-user={ u.User.ID }>
+							<td>
+								<div class="stack tight">
+									<strong>
+										{ userName(u.User) }
+										if u.Self {
+											<span class="muted"> (vous)</span>
+										}
+									</strong>
+									if u.User.DisplayName != "" && u.User.DisplayName != u.User.Email {
+										<span>{ u.User.Email }</span>
+									}
+									<span class="muted mono nowrap" title="Identifiant du compte, celui que montre le journal d'audit">{ u.User.ID }</span>
+								</div>
+							</td>
+							<td>{ userRole(u.Affiliation) }</td>
+							<td class="nowrap">{ userDate(u.User.CreatedAt) }</td>
+							<td class="nowrap">{ userDate(u.User.LastLoginAt) }</td>
+							<td class="nowrap">{ userDate(u.User.LastSeenAt) }</td>
+							<td class="nowrap">
+								<div class="stack tight">
+									<span>{ strconv.Itoa(u.Usage.Active) } en cours · { strconv.Itoa(u.Usage.Created) } créés</span>
+									if u.Usage.Created > 0 {
+										<span class="muted">{ moduleSize(u.Usage.UsedBytes) } · modifié le { userDate(u.Usage.LastActivity) }</span>
+									}
+								</div>
+							</td>
+							<td>
+								if u.User.Blocked() {
+									<span class="tag draft">Bloqué</span>
+									<div class="muted">le { userDate(*u.User.BlockedAt) }</div>
+								} else {
+									<span class="tag">Actif</span>
+								}
+							</td>
+							<td>
+								if u.User.Blocked() {
+									<form method="post" action="/admin/users/unblock">
+										@csrf(d.Page)
+										<input type="hidden" name="id" value={ u.User.ID }/>
+										<input type="hidden" name="q" value={ d.Query }/>
+										<button class="btn" aria-label={ "Débloquer " + userName(u.User) }>Débloquer</button>
+									</form>
+								} else if !u.Self && !u.Protected {
+									<form method="post" action="/admin/users/block">
+										@csrf(d.Page)
+										<input type="hidden" name="id" value={ u.User.ID }/>
+										<input type="hidden" name="q" value={ d.Query }/>
+										<button class="btn danger" aria-label={ "Bloquer " + userName(u.User) }>Bloquer</button>
+									</form>
+								} else if u.Protected && !u.Self {
+									<span class="muted" title="Administrateur d'amorçage de la configuration">Protégé</span>
+								}
+							</td>
+						</tr>
+					}
+					if len(d.Users) == 0 {
+						<tr><td colspan="8" class="muted">Aucun compte ne correspond.</td></tr>
+					}
+				</tbody>
+			</table>
+		</div>
 	}
 }

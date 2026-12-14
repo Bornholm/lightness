@@ -114,6 +114,10 @@ func (a *Access) SignIn(ctx context.Context, identity model.Identity) (string, e
 		return "", errors.WithStack(err)
 	}
 
+	if user.Blocked() {
+		return "", errors.WithStack(&AccessDeniedError{Affiliation: model.Affiliation{Reason: model.ReasonBlocked}})
+	}
+
 	token, err := randomToken()
 	if err != nil {
 		return "", errors.WithStack(err)
@@ -167,6 +171,14 @@ func (a *Access) Authenticate(ctx context.Context, token string) (*Principal, er
 
 	principal.CSRFToken = session.CSRFToken
 
+	// The date of the last visit is kept to a few minutes: one write per
+	// request would cost more than the figure is worth.
+	if now := a.now(); now.Sub(principal.User.LastSeenAt) >= seenEvery {
+		if err := a.Identities.TouchUser(ctx, principal.User.ID, now); err == nil {
+			principal.User.LastSeenAt = now
+		}
+	}
+
 	return principal, nil
 }
 
@@ -181,6 +193,12 @@ func (a *Access) PrincipalFor(ctx context.Context, userID string) (*Principal, e
 	}
 	if err != nil {
 		return nil, errors.WithStack(err)
+	}
+
+	// Blocking closes the sessions. This also refuses what needs none,
+	// such as the preview of a workspace.
+	if user.Blocked() {
+		return nil, errors.WithStack(&AccessDeniedError{Affiliation: model.Affiliation{Reason: model.ReasonBlocked}})
 	}
 
 	// A session only exists for an email the provider verified at sign-in.
@@ -203,6 +221,94 @@ func (a *Access) PrincipalFor(ctx context.Context, userID string) (*Principal, e
 		Affiliation: affiliation,
 		Policies:    set,
 	}, nil
+}
+
+// seenEvery is how often the date of the last visit of a user is written.
+const seenEvery = 5 * time.Minute
+
+// UserError is a refusal an administrator can act on.
+type UserError struct {
+	Message string
+}
+
+func (e *UserError) Error() string {
+	return e.Message
+}
+
+// UserView is a user as the administration lists them: the account, what
+// the affiliation rules give it now, and the use of its workspaces.
+type UserView struct {
+	User        model.User
+	Affiliation model.Affiliation
+	Usage       model.UserUsage
+	// Protected tells an account that cannot be blocked: a bootstrap
+	// administrator, kept to recover the instance.
+	Protected bool
+}
+
+// Users lists everyone who signed in at least once.
+func (a *Access) Users(ctx context.Context) ([]UserView, error) {
+	users, err := a.Identities.ListUsers(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	usage, err := a.Identities.UserUsage(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	views := make([]UserView, 0, len(users))
+
+	for _, user := range users {
+		// A user exists only for an email the provider verified.
+		affiliation, err := a.Affiliate(ctx, user.Email, true)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		views = append(views, UserView{
+			User: user, Affiliation: affiliation, Usage: usage[user.ID],
+			Protected: affiliation.Reason == model.ReasonBootstrapAdmin,
+		})
+	}
+
+	return views, nil
+}
+
+// SetBlocked blocks or unblocks an account, in the name of the administrator
+// actor. Blocking closes the sessions of the account at once.
+func (a *Access) SetBlocked(ctx context.Context, actor *Principal, userID string, blocked bool) (*model.User, error) {
+	if !actor.IsAdmin() {
+		return nil, errors.WithStack(&UserError{Message: "Seul un administrateur peut bloquer un compte."})
+	}
+
+	if !blocked {
+		user, err := a.Identities.SetUserBlocked(ctx, userID, nil, "")
+
+		return user, errors.WithStack(err)
+	}
+
+	if userID == actor.User.ID {
+		return nil, errors.WithStack(&UserError{Message: "Vous ne pouvez pas bloquer votre propre compte."})
+	}
+
+	user, err := a.Identities.GetUser(ctx, userID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	// The bootstrap administrators exist to recover the instance: nothing
+	// in the application takes their access away.
+	if slices.Contains(a.BootstrapAdmins, normalizeEmail(user.Email)) {
+		return nil, errors.WithStack(&UserError{Message: "Ce compte est un administrateur d'amorçage de la configuration : il ne peut pas être bloqué."})
+	}
+
+	now := a.now()
+
+	user, err = a.Identities.SetUserBlocked(ctx, userID, &now, actor.User.ID)
+
+	return user, errors.WithStack(err)
 }
 
 // SignOut closes a session.

@@ -24,6 +24,7 @@ func (s *Store) UpsertUser(ctx context.Context, identity model.Identity, now tim
 				DisplayName: identity.DisplayName,
 				CreatedAt:   now,
 				LastLoginAt: now,
+				LastSeenAt:  now,
 			}
 
 			return tx.Create(&user).Error
@@ -32,9 +33,15 @@ func (s *Store) UpsertUser(ctx context.Context, identity model.Identity, now tim
 			return err
 		}
 
+		// A refused sign-in leaves no trace on the account.
+		if user.Blocked() {
+			return nil
+		}
+
 		user.Email = identity.Email
 		user.DisplayName = identity.DisplayName
 		user.LastLoginAt = now
+		user.LastSeenAt = now
 
 		return tx.Save(&user).Error
 	})
@@ -48,6 +55,80 @@ func (s *Store) UpsertUser(ctx context.Context, identity model.Identity, now tim
 func (s *Store) GetUser(ctx context.Context, id string) (*model.User, error) {
 	var user model.User
 	if err := s.db.WithContext(ctx).First(&user, "id = ?", id).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &user, nil
+}
+
+func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
+	var users []model.User
+	if err := s.db.WithContext(ctx).Order("last_login_at DESC").Order("id").Find(&users).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return users, nil
+}
+
+func (s *Store) UserUsage(ctx context.Context) (map[string]model.UserUsage, error) {
+	// The sums are made here: the databases do not agree on the type of
+	// an aggregated date.
+	var workspaces []model.Workspace
+
+	err := s.db.WithContext(ctx).Select("owner_id", "status", "used_bytes", "updated_at").Find(&workspaces).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+
+	usage := make(map[string]model.UserUsage)
+
+	for _, w := range workspaces {
+		u := usage[w.OwnerID]
+		u.Created++
+
+		if w.Status == model.WorkspaceActive {
+			u.Active++
+			u.UsedBytes += w.UsedBytes
+		}
+
+		if w.UpdatedAt.After(u.LastActivity) {
+			u.LastActivity = w.UpdatedAt
+		}
+
+		usage[w.OwnerID] = u
+	}
+
+	return usage, nil
+}
+
+func (s *Store) TouchUser(ctx context.Context, id string, now time.Time) error {
+	return translate(s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).UpdateColumn("last_seen_at", now).Error)
+}
+
+func (s *Store) SetUserBlocked(ctx context.Context, id string, at *time.Time, by string) (*model.User, error) {
+	var user model.User
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&user, "id = ?", id).Error; err != nil {
+			return err
+		}
+
+		user.BlockedAt, user.BlockedBy = at, by
+		if at == nil {
+			user.BlockedBy = ""
+		}
+
+		if err := tx.Model(&user).Select("blocked_at", "blocked_by").Updates(&user).Error; err != nil {
+			return err
+		}
+
+		if at == nil {
+			return nil
+		}
+
+		return tx.Delete(&model.Session{}, "user_id = ?", id).Error
+	})
+	if err != nil {
 		return nil, translate(err)
 	}
 

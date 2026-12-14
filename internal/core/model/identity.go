@@ -27,6 +27,31 @@ type User struct {
 	DisplayName string
 	CreatedAt   time.Time
 	LastLoginAt time.Time
+	// LastSeenAt is the last request of an open session, to a few
+	// minutes. It is zero for a user who has not come back since it
+	// started being kept.
+	LastSeenAt time.Time
+	// BlockedAt is set while an administrator blocks the account: the
+	// user cannot sign in, and their open sessions are closed. BlockedBy
+	// is the identifier of that administrator.
+	BlockedAt *time.Time
+	BlockedBy string
+}
+
+// Blocked reports whether an administrator blocked the account.
+func (u *User) Blocked() bool {
+	return u.BlockedAt != nil
+}
+
+// UserUsage is what a user did with their workspaces. Created counts every
+// workspace they created, deleted ones included. The other figures are those
+// of the workspaces they still have.
+type UserUsage struct {
+	Created   int
+	Active    int
+	UsedBytes int64
+	// LastActivity is the last change of one of their workspaces.
+	LastActivity time.Time
 }
 
 // Session is an open browser session. Only a hash of the cookie value is
@@ -108,4 +133,7 @@ const (
 	ReasonNoMatch         AffiliationReason = "no_match"
 	ReasonEmailUnverified AffiliationReason = "email_unverified"
 	ReasonBootstrapAdmin  AffiliationReason = "bootstrap_admin"
+	// ReasonBlocked refuses an account an administrator blocked, whatever
+	// the rules say of its email.
+	ReasonBlocked AffiliationReason = "blocked"
 )
