@@ -10,7 +10,7 @@ The server also provides:
 - web extensions that run in sandboxed frames, three of them built in (PDF viewer, HTML preview, agent memory);
 - server plugins, Go binaries started under Linux isolation.
 
-lightness is experimental. Each release can change the configuration, the database schema and the behavior without a migration path, and a backup archive only restores into the version that wrote it. Do not rely on it for data you cannot lose. The [releases](https://github.com/Bornholm/lightness/releases) provide binaries and a container image.
+lightness is experimental. Each release can change the configuration, the database schema and the behavior without a migration path, and a backup archive only restores into a version with the same database schema. Do not rely on it for data you cannot lose. The [releases](https://github.com/Bornholm/lightness/releases) provide binaries and a container image.
 
 License: AGPL-3.0-or-later.
 
