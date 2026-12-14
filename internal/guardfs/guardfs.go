@@ -236,16 +236,25 @@ func (g *FS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
 	g.mu.Lock()
 	actor := g.actor
 
+	// A file that exists, opened for reading and writing without being
+	// truncated, changes at its first write only. The check waits for it:
+	// a WebAssembly module built by Go opens every file that way, even to
+	// read it, and must still be able to read a file nobody wrote.
+	deferred := false
+
 	if writing {
 		existed := g.isFile(p)
+		deferred = existed && access == os.O_RDWR && flag&os.O_TRUNC == 0
 
 		// A new file is free to create. Opening one that exists for
 		// writing is the start of a change, even if nothing is written:
 		// a truncation needs no Write.
-		if err := g.allow("open", p, existed); err != nil {
-			g.mu.Unlock()
+		if !deferred {
+			if err := g.allow("open", p, existed); err != nil {
+				g.mu.Unlock()
 
-			return nil, err
+				return nil, err
+			}
 		}
 	}
 	g.mu.Unlock()
@@ -255,13 +264,13 @@ func (g *FS) OpenFile(p string, flag int, perm fs.FileMode) (vfs.File, error) {
 		return nil, err
 	}
 
-	if writing {
+	if writing && !deferred {
 		g.mu.Lock()
 		g.invalidate(p)
 		g.mu.Unlock()
 	}
 
-	return &file{File: inner, fs: g, path: p, actor: actor, reading: reading, writing: writing}, nil
+	return &file{File: inner, fs: g, path: p, actor: actor, reading: reading, writing: writing && !deferred, deferred: deferred}, nil
 }
 
 func (g *FS) Remove(p string) error {
@@ -453,10 +462,71 @@ type file struct {
 	path    string
 	actor   war.Actor
 	reading bool
+	// writing tells the file was opened to be changed, or was changed.
 	writing bool
+	// deferred tells the check of the change waits for the first write.
+	deferred bool
 	// read counts the bytes read, eof tells the end was reached.
 	read int64
 	eof  bool
+}
+
+// change starts a change of the open file. The first one of a file whose
+// check was deferred is where the guard decides. Write, WriteAt and Truncate
+// are the only ways to change an open file: the wrapper shows no other
+// method of the file it holds.
+func (f *file) change(op string) error {
+	if !f.deferred {
+		return nil
+	}
+
+	f.fs.mu.Lock()
+	defer f.fs.mu.Unlock()
+
+	if err := f.fs.allow(op, f.path, true); err != nil {
+		return err
+	}
+
+	f.deferred, f.writing = false, true
+	f.fs.invalidate(f.path)
+
+	return nil
+}
+
+func (f *file) Write(p []byte) (int, error) {
+	if err := f.change("write"); err != nil {
+		return 0, err
+	}
+
+	return f.File.Write(p)
+}
+
+// WriteAt writes at an offset, which is how a WebAssembly module writes.
+func (f *file) WriteAt(p []byte, off int64) (int, error) {
+	at, ok := f.File.(io.WriterAt)
+	if !ok {
+		return 0, errors.ErrUnsupported
+	}
+
+	if err := f.change("write"); err != nil {
+		return 0, err
+	}
+
+	return at.WriteAt(p, off)
+}
+
+// Truncate sets the size of the file, as a WebAssembly module may ask.
+func (f *file) Truncate(size int64) error {
+	truncater, ok := f.File.(interface{ Truncate(size int64) error })
+	if !ok {
+		return errors.ErrUnsupported
+	}
+
+	if err := f.change("truncate"); err != nil {
+		return err
+	}
+
+	return truncater.Truncate(size)
 }
 
 func (f *file) Read(p []byte) (int, error) {

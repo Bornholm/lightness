@@ -467,8 +467,11 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Tools },
 		},
 		{
-			Key: "shell_commands", Label: "Commandes shell", Hint: "Commandes admises dans le shell, pour l'agent comme pour le terminal.",
+			Key: "shell_commands", Label: "Commandes shell", Hint: "Commandes admises dans le shell, pour l'agent comme pour le terminal. « Tout » ne couvre pas l'exécution de modules WebAssembly.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ShellCommands },
+			Known: func(*http.Request) ([]view.KnownResource, error) {
+				return []view.KnownResource{{ID: model.WasmCommand, Label: "Exécuter les modules WebAssembly du workspace"}}, nil
+			},
 		},
 		{
 			Key: "extensions", Label: "Extensions Web", Hint: "Identifiants d'extensions installées.",

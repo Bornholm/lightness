@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	module = &sandbox.Module{Host: host}
+	module = &sandbox.Module{Host: host, Modules: modules}
 	// buffers pins the memory handed to the host until it frees it.
 	buffers = map[uint32][]byte{}
 	// response pins the last response until the next call, payload its

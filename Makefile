@@ -2,7 +2,7 @@ SHELL := /bin/bash
 TEMPL_VERSION ?= v0.3.1118
 HARDNESS_VERSION := $(shell go list -m -f '{{.Version}}' github.com/bornholm/hardness)
 
-.PHONY: build generate measure test test-web test-e2e lint web wasm clean watch sdk-extension extensions plugins proto proto-tools
+.PHONY: build generate measure test test-web test-e2e lint web wasm probe clean watch sdk-extension extensions plugins proto proto-tools
 
 DIST := internal/http/dist
 WASM := $(DIST)/lightness.wasm
@@ -34,13 +34,22 @@ web:
 	rm -rf $(DIST)/workspace.js $(DIST)/workspace.css $(DIST)/chunks $(DIST)/worker $(DIST)/assets
 	cd web && npm run build
 
-test-web: wasm
+# A WASI program the tests of the shell run as a module of the workspace.
+PROBE := web/test/fixtures/probe.wasm
+
+probe: $(PROBE)
+
+$(PROBE): internal/testkit/wasmprobe/main.go go.mod
+	mkdir -p $(dir $(PROBE))
+	GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o $(PROBE) ./internal/testkit/wasmprobe
+
+test-web: wasm probe
 	cd web && npm ci --no-audit --no-fund && npm test
 	node --test extensions/tests/
 
 # The browser test of the workspace page: it starts the development server,
 # drives Chromium through it, then stops the server.
-test-e2e: wasm web extensions plugins
+test-e2e: wasm probe web extensions plugins
 	cd web && npx playwright test
 
 # The public SDK of the Web extensions, built with the TypeScript of the

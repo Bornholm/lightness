@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -171,5 +172,61 @@ func TestEvaluate_DiscoveredModels(t *testing.T) {
 
 	if got := role(nil, nil).Evaluate(model.ResourceTool, "p1/outil", nil); got.Allowed {
 		t.Errorf("the pattern of the models family granted a tool")
+	}
+}
+
+// Running a WebAssembly module is a right a role names: the wildcard does
+// not grant it, and a deny or a template takes it back.
+func TestShellCommands_WebAssemblyModules(t *testing.T) {
+	lists := func(role, instance model.ListRule) Set {
+		return set(model.PolicyDocument{ShellCommands: instance}, model.PolicyDocument{ShellCommands: role})
+	}
+
+	// runs tells whether the shell would run a module with these lists: the
+	// name is not denied, and an allow list, if any, holds it.
+	runs := func(allow, deny []string) bool {
+		if slices.Contains(deny, model.WasmCommand) {
+			return false
+		}
+
+		return allow == nil || slices.Contains(allow, model.WasmCommand)
+	}
+
+	cases := []struct {
+		name        string
+		role        model.ListRule
+		instance    model.ListRule
+		restriction Restriction
+		want        bool
+	}{
+		{name: "wildcard alone", role: model.ListRule{Allow: []string{model.Wildcard}}},
+		{name: "wildcard and the name", role: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}}, want: true},
+		{name: "a list with the name", role: model.ListRule{Allow: []string{"cat", model.WasmCommand}}, want: true},
+		{name: "a list without the name", role: model.ListRule{Allow: []string{"cat", "chmod"}}},
+		{name: "denied by the role", role: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}, Deny: []string{model.WasmCommand}}},
+		{name: "denied by the instance", role: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}}, instance: model.ListRule{Deny: []string{model.WasmCommand}}},
+		{
+			name: "a template that does not list it", role: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}},
+			restriction: Restriction{model.ResourceShellCommand: {"cat"}},
+		},
+		{
+			name: "a template that lists it", role: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}},
+			restriction: Restriction{model.ResourceShellCommand: {"cat", model.WasmCommand}}, want: true,
+		},
+		{
+			name: "a template cannot grant it", role: model.ListRule{Allow: []string{model.Wildcard}},
+			restriction: Restriction{model.ResourceShellCommand: {"cat", model.WasmCommand}},
+		},
+	}
+
+	for _, c := range cases {
+		allow, deny := lists(c.role, c.instance).ShellCommands(c.restriction)
+		if got := runs(allow, deny); got != c.want {
+			t.Errorf("%s: runs = %v, want %v (allow %q, deny %q)", c.name, got, c.want, allow, deny)
+		}
+	}
+
+	if d := lists(model.ListRule{Allow: []string{model.Wildcard}}, model.ListRule{}).Evaluate(model.ResourceShellCommand, model.WasmCommand, nil); d.Allowed {
+		t.Errorf("the wildcard grants the reserved command: %+v", d)
 	}
 }

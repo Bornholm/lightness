@@ -316,6 +316,16 @@ The instance policy only denies and caps. Its allow list is not read. A refusal 
 
 An empty allow list allows no command. `*` allows them all, except denied commands. Instance and role denies add up.
 
+### WebAssembly modules
+
+A script can run a WebAssembly module it holds as a file of the workspace, once the file is executable: `chmod +x tool.wasm && ./tool.wasm`. The module must be built for WASI preview 1, for example a Go program built with `GOOS=wasip1 GOARCH=wasm`, or a Rust or C one built for `wasm32-wasip1`.
+
+This runs code nobody reviewed, so `*` does not allow it. A role gets it by naming `wasm` in the allow list of `shell_commands`, next to `*` or to the commands it lists. The policy form shows it as a box to check. A `wasm` in a deny list refuses it, in the instance policy for everyone.
+
+A module gets its arguments, the exported variables, its standard input and the files of the workspace. It has no network and sees nothing of the machine. What it writes follows the same rules as a command: the agent cannot overwrite through a module a file it has not read, and the limits on file sizes and on the size of the workspace apply.
+
+The browser runs the module, at the speed of compiled code. `script_timeout_ms` stops it at its next file or output operation. A module that computes without any is stopped 5 seconds after the timeout, when the page restarts the shell: the script is then lost, and the files stay as the last completed command left them.
+
 ### Execution limits
 
 | Field | Default | Effect |

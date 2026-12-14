@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,7 +114,8 @@ type sessionOut struct {
 	} `json:"state"`
 	Tools []struct {
 		Spec struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
 		} `json:"spec"`
 		Side string `json:"side"`
 	} `json:"tools"`
@@ -265,13 +267,21 @@ func TestTurn_FullLoop(t *testing.T) {
 		t.Fatalf("unexpected tools: %+v", session.Tools)
 	}
 
+	// The role does not name the wasm command: the model is not told of
+	// modules it could not run.
+	if strings.Contains(session.Tools[0].Spec.Description, "WebAssembly") {
+		t.Errorf("shell_exec tells of WebAssembly modules: %q", session.Tools[0].Spec.Description)
+	}
+
 	// SKL-02: a workspace skill and an administered one of the same name
 	// stay apart.
 	if len(session.Skills) != 2 || session.Skills[0].ID != "workspace:csv" || session.Skills[1].ID != "admin:csv@1" {
 		t.Fatalf("unexpected skills: %+v", session.Skills)
 	}
 
-	if session.Sandbox.TimeoutMs != 10000 || len(session.Sandbox.Allow) != 0 || len(session.Sandbox.Deny) != 1 {
+	// The role allows every command without naming wasm: the shell is
+	// told to refuse the modules, besides what the policy denies.
+	if session.Sandbox.TimeoutMs != 10000 || len(session.Sandbox.Allow) != 0 || !slices.Equal(session.Sandbox.Deny, []string{"rm", model.WasmCommand}) {
 		t.Errorf("unexpected sandbox: %+v", session.Sandbox)
 	}
 

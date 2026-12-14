@@ -153,6 +153,12 @@ func (s Set) ShellCommands(restriction Restriction) (allow, deny []string) {
 	rule := s.Role.Document.ShellCommands
 	deny = append(deny, rule.Deny...)
 
+	// Running a module held as a file is a right a role gets by name. The
+	// wildcard does not grant it, and neither does a template.
+	if !slices.Contains(rule.Allow, model.WasmCommand) {
+		deny = append(deny, model.WasmCommand)
+	}
+
 	restricted, narrowed := restriction[model.ResourceShellCommand]
 
 	switch {

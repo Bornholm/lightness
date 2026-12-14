@@ -54,10 +54,23 @@ const Wildcard = "*"
 // do not get them silently.
 const PersonalStorages = "@personal"
 
+// WasmCommand is the reserved identifier, in the shell commands family, of
+// the right to run a WebAssembly module held as a file of the workspace. A
+// wildcard does not grant it: it runs code nobody reviewed, so a role gets
+// it by name.
+const WasmCommand = "wasm"
+
 // Reserved reports whether an identifier stands for a right rather than for
 // one resource, so that a wildcard does not cover it.
 func Reserved(kind ResourceKind, id string) bool {
-	return kind == ResourceStorage && id == PersonalStorages
+	switch kind {
+	case ResourceStorage:
+		return id == PersonalStorages
+	case ResourceShellCommand:
+		return id == WasmCommand
+	default:
+		return false
+	}
 }
 
 // Covers reports whether an entry of a policy list names the resource id.

@@ -87,6 +87,19 @@ var coreTools = []chat.ToolSpec{
 	},
 }
 
+// wasmHint completes the description of shell_exec for whoever may run
+// WebAssembly modules.
+const wasmHint = " A WebAssembly module built for WASI preview 1 and held as a file runs as a command once executable (chmod +x tool.wasm && ./tool.wasm): it sees the files of the workspace and has no network."
+
+// runsModules reports whether the shell of the principal runs the
+// WebAssembly modules held as files: the policy names the wasm command, and
+// nothing denies it.
+func runsModules(set policy.Set, restriction policy.Restriction) bool {
+	allow, deny := set.ShellCommands(restriction)
+
+	return !slices.Contains(deny, model.WasmCommand) && (allow == nil || slices.Contains(allow, model.WasmCommand))
+}
+
 // Tools returns the tools the principal may use in a workspace: the model
 // is told about these and no other.
 func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]Tool, error) {
@@ -94,9 +107,16 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 	tools := make([]Tool, 0, len(coreTools)+len(c.ServerTools))
 
 	for _, spec := range coreTools {
-		if principal.Policies.Evaluate(model.ResourceTool, spec.Name, restriction).Allowed {
-			tools = append(tools, Tool{Spec: spec, Side: model.ToolLocal})
+		if !principal.Policies.Evaluate(model.ResourceTool, spec.Name, restriction).Allowed {
+			continue
 		}
+
+		// The model learns it may run modules only when it may.
+		if spec.Name == "shell_exec" && runsModules(principal.Policies, restriction) {
+			spec.Description += wasmHint
+		}
+
+		tools = append(tools, Tool{Spec: spec, Side: model.ToolLocal})
 	}
 
 	for _, tool := range c.ServerTools {

@@ -540,11 +540,12 @@ func TestServe(t *testing.T) {
 	)
 
 	analyst := model.PolicyDocument{
-		Storages:      model.ListRule{Allow: []string{location.ID, model.PersonalStorages}},
-		Models:        model.ListRule{Allow: []string{m.ID, spare.ID}},
-		Templates:     model.ListRule{Allow: []string{model.Wildcard}},
-		Tools:         model.ListRule{Allow: []string{model.Wildcard}},
-		ShellCommands: model.ListRule{Allow: []string{model.Wildcard}},
+		Storages:  model.ListRule{Allow: []string{location.ID, model.PersonalStorages}},
+		Models:    model.ListRule{Allow: []string{m.ID, spare.ID}},
+		Templates: model.ListRule{Allow: []string{model.Wildcard}},
+		Tools:     model.ListRule{Allow: []string{model.Wildcard}},
+		// The wildcard does not cover running WebAssembly modules.
+		ShellCommands: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}},
 		Extensions:    model.ListRule{Allow: extensions},
 		// The examples of plugins that act outside stay out: the PDF tool
 		// only. The fake MCP server shows a tool to confirm.

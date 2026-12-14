@@ -73,3 +73,81 @@ func TestReplaceWith(t *testing.T) {
 		t.Errorf("the mutation of the human was lost or a restore was reported: %v", taken)
 	}
 }
+
+// A file opened for reading and writing, as a WebAssembly module built by Go
+// opens every file, can be read by an agent that never read it. Its first
+// write is where the change starts, and where it is refused.
+func TestReadWriteHandleIsCheckedAtItsFirstWrite(t *testing.T) {
+	guard := guardfs.New(vfs.NewMemory(vfs.MemoryOptions{}))
+
+	guard.SetActor(war.Human)
+
+	if err := vfs.WriteFile(guard, "/rapport.md", []byte("version humaine"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+	guard.TakeMutations()
+	guard.SetActor(war.Agent)
+
+	if _, err := guard.OpenFile("/rapport.md", os.O_RDWR|os.O_TRUNC, 0o644); err == nil {
+		t.Fatalf("a truncating open of a file never read was allowed")
+	}
+
+	f, err := guard.OpenFile("/rapport.md", os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("open for reading and writing: %+v", err)
+	}
+
+	if _, err := f.Write([]byte("écrasé")); err == nil {
+		t.Fatalf("a write to a file never read was allowed")
+	}
+
+	if _, err := f.(io.WriterAt).WriteAt([]byte("écrasé"), 0); err == nil {
+		t.Fatalf("a write at an offset to a file never read was allowed")
+	}
+
+	if err := f.(interface{ Truncate(int64) error }).Truncate(0); err == nil {
+		t.Fatalf("a truncation of a file never read was allowed")
+	}
+
+	content, err := io.ReadAll(f)
+	if err != nil || string(content) != "version humaine" {
+		t.Fatalf("read through the handle: %q, %v", content, err)
+	}
+
+	if err := f.Close(); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if mutations := guard.TakeMutations(); len(mutations) != 0 {
+		t.Fatalf("a handle that wrote nothing reported a change: %v", mutations)
+	}
+
+	// The read to the end counts once the request is over. The same handle
+	// then writes.
+	guard.EndRequest()
+	guard.SetActor(war.Agent)
+
+	f, err = guard.OpenFile("/rapport.md", os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := f.Write([]byte("VERSION")); err != nil {
+		t.Fatalf("a write after a read was refused: %+v", err)
+	}
+
+	if err := f.Close(); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	mutation, changed := guard.TakeMutations()["/rapport.md"]
+	if !changed || mutation.Origin != war.Agent || mutation.ReadVersion == "" {
+		t.Fatalf("the change was not reported with the version it was made against: %+v", mutation)
+	}
+
+	if content, _ := vfs.ReadFile(guard, "/rapport.md"); string(content) != "VERSION humaine" {
+		t.Fatalf("unexpected content: %q", content)
+	}
+}

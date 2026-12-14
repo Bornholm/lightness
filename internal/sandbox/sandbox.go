@@ -18,6 +18,7 @@ import (
 	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/hardness/hostcmd"
 	"github.com/bornholm/hardness/vfs"
+	"github.com/bornholm/hardness/wasi"
 	"github.com/bornholm/lightness/internal/guardfs"
 	"github.com/bornholm/lightness/internal/war"
 )
@@ -26,6 +27,9 @@ import (
 type Module struct {
 	// Host runs the commands the page registers. Nil outside WebAssembly.
 	Host hostcmd.Func
+	// Modules runs the WebAssembly modules a script starts. Nil outside
+	// WebAssembly: the shell then refuses them.
+	Modules wasi.Host
 
 	session *api.Session
 	guard   *guardfs.FS
@@ -105,6 +109,10 @@ func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 		if m.Host != nil {
 			opts.Host = m.host
 		}
+
+		// A module reaches the files through WASI calls the shell serves
+		// from opts.FS: the guard sees its writes as those of the script.
+		opts.Modules = m.Modules
 
 		session, err := api.NewSession(opts)
 		if err != nil {
