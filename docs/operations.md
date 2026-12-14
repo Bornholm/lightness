@@ -394,7 +394,7 @@ A skill is a `SKILL.md` file of the same directory. The agent sees it under the 
 
 ## Definitions directory
 
-The workspace templates, the administered skills and the modules of the shell are files of one directory of the server, which `LIGHTNESS_DEFINITIONS_DIR` names. The administration has no form to write them. The directory is meant to be the clone of a git repository: people propose a template or a skill as a change to review, and a `git pull` on the server brings it in. lightness only reads the directory. Cloning and pulling are yours to set up, with a cron job or your deployment.
+The workspace templates, the administered skills, the modules of the shell and the collections are files of one directory of the server, which `LIGHTNESS_DEFINITIONS_DIR` names. The administration has no form to write them. The directory is meant to be the clone of a git repository: people propose a template or a skill as a change to review, and a `git pull` on the server brings it in. lightness only reads the directory. Cloning and pulling are yours to set up, with a cron job or your deployment.
 
 ```text
 templates/<key>/template.yaml   name, description, default_model, dependencies, restrictions
@@ -402,6 +402,8 @@ templates/<key>/files/...       the files a new workspace starts with, as text
 skills/<key>/SKILL.md           a YAML front matter (name, description), then the skill
 modules/<name>/module.yaml      description, and file when the directory holds several .wasm
 modules/<name>/<file>.wasm      the WebAssembly module
+collections/<key>/...           files the extensions read, as they are
+collections/<key>.yaml          name, description, kind (optional)
 ```
 
 The name of a directory is the key of the definition, the one the policies name: lower case letters, digits, `-` and `_`. Files beside the definitions, a README for one, are left alone.
@@ -433,6 +435,21 @@ The server applies the directory when it starts. After a pull, apply it with "Sy
 - A definition that is new or whose files changed is published as a new version. One that did not change is left alone.
 - A new definition arrives turned off. An administrator turns it on, on the page of its family. A template that is on is offered to the roles whose policy allows it. A skill that is on is offered to the agent in every workspace. A module that is on is a command for the roles whose policy allows its name.
 - A definition that leaves the directory is removed. The workspaces created from a template keep their files.
+
+### Collections
+
+A collection is a tree of files for the [extensions](extensions.md#collections): design systems, document models, reference data. Its directory is served as it is, so it can be the clone of another repository, or a git submodule. The optional manifest sits beside the directory, not in it:
+
+```yaml
+# collections/opendesign.yaml
+name: OpenDesign
+description: Design plugins and design systems.
+kind: design
+```
+
+`kind` is a free label by which an extension recognizes the collections meant for it. A collection differs from the other definitions on one point. The server does not copy it into the database: it reads the files from the directory when an extension asks. A file changed in the directory is changed at once for a collection that is on, without a synchronization. A synchronization only records a new collection, turned off, and forgets one that left. The server lists 50,000 files a collection and reads files of 4 MiB at most. It follows no link and hides `.git`.
+
+A collection that is on is read by the extensions that have the `collections.read` capability, for the roles whose policy allows it in the family "Collections".
 
 What an instance held before, made in the forms of an earlier version, stays in use and is marked "Hors dossier". It can only be removed. `lightness definitions export -o DIR` writes the templates, the skills and the modules of the database as a directory, to start the repository from them. A definition of the directory with the same key takes over the old one, still on.
 

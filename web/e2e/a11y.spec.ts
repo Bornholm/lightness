@@ -205,7 +205,7 @@ test("axe on the server pages: reported, not enforced", async ({ browser }) => {
     await signInNextAs(admin, "root@exemple.fr");
     await signIn(admin);
     const paths = ["/admin", "/admin/affiliations", "/admin/policies", "/admin/policies/instance", "/admin/policies/role/analyst", "/admin/llm"];
-    paths.push("/admin/storages", "/admin/definitions", "/admin/templates", "/admin/skills", "/admin/extensions", "/admin/tools", "/admin/modules", "/admin/users", "/admin/mcp", "/admin/audit", "/connections");
+    paths.push("/admin/storages", "/admin/definitions", "/admin/collections", "/admin/templates", "/admin/skills", "/admin/extensions", "/admin/tools", "/admin/modules", "/admin/users", "/admin/mcp", "/admin/audit", "/connections");
     for (const path of paths) {
       const response = await admin.goto(base() + path);
       if (!response || response.status() >= 400) {

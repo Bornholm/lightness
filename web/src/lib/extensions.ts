@@ -28,6 +28,9 @@
 //   files.readBytes { path }          files.read; the content in base64, 16 MiB at most
 //   files.preview { path }            preview; an address of the preview of the published files
 //   conversation.read {}              conversation.read
+//   collections.list {}               collections.read; the collections the person may read
+//   collections.files { key }         collections.read; the files of one
+//   collections.read { key, paths }   collections.read; 256 files at most, as text or base64
 //   interaction.answer { response }   interactions, in the frame of that pending request
 //   interaction.cancel {}             interactions, idem
 // Calls of the host (method, capability needed):
@@ -44,7 +47,7 @@
 // A viewer frame shows a file of the editor and fills its area: the host
 // ignores the heights it asks for.
 
-import { ApiError } from "./api";
+import { ApiError, type Collection, type CollectionContent, type CollectionEntry } from "./api";
 import { encodeBase64 } from "./files";
 import { currentTheme, type Theme } from "./theme";
 import type { CompactionRequest, ExtensionInfo, ExtensionSlot, ExtensionViewer, Interaction } from "./types";
@@ -118,6 +121,10 @@ export interface HostServices {
   readBytes(path: string): Promise<Uint8Array>;
   /** The address where the server serves a published file of the workspace. */
   preview(path: string): Promise<string>;
+  /** The collections of files of the instance the person may read. */
+  collections(): Promise<Collection[]>;
+  collectionFiles(key: string): Promise<{ files: CollectionEntry[]; truncated: boolean }>;
+  collectionRead(key: string, paths: string[]): Promise<CollectionContent[]>;
   conversation(): { seq: number; role: string; content: string; tool_name?: string; tool_status?: string }[];
   answer(interactionID: string, response: unknown): Promise<void>;
   cancel(interactionID: string): Promise<void>;
@@ -162,6 +169,14 @@ export interface FrameHandle {
   dispose(): void;
 }
 
+/** How many files of a collection one request reads. */
+export const MAX_COLLECTION_PATHS = 256;
+
+function collectionKey(key: unknown): string {
+  if (typeof key !== "string" || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(key)) throw new ExtensionCallError("invalid_params", "Clé de collection invalide.");
+  return key;
+}
+
 /** The capability a request of a frame needs. */
 export function requestCapability(method: string): string | null {
   switch (method) {
@@ -175,6 +190,10 @@ export function requestCapability(method: string): string | null {
       return "files.write";
     case "conversation.read":
       return "conversation.read";
+    case "collections.list":
+    case "collections.files":
+    case "collections.read":
+      return "collections.read";
     case "interaction.answer":
     case "interaction.cancel":
       return "interactions";
@@ -429,6 +448,17 @@ export class ExtensionHost {
       }
       case "conversation.read":
         return this.#services.conversation();
+      case "collections.list":
+        return await this.#services.collections();
+      case "collections.files":
+        return await this.#services.collectionFiles(collectionKey(params.key));
+      case "collections.read": {
+        const paths = params.paths;
+        if (!Array.isArray(paths) || paths.length === 0 || paths.length > MAX_COLLECTION_PATHS || paths.some((p) => typeof p !== "string")) {
+          throw new ExtensionCallError("invalid_params", "Une lecture porte sur 1 à 256 chemins.");
+        }
+        return await this.#services.collectionRead(collectionKey(params.key), paths as string[]);
+      }
       case "interaction.answer":
       case "interaction.cancel": {
         const interaction = record.context.interaction;

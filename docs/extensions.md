@@ -56,6 +56,7 @@ An extension gets only the capabilities that the administrator approved. The app
 | `viewers` | Display files with given suffixes in the editor, for example `.pdf`. |
 | `preview` | Get an address where the server serves the workspace's published files, for a preview. |
 | `context` | Add fixed text and the content of workspace files to the agent's instructions. |
+| `collections.read` | Read the collections of files the instance holds, among those the role of the person may use. See [Collections](#collections). |
 
 ## Built-in extensions
 
@@ -137,6 +138,7 @@ The extension and the application exchange messages through `postMessage`, using
 | `files.preview` | `preview` |
 | `files.write` | `files.write` |
 | `conversation.read` | `conversation.read` |
+| `collections.list`, `collections.files`, `collections.read` | `collections.read` |
 | `interaction.answer`, `interaction.cancel` | `interactions`, and only from the frame of that request |
 
 | Call from the application | Capability |
@@ -162,6 +164,20 @@ An extension with the `viewers` capability declares viewers, each with an identi
 The frame fills the editor area. The application sends it the `file` event when the file changes in the tab and when a revision is published. If several extensions declare the same suffix, the highest priority wins, as for exclusive slots. A viewer that does not respond within 5 seconds gives way to the editor's usual behavior.
 
 The panels of an extension with `files.read` receive the `files` event at each published revision, so they can reload what they display.
+
+### Collections
+
+A collection is a tree of files the instance holds for the extensions: design systems, document models, reference data. The administrator puts it in the [definitions directory](operations.md#definitions-directory) and turns it on. The server knows nothing of what a collection holds. An extension gives it a purpose.
+
+An extension with the `collections.read` capability lists the collections, lists the files of one and reads them, 256 files a request. It never writes to one. A collection has an optional `kind`, a free label such as `design`, by which an extension recognizes the collections meant for it.
+
+The server answers for a collection only when all of these hold:
+
+- an administrator turned the collection on,
+- the policy of the person's role allows it, in the family "Collections",
+- an extension active for the person in this workspace has the capability.
+
+The server serves the files from the directory as they are when asked for, without following links and without what git keeps in `.git`.
 
 ### Preview of published files
 

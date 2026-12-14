@@ -83,6 +83,29 @@ export interface PreviewGrant {
   expires_at: string;
 }
 
+/** A collection of files the instance holds for the extensions. */
+export interface Collection {
+  key: string;
+  name: string;
+  description: string;
+  /** What it holds, for the extensions that look for it. May be empty. */
+  kind: string;
+}
+
+export interface CollectionEntry {
+  path: string;
+  size: number;
+}
+
+/** A file read from a collection: its text, its bytes in base64, or why not. */
+export interface CollectionContent {
+  path: string;
+  text?: string;
+  base64?: string;
+  empty?: boolean;
+  error?: "not_found" | "too_large";
+}
+
 export interface StepOutcome {
   turn: Turn | null;
 }
@@ -257,6 +280,18 @@ export class Api {
   /** Asks for an address where the server serves the published files of the workspace. */
   preview(): Promise<PreviewGrant> {
     return this.#json("POST", `${this.base}/preview`, null);
+  }
+
+  collections(): Promise<{ collections: Collection[] }> {
+    return this.#json("GET", `${this.base}/collections`);
+  }
+
+  collectionFiles(key: string): Promise<{ files: CollectionEntry[]; truncated: boolean }> {
+    return this.#json("GET", `${this.base}/collections/${encodeURIComponent(key)}/files`);
+  }
+
+  collectionRead(key: string, paths: string[]): Promise<{ files: CollectionContent[] }> {
+    return this.#json("POST", `${this.base}/collections/${encodeURIComponent(key)}/read`, { paths });
   }
 
   stopTurn(turnID: string): Promise<{ turn: Turn }> {

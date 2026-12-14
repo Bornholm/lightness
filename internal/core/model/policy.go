@@ -28,6 +28,8 @@ const (
 	ResourceServerToolAgent ResourceKind = "server_tool_agent"
 	ResourceServerToolShell ResourceKind = "server_tool_shell"
 	ResourceTemplate        ResourceKind = "template"
+	// ResourceCollection is a collection of files the extensions read.
+	ResourceCollection ResourceKind = "collection"
 )
 
 // CoreTools are the tools of the kernel, present on every instance.
@@ -37,7 +39,7 @@ var CoreTools = []string{"shell_exec", "read_file", "write_file", "list_dir", "l
 func ValidResourceKind(kind ResourceKind) bool {
 	switch kind {
 	case ResourceModel, ResourceStorage, ResourceTool, ResourceShellCommand, ResourceExtension,
-		ResourceServerToolAgent, ResourceServerToolShell, ResourceTemplate:
+		ResourceServerToolAgent, ResourceServerToolShell, ResourceTemplate, ResourceCollection:
 		return true
 	default:
 		return false
@@ -164,6 +166,7 @@ type PolicyDocument struct {
 	ServerToolsAgent ListRule `json:"server_tools_agent"`
 	ServerToolsShell ListRule `json:"server_tools_shell"`
 	Templates        ListRule `json:"templates"`
+	Collections      ListRule `json:"collections"`
 	Limits           Limits   `json:"limits"`
 }
 
@@ -186,6 +189,8 @@ func (d PolicyDocument) Rule(kind ResourceKind) ListRule {
 		return d.ServerToolsShell
 	case ResourceTemplate:
 		return d.Templates
+	case ResourceCollection:
+		return d.Collections
 	default:
 		return ListRule{}
 	}

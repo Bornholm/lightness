@@ -61,6 +61,15 @@ function services(overrides: Partial<HostServices> = {}): HostServices & { log: 
       log.push(`preview ${path}`);
       return `/preview/jeton/${path}`;
     },
+    collections: async () => [{ key: "chartes", name: "Chartes", description: "", kind: "design" }],
+    collectionFiles: async (key) => {
+      log.push(`files ${key}`);
+      return { files: [{ path: "DESIGN.md", size: 8 }], truncated: false };
+    },
+    collectionRead: async (key, paths) => {
+      log.push(`collection ${key} ${paths.join(",")}`);
+      return paths.map((path) => ({ path, text: "# Maison" }));
+    },
     conversation: () => [{ seq: 1, role: "user", content: "bonjour" }],
     answer: async (id, response) => {
       log.push(`answer ${id} ${JSON.stringify(response)}`);
@@ -402,6 +411,33 @@ describe("viewers, bytes and preview (phase 7)", () => {
     expect(allowed.posted.find((m) => m.id === "2")).toMatchObject({ ok: false, error: { code: "invalid_params" } });
     expect(denied.posted.find((m) => m.id === "3")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
     expect(s.log).toEqual(["preview site/index.html"]);
+  });
+
+  it("reads the collections only with the capability collections.read", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const allowed = new FakeFrame();
+    const denied = new FakeFrame();
+    host.register(allowed, ext("design", ["collections.read"]), { mode: "background" });
+    host.register(denied, ext("pdf", ["files.read"]), { mode: "background" });
+    send(host, allowed, { type: "hello" });
+    send(host, denied, { type: "hello" });
+
+    send(host, allowed, { type: "request", id: "1", method: "collections.list" });
+    send(host, allowed, { type: "request", id: "2", method: "collections.files", params: { key: "chartes" } });
+    send(host, allowed, { type: "request", id: "3", method: "collections.read", params: { key: "chartes", paths: ["DESIGN.md"] } });
+    send(host, allowed, { type: "request", id: "4", method: "collections.read", params: { key: "../autre", paths: ["DESIGN.md"] } });
+    send(host, allowed, { type: "request", id: "5", method: "collections.read", params: { key: "chartes", paths: [] } });
+    send(host, allowed, { type: "request", id: "6", method: "collections.read", params: { key: "chartes", paths: Array(257).fill("a") } });
+    send(host, denied, { type: "request", id: "7", method: "collections.list" });
+    await settle();
+
+    expect(allowed.posted.find((m) => m.id === "1")).toMatchObject({ ok: true, result: [{ key: "chartes", kind: "design" }] });
+    expect(allowed.posted.find((m) => m.id === "2")).toMatchObject({ ok: true, result: { files: [{ path: "DESIGN.md" }] } });
+    expect(allowed.posted.find((m) => m.id === "3")).toMatchObject({ ok: true, result: [{ path: "DESIGN.md", text: "# Maison" }] });
+    for (const id of ["4", "5", "6"]) expect(allowed.posted.find((m) => m.id === id)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(denied.posted.find((m) => m.id === "7")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
+    expect(s.log).toEqual(["files chartes", "collection chartes DESIGN.md"]);
   });
 
   it("picks the viewer of the highest priority for a suffix, without regard to case", () => {

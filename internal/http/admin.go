@@ -486,6 +486,11 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Known: s.knownTemplates,
 		},
 		{
+			Key: "collections", Label: "Collections", Hint: "Collections de fichiers que les extensions peuvent lire.",
+			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Collections },
+			Known: s.knownCollections,
+		},
+		{
 			Key: "tools", Label: "Outils du noyau", Hint: "shell_exec, read_file, write_file, list_dir, load_skill. Les outils d'une extension suivent la famille « Extensions ».",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Tools },
 		},

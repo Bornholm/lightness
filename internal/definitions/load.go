@@ -10,6 +10,8 @@
 //	skills/<key>/SKILL.md           a front matter (name, description), then the skill
 //	modules/<name>/module.yaml      description, and the file when there are several
 //	modules/<name>/<file>.wasm      the WebAssembly module
+//	collections/<key>/...           files the extensions read, as they are
+//	collections/<key>.yaml          name, description, kind
 package definitions
 
 import (
@@ -88,6 +90,8 @@ type Tree struct {
 	Templates []Template
 	Skills    []Skill
 	Modules   []Module
+	// Collections are described here and served from the directory.
+	Collections []Collection
 }
 
 // ModuleChecker tells whether a module can be installed.
@@ -164,6 +168,12 @@ func Load(root string, modules ModuleChecker) (*Tree, []string, error) {
 	for _, name := range names {
 		if module, ok := l.module(name); ok {
 			tree.Modules = append(tree.Modules, module)
+		}
+	}
+
+	for _, key := range l.entries(CollectionsDir, Key) {
+		if collection, ok := l.collection(key); ok {
+			tree.Collections = append(tree.Collections, collection)
 		}
 	}
 

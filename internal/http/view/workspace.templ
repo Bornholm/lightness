@@ -529,6 +529,65 @@ templ Skills(d SkillsData) {
 	}
 }
 
+// CollectionView is a collection as the administration lists it.
+type CollectionView struct {
+	Key         string
+	Name        string
+	Description string
+	Kind        string
+}
+
+type CollectionsData struct {
+	Page
+	Collections []CollectionView
+	States      map[string]DefinitionState
+	Definitions DefinitionsBanner
+	// Problem is what is wrong with the manifests, when they cannot be read.
+	Problem   string
+	FlashKind string
+	Flash     string
+}
+
+templ Collections(d CollectionsData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Collections</h1>
+			<p class="hint">Une collection est un ensemble de fichiers que les extensions lisent : des design systems, des modèles de documents, des données de référence. Le serveur la sert telle quelle depuis le dossier des définitions, sans la copier : un fichier modifié dans le dossier l'est aussitôt pour les extensions.</p>
+			@definitionsNote(d.Definitions, "Les collections")
+			<p class="hint">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ».</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		if d.Problem != "" {
+			<div class="notice danger" role="alert">{ d.Problem }</div>
+		}
+		for _, c := range d.Collections {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ c.Name }</h2>
+						<span class="muted">
+							<code>{ c.Key }</code>
+							if c.Kind != "" {
+								· type <code>{ c.Kind }</code>
+							}
+						</span>
+					</div>
+					@definitionTag(d.States[c.Key])
+				</div>
+				if c.Description != "" {
+					<p>{ c.Description }</p>
+				}
+				<div class="row">
+					@definitionActions(d.Page, "collection", c.Key, c.Name, d.States[c.Key])
+				</div>
+			</section>
+		}
+		if len(d.Collections) == 0 {
+			<p class="muted">Aucune collection n'est définie.</p>
+		}
+	}
+}
+
 type DefinitionsData struct {
 	Page
 	Definitions DefinitionsBanner
@@ -540,7 +599,9 @@ const definitionsLayout = `templates/<clé>/template.yaml   nom, description, d�
 templates/<clé>/files/...       les fichiers d'un nouveau workspace
 skills/<clé>/SKILL.md           un en-tête YAML (name, description), puis le skill
 modules/<nom>/module.yaml       description de la commande
-modules/<nom>/<fichier>.wasm    le module WebAssembly`
+modules/<nom>/<fichier>.wasm    le module WebAssembly
+collections/<clé>/...           des fichiers que les extensions lisent, tels quels
+collections/<clé>.yaml          nom, description et type de la collection (facultatif)`
 
 templ definitionsList(title string, names []string) {
 	if len(names) > 0 {
@@ -559,7 +620,7 @@ templ Definitions(d DefinitionsData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Définitions</h1>
-			<p class="hint">Les modèles de workspace, les skills et les modules du shell se définissent par des fichiers dans un dossier du serveur, par exemple le clone d'un dépôt git. Le serveur applique ce dossier à son démarrage, et ici à la demande. Il n'applique rien tant qu'une définition est invalide.</p>
+			<p class="hint">Les modèles de workspace, les skills, les modules du shell et les collections se définissent par des fichiers dans un dossier du serveur, par exemple le clone d'un dépôt git. Le serveur applique ce dossier à son démarrage, et ici à la demande. Il n'applique rien tant qu'une définition est invalide.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		<section class="card">

@@ -21,7 +21,35 @@ export type Capability =
   | "conversation.read"
   | "viewers"
   | "preview"
-  | "context";
+  | "context"
+  | "collections.read";
+
+/** A collection of files the instance holds for the extensions. */
+export interface Collection {
+  key: string;
+  name: string;
+  description: string;
+  /** What it holds, for the extensions that look for it: "design" for one. May be empty. */
+  kind: string;
+}
+
+export interface CollectionEntry {
+  path: string;
+  size: number;
+}
+
+/**
+ * A file read from a collection: text when it is UTF-8, base64 otherwise,
+ * empty for an empty file, or error ("not_found", "too_large": past 4 MiB,
+ * or past the 16 MiB of one request, to ask again).
+ */
+export interface CollectionContent {
+  path: string;
+  text?: string;
+  base64?: string;
+  empty?: boolean;
+  error?: "not_found" | "too_large";
+}
 
 export type InteractionStatus = "pending" | "answered" | "cancelled" | "shown";
 
@@ -175,6 +203,18 @@ export interface Lightness {
   };
   readonly conversation: {
     read(): Promise<ConversationEntry[]>;
+  };
+  /**
+   * The collections of files the instance holds for the extensions: those
+   * an administrator turned on and the role of the person may read. They
+   * are read-only. Needs collections.read.
+   */
+  readonly collections: {
+    list(): Promise<Collection[]>;
+    /** The files of a collection, sorted. truncated: it holds more than 50,000. */
+    files(key: string): Promise<{ files: CollectionEntry[]; truncated: boolean }>;
+    /** Reads files by their path in the collection, in as many requests as needed. */
+    read(key: string, paths: string[]): Promise<CollectionContent[]>;
   };
 
   /** Tells the host the height of the content, or of the document when omitted. */
@@ -389,6 +429,19 @@ class Client implements Lightness {
 
   conversation = {
     read: () => this.request<ConversationEntry[]>("conversation.read"),
+  };
+
+  collections = {
+    list: () => this.request<Collection[]>("collections.list"),
+    files: (key: string) => this.request<{ files: CollectionEntry[]; truncated: boolean }>("collections.files", { key }),
+    read: async (key: string, paths: string[]) => {
+      const out: CollectionContent[] = [];
+      // The host reads 256 files a request.
+      for (let i = 0; i < paths.length; i += 256) {
+        out.push(...(await this.request<CollectionContent[]>("collections.read", { key, paths: paths.slice(i, i + 256) })));
+      }
+      return out;
+    },
   };
 
   resize(height?: number) {

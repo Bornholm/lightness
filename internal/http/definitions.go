@@ -14,9 +14,10 @@ const definitionsPage = "/admin/definitions"
 
 // definitionPages maps a kind of definition to the page that lists it.
 var definitionPages = map[model.DefinitionKind]string{
-	model.DefinitionTemplate: "/admin/templates",
-	model.DefinitionSkill:    "/admin/skills",
-	model.DefinitionModule:   shellModulesPage,
+	model.DefinitionTemplate:   "/admin/templates",
+	model.DefinitionSkill:      "/admin/skills",
+	model.DefinitionModule:     shellModulesPage,
+	model.DefinitionCollection: collectionsPage,
 }
 
 func (s *Server) mountDefinitions() {
@@ -128,8 +129,8 @@ func (s *Server) handleDefinitionsSync(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, definitionsPage, "ok", "Définitions appliquées. Une nouvelle définition arrive désactivée.")
 }
 
-// handleDefinitionToggle turns a template or a skill of the directory on or
-// off. A module holds its own state, on its page.
+// handleDefinitionToggle turns a template, a skill or a collection of the
+// directory on or off. A module holds its own state, on its page.
 func (s *Server) handleDefinitionToggle(w http.ResponseWriter, r *http.Request) {
 	kind, action, key := model.DefinitionKind(r.PathValue("kind")), r.PathValue("action"), r.PostFormValue("key")
 

@@ -94,7 +94,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		return errors.WithStack(err)
 	}
 
-	before := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}}
+	before := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}}
 	for _, entry := range entries {
 		before[entry.Kind][entry.Key] = entry
 	}
@@ -116,7 +116,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 
 	// What exists without coming from the directory was made by hand
 	// before: a definition of the same key takes it over, still in use.
-	legacy := map[model.DefinitionKind]map[string]bool{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}}
+	legacy := map[model.DefinitionKind]map[string]bool{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}}
 	for _, template := range templates {
 		legacy[model.DefinitionTemplate][template.Key] = true
 	}
@@ -130,7 +130,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 	}
 
 	now := outcome.At
-	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}}
+	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}}
 
 	// record notes a definition of the directory, and returns what to save
 	// once it is published: it is new, or its content changed. Nil when
@@ -226,6 +226,21 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 
 		if err := done(entry); err != nil {
 			return err
+		}
+	}
+
+	// A collection has nothing to publish: its files are served from the
+	// directory. Its entry holds whether it is turned on.
+	for _, collection := range tree.Collections {
+		entry, err := record(model.DefinitionCollection, collection.Key, collection.Digest)
+		if err != nil {
+			return err
+		}
+
+		if entry != nil {
+			if err := done(entry); err != nil {
+				return err
+			}
 		}
 	}
 

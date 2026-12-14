@@ -9,6 +9,9 @@ const (
 	DefinitionTemplate DefinitionKind = "template"
 	DefinitionSkill    DefinitionKind = "skill"
 	DefinitionModule   DefinitionKind = "module"
+	// DefinitionCollection is a tree of files the extensions read. Only
+	// its entry is kept: the files are served from the directory.
+	DefinitionCollection DefinitionKind = "collection"
 )
 
 // Definition records one definition that came from the definitions directory:

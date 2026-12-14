@@ -56,6 +56,7 @@ The administrator installs the package (`/admin/extensions`) and approves its ca
 | `files.read` | read and list workspace files |
 | `files.write` | write a file, with the origin `plugin`. The agent must have read the current version of an existing file. |
 | `conversation.read` | read the conversation's messages |
+| `collections.read` | read the collections of files of the instance |
 | `viewers` | its file viewers in the editor |
 | `preview` | get the preview address of a published file with `files.preview` |
 | `context` | its `instructions` and `context_files` in the agent's instructions |
@@ -96,6 +97,11 @@ await lightness.files.write("notes.md", "…");
 await lightness.files.preview("site/index.html"); // "/preview/<token>/site/index.html"
 lightness.files.onChange(() => { /* a panel reloads its files after each publication */ });
 await lightness.conversation.read();
+
+// The collections of files of the instance, read-only (collections.read).
+const collections = await lightness.collections.list(); // [{ key, name, description, kind }]
+const { files } = await lightness.collections.files("opendesign"); // [{ path, size }]
+const [file] = await lightness.collections.read("opendesign", ["README.md"]); // { path, text | base64 | empty | error }
 
 lightness.resize(); // the frame height also follows the document on its own
 ```

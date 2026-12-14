@@ -165,6 +165,9 @@ export class Controller {
       },
       readBytes: async (path) => decodeBase64((await this.shell.run({ op: "read_bytes", path: toShell(path) }, "plugin")).data ?? ""),
       preview: (path) => this.#previews.address(path),
+      collections: async () => (await this.api.collections()).collections,
+      collectionFiles: (key) => this.api.collectionFiles(key),
+      collectionRead: async (key, paths) => (await this.api.collectionRead(key, paths)).files,
       conversation: () =>
         this.messages.map((m) => ({ seq: m.seq, role: m.role, content: m.content, tool_name: m.tool_name, tool_status: m.tool_status })),
       answer: (id, response) => this.answerInteraction(id, response),

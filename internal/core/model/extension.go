@@ -27,6 +27,9 @@ const (
 	// CapabilityContext lets an extension add text to the instructions of
 	// the agent: its own, and files of the workspace.
 	CapabilityContext = "context"
+	// CapabilityCollections lets an extension read the collections of
+	// files the instance holds and the role of the person may use.
+	CapabilityCollections = "collections.read"
 )
 
 // Capabilities lists every capability the kernel knows, in the order the
@@ -34,7 +37,7 @@ const (
 var Capabilities = []string{
 	CapabilityTools, CapabilityInteractions, CapabilityCompaction, CapabilityPanels, CapabilityMenus,
 	CapabilityActions, CapabilityRenderers, CapabilityFilesRead, CapabilityFilesWrite, CapabilityConversation,
-	CapabilityViewers, CapabilityPreview, CapabilityContext,
+	CapabilityViewers, CapabilityPreview, CapabilityContext, CapabilityCollections,
 }
 
 // ExtensionSDK is the version of the mediated API the kernel speaks.
