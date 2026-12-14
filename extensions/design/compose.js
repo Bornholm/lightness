@@ -224,7 +224,7 @@ export function render(plan, opts = {}) {
     if (stage.repeat) w(` (repeat until \`${stage.until !== "" ? stage.until : "the result is good enough"}\`, three passes at most)`);
     w("\n");
     for (const atom of stage.atoms) {
-      w(`   - ${atom}: ${ATOMS[atom] ?? ""}`);
+      w(`   - ${atom}: ${Object.hasOwn(ATOMS, atom) ? ATOMS[atom] : ""}`);
       if (has(plan, `atoms/${atom}`)) w(` See ${code(`atoms/${atom}/SKILL.md`)}.`);
       w("\n");
     }
@@ -268,21 +268,23 @@ function staged(plan, sources) {
  */
 async function checkOwned(workspace, force) {
   const text = await readOptional(workspace, `${DIR}/${MANIFEST_FILE}`);
-  if (text === null) return;
+  if (text === null) return [];
   let previous;
   try {
     previous = JSON.parse(text);
   } catch {
-    return;
+    return [];
   }
+  const owned = previous?.files && typeof previous.files === "object" ? previous.files : {};
   const changed = [];
-  for (const [path, want] of Object.entries(previous?.files ?? {})) {
+  for (const [path, want] of Object.entries(owned)) {
     const got = await readOptional(workspace, `${DIR}/${path}`);
     if (got !== null && digest(got) !== want) changed.push(path);
   }
   if (changed.length && !force) {
     throw new Error(`files of ${DIR}/ changed since they were written: ${changed.sort().join(", ")}. Call again with force: true to replace them.`);
   }
+  return Object.keys(owned);
 }
 
 /**
@@ -291,7 +293,7 @@ async function checkOwned(workspace, force) {
  */
 export async function use(catalog, sources, workspace, entry, opts = {}) {
   const plan = await prepare(catalog, sources, entry, opts);
-  await checkOwned(workspace, opts.force === true);
+  const previous = await checkOwned(workspace, opts.force === true);
   plan.result.brief = render(plan, opts);
 
   const files = staged(plan, sources);
@@ -308,6 +310,9 @@ export async function use(catalog, sources, workspace, entry, opts = {}) {
   }
 
   const manifest = { plugin: entry.id, source: entry.source, design_system: plan.result.design_system, craft: plan.craft, files: {} };
+  // Everything is chosen before anything is written: a use that fails
+  // leaves .design/ as it was.
+  const writes = [];
   let total = 0;
   let skipped = 0;
   let left = 0;
@@ -322,12 +327,21 @@ export async function use(catalog, sources, workspace, entry, opts = {}) {
       continue;
     }
     total += text.length;
-    await writeFile(workspace, `${DIR}/${file.dst}`, text);
+    writes.push([file.dst, text]);
     manifest.files[file.dst] = digest(text);
   }
   if (skipped) plan.result.warnings.push(`${skipped} file(s) left out: images, fonts and other files that are not text, or text past ${LIMITS.fileChars >> 10} KiB`);
   if (left) plan.result.warnings.push(`${left} file(s) left out: the plugin and its context exceed what one use writes (${LIMITS.files} files, ${LIMITS.chars >> 20} MiB)`);
   if (!(`plugin/${entry.skill_path}` in manifest.files)) throw new Error(`the method of ${entry.id} (${entry.skill_path}) could not be read from its collection`);
+  for (const [dst, text] of writes) await writeFile(workspace, `${DIR}/${dst}`, text);
+
+  // An extension deletes no file: what an earlier use wrote and this one
+  // did not replace stays, and the agent is told to leave it.
+  const stale = previous.filter((path) => !Object.hasOwn(manifest.files, path) && path !== BRIEF_FILE).sort();
+  if (stale.length) {
+    const named = stale.slice(0, 20).map((path) => `${DIR}/${path}`).join(", ");
+    plan.result.warnings.push(`${stale.length} file(s) of an earlier use are still under ${DIR}/ and are not part of this brief, do not read them: ${named}${stale.length > 20 ? ", …" : ""}`);
+  }
 
   await writeFile(workspace, `${DIR}/${BRIEF_FILE}`, plan.result.brief);
   manifest.files[BRIEF_FILE] = digest(plan.result.brief);

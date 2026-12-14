@@ -40,7 +40,7 @@
       {
         "name": "use",
         "kind": "local",
-        "description": "Start a design work with a plugin. Writes the plugin's method, the design system and the craft rules under .design/ in the workspace, and returns the brief (.design/BRIEF.md) to follow: the request, the method to read, the steps and the deliverable. Follow the brief right after the call. Calling it again replaces .design/.",
+        "description": "Start a design work with a plugin. Writes the plugin's method, the design system and the craft rules under .design/ in the workspace, and returns the brief (.design/BRIEF.md) to follow: the request, the method to read, the steps and the deliverable. Follow the brief right after the call. Calling it again replaces the brief and the files of the same path; the result names the files an earlier call left behind, which are not to be read.",
         "parameters": {
           "type": "object",
           "required": ["plugin"],

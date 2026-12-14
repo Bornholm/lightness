@@ -40,7 +40,12 @@ export async function loadCatalog(api) {
   for (const collection of collections) {
     const source = await openSource(api, collection);
     sources.set(collection.key, source);
-    indexes.push(await scan(source));
+    // A collection that cannot be read does not hide the others.
+    try {
+      indexes.push(await scan(source));
+    } catch (err) {
+      indexes.push({ source: collection.key, name: source.name, plugins: [], craft: [], frames: "", atoms: {}, skills: {}, problems: [String(err?.message ?? err)] });
+    }
   }
   return { catalog: new Catalog(indexes), sources };
 }
@@ -59,13 +64,16 @@ export function search({ catalog }, args = {}) {
   const kind = args.kind === "design-system" ? "design-system" : "";
   let hits = catalog.search({ query: String(args.query ?? ""), mode: String(args.mode ?? ""), kind, tag: String(args.tag ?? "") });
   if (args.kind === "plugin") hits = hits.filter((entry) => !isDesignSystem(entry));
-  if (hits.length === 0) return "Nothing matches. Try fewer or other words, or call design_search without a query to list everything.";
+  // What could not be read is said, or a plugin is missing without a reason.
+  const problems = catalog.indexes.flatMap((index) => index.problems.map((problem) => `${index.source}: ${problem}`));
+  const unread = problems.length ? `\n${problems.length} item(s) of the collections could not be read and are missing from the results (say so only if the user looks for one of them): ${problems.slice(0, 5).map((p) => cut(p, 200)).join(" ; ")}${problems.length > 5 ? " ; …" : ""}` : "";
+  if (hits.length === 0) return `Nothing matches. Try fewer or other words, or call design_search without a query to list everything.${unread}`;
   const lines = hits.slice(0, limit).map((entry) => {
     const what = isDesignSystem(entry) ? "design system" : entry.mode !== "" ? entry.mode : kindOf(entry);
     return `- ${entry.id} [${what}] ${entry.title}: ${cut(entry.description, 160)}`;
   });
   const more = hits.length > limit ? `\n… and ${hits.length - limit} more: narrow the query, or raise limit.` : "";
-  return `${hits.length} result(s). Use a plugin with design_use; pass a design system as its design_system.\n${lines.join("\n")}${more}`;
+  return `${hits.length} result(s). Use a plugin with design_use; pass a design system as its design_system.\n${lines.join("\n")}${more}${unread}`;
 }
 
 export function show({ catalog }, args = {}) {

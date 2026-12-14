@@ -157,6 +157,8 @@ async function showPanel(lightness) {
       const plugins = state.catalog.entries().filter((entry) => entry.mode !== "design-system" && entry.supported && !entry.hidden).length;
       const systems = state.catalog.search({ kind: "design-system" }).length;
       status.textContent = `${systems} design system${systems > 1 ? "s" : ""}, ${plugins} méthode${plugins > 1 ? "s" : ""} pour l'agent.`;
+      const problems = state.catalog.indexes.reduce((n, index) => n + index.problems.length, 0);
+      if (problems) status.textContent += ` ${problems} élément${problems > 1 ? "s" : ""} illisible${problems > 1 ? "s" : ""} dans les collections : design_search en donne le détail à l'agent.`;
       draw();
     } catch (err) {
       state = null;

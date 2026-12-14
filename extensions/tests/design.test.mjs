@@ -280,3 +280,30 @@ test("design_use leaves out what passes the bound of a use", async () => {
   assert.ok(".design/plugin/SKILL.md" in ws.files);
   assert.equal(Object.keys(JSON.parse(ws.files[".design/manifest.json"]).files).length, LIMITS.files + 1);
 });
+
+test("a collection that cannot be read does not hide the others", async () => {
+  const state = await loadCatalog(collections({ opendesign: openDesign, casse: { files: { "eskiss-index.yaml": "plugins: [../x]" } }, flou: { files: { "eskiss-index.yaml": "plugins: [a, b" } } }));
+  assert.ok(state.catalog.find("dashboard"));
+  const out = search(state, { query: "dashboard" });
+  assert.match(out, /- dashboard /);
+  assert.match(out, /3 item\(s\) of the collections could not be read.*casse: .*sort de la collection.*flou: .*ligne/s);
+});
+
+test("design_use names what an earlier use left, and writes nothing when it fails", async () => {
+  const state = await loadCatalog(collections({ opendesign: openDesign, maison: house }));
+  const ws = workspace();
+  await compose(state, ws, { plugin: "dashboard", design_system: "linear-app", brief: "A", inputs: { topic: "x" } }, "en");
+  const before = { ...ws.files };
+
+  // A method that cannot be read fails before any file is written.
+  const broken = state.sources.get("maison");
+  const read = broken.read;
+  broken.read = async (paths) => new Map([...(await read(paths))].map(([path, text]) => [path, path.endsWith("SKILL.md") ? null : text]));
+  await assert.rejects(compose(state, ws, { plugin: "rapport-annuel", brief: "B", inputs: { organisation: "x" } }, "en"), /could not be read from its collection/);
+  assert.deepEqual(ws.files, before);
+  broken.read = read;
+
+  const out = await compose(state, ws, { plugin: "rapport-annuel", brief: "B", inputs: { organisation: "x" } }, "en");
+  assert.match(out, /file\(s\) of an earlier use are still under \.design\/ and are not part of this brief, do not read them: .*\.design\/skills\/charts\/SKILL\.md/);
+  assert.ok(!JSON.parse(ws.files[`${DIR}/manifest.json`]).files["skills/charts/SKILL.md"]);
+});

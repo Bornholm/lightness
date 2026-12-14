@@ -381,11 +381,11 @@ export function support(plugin) {
   if (plugin.kind === "atom") return [false, "an atom: a step other plugins use, not a plugin on its own"];
   if (isDesignSystem(plugin)) return [true, ""];
   if (plugin.skill_path === "") return [false, "no SKILL.md"];
-  if (plugin.mode in UNSUPPORTED_MODES) return [false, `mode ${plugin.mode} ${UNSUPPORTED_MODES[plugin.mode]}, which is not available here`];
+  if (Object.hasOwn(UNSUPPORTED_MODES, plugin.mode)) return [false, `mode ${plugin.mode} ${UNSUPPORTED_MODES[plugin.mode]}, which is not available here`];
   const atoms = atomsOf(plugin);
   const media = atoms.filter((atom) => MEDIA_ATOMS.has(atom));
   if (media.length) return [false, `needs media generation (${media.join(", ")})`];
-  const unknown = atoms.filter((atom) => !(atom in ATOMS));
+  const unknown = atoms.filter((atom) => !Object.hasOwn(ATOMS, atom));
   if (unknown.length) return [false, `uses steps that are not known here (${unknown.join(", ")})`];
   const connector = plugin.capabilities.find((c) => c === "connector" || c.startsWith("connector:"));
   if (connector) return [false, `needs a connector (${connector})`];
