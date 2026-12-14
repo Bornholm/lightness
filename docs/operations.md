@@ -346,6 +346,21 @@ A module of the catalogue is a command like `grep`. A policy allows or denies it
 
 The browser runs the module, at the speed of compiled code. `script_timeout_ms` stops it at its next file or output operation. A module that computes without any is stopped 5 seconds after the timeout, when the page restarts the shell: the script is then lost, and the files stay as the last completed command left them.
 
+The command line installs a module too, from a file on the server: `lightness module -name sqlite3 -description "SQLite databases" -i sqlite3.wasm`. It applies the same checks as the page, replaces a module of the same name, and can run while the server does. The audit log records it with the actor `cli`.
+
+A module learns of a refused write as an error code, and reports it in its own words. When a person changed a file since the agent read it, the agent's module fails on it with an input/output error, where a command of the shell says the file changed. The agent is told to read the file once, `cat file > /dev/null` for a binary one, and to run the command again.
+
+#### SQLite
+
+The `sqlite3` shell runs as a module: databases are files of the workspace, saved and versioned like the others. `misc/modules/sqlite3/build.sh` builds it from the SQLite amalgamation with wasi-sdk, as a file of about 1.7 MB.
+
+```sh
+WASI_SDK=/opt/wasi-sdk SQLITE=./sqlite-amalgamation-3550000 misc/modules/sqlite3/build.sh sqlite3.wasm
+lightness module -name sqlite3 -description "SQLite 3 databases held as files: sqlite3 base.db 'select 1'" -i sqlite3.wasm
+```
+
+Queries, transactions, `.import --csv` and the `-json` and `-csv` outputs work. The build has no write-ahead log, no extension loading, and neither `.system` nor `.shell`. A database is read and written whole at each save of the workspace, so this suits databases of a few megabytes.
+
 ### Execution limits
 
 | Field | Default | Effect |

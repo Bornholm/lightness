@@ -17,6 +17,9 @@ import (
 
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/config"
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/sandbox"
 	"github.com/bornholm/lightness/internal/setup"
 	"github.com/pkg/errors"
 )
@@ -36,6 +39,8 @@ Commandes :
   restore -i FICHIER [-force]
                              restaure une archive dans une base vide
   verify [-deep]             vérifie que les objets des révisions courantes sont présents
+  module -name NOM -i FICHIER [-description TEXTE]
+                             installe ou remplace un module WebAssembly du shell
 
 La configuration est lue dans les variables d'environnement LIGHTNESS_*.
 Arrêtez le serveur avant une restauration.
@@ -104,6 +109,22 @@ func run(args []string) error {
 			fs.BoolVar(&deep, "deep", false, "relit chaque objet et contrôle son empreinte SHA-256")
 		}, func(ctx context.Context, conf *config.Config) error {
 			return runVerify(ctx, conf, deep)
+		})
+	case "module":
+		var name, description, input string
+
+		return withConfig(args, "module", func(fs *flag.FlagSet) {
+			fs.StringVar(&name, "name", "", "nom de la commande que le module ajoute au shell")
+			fs.StringVar(&description, "description", "", "ce que fait la commande, pour l'aide du shell et pour l'agent")
+			fs.StringVar(&input, "i", "", "fichier du module WebAssembly (.wasm)")
+		}, func(ctx context.Context, conf *config.Config) error {
+			if name == "" || input == "" {
+				fmt.Fprintln(os.Stderr, "Les options -name et -i sont obligatoires.")
+
+				return errUsage
+			}
+
+			return runModule(ctx, conf, name, description, input)
 		})
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(os.Stdout, usage)
@@ -304,6 +325,55 @@ func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
 	if !report.OK() {
 		return errProblems
 	}
+
+	return nil
+}
+
+// runModule installs a module of the shell from a file, as the page of the
+// administration does from an upload. The server may be running: the next
+// workspace opened gets the command.
+func runModule(ctx context.Context, conf *config.Config, name, description, input string) error {
+	info, err := os.Stat(input)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if info.Size() > model.MaxShellModuleBytes {
+		return errors.Errorf("the module is larger than %d MiB", model.MaxShellModuleBytes>>20)
+	}
+
+	code, err := os.ReadFile(input)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	store, _, err := setup.Maintenance(conf)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	modules := &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}
+
+	module, err := modules.Install(ctx, name, description, code)
+
+	var refused *service.ShellModuleError
+	if errors.As(err, &refused) {
+		fmt.Fprintln(os.Stderr, refused.Message)
+
+		return errProblems
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	// The audit log names the command line as the actor.
+	_ = store.AppendAudit(ctx, &model.AuditEntry{
+		Actor: "cli", Action: "shell_module.install", Target: module.Name + "@" + module.SHA256[:12],
+		Decision: "allowed", Status: "ok", StartedAt: time.Now(),
+	})
+
+	fmt.Fprintf(os.Stdout, "Module %s installé (%d octets, empreinte %s).\n", module.Name, module.Size, module.SHA256[:12])
 
 	return nil
 }

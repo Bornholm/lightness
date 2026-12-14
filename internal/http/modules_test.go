@@ -173,6 +173,11 @@ func TestShellModules(t *testing.T) {
 		t.Errorf("unexpected description of shell_exec: %q", description)
 	}
 
+	// The agent is told what a refused write looks like from a module.
+	if description := shellExec(out); !strings.Contains(description, "cat file > /dev/null") {
+		t.Errorf("the description of shell_exec does not say how to recover a refused write: %q", description)
+	}
+
 	// The page fetches the code by digest, signed in.
 	path := "/api/shell-modules/" + out.Modules[0].SHA256
 

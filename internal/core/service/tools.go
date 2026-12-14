@@ -91,6 +91,12 @@ var coreTools = []chat.ToolSpec{
 // WebAssembly modules.
 const wasmHint = " A WebAssembly module built for WASI preview 1 and held as a file runs as a command once executable (chmod +x tool.wasm && ./tool.wasm): it sees the files of the workspace and has no network."
 
+// moduleWriteHint tells what the refusal of a write looks like from a module.
+// The shell says why it refuses to change a file a person changed since the
+// agent read it. A module only gets an error code for it, and shows its own
+// words, "disk I/O error" for SQLite.
+const moduleWriteHint = " Such a command cannot change a file a person changed since you read it: it then fails with an input/output or permission error of its own. Read the file once (cat file > /dev/null is enough for a binary one), then run the command again."
+
 // runsModules reports whether the shell of the principal runs the
 // WebAssembly modules held as files: the policy names the wasm command, and
 // nothing denies it.
@@ -129,8 +135,13 @@ func (c *Conversations) moduleHint(ctx context.Context, principal *Principal, wo
 		hint.WriteString(".")
 	}
 
-	if runsModules(principal.Policies, Restriction(workspace)) {
+	runs := runsModules(principal.Policies, Restriction(workspace))
+	if runs {
 		hint.WriteString(wasmHint)
+	}
+
+	if runs || len(modules) > 0 {
+		hint.WriteString(moduleWriteHint)
 	}
 
 	return hint.String(), nil
