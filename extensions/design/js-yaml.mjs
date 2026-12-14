@@ -1,0 +1,1 @@
+../../web/node_modules/js-yaml/dist/browser/js-yaml.esm.min.mjs

@@ -5,7 +5,9 @@
 # Each package gets the built SDK as lightness-sdk.js. The reference
 # extensions also get the shared base.css and dom.js. The pdf extension gets
 # pdf.js from web/node_modules/pdfjs-dist (a devDependency of web/, so
-# install the dependencies of web/ first). Nothing is fetched.
+# install the dependencies of web/ first), and the design extension gets
+# js-yaml the same way: the link extensions/design/js-yaml.mjs is for the
+# tests, find leaves it out. Nothing is fetched.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,6 +20,7 @@ rm -rf "$out" "$test_out"
 mkdir -p "$out" "$test_out"
 
 pdfjs="$root/web/node_modules/pdfjs-dist"
+jsyaml="$root/web/node_modules/js-yaml"
 
 stage="$(mktemp -d "$root/dist/.extensions-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -38,6 +41,15 @@ add_pdfjs() {
   sed -n 's/^ *"version": *"\([^"]*\)".*/pdfjs-dist \1/p' "$pdfjs/package.json" | head -n1 > "$work/pdfjs/VERSION.txt"
 }
 
+# js-yaml for the design extension: the browser build and its license.
+add_jsyaml() {
+  local work="$1"
+  [[ -f "$jsyaml/dist/browser/js-yaml.esm.min.mjs" ]] || { echo "build.sh: install the dependencies of web/ first ($jsyaml is missing)" >&2; exit 1; }
+  cp "$jsyaml/dist/browser/js-yaml.esm.min.mjs" "$work/js-yaml.mjs"
+  cp "$jsyaml/LICENSE" "$work/js-yaml.LICENSE.txt"
+  sed -n 's/^ *"version": *"\([^"]*\)".*/js-yaml \1/p' "$jsyaml/package.json" | head -n1 > "$work/js-yaml.VERSION.txt"
+}
+
 package() {
   local dir="$1" dest="$2" shared="$3"
   local id
@@ -48,6 +60,7 @@ package() {
   (cd "$dir" && find . -type f ! -name 'README.md' -print0 | xargs -0 -I{} cp --parents {} "$work/")
   cp "$sdk" "$work/lightness-sdk.js"
   if [[ "$id" == pdf ]]; then add_pdfjs "$work"; fi
+  if [[ "$id" == design ]]; then add_jsyaml "$work"; fi
   if [[ "$shared" == yes ]]; then
     cp "$root/extensions/shared/base.css" "$root/extensions/shared/dom.js" "$work/"
   fi

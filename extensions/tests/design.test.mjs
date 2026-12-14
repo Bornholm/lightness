@@ -71,7 +71,7 @@ const openDesign = {
     "plugins/_official/design-systems/linear-app/open-design.json": JSON.stringify({ name: "ds-linear", license: "MIT", tags: ["dark"], od: { mode: "design-system", context: { designSystem: { ref: "linear-app" } } } }),
     "plugins/_official/atoms/critique-theater/SKILL.md": skill("critique-theater", "Critique."),
     "plugins/_official/atoms/critique-theater/open-design.json": JSON.stringify({ od: { kind: "atom" } }),
-    "plugins/_official/scenarios/dashboard/SKILL.md": "---\nname: dashboard\ndescription: Use when: the user wants a dashboard\nod:\n  craft:\n    requires: [typography]\n---\n\nBuild it.",
+    "plugins/_official/scenarios/dashboard/SKILL.md": "---\nname: dashboard\ndescription: \"Use when: the user wants a dashboard\"\nod:\n  craft:\n    requires: [typography]\n---\n\nBuild it.",
     "plugins/_official/scenarios/dashboard/open-design.json": JSON.stringify({
       name: "od-dashboard", title: "Dashboard", description: "A live dashboard.", license: "Apache-2.0", author: { name: "OD" }, tags: ["data"],
       od: {
@@ -107,12 +107,14 @@ const house = {
   },
 };
 
-test("the YAML reader reads manifests and refuses what it does not know", () => {
+test("the YAML reader keeps scalars as text and names the line of an error", () => {
   assert.deepEqual(parseYaml("a: 1.0\nb: [x, 'y z']\nc:\n  - k: v\n    l: true\n  - plain\nd: |\n  line 1\n  line 2\ne: >-\n  folded\n  text\nf: ~\n"), {
     a: "1.0", b: ["x", "y z"], c: [{ k: "v", l: true }, "plain"], d: "line 1\nline 2\n", e: "folded text", f: null,
   });
   assert.deepEqual(parseYaml('s: "a: b # c" # comment\nt: {x: 1, y: [2, 3]}\n'), { s: "a: b # c", t: { x: "1", y: ["2", "3"] } });
-  for (const bad of ["a: &anchor 1", "a:\n\tb: 1", "a: [1, 2", 'a: "open']) assert.throws(() => parseYaml(bad), /ligne/);
+  assert.deepEqual(parseYaml("a: &x 12\nb: *x\nc: 2024-01-01\nd: yes\n"), { a: "12", b: "12", c: "2024-01-01", d: "yes" });
+  assert.equal(parseYaml("# nothing\n"), null);
+  for (const bad of ["a:\n\tb: 1", "a: [1, 2", 'a: "open', "a: 1\na: 2"]) assert.throws(() => parseYaml(bad), /ligne/);
 });
 
 test("a front matter that is not strict YAML is still read", () => {
