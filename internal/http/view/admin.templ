@@ -431,7 +431,7 @@ templ LLM(d LLMData) {
 					}
 				</div>
 				if provider.DiscoverModels {
-					<p class="muted">Ce fournisseur liste lui-même ses modèles. Une politique les autorise tous par <code>{ model.DiscoveredID(provider.ID, model.DiscoveredAll) }</code>, ou un par un par <code>{ model.DiscoveredID(provider.ID, "nom-du-modèle") }</code>. Les modèles ci-dessous s'y ajoutent.</p>
+					<p class="muted">Ce fournisseur liste lui-même ses modèles. Une politique les autorise tous par <code>{ model.DiscoveredID(provider.ID, model.DiscoveredAll) }</code>, ou un par un par <code>{ model.DiscoveredID(provider.ID, "nom-du-modèle") }</code>. Ils sont lus à l'ouverture d'un workspace et ne sont pas listés ici. Les modèles ci-dessous s'y ajoutent.</p>
 				}
 				<div class="table-wrap">
 					<table>
@@ -481,9 +481,6 @@ templ LLM(d LLMData) {
 						</tbody>
 					</table>
 				</div>
-				if provider.DiscoverModels {
-					<p class="hint">Découverte activée. lightness lit la liste des modèles chez le fournisseur à l'ouverture d'un workspace, et ils n'apparaissent pas ici. Un rôle les reçoit par « Tous les modèles découverts de { provider.Name } » dans sa politique.</p>
-				}
 				<details>
 					<summary>Ajouter un modèle</summary>
 					<form method="post" action="/admin/llm/models" class="stack" style="margin-top: 12px">
