@@ -419,7 +419,7 @@ type PolicyKindSpec struct {
 func (s *Server) policyKinds() []PolicyKindSpec {
 	return []PolicyKindSpec{
 		{
-			Key: "models", Label: "Modèles LLM", Hint: "Modèles que l'utilisateur peut sélectionner.",
+			Key: "models", Label: "Modèles LLM", Hint: "Modèles que l'utilisateur peut sélectionner. Pour un fournisseur qui liste ses modèles, cochez-les tous d'un coup ou un par un.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Models },
 			Known: func(r *http.Request) ([]view.KnownResource, error) {
 				models, err := s.LLMStore.ListModels(r.Context())
@@ -442,13 +442,33 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 				}
 
 				// A provider that discovers its models is granted as a
-				// whole: nobody knows its list ahead of time.
-				for _, p := range providers {
-					if p.DiscoverModels {
-						known = append(known, view.KnownResource{
-							ID:    model.DiscoveredID(p.ID, model.DiscoveredAll),
-							Label: "Tous les modèles découverts de " + p.Name,
-						})
+				// whole, or model by model from the list it gives the
+				// administrator now. With a user token that list is the
+				// administrator's own: another user may get other models.
+				for i := range providers {
+					p := &providers[i]
+					if !p.DiscoverModels {
+						continue
+					}
+
+					known = append(known, view.KnownResource{
+						ID:    model.DiscoveredID(p.ID, model.DiscoveredAll),
+						Label: "Tous les modèles découverts de " + p.Name,
+					})
+
+					if !p.Enabled || s.LLM == nil {
+						continue
+					}
+
+					// A list that does not come leaves the whole
+					// provider to tick, and the names already chosen.
+					discovered, err := s.LLM.Discovered(r.Context(), PrincipalFrom(r.Context()), p)
+					if err != nil {
+						continue
+					}
+
+					for _, m := range discovered {
+						known = append(known, view.KnownResource{ID: m.ID, Label: m.Label + " · " + p.Name})
 					}
 				}
 
@@ -552,6 +572,21 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			kind.Known = known
+
+			// What the policy names and the server no longer lists stays
+			// in the form: saving would drop it otherwise.
+			if !spec.Open && len(known) > 0 {
+				for _, id := range slices.Concat(kind.Rule.Allow, kind.Rule.Deny) {
+					listed := id == model.Wildcard
+					for _, k := range kind.Known {
+						listed = listed || k.ID == id
+					}
+
+					if !listed {
+						kind.Known = append(kind.Known, view.KnownResource{ID: id, Label: id + " (absent de la liste)"})
+					}
+				}
+			}
 		}
 
 		data.Kinds = append(data.Kinds, kind)

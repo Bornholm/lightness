@@ -246,6 +246,25 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 		}
 	}
 
+	// The policy form offers each of them, and the whole provider.
+	app.PublishPolicy("admin", model.PolicyDocument{Models: model.ListRule{Allow: []string{model.DiscoveredID(provider.ID, "b")}}})
+
+	_, raw = admin.Raw(http.MethodGet, "/admin/policies/role/admin", nil)
+	for _, want := range []string{
+		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, "a") + `"`,
+		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, "b") + `" checked`,
+		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, model.DiscoveredAll) + `"`,
+		`name="models_deny_known" value="` + model.DiscoveredID(provider.ID, "a") + `"`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the policy form lacks %s", want)
+		}
+	}
+
+	if strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "a")+`" checked`) {
+		t.Errorf("a model the policy does not name shows as allowed")
+	}
+
 	// A provider that refuses its key leaves the page up, with a note.
 	fake.Models = func(string) (int, []map[string]any) { return http.StatusInternalServerError, nil }
 	provider.Name = "Passerelle en panne"
@@ -255,6 +274,12 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 
 	if status, raw := admin.Raw(http.MethodGet, "/admin/llm", nil); status != http.StatusOK || !strings.Contains(string(raw), "pas donné la liste de ses modèles") {
 		t.Errorf("the administration answered %d without the note", status)
+	}
+
+	// Without the list, the form keeps the model the policy names: saving
+	// it again does not drop the grant.
+	if _, raw := admin.Raw(http.MethodGet, "/admin/policies/role/admin", nil); !strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "b")+`" checked`) {
+		t.Errorf("the policy form dropped a model the provider no longer lists")
 	}
 
 	// The provider stops discovering: its models are gone.
@@ -283,7 +308,7 @@ func TestLLM_DiscoveryAdministration(t *testing.T) {
 
 	form := func(kind, window, output string) url.Values {
 		return url.Values{
-			"name": {"Passerelle"}, "kind": {kind}, "base_url": {"https://llm.exemple.fr/v1"}, "auth_mode": {"api_key"},
+			"name": {"Passerelle"}, "kind": {kind}, "base_url": {"http://127.0.0.1:1/v1"}, "auth_mode": {"api_key"},
 			"secret_ref": {"env:LIGHTNESS_TEST_LLM_KEY"}, "enabled": {"true"}, "discover_models": {"true"},
 			"default_context_window": {window}, "default_max_output_tokens": {output},
 		}
