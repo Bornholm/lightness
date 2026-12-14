@@ -56,6 +56,16 @@ type modelCard struct {
 		ContextLength       int `json:"context_length"`
 		MaxCompletionTokens int `json:"max_completion_tokens"`
 	} `json:"top_provider"`
+	// Type, Limit and Modalities are how the listings in the format of
+	// models.dev, such as the one of OpenCode, describe a model.
+	Type  string `json:"type"`
+	Limit struct {
+		Context int `json:"context"`
+		Output  int `json:"output"`
+	} `json:"limit"`
+	Modalities struct {
+		Output []string `json:"output"`
+	} `json:"modalities"`
 	// Xolo tells the routes a model answers. Only "completion" models, or
 	// models that do not say, can hold a conversation.
 	Xolo struct {
@@ -141,8 +151,8 @@ func (d Discovery) Discover(ctx context.Context, p *model.LLMProvider, credentia
 		discovered := model.DiscoveredModel{
 			Name:            card.ID,
 			Label:           label(card),
-			ContextWindow:   max(card.ContextLength, card.TopProvider.ContextLength, 0),
-			MaxOutputTokens: max(card.TopProvider.MaxCompletionTokens, 0),
+			ContextWindow:   max(card.ContextLength, card.TopProvider.ContextLength, card.Limit.Context, 0),
+			MaxOutputTokens: max(card.TopProvider.MaxCompletionTokens, card.Limit.Output, 0),
 		}
 
 		if discovered.MaxOutputTokens == 0 {
@@ -165,6 +175,9 @@ func usableName(name string) bool {
 	return !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) })
 }
 
+// otherTypes are the types of models that answer no chat request.
+var otherTypes = []string{"embedding", "embeddings", "decision", "moderation", "rerank", "image", "audio", "speech", "transcription"}
+
 // converses drops the models that say they produce no text or answer
 // another route than completions.
 func converses(card modelCard) bool {
@@ -172,9 +185,19 @@ func converses(card modelCard) bool {
 		return false
 	}
 
-	modalities := card.Architecture.OutputModalities
+	// A listing that sorts its models by type names the ones that hold no
+	// conversation. A type this list does not know stays.
+	if slices.Contains(otherTypes, strings.ToLower(card.Type)) {
+		return false
+	}
 
-	return len(modalities) == 0 || slices.Contains(modalities, "text")
+	for _, modalities := range [][]string{card.Architecture.OutputModalities, card.Modalities.Output} {
+		if len(modalities) > 0 && !slices.Contains(modalities, "text") {
+			return false
+		}
+	}
+
+	return true
 }
 
 func label(card modelCard) string {

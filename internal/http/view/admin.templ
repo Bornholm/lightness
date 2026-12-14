@@ -473,12 +473,17 @@ templ LLM(d LLMData) {
 									</td>
 								</tr>
 							}
-							if len(d.Models[provider.ID]) == 0 {
-								<tr><td colspan="7" class="muted">Aucun modèle exposé.</td></tr>
+							if len(d.Models[provider.ID]) == 0 && provider.DiscoverModels {
+								<tr><td colspan="7" class="muted">Aucun modèle déclaré ici.</td></tr>
+							} else if len(d.Models[provider.ID]) == 0 {
+								<tr><td colspan="7" class="muted">Aucun modèle exposé. Ajoutez-en un, ou activez la découverte dans « Modifier le fournisseur ».</td></tr>
 							}
 						</tbody>
 					</table>
 				</div>
+				if provider.DiscoverModels {
+					<p class="hint">Découverte activée. lightness lit la liste des modèles chez le fournisseur à l'ouverture d'un workspace, et ils n'apparaissent pas ici. Un rôle les reçoit par « Tous les modèles découverts de { provider.Name } » dans sa politique.</p>
+				}
 				<details>
 					<summary>Ajouter un modèle</summary>
 					<form method="post" action="/admin/llm/models" class="stack" style="margin-top: 12px">

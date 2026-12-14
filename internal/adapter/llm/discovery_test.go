@@ -36,7 +36,11 @@ func TestDiscover_ReadsTheCards(t *testing.T) {
 			{"id":"a"},
 			{"id":"avec espace"},
 			{"id":""},
-			{"id":"c","name":"mauvais\u0007nom","context_length":-5}
+			{"id":"c","name":"mauvais\u0007nom","context_length":-5},
+			{"id":"d","name":"Modèle D","type":"chat","limit":{"context":1000000,"output":384000},"modalities":{"output":["text"]}},
+			{"id":"plongement","type":"embedding","limit":{"context":8000}},
+			{"id":"aiguilleur","type":"decision"},
+			{"id":"dessin","modalities":{"output":["image"]}}
 		]}`))
 	})
 	if err != nil {
@@ -47,6 +51,7 @@ func TestDiscover_ReadsTheCards(t *testing.T) {
 		{Name: "a", Label: "Modèle A", ContextWindow: 2000, MaxOutputTokens: 300},
 		{Name: "b", Label: "b", MaxOutputTokens: 50},
 		{Name: "c", Label: "c"},
+		{Name: "d", Label: "Modèle D", ContextWindow: 1000000, MaxOutputTokens: 384000},
 	}
 
 	if len(models) != len(want) {
