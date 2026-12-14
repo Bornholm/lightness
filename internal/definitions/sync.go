@@ -321,6 +321,12 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 			continue
 		}
 
+		// Without the service of the extensions, theirs are left as they
+		// are: the entry and the extension go together.
+		if entry.Kind == model.DefinitionExtension && s.Extensions == nil {
+			continue
+		}
+
 		var err error
 
 		switch entry.Kind {
@@ -331,9 +337,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		case model.DefinitionModule:
 			err = s.Modules.Delete(ctx, entry.Key)
 		case model.DefinitionExtension:
-			if s.Extensions != nil {
-				err = s.Extensions.Delete(ctx, entry.Key)
-			}
+			err = s.Extensions.Delete(ctx, entry.Key)
 		}
 
 		if err != nil && !errors.Is(err, port.ErrNotFound) {

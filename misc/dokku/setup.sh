@@ -43,6 +43,9 @@ dokku checks:disable "$APP" web
 
 dokku domains:set "$APP" "$DOMAIN"
 dokku ports:set "$APP" http:80:3000
+# nginx refuses a body over 1 MiB by default, and answers 413 to the upload
+# of a larger file. The server bounds a file itself, 16 MiB by default.
+dokku nginx:set "$APP" client-max-body-size 32m
 
 # The key that encrypts what users entrust to the instance: LLM tokens,
 # secrets of personal storage locations, credentials of MCP servers.

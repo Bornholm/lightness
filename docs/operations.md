@@ -450,7 +450,7 @@ enabled: true
 
 Without this file, the extension waits on `/admin/extensions` for an administrator to approve its capabilities. With `enabled: true`, the server approves them when the extension arrives, and again when a new version asks for more: whoever maintains the directory vouches for the package. Setting it later approves an extension that was waiting. Removing it turns nothing off.
 
-An extension an administrator disabled stays disabled, whatever the directory says. The policy of each role still decides who uses an extension, family `extensions`.
+An extension an administrator disabled stays disabled, whatever the directory says and whatever a new version asks for. Removing its package from the directory deletes the extension and this decision with it: a package that comes back is a new extension. The policy of each role still decides who uses an extension, family `extensions`.
 
 An extension of the directory is replaced and removed there. The form of `/admin/extensions` still installs the others. `lightness definitions export` does not write the extensions: keep their packages.
 

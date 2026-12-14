@@ -347,10 +347,6 @@ func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
 	return nil
 }
 
-// runDefinitions checks the directory of definitions and, with apply,
-// applies it as the server does at start. The server may be running: the
-// next workspace opened sees the change. A check alone opens no database:
-// it runs where there is only the directory, as in continuous integration.
 // shippedExtensions returns the service of the extensions, told of the ones
 // the server ships with: the directory cannot hold one of the same name.
 func shippedExtensions(conf *config.Config, store port.ExtensionStore) (*service.Extensions, error) {
@@ -368,6 +364,10 @@ func shippedExtensions(conf *config.Config, store port.ExtensionStore) (*service
 	return extensions, extensions.Reserve(packages)
 }
 
+// runDefinitions checks the directory of definitions and, with apply,
+// applies it as the server does at start. The server may be running: the
+// next workspace opened sees the change. A check alone opens no database:
+// it runs where there is only the directory, as in continuous integration.
 func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error {
 	if conf.DefinitionsDir == "" {
 		fmt.Fprintf(os.Stderr, "La variable %sDEFINITIONS_DIR ne désigne aucun dossier.\n", config.Prefix)

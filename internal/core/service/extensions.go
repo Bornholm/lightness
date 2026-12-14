@@ -232,7 +232,9 @@ func (e *Extensions) Install(ctx context.Context, archive []byte) (*model.Extens
 			return !slices.Contains(previous.Approved, capability)
 		})
 
-		if previous.Status != model.ExtensionPending && !asksMore {
+		// Disabled is the administrator's word: it holds whatever the
+		// version asks for, and never passes through pending.
+		if previous.Status == model.ExtensionDisabled || (previous.Status != model.ExtensionPending && !asksMore) {
 			extension.Status = previous.Status
 			extension.ApprovedAt = previous.ApprovedAt
 		}
