@@ -647,3 +647,72 @@ func TestAdmin_SkillsPage(t *testing.T) {
 		t.Errorf("the skills administration answered %d to an analyst", status)
 	}
 }
+
+// A provider that asks for it is told which conversation a request belongs
+// to: the same value along a conversation, another one for another
+// workspace, and never the identifier of the workspace. A provider that did
+// not ask gets no such header. Every request names lightness.
+func TestTurn_SessionHeader(t *testing.T) {
+	a := newAgentApp(t, 32000)
+
+	run := func(ws string) http.Header {
+		t.Helper()
+
+		a.ws = ws
+		before := len(a.llm.Calls())
+
+		if out := a.step(a.start("Bonjour")); out.Status != http.StatusOK {
+			t.Fatalf("the step answered %d: %s", out.Status, out.Raw)
+		}
+
+		calls := a.llm.Calls()
+		if len(calls) != before+1 {
+			t.Fatalf("the provider received %d requests, wanted %d", len(calls), before+1)
+		}
+
+		return calls[before].Header
+	}
+
+	first := a.ws
+
+	header := run(first)
+	if got := header.Get("x-test-session"); got != "" {
+		t.Errorf("a provider that asks for no session header received %q", got)
+	}
+
+	if got := header.Get("User-Agent"); !strings.HasPrefix(got, "lightness/") {
+		t.Errorf("the request names %q, wanted lightness", got)
+	}
+
+	providers, err := a.Store.ListProviders(t.Context())
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("providers: %d, %+v", len(providers), err)
+	}
+
+	providers[0].SessionHeader = "x-test-session"
+	if err := a.Store.SaveProvider(t.Context(), &providers[0]); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	session := run(first).Get("x-test-session")
+	if session == "" {
+		t.Fatalf("the provider received no session header")
+	}
+
+	if strings.Contains(session, first) {
+		t.Errorf("the session header %q carries the identifier of the workspace", session)
+	}
+
+	if again := run(first).Get("x-test-session"); again != session {
+		t.Errorf("the session changed along a conversation: %q then %q", session, again)
+	}
+
+	second := createWorkspace(t, a.client, a.storage.ID, "Achats")
+	if status, body := a.client.Raw(http.MethodPatch, "/api/workspaces/"+second, map[string]string{"model_id": a.modelID}); status != http.StatusOK {
+		t.Fatalf("selecting the model answered %d: %s", status, body)
+	}
+
+	if other := run(second).Get("x-test-session"); other == "" || other == session {
+		t.Errorf("another workspace sent the session %q, the first one %q", other, session)
+	}
+}

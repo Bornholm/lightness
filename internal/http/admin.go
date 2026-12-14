@@ -771,6 +771,7 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	provider.DiscoverModels = r.PostFormValue("discover_models") == "true"
 	provider.DefaultContextWindow = int(formInt(r, "default_context_window"))
 	provider.DefaultMaxOutputTokens = int(formInt(r, "default_max_output_tokens"))
+	provider.SessionHeader = strings.TrimSpace(r.PostFormValue("session_header"))
 	provider.UpdatedAt = time.Now()
 	provider.OAuth = model.OAuthClient{
 		Issuer:          strings.TrimSpace(r.PostFormValue("oauth_issuer")),
@@ -803,6 +804,8 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 		problem = "La référence du secret client doit avoir la forme env:NOM ou file:/chemin."
 	case provider.AuthMode != model.AuthAPIKey && provider.AuthMode != model.AuthUserToken:
 		problem = "Mode d'authentification inconnu."
+	case provider.SessionHeader != "" && !model.ValidSessionHeader(provider.SessionHeader):
+		problem = "L'en-tête de session doit être un nom d'en-tête HTTP, autre que ceux de l'authentification."
 	case provider.DiscoverModels && !llmadapter.SupportsDiscovery(provider.Kind):
 		problem = "Ce type de fournisseur ne liste pas ses modèles comme OpenAI : la découverte ne s'applique pas."
 	case provider.DiscoverModels && (provider.DefaultContextWindow <= 0 || provider.DefaultMaxOutputTokens <= 0 || provider.DefaultMaxOutputTokens >= provider.DefaultContextWindow):

@@ -319,7 +319,7 @@ func (c *Conversations) compactionPlan(ctx context.Context, principal *Principal
 		return nil, nil, contextPlan{}, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours."})
 	}
 
-	resolved, err := c.LLM.Resolve(ctx, principal, turn.ModelID, Restriction(workspace))
+	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, turn.ModelID, Restriction(workspace))
 	if err != nil {
 		return nil, nil, contextPlan{}, err
 	}

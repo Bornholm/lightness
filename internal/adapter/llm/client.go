@@ -59,12 +59,19 @@ func (Factory) Client(ctx context.Context, p *model.LLMProvider, m *model.LLMMod
 		return nil, errors.Errorf("provider kind %q cannot authenticate with a user token", p.Kind)
 	}
 
+	// The conversation is named to a provider that asks for it, and to that
+	// one only.
+	header, session := "", port.ConversationFrom(ctx)
+	if model.ValidSessionHeader(p.SessionHeader) && session != "" {
+		header = p.SessionHeader
+	}
+
 	common := provider.CommonOptions{
 		Model:   m.Name,
 		BaseURL: p.BaseURL,
 		APIKey:  credential,
 		Transport: func(next http.RoundTripper) http.RoundTripper {
-			return &originGuard{origin: base, next: next}
+			return &originGuard{origin: base, next: &identity{header: header, session: session, next: next}}
 		},
 	}
 
@@ -97,6 +104,30 @@ func (Factory) Client(ctx context.Context, p *model.LLMProvider, m *model.LLMMod
 	}
 
 	return client, nil
+}
+
+// UserAgent is how lightness names itself to a provider, in place of the
+// name of the HTTP library.
+const UserAgent = "lightness/1"
+
+// identity names lightness, and the conversation when the provider asks
+// for it, on every request of a client.
+type identity struct {
+	header  string
+	session string
+	next    http.RoundTripper
+}
+
+func (i *identity) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A transport does not change the request it is given.
+	req = req.Clone(req.Context())
+	req.Header.Set("User-Agent", UserAgent)
+
+	if i.header != "" {
+		req.Header.Set(i.header, i.session)
+	}
+
+	return i.next.RoundTrip(req)
 }
 
 // originGuard refuses any request that leaves the configured origin of the

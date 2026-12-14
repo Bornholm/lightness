@@ -318,6 +318,18 @@ func TestLLM_DiscoveryAdministration(t *testing.T) {
 		"no default window":             form("openai", "", ""),
 		"output as large as the window": form("openai", "4000", "4000"),
 		"a kind without a listing":      form("anthropic", "32000", "4000"),
+		"a session header that is the credential": func() url.Values {
+			values := form("openai", "32000", "4000")
+			values.Set("session_header", "Authorization")
+
+			return values
+		}(),
+		"a session header that is no header name": func() url.Values {
+			values := form("openai", "32000", "4000")
+			values.Set("session_header", "x session: 1")
+
+			return values
+		}(),
 	} {
 		admin.Form("/admin/llm/providers", values)
 

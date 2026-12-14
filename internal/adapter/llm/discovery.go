@@ -93,6 +93,7 @@ func (d Discovery) Discover(ctx context.Context, p *model.LLMProvider, credentia
 
 	req.Header.Set("Authorization", "Bearer "+credential)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", UserAgent)
 
 	next := d.Transport
 	if next == nil {

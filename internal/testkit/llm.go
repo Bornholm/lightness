@@ -15,6 +15,8 @@ type LLMCall struct {
 	Authorization string
 	Model         string
 	Body          map[string]any
+	// Header is every header of the request.
+	Header http.Header
 }
 
 // Reply is what the fake provider answers to one request.
@@ -132,7 +134,7 @@ func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {
 	model, _ := body["model"].(string)
 
 	l.mu.Lock()
-	l.calls = append(l.calls, LLMCall{Authorization: r.Header.Get("Authorization"), Model: model, Body: body})
+	l.calls = append(l.calls, LLMCall{Authorization: r.Header.Get("Authorization"), Model: model, Body: body, Header: r.Header.Clone()})
 
 	reply := l.Default
 

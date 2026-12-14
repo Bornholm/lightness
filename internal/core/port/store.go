@@ -151,8 +151,25 @@ type ModelDiscovery interface {
 	Discover(ctx context.Context, provider *model.LLMProvider, credential string) ([]model.DiscoveredModel, error)
 }
 
+type conversationKey struct{}
+
+// WithConversation names, in the context of a call to a provider, the
+// conversation the call belongs to. id is opaque: it tells two conversations
+// apart and says nothing of them.
+func WithConversation(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, conversationKey{}, id)
+}
+
+// ConversationFrom returns what WithConversation set, or "".
+func ConversationFrom(ctx context.Context) string {
+	id, _ := ctx.Value(conversationKey{}).(string)
+
+	return id
+}
+
 // LLMClientFactory builds a client for one provider, one model and one
-// credential.
+// credential. The client names the conversation of ctx to a provider that
+// asks for it.
 type LLMClientFactory interface {
 	Client(ctx context.Context, provider *model.LLMProvider, m *model.LLMModel, credential string) (llm.ChatCompletionStreamingClient, error)
 }

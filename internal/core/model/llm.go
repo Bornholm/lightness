@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // AuthMode tells how the relay authenticates to an LLM provider.
 type AuthMode string
@@ -47,8 +50,35 @@ type LLMProvider struct {
 	// model whose provider does not say.
 	DefaultContextWindow   int
 	DefaultMaxOutputTokens int
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	// SessionHeader names the HTTP header some providers ask for, which
+	// carries an identifier that stays the same along a conversation, for
+	// their routing and their prompt cache. Empty sends none.
+	SessionHeader string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// ValidSessionHeader reports whether name can be the session header of a
+// provider: a header name, and none of those that carry the credential or
+// shape the request.
+func ValidSessionHeader(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+
+	for _, r := range name {
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		if digit := r >= '0' && r <= '9'; !letter && !digit && r != '-' && r != '_' {
+			return false
+		}
+	}
+
+	switch strings.ToLower(name) {
+	case "authorization", "proxy-authorization", "cookie", "host", "content-type", "content-length", "accept", "user-agent", "x-api-key", "api-key":
+		return false
+	}
+
+	return true
 }
 
 // LLMModel is a model exposed to users, on one provider.

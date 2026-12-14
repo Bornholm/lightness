@@ -403,6 +403,12 @@ templ providerFields(p model.LLMProvider, kinds []string) {
 			</div>
 		</div>
 	</details>
+	<details open?={ p.SessionHeader != "" }>
+		<summary>En-tête de session</summary>
+		<div class="stack" style="margin-top: 12px">
+			<label>Nom de l'en-tête<input type="text" name="session_header" value={ p.SessionHeader } spellcheck="false" autocomplete="off" placeholder="x-opencode-session"/><span class="hint">Certains fournisseurs demandent un identifiant stable par conversation, pour leur routage et leur cache. lightness y envoie une empreinte du workspace, jamais son identifiant. Vide, rien n'est envoyé.</span></label>
+		</div>
+	</details>
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ p.Enabled }/> Fournisseur activé</label>
 }
 

@@ -256,7 +256,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		return nil, nil, errors.WithStack(&TurnError{Code: ModelRequired, Message: "Choisissez un modèle avant d'envoyer un message."})
 	}
 
-	resolved, err := c.LLM.Resolve(ctx, principal, workspace.ModelID, Restriction(workspace))
+	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, workspace.ModelID, Restriction(workspace))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -465,7 +465,7 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 
 	// The turn keeps its model. Whether it may still be used is checked
 	// on every step, and nothing replaces a model that was withdrawn.
-	resolved, err := c.LLM.Resolve(ctx, principal, turn.ModelID, Restriction(workspace))
+	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, turn.ModelID, Restriction(workspace))
 	if err != nil {
 		c.fail(ctx, turn, "Le modèle de ce tour n'est plus utilisable. Choisissez-en un autre et renvoyez votre message.")
 

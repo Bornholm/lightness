@@ -34,7 +34,12 @@ func (s *Server) handleCompletion(w http.ResponseWriter, r *http.Request) {
 	// applies: it is bounded by what the role allows, which a template can
 	// only narrow inside its own workspaces. The turns of a workspace go
 	// through Conversations.Step, which applies the restriction.
-	resolved, err := s.LLM.Resolve(r.Context(), PrincipalFrom(r.Context()), req.Model, nil)
+	//
+	// Without a workspace, the conversation a provider may ask to be named
+	// is the one of the user with this relay.
+	principal := PrincipalFrom(r.Context())
+
+	resolved, err := s.LLM.Resolve(service.InConversation(r.Context(), "relay\x00"+principal.User.ID), principal, req.Model, nil)
 	if err != nil {
 		s.WriteError(w, r, err)
 

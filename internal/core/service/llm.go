@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"slices"
 	"strings"
@@ -312,6 +314,15 @@ type Resolved struct {
 	Model    *model.LLMModel
 	Provider *model.LLMProvider
 	Client   llm.ChatCompletionStreamingClient
+}
+
+// InConversation names the conversation of a workspace in the context of
+// the calls to a provider. The provider gets a digest: it can tell two
+// conversations apart, and learns no identifier of the instance.
+func InConversation(ctx context.Context, workspaceID string) context.Context {
+	sum := sha256.Sum256([]byte("lightness conversation\x00" + workspaceID))
+
+	return port.WithConversation(ctx, hex.EncodeToString(sum[:16]))
 }
 
 // Resolve checks the principal may use the model, obtains the credential and

@@ -243,6 +243,12 @@ A model belongs to a provider. It has the name the provider gives it, a label, a
 
 The relay rejects any redirect from the provider to an origin other than its base URL.
 
+Every request to a provider carries the user agent `lightness/1`.
+
+### Session header
+
+Some providers ask each request to name its conversation, for their routing and their prompt cache. OpenCode Go is one: it answers `MissingSessionID` to a chat request without `x-opencode-session`. Give the name of that header in "En-tête de session" of the provider form. lightness then sends it on every chat request, with a value that stays the same for a workspace and differs from one workspace to the next. The value is a digest of the workspace identifier, so the provider can tell conversations apart and cannot find the workspace from it. Left empty, the field sends nothing. The form refuses the headers that carry a credential or shape the request, such as `Authorization` or `Content-Type`.
+
 ### Model discovery
 
 A provider can list its models itself instead of having you declare them one by one. Tick "Demander au fournisseur la liste de ses modèles" in its form. lightness then reads `GET <base URL>/models`, the listing OpenAI defines, with the credential of the authentication mode. Only the `openai`, `openai-responses`, `mistral` and `openrouter` types have this listing.
@@ -362,7 +368,7 @@ You publish administered skills in `/admin/skills`. The agent sees them under th
 Four destinations receive user data, and only these four.
 
 - The workspace's storage location receives the saved files. For a personal location, it is the service the user chose.
-- The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned.
+- The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned. A provider with a session header also receives a digest that tells its workspaces apart.
 - A server plugin receives the arguments of its call. It receives no token, no user ID and no storage path.
 - A remote MCP server receives the arguments of its calls and the headers its declaration sets. In the personal modes it also receives the key or the OAuth access token of the user the call is for, and never the one of another user. The page `/admin/mcp` and the page "Mes connexions" list what each server receives. See [mcp.md](mcp.md).
 
