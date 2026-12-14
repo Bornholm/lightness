@@ -2,7 +2,7 @@ SHELL := /bin/bash
 TEMPL_VERSION ?= v0.3.1118
 HARDNESS_VERSION := $(shell go list -m -f '{{.Version}}' github.com/bornholm/hardness)
 
-.PHONY: build generate measure test test-web test-e2e lint web wasm probe clean watch sdk-extension extensions plugins proto proto-tools
+.PHONY: build generate measure test test-web test-e2e lint web wasm probe clean dokku-deploy watch sdk-extension extensions plugins proto proto-tools
 
 DIST := internal/http/dist
 WASM := $(DIST)/lightness.wasm
@@ -120,3 +120,13 @@ tools/templ/bin/templ:
 
 clean:
 	rm -rf bin dist
+
+# Deploys a released image on a Dokku host prepared by misc/dokku/setup.sh:
+#   make dokku-deploy DOKKU_HOST=dokku@dokku.example.org VERSION=0.4.0
+DOKKU_APP ?= lightness
+DOKKU_HOST ?= dokku@dokku.example.org
+DOKKU_IMAGE ?= ghcr.io/bornholm/lightness
+
+dokku-deploy:
+	@test -n "$(VERSION)" || { echo "set VERSION, for example VERSION=0.4.0"; exit 1; }
+	ssh $(DOKKU_HOST) git:from-image $(DOKKU_APP) $(DOKKU_IMAGE):$(VERSION)
