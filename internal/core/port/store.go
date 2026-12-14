@@ -142,6 +142,15 @@ type UserTokens interface {
 	AccessToken(ctx context.Context, userID string, provider *model.LLMProvider) (string, error)
 }
 
+// ErrDiscoveryRefused means the provider refused the credential when asked
+// for its models.
+var ErrDiscoveryRefused = errors.New("the provider refused to list its models")
+
+// ModelDiscovery asks a provider for the models a credential may use.
+type ModelDiscovery interface {
+	Discover(ctx context.Context, provider *model.LLMProvider, credential string) ([]model.DiscoveredModel, error)
+}
+
 // LLMClientFactory builds a client for one provider, one model and one
 // credential.
 type LLMClientFactory interface {

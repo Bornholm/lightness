@@ -39,8 +39,16 @@ type LLMProvider struct {
 	SecretRef string      // api_key mode
 	OAuth     OAuthClient `gorm:"serializer:json"` // user_token mode
 	Enabled   bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// DiscoverModels makes the provider list its own models: the relay
+	// asks it, with the credential of the mode, instead of reading rows of
+	// the catalog. In user-token mode each user gets their own list.
+	DiscoverModels bool
+	// DefaultContextWindow and DefaultMaxOutputTokens size a discovered
+	// model whose provider does not say.
+	DefaultContextWindow   int
+	DefaultMaxOutputTokens int
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
 }
 
 // LLMModel is a model exposed to users, on one provider.
@@ -57,6 +65,32 @@ type LLMModel struct {
 	UpdatedAt       time.Time
 }
 
+// DiscoveredSeparator sits between the identifier of a provider and the
+// name of one of its discovered models, to make the identifier of the model.
+const DiscoveredSeparator = "/"
+
+// DiscoveredAll, after the identifier of a provider and the separator,
+// names in a policy every model the provider discovers.
+const DiscoveredAll = "*"
+
+// DiscoveredLink is the name of the entry a user picks to link their account
+// to a discovering provider, before any model of theirs can be listed.
+const DiscoveredLink = "@link"
+
+// DiscoveredID is the identifier of a model a provider discovers.
+func DiscoveredID(providerID, name string) string {
+	return providerID + DiscoveredSeparator + name
+}
+
+// DiscoveredModel is a model as a provider lists it. A zero window means the
+// provider did not give it.
+type DiscoveredModel struct {
+	Name            string
+	Label           string
+	ContextWindow   int
+	MaxOutputTokens int
+}
+
 // CatalogEntry is a model as a user sees it in their effective catalog.
 type CatalogEntry struct {
 	ModelID      string   `json:"id"`
@@ -68,6 +102,8 @@ type CatalogEntry struct {
 	// the provider.
 	Linked        bool `json:"linked"`
 	ContextWindow int  `json:"context_window"`
+	// Discovered tells the provider listed the model itself.
+	Discovered bool `json:"discovered,omitempty"`
 }
 
 // UserProviderToken is the encrypted OAuth2 token a user holds for an LLM

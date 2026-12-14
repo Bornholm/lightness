@@ -502,6 +502,30 @@ func TestServe(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
+	// A gateway that lists its own models, for each user with the account
+	// they link to it: the role "connected" sees it.
+	gateway := testkit.NewLLM(t)
+	gateway.Respond = respond
+	gateway.Models = func(authorization string) (int, []map[string]any) {
+		if !strings.HasPrefix(authorization, "Bearer access-") {
+			return http.StatusUnauthorized, nil
+		}
+
+		return http.StatusOK, []map[string]any{
+			{"id": "equipe/auto", "name": "Modèle découvert", "context_length": 64000, "top_provider": map[string]any{"max_completion_tokens": 8000}},
+			{"id": "equipe/rapide"},
+		}
+	}
+
+	personal := &model.LLMProvider{
+		Name: "Passerelle personnelle", Kind: "openai", BaseURL: gateway.BaseURL(), AuthMode: model.AuthUserToken, Enabled: true,
+		OAuth:          model.OAuthClient{Issuer: app.IdP.Issuer(), ClientID: "gateway-client", Scopes: []string{"openid"}},
+		DiscoverModels: true, DefaultContextWindow: 32000, DefaultMaxOutputTokens: 4000,
+	}
+	if err := app.Store.SaveProvider(ctx, personal); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
 	publishTemplate(t, app, m.ID)
 
 	extensions := installExtensions(t, app)
@@ -534,6 +558,7 @@ func TestServe(t *testing.T) {
 	connected := analyst
 	connected.ServerToolsAgent.Allow = append(slices.Clone(analyst.ServerToolsAgent.Allow), "notes.search", "forge.search")
 	connected.ServerToolsShell.Allow = append(slices.Clone(analyst.ServerToolsShell.Allow), "notes.search", "forge.search")
+	connected.Models.Allow = append(slices.Clone(analyst.Models.Allow), model.DiscoveredID(personal.ID, model.DiscoveredAll))
 	app.PublishPolicy("connected", connected)
 
 	user := os.Getenv("LIGHTNESS_DEV_USER")

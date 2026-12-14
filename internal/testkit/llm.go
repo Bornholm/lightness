@@ -47,6 +47,12 @@ type LLM struct {
 	// Respond, when set, answers the requests the script does not cover,
 	// from what they hold. It makes a provider a person can talk to.
 	Respond func(call LLMCall) Reply
+	// Models answers the listing of the models, from the Authorization
+	// header it received: a status and, for 200, the cards. Without it the
+	// provider has no listing.
+	Models func(authorization string) (int, []map[string]any)
+
+	listings []string
 }
 
 // NewLLM starts a fake provider, stopped when the test ends.
@@ -57,6 +63,7 @@ func NewLLM(t *testing.T) *LLM {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", fake.completions)
+	mux.HandleFunc("GET /v1/models", fake.models)
 
 	fake.Server = httptest.NewServer(mux)
 	t.Cleanup(fake.Server.Close)
@@ -81,6 +88,39 @@ func (l *LLM) Calls() []LLMCall {
 	defer l.mu.Unlock()
 
 	return append([]LLMCall(nil), l.calls...)
+}
+
+// Listings returns the Authorization header of each listing of the models.
+func (l *LLM) Listings() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return append([]string(nil), l.listings...)
+}
+
+func (l *LLM) models(w http.ResponseWriter, r *http.Request) {
+	authorization := r.Header.Get("Authorization")
+
+	l.mu.Lock()
+	l.listings = append(l.listings, authorization)
+	answer := l.Models
+	l.mu.Unlock()
+
+	if answer == nil {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	status, cards := answer(authorization)
+	if status != http.StatusOK {
+		http.Error(w, "refused", status)
+
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": cards})
 }
 
 func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {

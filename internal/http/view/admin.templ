@@ -349,7 +349,27 @@ templ providerFields(p model.LLMProvider, kinds []string) {
 			<label>Scopes<input type="text" name="oauth_scopes" value={ strings.Join(p.OAuth.Scopes, " ") }/><span class="hint">Séparés par des espaces.</span></label>
 		</div>
 	</details>
+	<details open?={ p.DiscoverModels }>
+		<summary>Découverte des modèles</summary>
+		<div class="stack" style="margin-top: 12px">
+			<label class="inline"><input type="checkbox" name="discover_models" value="true" checked?={ p.DiscoverModels }/> Demander au fournisseur la liste de ses modèles</label>
+			<span class="hint">lightness lit <code>&lt;URL de base&gt;/models</code>. En mode jeton de l'utilisateur, chacun voit les modèles que le fournisseur lui accorde. Autorisez-les dans une politique par « Tous les modèles découverts de ce fournisseur ».</span>
+			<div class="grid">
+				<label>Fenêtre de contexte par défaut<input type="number" name="default_context_window" min="0" value={ intValue(p.DefaultContextWindow) }/></label>
+				<label>Sortie maximale par défaut<input type="number" name="default_max_output_tokens" min="0" value={ intValue(p.DefaultMaxOutputTokens) }/><span class="hint">Pour un modèle dont le fournisseur ne donne pas les tailles.</span></label>
+			</div>
+		</div>
+	</details>
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ p.Enabled }/> Fournisseur activé</label>
+}
+
+// intValue leaves a field empty for a number that is not set.
+func intValue(n int) string {
+	if n <= 0 {
+		return ""
+	}
+
+	return strconv.Itoa(n)
 }
 
 templ LLM(d LLMData) {
@@ -371,6 +391,9 @@ templ LLM(d LLMData) {
 						<span class="no">Désactivé</span>
 					}
 				</div>
+				if provider.DiscoverModels {
+					<p class="muted">Ce fournisseur liste lui-même ses modèles. Une politique les autorise tous par <code>{ model.DiscoveredID(provider.ID, model.DiscoveredAll) }</code>, ou un par un par <code>{ model.DiscoveredID(provider.ID, "nom-du-modèle") }</code>. Les modèles ci-dessous s'y ajoutent.</p>
+				}
 				<div class="table-wrap">
 					<table>
 						<thead><tr><th>Modèle</th><th>Nom chez le fournisseur</th><th>Contexte</th><th>Sortie max.</th><th>État</th><th>Identifiant</th><th></th></tr></thead>

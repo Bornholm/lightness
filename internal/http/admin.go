@@ -433,6 +433,22 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 					known = append(known, view.KnownResource{ID: m.ID, Label: label})
 				}
 
+				providers, err := s.LLMStore.ListProviders(r.Context())
+				if err != nil {
+					return nil, errors.WithStack(err)
+				}
+
+				// A provider that discovers its models is granted as a
+				// whole: nobody knows its list ahead of time.
+				for _, p := range providers {
+					if p.DiscoverModels {
+						known = append(known, view.KnownResource{
+							ID:    model.DiscoveredID(p.ID, model.DiscoveredAll),
+							Label: "Tous les modèles découverts de " + p.Name,
+						})
+					}
+				}
+
 				return known, nil
 			},
 		},
@@ -685,6 +701,9 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	provider.AuthMode = model.AuthMode(r.PostFormValue("auth_mode"))
 	provider.SecretRef = strings.TrimSpace(r.PostFormValue("secret_ref"))
 	provider.Enabled = r.PostFormValue("enabled") == "true"
+	provider.DiscoverModels = r.PostFormValue("discover_models") == "true"
+	provider.DefaultContextWindow = int(formInt(r, "default_context_window"))
+	provider.DefaultMaxOutputTokens = int(formInt(r, "default_max_output_tokens"))
 	provider.UpdatedAt = time.Now()
 	provider.OAuth = model.OAuthClient{
 		Issuer:          strings.TrimSpace(r.PostFormValue("oauth_issuer")),
@@ -717,6 +736,10 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 		problem = "La référence du secret client doit avoir la forme env:NOM ou file:/chemin."
 	case provider.AuthMode != model.AuthAPIKey && provider.AuthMode != model.AuthUserToken:
 		problem = "Mode d'authentification inconnu."
+	case provider.DiscoverModels && !llmadapter.SupportsDiscovery(provider.Kind):
+		problem = "Ce type de fournisseur ne liste pas ses modèles comme OpenAI : la découverte ne s'applique pas."
+	case provider.DiscoverModels && (provider.DefaultContextWindow <= 0 || provider.DefaultMaxOutputTokens <= 0 || provider.DefaultMaxOutputTokens >= provider.DefaultContextWindow):
+		problem = "La découverte demande une fenêtre de contexte par défaut et une sortie maximale par défaut plus petite que la fenêtre."
 	}
 
 	if problem != "" {
@@ -731,6 +754,10 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 		provider.SecretRef = ""
 	} else {
 		provider.OAuth = model.OAuthClient{}
+	}
+
+	if !provider.DiscoverModels {
+		provider.DefaultContextWindow, provider.DefaultMaxOutputTokens = 0, 0
 	}
 
 	if err := s.LLMStore.SaveProvider(r.Context(), provider); err != nil {

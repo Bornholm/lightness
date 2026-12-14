@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // PolicyScope tells what a policy document applies to.
 type PolicyScope string
@@ -55,6 +58,53 @@ const PersonalStorages = "@personal"
 // one resource, so that a wildcard does not cover it.
 func Reserved(kind ResourceKind, id string) bool {
 	return kind == ResourceStorage && id == PersonalStorages
+}
+
+// Covers reports whether an entry of a policy list names the resource id.
+// An entry names one identifier. In the models family, "<provider>/*" also
+// names every model the provider discovers.
+func Covers(kind ResourceKind, entry, id string) bool {
+	if entry == id {
+		return true
+	}
+
+	if kind != ResourceModel {
+		return false
+	}
+
+	prefix, all := strings.CutSuffix(entry, DiscoveredAll)
+
+	return all && strings.HasSuffix(prefix, DiscoveredSeparator) && len(prefix) > 1 && strings.HasPrefix(id, prefix)
+}
+
+// LinkGranted reports whether a list that grants models lets a user link
+// their account to the provider of the link entry id: it does as soon as it
+// names one model the provider discovers. Without this, a list of named
+// models would leave no way to get the token that lists them.
+func LinkGranted(kind ResourceKind, list []string, id string) bool {
+	prefix, link := strings.CutSuffix(id, DiscoveredLink)
+	if kind != ResourceModel || !link || !strings.HasSuffix(prefix, DiscoveredSeparator) || len(prefix) < 2 {
+		return false
+	}
+
+	for _, entry := range list {
+		if strings.HasPrefix(entry, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Listed reports whether a policy list names the resource id.
+func Listed(kind ResourceKind, list []string, id string) bool {
+	for _, entry := range list {
+		if Covers(kind, entry, id) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // ListRule is an allow list and a deny list of resource identifiers. Deny

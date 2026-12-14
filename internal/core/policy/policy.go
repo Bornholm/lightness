@@ -26,7 +26,7 @@ type Restriction map[model.ResourceKind][]string
 
 // Evaluate decides whether the resource id of the given kind is usable.
 func (s Set) Evaluate(kind model.ResourceKind, id string, restriction Restriction) model.Decision {
-	if s.Instance != nil && slices.Contains(s.Instance.Document.Rule(kind).Deny, id) {
+	if s.Instance != nil && model.Listed(kind, s.Instance.Document.Rule(kind).Deny, id) {
 		return model.Decision{Reason: model.DecisionInstanceDeny, Rule: ref(s.Instance)}
 	}
 
@@ -36,16 +36,16 @@ func (s Set) Evaluate(kind model.ResourceKind, id string, restriction Restrictio
 
 	rule := s.Role.Document.Rule(kind)
 
-	if slices.Contains(rule.Deny, id) {
+	if model.Listed(kind, rule.Deny, id) {
 		return model.Decision{Reason: model.DecisionRoleDeny, Rule: ref(s.Role)}
 	}
 
 	wildcard := slices.Contains(rule.Allow, model.Wildcard) && !model.Reserved(kind, id)
-	if !slices.Contains(rule.Allow, id) && !wildcard {
+	if !model.Listed(kind, rule.Allow, id) && !wildcard && !model.LinkGranted(kind, rule.Allow, id) {
 		return model.Decision{Reason: model.DecisionRoleNotAllowed, Rule: ref(s.Role)}
 	}
 
-	if allowed, restricted := restriction[kind]; restricted && !slices.Contains(allowed, id) {
+	if allowed, restricted := restriction[kind]; restricted && !slices.Contains(allowed, id) && !model.LinkGranted(kind, allowed, id) {
 		return model.Decision{Reason: model.DecisionTemplateRestricted}
 	}
 

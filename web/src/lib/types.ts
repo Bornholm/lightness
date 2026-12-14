@@ -181,6 +181,8 @@ export interface CatalogEntry {
   auth_mode: string;
   linked: boolean;
   context_window: number;
+  /** The provider listed the model itself, for this user. */
+  discovered?: boolean;
 }
 
 export interface Session {

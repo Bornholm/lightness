@@ -127,3 +127,49 @@ func TestEvaluate_PersonalStoragesNeedTheirName(t *testing.T) {
 		t.Errorf("the instance does not forbid personal locations: %+v", got)
 	}
 }
+
+// In the models family a policy names every model a provider discovers with
+// "<provider>/*". The pattern means nothing in the other families.
+func TestEvaluate_DiscoveredModels(t *testing.T) {
+	role := func(allow, deny []string) Set {
+		return set(model.PolicyDocument{Models: model.ListRule{Deny: []string{"p1/banni", "p3/*"}}},
+			model.PolicyDocument{Models: model.ListRule{Allow: allow, Deny: deny}, Tools: model.ListRule{Allow: []string{"p1/*"}}})
+	}
+
+	cases := []struct {
+		name        string
+		allow, deny []string
+		id          string
+		restriction Restriction
+		want        bool
+	}{
+		{"whole provider", []string{"p1/*"}, nil, "p1/org/modele", nil, true},
+		{"another provider", []string{"p1/*"}, nil, "p2/modele", nil, false},
+		{"a provider whose identifier starts the same", []string{"p1/*"}, nil, "p10/modele", nil, false},
+		{"one model by name", []string{"p1/a"}, nil, "p1/a", nil, true},
+		{"another model of the provider", []string{"p1/a"}, nil, "p1/b", nil, false},
+		{"role deny by name", []string{"p1/*"}, []string{"p1/a"}, "p1/a", nil, false},
+		{"role deny of a provider", []string{"*"}, []string{"p1/*"}, "p1/a", nil, false},
+		{"instance deny by name", []string{"p1/*"}, nil, "p1/banni", nil, false},
+		{"instance deny of a provider", []string{"*"}, nil, "p3/a", nil, false},
+		{"wildcard", []string{"*"}, nil, "p1/a", nil, true},
+		{"link entry with the provider", []string{"p1/*"}, nil, "p1/@link", nil, true},
+		{"link entry with one named model", []string{"p1/a"}, nil, "p1/@link", nil, true},
+		{"link entry of another provider", []string{"p1/a"}, nil, "p2/@link", nil, false},
+		{"link entry of a denied provider", []string{"*"}, []string{"p1/*"}, "p1/@link", nil, false},
+		{"a bare pattern grants nothing", []string{"/*"}, nil, "/a", nil, false},
+		{"template names the model", []string{"p1/*"}, nil, "p1/a", Restriction{model.ResourceModel: {"p1/a"}}, true},
+		{"template names another model", []string{"p1/*"}, nil, "p1/b", Restriction{model.ResourceModel: {"p1/a"}}, false},
+		{"link entry under a template of the provider", []string{"p1/*"}, nil, "p1/@link", Restriction{model.ResourceModel: {"p1/a"}}, true},
+	}
+
+	for _, c := range cases {
+		if got := role(c.allow, c.deny).Evaluate(model.ResourceModel, c.id, c.restriction); got.Allowed != c.want {
+			t.Errorf("%s: %q allowed=%v, want %v (%s)", c.name, c.id, got.Allowed, c.want, got.Reason)
+		}
+	}
+
+	if got := role(nil, nil).Evaluate(model.ResourceTool, "p1/outil", nil); got.Allowed {
+		t.Errorf("the pattern of the models family granted a tool")
+	}
+}

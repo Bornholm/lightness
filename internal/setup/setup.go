@@ -229,7 +229,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	tokens := &llmadapter.UserTokens{Store: store, Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef}
 
-	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}}
+	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}, Discovery: llmadapter.Discovery{}}
 
 	storages := Storages(conf, secrets)
 
@@ -237,17 +237,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Store:      store,
 		Connectors: storages,
 		Dependencies: map[model.ResourceKind]service.DependencyChecker{
-			model.ResourceModel: func(ctx context.Context, _ *service.Principal, id string) (bool, error) {
-				m, err := store.GetModel(ctx, id)
-				if errors.Is(err, port.ErrNotFound) {
-					return false, nil
-				}
-				if err != nil {
-					return false, errors.WithStack(err)
-				}
-
-				return m.Enabled, nil
-			},
+			model.ResourceModel: llm.Available,
 			// The core tools always exist. Extension and server tools
 			// join this check with the phase that brings them.
 			model.ResourceTool: func(_ context.Context, _ *service.Principal, id string) (bool, error) {

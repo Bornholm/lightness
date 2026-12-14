@@ -243,6 +243,23 @@ A model belongs to a provider. It has the name the provider gives it, a label, a
 
 The relay rejects any redirect from the provider to an origin other than its base URL.
 
+### Model discovery
+
+A provider can list its models itself instead of having you declare them one by one. Tick "Demander au fournisseur la liste de ses modèles" in its form. lightness then reads `GET <base URL>/models`, the listing OpenAI defines, with the credential of the authentication mode. Only the `openai`, `openai-responses`, `mistral` and `openrouter` types have this listing.
+
+- With `api_key`, the listing is read with the instance key and is the same for everybody.
+- With `user_token`, each user gets the models the provider grants to their own account, read with their own token. Until they link their account, their catalog shows one entry for the provider, "Relier mon compte pour voir les modèles". Sending a message with it selected opens the linking.
+
+The identifier of a discovered model is `<provider id>/<model name>`. A policy grants every discovered model of a provider with `<provider id>/*`, which the policy editor offers as "Tous les modèles découverts de" the provider. It can also name models one by one, and deny some by name or a whole provider with the same pattern. The `*` of the models family covers discovered models too. The policy and the provider both have to agree: a model the policy allows shows up only if the provider lists it for that user.
+
+The label, the context window and the maximum output come from the listing when it follows the OpenRouter format (`name`, `context_length`, `top_provider.max_completion_tokens`). The two default sizes of the form apply to a model whose listing gives none. A model that declares no text output, or that a Xolo gateway marks as a `decision` model, is left out.
+
+lightness keeps a listing for 5 minutes, per user in `user_token` mode. When the provider stops answering, the last listing serves for up to an hour, and a provider that fails is asked again after 30 seconds at the earliest. A refusal (401 or 403) drops the listing at once. Saving the provider drops every listing. The listing is capped at 2 MiB and 500 models, and its request never follows a redirect to another origin.
+
+Models declared by hand and discovered models can coexist on one provider. Turning discovery off makes the discovered models unavailable. The conversations that used them stay readable.
+
+With a Xolo gateway and a Gitea forge, declare the provider in `user_token` mode with the forge as issuer and the scopes `openid profile email`, and turn on `XOLO_HTTP_AUTHN_OAUTH2TOKEN_ENABLED` on the gateway so that it accepts the access tokens of the forge. Each person then uses the models and the quotas of their own Xolo account.
+
 ## Affiliations
 
 Affiliation rules decide who gets in, and with which role. You manage them in `/admin/affiliations`.
