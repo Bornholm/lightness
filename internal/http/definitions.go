@@ -18,6 +18,7 @@ var definitionPages = map[model.DefinitionKind]string{
 	model.DefinitionSkill:      "/admin/skills",
 	model.DefinitionModule:     shellModulesPage,
 	model.DefinitionCollection: collectionsPage,
+	model.DefinitionExtension:  extensionsPage,
 }
 
 func (s *Server) mountDefinitions() {
@@ -126,16 +127,17 @@ func (s *Server) handleDefinitionsSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.audit(r, "definitions.sync", s.Definitions.Dir, "ok")
-	flashRedirect(w, r, definitionsPage, "ok", "Définitions appliquées. Une nouvelle définition arrive désactivée.")
+	flashRedirect(w, r, definitionsPage, "ok", "Définitions appliquées. Une nouvelle définition arrive désactivée, sauf une extension que le dossier active.")
 }
 
 // handleDefinitionToggle turns a template, a skill or a collection of the
-// directory on or off. A module holds its own state, on its page.
+// directory on or off. A module and an extension hold their own state, on
+// their page.
 func (s *Server) handleDefinitionToggle(w http.ResponseWriter, r *http.Request) {
 	kind, action, key := model.DefinitionKind(r.PathValue("kind")), r.PathValue("action"), r.PostFormValue("key")
 
 	page, known := definitionPages[kind]
-	if !known || kind == model.DefinitionModule || (action != "enable" && action != "disable") || s.Definitions == nil {
+	if !known || kind == model.DefinitionModule || kind == model.DefinitionExtension || (action != "enable" && action != "disable") || s.Definitions == nil {
 		http.NotFound(w, r)
 
 		return

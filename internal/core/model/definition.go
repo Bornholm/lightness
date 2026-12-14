@@ -12,6 +12,9 @@ const (
 	// DefinitionCollection is a tree of files the extensions read. Only
 	// its entry is kept: the files are served from the directory.
 	DefinitionCollection DefinitionKind = "collection"
+	// DefinitionExtension is a Web extension. Like a module, it holds its
+	// own state: pending, approved or disabled.
+	DefinitionExtension DefinitionKind = "extension"
 )
 
 // Definition records one definition that came from the definitions directory:

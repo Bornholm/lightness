@@ -100,7 +100,7 @@ What to know:
 
 ## Install and approve
 
-All steps happen in `/admin/extensions`.
+A package placed in the [definitions directory](operations.md#extensions) installs at the next synchronization, and its manifest there can approve it. Otherwise, all steps happen in `/admin/extensions`.
 
 1. Upload the package with the "Installer une version" ("Install a version") form. The extension appears with its capabilities and the state "En attente d'approbation" ("Pending approval").
 2. Review the requested capabilities, then click "Approuver ces capacités" ("Approve these capabilities"). The approval covers all requested capabilities at once.

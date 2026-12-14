@@ -404,6 +404,8 @@ modules/<name>/module.yaml      description, and file when the directory holds s
 modules/<name>/<file>.wasm      the WebAssembly module
 collections/<key>/...           files the extensions read, as they are
 collections/<key>.yaml          name, description, kind (optional)
+extensions/<id>.zip             the package of a Web extension
+extensions/<id>.yaml            enabled (optional)
 ```
 
 The name of a directory is the key of the definition, the one the policies name: lower case letters, digits, `-` and `_`. Files beside the definitions, a README for one, are left alone.
@@ -434,7 +436,23 @@ The server applies the directory when it starts. After a pull, apply it with "Sy
 - Nothing is applied while one definition is wrong. The page and the command name the file and the reason. A server that starts on a wrong directory keeps what it had and logs the problems.
 - A definition that is new or whose files changed is published as a new version. One that did not change is left alone.
 - A new definition arrives turned off. An administrator turns it on, on the page of its family. A template that is on is offered to the roles whose policy allows it. A skill that is on is offered to the agent in every workspace. A module that is on is a command for the roles whose policy allows its name.
+- An extension arrives waiting for an administrator to approve its capabilities, unless its manifest says `enabled: true`.
 - A definition that leaves the directory is removed. The workspaces created from a template keep their files.
+
+### Extensions
+
+A [Web extension](extensions.md) is installed from its package, `extensions/<id>.zip`. The name of the file is the identifier the package declares. The directory cannot hold an extension the server ships with.
+
+```yaml
+# extensions/design.yaml
+enabled: true
+```
+
+Without this file, the extension waits on `/admin/extensions` for an administrator to approve its capabilities. With `enabled: true`, the server approves them when the extension arrives, and again when a new version asks for more: whoever maintains the directory vouches for the package. Setting it later approves an extension that was waiting. Removing it turns nothing off.
+
+An extension an administrator disabled stays disabled, whatever the directory says. The policy of each role still decides who uses an extension, family `extensions`.
+
+An extension of the directory is replaced and removed there. The form of `/admin/extensions` still installs the others. `lightness definitions export` does not write the extensions: keep their packages.
 
 ### Collections
 

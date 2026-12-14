@@ -25,7 +25,9 @@ import (
 )
 
 const (
-	maxExtensionBytes = 8 << 20
+	// MaxExtensionBytes bounds a package, and what it holds once unpacked.
+	MaxExtensionBytes = 8 << 20
+	maxExtensionBytes = MaxExtensionBytes
 	maxExtensionFiles = 256
 	maxViewerSuffixes = 16
 	maxContextFiles   = 4
@@ -131,6 +133,35 @@ func (e *Extensions) InstallDefaults(ctx context.Context, packages [][]byte) err
 	return nil
 }
 
+// Reserve notes the extensions the server ships with, without installing
+// them: a command that has no server to start still knows their names.
+func (e *Extensions) Reserve(packages [][]byte) error {
+	ids := map[string]bool{}
+
+	for _, archive := range packages {
+		manifest, err := e.Check(archive)
+		if err != nil {
+			return errors.Wrap(err, "default extension")
+		}
+
+		ids[manifest.ID] = true
+	}
+
+	e.mu.Lock()
+	e.defaults = ids
+	e.mu.Unlock()
+
+	return nil
+}
+
+// Check reads a package and returns its manifest, or why the package is
+// refused. It installs nothing.
+func (e *Extensions) Check(archive []byte) (model.ExtensionManifest, error) {
+	manifest, _, err := readPackage(archive)
+
+	return manifest, err
+}
+
 // IsDefault tells whether the server shipped this extension.
 func (e *Extensions) IsDefault(id string) bool {
 	e.mu.RLock()
@@ -169,76 +200,9 @@ func (e *Extensions) now() time.Time {
 // asks for nothing more than what was approved stays approved. Any other
 // waits for the administrator.
 func (e *Extensions) Install(ctx context.Context, archive []byte) (*model.Extension, error) {
-	if len(archive) > maxExtensionBytes {
-		return nil, refuseExtension("Le paquet dépasse 8 Mo.")
-	}
-
-	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	manifest, files, err := readPackage(archive)
 	if err != nil {
-		return nil, refuseExtension("Le paquet n'est pas une archive zip lisible.")
-	}
-
-	if len(reader.File) > maxExtensionFiles {
-		return nil, refuseExtension("Le paquet contient trop de fichiers.")
-	}
-
-	var (
-		files []model.ExtensionFile
-		total int64
-	)
-
-	for _, entry := range reader.File {
-		if entry.FileInfo().IsDir() {
-			continue
-		}
-
-		name := entry.Name
-		if name != path.Clean(name) || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.ContainsAny(name, "\\\x00") {
-			return nil, refuseExtension("Le paquet contient un chemin de fichier invalide.")
-		}
-
-		source, err := entry.Open()
-		if err != nil {
-			return nil, refuseExtension("Le paquet contient un fichier illisible.")
-		}
-
-		data, err := io.ReadAll(io.LimitReader(source, maxExtensionBytes-total+1))
-		_ = source.Close()
-
-		if err != nil {
-			return nil, refuseExtension("Le paquet contient un fichier illisible.")
-		}
-
-		// The declared sizes of a zip are the archive's word: what
-		// counts is what was really read.
-		total += int64(len(data))
-		if total > maxExtensionBytes {
-			return nil, refuseExtension("Le paquet décompressé dépasse 8 Mo.")
-		}
-
-		files = append(files, model.ExtensionFile{Path: name, Data: data})
-	}
-
-	index := slices.IndexFunc(files, func(file model.ExtensionFile) bool { return file.Path == "manifest.json" })
-	if index < 0 {
-		return nil, refuseExtension("Le paquet n'a pas de fichier manifest.json à sa racine.")
-	}
-
-	var manifest model.ExtensionManifest
-
-	decoder := json.NewDecoder(bytes.NewReader(files[index].Data))
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&manifest); err != nil {
-		return nil, refuseExtension("Le manifeste n'est pas lisible : " + err.Error())
-	}
-
-	if err := checkManifest(manifest); err != nil {
 		return nil, err
-	}
-
-	if !slices.ContainsFunc(files, func(file model.ExtensionFile) bool { return file.Path == manifest.Entry }) {
-		return nil, refuseExtension("Le fichier d'entrée déclaré par le manifeste est absent du paquet.")
 	}
 
 	sum := sha256.Sum256(archive)
@@ -281,6 +245,84 @@ func (e *Extensions) Install(ctx context.Context, archive []byte) (*model.Extens
 	return extension, nil
 }
 
+// readPackage unpacks a package and checks its manifest.
+func readPackage(archive []byte) (model.ExtensionManifest, []model.ExtensionFile, error) {
+	var manifest model.ExtensionManifest
+
+	if len(archive) > maxExtensionBytes {
+		return manifest, nil, refuseExtension("Le paquet dépasse 8 Mo.")
+	}
+
+	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return manifest, nil, refuseExtension("Le paquet n'est pas une archive zip lisible.")
+	}
+
+	if len(reader.File) > maxExtensionFiles {
+		return manifest, nil, refuseExtension("Le paquet contient trop de fichiers.")
+	}
+
+	var (
+		files []model.ExtensionFile
+		total int64
+	)
+
+	for _, entry := range reader.File {
+		if entry.FileInfo().IsDir() {
+			continue
+		}
+
+		name := entry.Name
+		if name != path.Clean(name) || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.ContainsAny(name, "\\\x00") {
+			return manifest, nil, refuseExtension("Le paquet contient un chemin de fichier invalide.")
+		}
+
+		source, err := entry.Open()
+		if err != nil {
+			return manifest, nil, refuseExtension("Le paquet contient un fichier illisible.")
+		}
+
+		data, err := io.ReadAll(io.LimitReader(source, maxExtensionBytes-total+1))
+		_ = source.Close()
+
+		if err != nil {
+			return manifest, nil, refuseExtension("Le paquet contient un fichier illisible.")
+		}
+
+		// The declared sizes of a zip are the archive's word: what
+		// counts is what was really read.
+		total += int64(len(data))
+		if total > maxExtensionBytes {
+			return manifest, nil, refuseExtension("Le paquet décompressé dépasse 8 Mo.")
+		}
+
+		files = append(files, model.ExtensionFile{Path: name, Data: data})
+	}
+
+	index := slices.IndexFunc(files, func(file model.ExtensionFile) bool { return file.Path == "manifest.json" })
+	if index < 0 {
+		return manifest, nil, refuseExtension("Le paquet n'a pas de fichier manifest.json à sa racine.")
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(files[index].Data))
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&manifest); err != nil {
+		return manifest, nil, refuseExtension("Le manifeste n'est pas lisible : " + err.Error())
+	}
+
+	if err := checkManifest(manifest); err != nil {
+		return manifest, nil, err
+	}
+
+	if !slices.ContainsFunc(files, func(file model.ExtensionFile) bool { return file.Path == manifest.Entry }) {
+		return manifest, nil, refuseExtension("Le fichier d'entrée déclaré par le manifeste est absent du paquet.")
+	}
+
+	return manifest, files, nil
+}
+
+// checkManifest refuses a manifest the kernel cannot run.
 func checkManifest(manifest model.ExtensionManifest) error {
 	switch {
 	case !extensionID.MatchString(manifest.ID):

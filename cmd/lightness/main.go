@@ -18,7 +18,9 @@ import (
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/config"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/defaults"
 	"github.com/bornholm/lightness/internal/definitions"
 	"github.com/bornholm/lightness/internal/sandbox"
 	"github.com/bornholm/lightness/internal/setup"
@@ -349,6 +351,23 @@ func runVerify(ctx context.Context, conf *config.Config, deep bool) error {
 // applies it as the server does at start. The server may be running: the
 // next workspace opened sees the change. A check alone opens no database:
 // it runs where there is only the directory, as in continuous integration.
+// shippedExtensions returns the service of the extensions, told of the ones
+// the server ships with: the directory cannot hold one of the same name.
+func shippedExtensions(conf *config.Config, store port.ExtensionStore) (*service.Extensions, error) {
+	extensions := &service.Extensions{Store: store}
+
+	if !conf.DefaultExtensions {
+		return extensions, nil
+	}
+
+	packages, err := defaults.Packages()
+	if err != nil {
+		return nil, err
+	}
+
+	return extensions, extensions.Reserve(packages)
+}
+
 func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error {
 	if conf.DefinitionsDir == "" {
 		fmt.Fprintf(os.Stderr, "La variable %sDEFINITIONS_DIR ne désigne aucun dossier.\n", config.Prefix)
@@ -357,7 +376,12 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 	}
 
 	if !apply {
-		checker := &definitions.Syncer{Dir: conf.DefinitionsDir, Modules: &service.ShellModules{CommandTaken: sandbox.CommandTaken}}
+		extensions, err := shippedExtensions(conf, nil)
+		if err != nil {
+			return err
+		}
+
+		checker := &definitions.Syncer{Dir: conf.DefinitionsDir, Modules: &service.ShellModules{CommandTaken: sandbox.CommandTaken}, Extensions: extensions}
 
 		tree, problems, err := checker.Check()
 		if err != nil {
@@ -370,7 +394,7 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 			return errProblems
 		}
 
-		fmt.Fprintf(os.Stdout, "Définitions valides : %d modèles de workspace, %d skills, %d modules.\n", len(tree.Templates), len(tree.Skills), len(tree.Modules))
+		fmt.Fprintf(os.Stdout, "Définitions valides : %d modèles de workspace, %d skills, %d modules, %d collections, %d extensions.\n", len(tree.Templates), len(tree.Skills), len(tree.Modules), len(tree.Collections), len(tree.Extensions))
 
 		return nil
 	}
@@ -382,7 +406,12 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 
 	defer func() { _ = store.Close() }()
 
-	s := &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}}
+	extensions, err := shippedExtensions(conf, store)
+	if err != nil {
+		return err
+	}
+
+	s := &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: &service.ShellModules{Store: store, CommandTaken: sandbox.CommandTaken}, Extensions: extensions}
 
 	audit := func(status string) {
 		_ = store.AppendAudit(ctx, &model.AuditEntry{
@@ -416,7 +445,7 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 		}
 	}
 
-	fmt.Fprintf(os.Stdout, "Définitions appliquées : %d ajoutées, %d mises à jour, %d retirées. Une nouvelle définition arrive désactivée.\n",
+	fmt.Fprintf(os.Stdout, "Définitions appliquées : %d ajoutées, %d mises à jour, %d retirées. Une nouvelle définition arrive désactivée, sauf une extension que le dossier active.\n",
 		len(outcome.Added), len(outcome.Updated), len(outcome.Removed))
 
 	return nil

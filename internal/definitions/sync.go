@@ -30,7 +30,10 @@ type Syncer struct {
 	Dir     string
 	Store   Store
 	Modules *service.ShellModules
-	Now     func() time.Time
+	// Extensions installs the packages of the directory. Nil, the
+	// directory must hold none.
+	Extensions *service.Extensions
+	Now        func() time.Time
 }
 
 func (s *Syncer) now() time.Time {
@@ -49,7 +52,18 @@ func (s *Syncer) Configured() bool {
 // Check reads the directory and returns what is wrong with it, without
 // changing anything.
 func (s *Syncer) Check() (*Tree, []string, error) {
-	return Load(s.Dir, s.Modules)
+	// A nil pointer in an interface is not a nil interface.
+	var extensions ExtensionChecker
+	if s.Extensions != nil {
+		extensions = s.Extensions
+	}
+
+	tree, problems, err := Load(s.Dir, s.Modules, extensions)
+	if err == nil && s.Extensions == nil && len(tree.Extensions) > 0 {
+		problems = append(problems, ExtensionsDir+" : les extensions ne s'installent pas depuis cette commande")
+	}
+
+	return tree, problems, err
 }
 
 // Sync reads the directory and applies it: a definition that is new or that
@@ -94,9 +108,12 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		return errors.WithStack(err)
 	}
 
-	before := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}}
+	before := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}}
 	for _, entry := range entries {
-		before[entry.Kind][entry.Key] = entry
+		// A kind this version does not know is left alone.
+		if before[entry.Kind] != nil {
+			before[entry.Kind][entry.Key] = entry
+		}
 	}
 
 	templates, err := s.Store.ListTemplates(ctx)
@@ -116,7 +133,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 
 	// What exists without coming from the directory was made by hand
 	// before: a definition of the same key takes it over, still in use.
-	legacy := map[model.DefinitionKind]map[string]bool{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}}
+	legacy := map[model.DefinitionKind]map[string]bool{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}}
 	for _, template := range templates {
 		legacy[model.DefinitionTemplate][template.Key] = true
 	}
@@ -129,8 +146,23 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		legacy[model.DefinitionModule][module.Name] = true
 	}
 
+	// The extensions an administrator disabled: they stay so.
+	disabled := map[string]bool{}
+
+	if s.Extensions != nil {
+		extensions, err := s.Extensions.List(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, extension := range extensions {
+			legacy[model.DefinitionExtension][extension.ID] = true
+			disabled[extension.ID] = extension.Status == model.ExtensionDisabled
+		}
+	}
+
 	now := outcome.At
-	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}}
+	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}}
 
 	// record notes a definition of the directory, and returns what to save
 	// once it is published: it is new, or its content changed. Nil when
@@ -244,10 +276,48 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		}
 	}
 
+	for _, extension := range tree.Extensions {
+		entry, err := record(model.DefinitionExtension, extension.ID, extension.Digest)
+		if err != nil {
+			return err
+		}
+
+		if entry == nil {
+			continue
+		}
+
+		// A version that asks for nothing more keeps its state: the
+		// extension itself holds whether it is approved.
+		installed, err := s.Extensions.Install(ctx, extension.Archive)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		// Whoever maintains the directory vouches for an extension it
+		// enables. One an administrator disabled stays disabled, even
+		// when the new version asks for more.
+		switch {
+		case disabled[extension.ID]:
+			if installed.Status != model.ExtensionDisabled {
+				err = s.Extensions.Disable(ctx, extension.ID)
+			}
+		case extension.Enabled && installed.Status == model.ExtensionPending:
+			err = s.Extensions.Approve(ctx, extension.ID)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if err := done(entry); err != nil {
+			return err
+		}
+	}
+
 	// What left the directory is removed. The workspaces made from a
 	// template keep their files, and a conversation keeps what it read.
 	for _, entry := range entries {
-		if _, still := seen[entry.Kind][entry.Key]; still {
+		if _, still := seen[entry.Kind][entry.Key]; still || seen[entry.Kind] == nil {
 			continue
 		}
 
@@ -260,6 +330,10 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 			err = s.Store.DeleteSkill(ctx, entry.Key)
 		case model.DefinitionModule:
 			err = s.Modules.Delete(ctx, entry.Key)
+		case model.DefinitionExtension:
+			if s.Extensions != nil {
+				err = s.Extensions.Delete(ctx, entry.Key)
+			}
 		}
 
 		if err != nil && !errors.Is(err, port.ErrNotFound) {

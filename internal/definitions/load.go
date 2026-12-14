@@ -92,6 +92,7 @@ type Tree struct {
 	Modules   []Module
 	// Collections are described here and served from the directory.
 	Collections []Collection
+	Extensions  []Extension
 }
 
 // ModuleChecker tells whether a module can be installed.
@@ -123,9 +124,11 @@ type moduleManifest struct {
 
 // loader reads a directory and collects what is wrong with it.
 type loader struct {
-	root     string
-	modules  ModuleChecker
-	problems []string
+	root    string
+	modules ModuleChecker
+	// extensionChecker is nil when the packages are not to be opened.
+	extensionChecker ExtensionChecker
+	problems         []string
 }
 
 func (l *loader) problem(where, format string, args ...any) {
@@ -135,7 +138,7 @@ func (l *loader) problem(where, format string, args ...any) {
 // Load reads the definitions of a directory and checks them all. The
 // problems name the file and what is wrong with it, for whoever maintains the
 // directory. A tree with a problem must not be applied.
-func Load(root string, modules ModuleChecker) (*Tree, []string, error) {
+func Load(root string, modules ModuleChecker, extensions ExtensionChecker) (*Tree, []string, error) {
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, nil, err
@@ -145,7 +148,7 @@ func Load(root string, modules ModuleChecker) (*Tree, []string, error) {
 		return nil, nil, fmt.Errorf("%s is not a directory", root)
 	}
 
-	l := &loader{root: root, modules: modules}
+	l := &loader{root: root, modules: modules, extensionChecker: extensions}
 	tree := &Tree{}
 
 	for _, key := range l.entries(TemplatesDir, Key) {
@@ -176,6 +179,8 @@ func Load(root string, modules ModuleChecker) (*Tree, []string, error) {
 			tree.Collections = append(tree.Collections, collection)
 		}
 	}
+
+	tree.Extensions = l.extensions()
 
 	return tree, l.problems, nil
 }

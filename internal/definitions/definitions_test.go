@@ -231,7 +231,7 @@ func TestExport(t *testing.T) {
 		t.Fatalf("sync: %+v, %+v", outcome, err)
 	}
 
-	want, problems, err := definitions.Load(dir, syncer.Modules)
+	want, problems, err := definitions.Load(dir, syncer.Modules, nil)
 	if err != nil || len(problems) != 0 {
 		t.Fatalf("load: %v, %+v", problems, err)
 	}
@@ -243,7 +243,7 @@ func TestExport(t *testing.T) {
 		t.Fatalf("export: %d, %+v", count, err)
 	}
 
-	got, problems, err := definitions.Load(out, syncer.Modules)
+	got, problems, err := definitions.Load(out, syncer.Modules, nil)
 	if err != nil || len(problems) != 0 {
 		t.Fatalf("load of the export: %v, %+v", problems, err)
 	}

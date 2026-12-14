@@ -343,7 +343,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Storages:          storages,
 		PersonalStorages:  personal,
 		ShellModules:      modules,
-		Definitions:       &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules},
+		Definitions:       &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules, Extensions: extensions},
 		BaseURL:           conf.HTTP.BaseURL,
 		Access:            access,
 		LLM:               llm,

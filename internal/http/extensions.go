@@ -18,6 +18,8 @@ import (
 
 type interactionOutcome = service.InteractionOutcome
 
+const extensionsPage = "/admin/extensions"
+
 func (s *Server) extensionError(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *service.ExtensionError
 	if errors.As(err, &refused) {
@@ -229,7 +231,14 @@ func (s *Server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := view.ExtensionsData{Page: s.Page(r, "Extensions Web", "extensions"), Extensions: extensions, Winners: slotWinners(extensions)}
+	states, banner, err := s.definitionStates(r, model.DefinitionExtension)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	data := view.ExtensionsData{Page: s.Page(r, "Extensions Web", "extensions"), Extensions: extensions, Winners: slotWinners(extensions), States: states, Definitions: banner}
 	data.FlashKind, data.Flash = flash(r)
 
 	render(w, r, http.StatusOK, view.Extensions(data))
@@ -281,7 +290,7 @@ func slotWinners(extensions []model.Extension) []view.SlotWinner {
 }
 
 func (s *Server) handleExtensionInstall(w http.ResponseWriter, r *http.Request) {
-	const page = "/admin/extensions"
+	const page = extensionsPage
 
 	file, _, err := r.FormFile("package")
 	if err != nil {
@@ -295,6 +304,11 @@ func (s *Server) handleExtensionInstall(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		flashRedirect(w, r, page, "danger", "Le paquet n'a pas pu être lu.")
 
+		return
+	}
+
+	// A package of the directory of definitions is replaced there.
+	if manifest, err := s.Extensions.Check(archive); err == nil && s.fromDefinitions(w, r, model.DefinitionExtension, manifest.ID, page) {
 		return
 	}
 
@@ -317,7 +331,7 @@ func (s *Server) handleExtensionInstall(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleExtensionAction(w http.ResponseWriter, r *http.Request) {
-	const page = "/admin/extensions"
+	const page = extensionsPage
 
 	id, action := r.PostFormValue("id"), r.PathValue("action")
 
@@ -332,6 +346,10 @@ func (s *Server) handleExtensionAction(w http.ResponseWriter, r *http.Request) {
 	case "disable":
 		err, done = s.Extensions.Disable(r.Context(), id), "Extension désactivée pour tous les rôles."
 	case "delete":
+		if s.fromDefinitions(w, r, model.DefinitionExtension, id, page) {
+			return
+		}
+
 		err, done = s.Extensions.Delete(r.Context(), id), "Extension supprimée."
 	case "priority":
 		priority, convErr := strconv.Atoi(r.PostFormValue("priority"))

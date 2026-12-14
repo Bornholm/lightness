@@ -402,7 +402,7 @@ templ definitionsNote(b DefinitionsBanner, what string) {
 		<p class="hint">{ what } se définissent dans un dossier du serveur, que la variable <code>LIGHTNESS_DEFINITIONS_DIR</code> désigne. Aucun dossier n'est configuré : rien ne peut être ajouté.</p>
 	} else {
 		<p class="hint">
-			{ what } se définissent dans le dossier <code>{ b.Dir }</code> du serveur, et non ici. Une nouvelle définition arrive désactivée.
+			{ what } se définissent dans le dossier <code>{ b.Dir }</code> du serveur, et non ici. Une nouvelle définition arrive désactivée, sauf une extension que le dossier active.
 			if b.Last != nil && !b.Last.OK {
 				<strong>La dernière synchronisation a échoué.</strong>
 			}
@@ -608,7 +608,9 @@ skills/<clé>/SKILL.md           un en-tête YAML (name, description), puis le s
 modules/<nom>/module.yaml       description de la commande
 modules/<nom>/<fichier>.wasm    le module WebAssembly
 collections/<clé>/...           des fichiers que les extensions lisent, tels quels
-collections/<clé>.yaml          nom, description et type de la collection (facultatif)`
+collections/<clé>.yaml          nom, description et type de la collection (facultatif)
+extensions/<id>.zip             le paquet d'une extension Web
+extensions/<id>.yaml            enabled: true pour l'approuver à l'arrivée (facultatif)`
 
 templ definitionsList(title string, names []string) {
 	if len(names) > 0 {
@@ -685,8 +687,12 @@ type ExtensionsData struct {
 	Page
 	Extensions []model.Extension
 	Winners    []SlotWinner
-	FlashKind  string
-	Flash      string
+	// States names the extensions that come from the directory of
+	// definitions: they are replaced and removed there.
+	States      map[string]DefinitionState
+	Definitions DefinitionsBanner
+	FlashKind   string
+	Flash       string
 }
 
 func extensionStatus(extension model.Extension) (string, string) {
@@ -808,11 +814,15 @@ templ Extensions(d ExtensionsData) {
 						<label>Priorité <input type="number" name="priority" value={ strconv.Itoa(extension.Priority) } min="-1000" max="1000" style="width: 6em"/></label>
 						<button class="btn">Enregistrer</button>
 					</form>
-					<form method="post" action="/admin/extensions/delete">
-						@csrf(d.Page)
-						<input type="hidden" name="id" value={ extension.ID }/>
-						<button class="btn danger">Supprimer</button>
-					</form>
+					if d.States[extension.ID].FromDir {
+						<span class="muted">Vient du dossier des définitions : elle s'y remplace et s'y retire.</span>
+					} else {
+						<form method="post" action="/admin/extensions/delete">
+							@csrf(d.Page)
+							<input type="hidden" name="id" value={ extension.ID }/>
+							<button class="btn danger">Supprimer</button>
+						</form>
+					}
 				</div>
 			</section>
 		}
@@ -822,6 +832,9 @@ templ Extensions(d ExtensionsData) {
 		<form method="post" action="/admin/extensions" enctype="multipart/form-data" class="card">
 			@csrf(d.Page)
 			<h2>Installer une version</h2>
+			if d.Definitions.Dir != "" {
+				<p class="hint">Un paquet déposé dans <code>extensions/</code> du dossier des définitions s'installe à la synchronisation. Ce formulaire sert aux autres.</p>
+			}
 			<label>Paquet <input type="file" name="package" accept=".zip" required/></label>
 			<div><button class="btn primary">Installer</button></div>
 		</form>
