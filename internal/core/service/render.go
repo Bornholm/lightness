@@ -142,6 +142,15 @@ func (r *Renders) acquire(ctx context.Context, userID string) (func(), error) {
 
 	select {
 	case r.slots <- struct{}{}:
+		// Both may be ready at once: a slot taken past the deadline is
+		// given back.
+		if err := ctx.Err(); err != nil {
+			<-r.slots
+			leave()
+
+			return nil, errors.WithStack(err)
+		}
+
 		return func() { <-r.slots; leave() }, nil
 	case <-ctx.Done():
 		leave()

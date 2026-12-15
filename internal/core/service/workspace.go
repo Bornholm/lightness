@@ -359,6 +359,41 @@ func (w *Workspaces) OpenBlob(ctx context.Context, principal *Principal, workspa
 	return reader, size, nil
 }
 
+// OpenRecordedBlob opens a content by a digest the conversation recorded,
+// such as the picture a tool result showed, whether or not the published
+// revision still holds it: objects are kept once written. The principal
+// must still open the workspace. Only digests the server stored itself are
+// passed here, never one a request names. The content is read up to max
+// bytes, port.ErrInvalid beyond.
+func (w *Workspaces) OpenRecordedBlob(ctx context.Context, principal *Principal, workspaceID, sha string, max int64) ([]byte, error) {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+
+	reader, err := connector.Read(ctx, objectKey(workspace.ID, sha))
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	defer func() { _ = reader.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(reader, max+1))
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if int64(len(data)) > max {
+		return nil, errors.Wrap(port.ErrInvalid, "the content is too large")
+	}
+
+	return data, nil
+}
+
 // Committed is the outcome of a published batch.
 type Committed struct {
 	Revision *model.Revision

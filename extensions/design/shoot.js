@@ -57,6 +57,10 @@ function explainRender(err) {
   if (code === "render_unavailable") return "This instance has no rendering service: screenshots of HTML pages and PDF printing are not available. Ask an administrator.";
   if (code === "not_published") return "The page is not among the saved files yet. Write it first.";
   if (code === "capability_denied") return "The design extension is not approved for rendering on this instance. Ask an administrator.";
+  if (code === "render_busy") return "Two renderings are already running for this person. Wait for them to finish, then try again.";
+  if (code === "render_timeout") return "The rendering took too long. Make the page lighter, or capture the window instead of the whole page.";
+  if (code === "render_failed") return "The browser could not load the page. Check that it is valid HTML and loads nothing from another site.";
+  if (code === "invalid") return `The rendering service refused the request: ${err.message}`;
   return err instanceof Error ? err.message : String(err);
 }
 

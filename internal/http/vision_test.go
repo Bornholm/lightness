@@ -3,6 +3,7 @@ package http_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -161,5 +162,52 @@ func TestToolResultImagesLatest(t *testing.T) {
 	last := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG e"))
 	if images[len(images)-1] != last {
 		t.Errorf("the latest picture is not the last sent: %v", images)
+	}
+}
+
+// A picture taken again at the same path leaves the earlier one readable:
+// each result shows the version it named.
+func TestToolResultImageRetaken(t *testing.T) {
+	a := newAgentApp(t, 64000)
+	a.setVision(true)
+
+	for i, version := range []string{"\x89PNG avant", "\x89PNG après"} {
+		a.publish(map[string]string{".design/screenshots/page.png": version})
+		a.llm.Script(
+			testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call(fmt.Sprintf("c%d", i), "shell_exec", `{}`)}},
+			testkit.Reply{Content: "Vu."},
+		)
+
+		turn := a.start("Capture")
+		a.step(turn)
+		a.resultWithImages(turn, fmt.Sprintf("c%d", i), "ok", ".design/screenshots/page.png")
+
+		if out := a.step(turn); out.Turn.Status != "done" {
+			t.Fatalf("step %d: %+v", i, out)
+		}
+	}
+
+	images, text := imagesSent(a.sent(len(a.llm.Calls()) - 1))
+	want := []string{
+		"data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG avant")),
+		"data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG après")),
+	}
+
+	if len(images) != 2 || images[0] != want[0] || images[1] != want[1] || strings.Contains(text, "could not be read") {
+		t.Fatalf("the two versions were not both sent: %d images, %q", len(images), text)
+	}
+}
+
+// The notes about the pictures survive a result that is cut.
+func TestToolResultImageNotesAfterCut(t *testing.T) {
+	a := newAgentApp(t, 64000)
+	a.llm.Script(testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("c1", "shell_exec", `{}`)}})
+
+	turn := a.start("Capture")
+	a.step(turn)
+
+	result := a.resultWithImages(turn, "c1", strings.Repeat("x", 200<<10), "missing.png")
+	if !strings.Contains(result.Message.Content, "[output cut") || !strings.HasSuffix(result.Message.Content, "image missing.png left out: no such file was saved]") {
+		t.Fatalf("the note was lost: %q", result.Message.Content[len(result.Message.Content)-200:])
 	}
 }

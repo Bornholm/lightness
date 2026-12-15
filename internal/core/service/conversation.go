@@ -418,9 +418,17 @@ func pending(messages []model.Message) []pendingCall {
 }
 
 func (c *Conversations) appendResult(ctx context.Context, turn *model.Turn, p pendingCall, content string, status model.ToolStatus, images ...model.ImageRef) (*model.Message, bool, error) {
+	return c.appendResultNotes(ctx, turn, p, content, "", status, images...)
+}
+
+// appendResultNotes records a result with notes the server adds after its
+// content: they survive when the content is cut.
+func (c *Conversations) appendResultNotes(ctx context.Context, turn *model.Turn, p pendingCall, content, notes string, status model.ToolStatus, images ...model.ImageRef) (*model.Message, bool, error) {
 	if len(content) > maxToolResultBytes {
 		content = strings.ToValidUTF8(content[:maxToolResultBytes], "") + "\n[output cut: it was larger than what a tool result may hold]"
 	}
+
+	content += notes
 
 	message := &model.Message{
 		ID: resultID(turn.ID, p.Assistant.Seq, p.Call.ID), WorkspaceID: turn.WorkspaceID, TurnID: turn.ID,
@@ -839,7 +847,10 @@ func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal
 		return outcome, err
 	}
 
-	var refs []model.ImageRef
+	var (
+		refs  []model.ImageRef
+		notes string
+	)
 
 	if len(images) > 0 {
 		// The result is recorded even when its pictures cannot be checked:
@@ -847,18 +858,18 @@ func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal
 		manifest, err := c.Workspaces.Manifest(ctx, workspace)
 		if err != nil {
 			slog.WarnContext(ctx, "the images of a tool result could not be checked", slog.String("error", err.Error()))
-			content += "\n[the images of this result could not be checked and were left out]"
+			notes = "\n[the images of this result could not be checked and were left out]"
 		} else {
-			var notes []string
+			var left []string
 
-			refs, notes = resultImages(manifest, images)
-			for _, note := range notes {
-				content += "\n[" + note + "]"
+			refs, left = resultImages(manifest, images)
+			for _, note := range left {
+				notes += "\n[" + note + "]"
 			}
 		}
 	}
 
-	message, replayed, err := c.appendResult(ctx, turn, call, content, status, refs...)
+	message, replayed, err := c.appendResultNotes(ctx, turn, call, content, notes, status, refs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1039,11 +1050,11 @@ func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []
 			notes = append(notes, fmt.Sprintf("image %q left out: not a path of the workspace", raw))
 		case seen[path]:
 			// A path named twice is shown once, without a note.
-		case len(refs) == model.MaxResultImages:
-			notes = append(notes, fmt.Sprintf("image %s left out: a result shows %d images at most", path, model.MaxResultImages))
 		case model.ImageMediaType(path) == "":
 			notes = append(notes, fmt.Sprintf("image %s left out: only PNG, JPEG and WebP pictures are shown", path))
 		default:
+			// The checks of the file come before the limit, so the note
+			// gives the reason that holds.
 			entry, ok := manifest[path]
 
 			switch {
@@ -1051,6 +1062,8 @@ func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []
 				notes = append(notes, fmt.Sprintf("image %s left out: no such file was saved", path))
 			case entry.Size > model.MaxResultImageBytes:
 				notes = append(notes, fmt.Sprintf("image %s left out: larger than %d MiB", path, model.MaxResultImageBytes>>20))
+			case len(refs) == model.MaxResultImages:
+				notes = append(notes, fmt.Sprintf("image %s left out: a result shows %d images at most", path, model.MaxResultImages))
 			default:
 				refs = append(refs, model.ImageRef{Path: path, SHA256: entry.SHA256, MediaType: model.ImageMediaType(path)})
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -400,19 +399,11 @@ func (c *Conversations) loadImages(ctx context.Context, principal *Principal, wo
 }
 
 func (c *Conversations) readImage(ctx context.Context, principal *Principal, workspace *model.Workspace, sha string) (string, error) {
-	reader, size, err := c.Workspaces.OpenBlob(ctx, principal, workspace.ID, sha)
+	// By the digest the result recorded: a picture taken again at the
+	// same path leaves the earlier one readable.
+	data, err := c.Workspaces.OpenRecordedBlob(ctx, principal, workspace.ID, sha, model.MaxResultImageBytes)
 	if err != nil {
 		return "", err
-	}
-	defer func() { _ = reader.Close() }()
-
-	if size > model.MaxResultImageBytes {
-		return "", errors.New("too large")
-	}
-
-	data, err := io.ReadAll(io.LimitReader(reader, model.MaxResultImageBytes+1))
-	if err != nil {
-		return "", errors.WithStack(err)
 	}
 
 	return base64.StdEncoding.EncodeToString(data), nil
