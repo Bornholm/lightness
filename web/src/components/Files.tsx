@@ -7,7 +7,7 @@ import { checkPath } from "../lib/files";
 import { ExtensionFrame } from "./Extensions";
 import { Icon } from "./Icon";
 
-function formatSize(n: number): string {
+export function formatSize(n: number): string {
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1).replace(".", ",")} Mio`;
   if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1).replace(".", ",")} Kio`;
   return `${n} o`;
@@ -345,7 +345,11 @@ function Row({
       )}
       <span class="file-meta">
         {!row.dir && formatSize(row.size)}
-        {row.unsaved && <span class="badge">non enregistré</span>}
+        {row.uploading !== undefined ? (
+          <span class="badge">envoi {row.uploading} %</span>
+        ) : (
+          row.unsaved && <span class="badge">non enregistré</span>
+        )}
       </span>
       <div
         class="row-menu"

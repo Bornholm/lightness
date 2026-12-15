@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError, type StepHandlers } from "../src/lib/api";
 import type { SaveState } from "../src/lib/publisher";
 import type { ToolOutcome } from "../src/lib/tools";
-import { TurnRunner, type Confirmation, type ConfirmRequest, type TurnApi, type TurnDeps } from "../src/lib/turn";
+import { PEOPLE_PATIENCE_MS, TurnRunner, type Confirmation, type ConfirmRequest, type TurnApi, type TurnDeps } from "../src/lib/turn";
 import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Turn } from "../src/lib/types";
 import { HardnessInterrupted } from "../src/vendor/hardness/hardness.js";
 
@@ -137,6 +137,49 @@ describe("TurnRunner", () => {
     expect(view.drafts).toContain("J'écris.");
     expect(view.drafts.at(-1)).toBeNull();
     expect(view.turns.at(-1)).toBe("done");
+  });
+
+  it("does not wait long for the upload of a file a person adds, and says so", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = new FakeApi([
+        { messages: [msg("assistant", { tool_calls: [call("c1", "shell_exec")] })], status: "running" },
+        { messages: [msg("assistant", { content: "Vu." })], status: "done" },
+      ]);
+      const { runner, publisher } = setup(api, async () => ({ content: "ok", status: "ok" }));
+      const people = publisher as unknown as { agentPending: boolean; state: SaveState; publish: () => Promise<boolean> };
+      people.agentPending = false;
+      people.state = { kind: "saving", revision: 1, upload: { path: "charte.pdf", sent: 10, total: 100 } };
+      people.publish = () => new Promise<boolean>(() => {});
+
+      const sent = runner.send("regarde");
+      await vi.advanceTimersByTimeAsync(PEOPLE_PATIENCE_MS + 10);
+      await sent;
+
+      expect(api.log.find((l) => l.startsWith("result c1"))).toMatch(/^result c1 ok ok\n\[note: a file the user added \(charte\.pdf\) is still uploading; this call changed no file/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for the publication when the agent changed a file", async () => {
+    const api = new FakeApi([
+      { messages: [msg("assistant", { tool_calls: [call("c1", "write_file")] })], status: "running" },
+      { messages: [msg("assistant", { content: "Vu." })], status: "done" },
+    ]);
+    const { runner, publisher } = setup(api, async () => ({ content: "ok", status: "ok" }));
+    let release: (saved: boolean) => void = () => {};
+    const agent = publisher as unknown as { agentPending: boolean; publish: () => Promise<boolean> };
+    agent.agentPending = true;
+    agent.publish = () => new Promise<boolean>((resolve) => (release = resolve));
+
+    const sent = runner.send("écris");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.log.some((l) => l.startsWith("result c1"))).toBe(false);
+    release(true);
+    await sent;
+
+    expect(api.log).toContain("result c1 ok ok");
   });
 
   it("throws the errors of the server for the page to show", async () => {

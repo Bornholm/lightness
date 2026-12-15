@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { useController } from "../app/hooks";
 import { currentTheme, watchTheme } from "../lib/theme";
+import { formatSize } from "./Files";
 import { Icon } from "./Icon";
 
 function initials(name: string): string {
@@ -25,7 +26,9 @@ export function SaveStatus() {
       content = (
         <span class="save save-busy">
           <span class="dot" aria-hidden="true" />
-          Enregistrement…
+          {state.upload
+            ? `Envoi de ${state.upload.path.slice(state.upload.path.lastIndexOf("/") + 1)} : ${Math.floor((state.upload.sent * 100) / Math.max(1, state.upload.total))} % (${formatSize(state.upload.sent)} sur ${formatSize(state.upload.total)})`
+            : "Enregistrement…"}
         </span>
       );
       break;

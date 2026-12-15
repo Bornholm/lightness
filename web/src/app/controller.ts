@@ -35,6 +35,8 @@ export interface FileRow {
   size: number;
   /** Changed since the last published revision. */
   unsaved: boolean;
+  /** The percentage sent, while the file is on its way to the server. */
+  uploading?: number;
 }
 
 export interface TerminalLine {
@@ -960,6 +962,8 @@ export class Controller {
   files(): FileRow[] {
     if (!this.shell) return [];
     const pending = this.publisher.pendingMutations;
+    const save = this.publisher.state;
+    const upload = save.kind === "saving" ? save.upload : undefined;
     const rows: FileRow[] = [];
     for (const entry of this.shell.snapshot().entries) {
       const path = toWorkspace(entry.path);
@@ -973,6 +977,7 @@ export class Controller {
         dir: !!entry.is_dir,
         size,
         unsaved: [...pending.keys()].some((p) => p === entry.path || p.startsWith(entry.path + "/")),
+        uploading: upload?.path === path ? Math.floor((upload.sent * 100) / Math.max(1, upload.total)) : undefined,
       });
     }
     return rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

@@ -183,17 +183,46 @@ export interface StepOutcome {
   turn: Turn | null;
 }
 
+/** Reports the bytes of a body sent so far. */
+export type UploadProgress = (sent: number, total: number) => void;
+
+/** Sends a body with XMLHttpRequest, for its progress, and answers as fetch would. */
+function upload(method: string, path: string, headers: Record<string, string>, body: Uint8Array, signal: AbortSignal | undefined, onProgress: UploadProgress): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("aborted", "AbortError"));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, path);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.responseType = "blob";
+    xhr.upload.onprogress = (event) => onProgress(event.loaded, event.lengthComputable ? event.total : body.byteLength);
+    xhr.onload = () => {
+      const empty = xhr.status === 204 || xhr.status === 205 || xhr.status === 304;
+      resolve(new Response(empty ? null : (xhr.response as Blob), { status: xhr.status, headers: { "Content-Type": xhr.getResponseHeader("Content-Type") ?? "" } }));
+    };
+    xhr.onerror = () => reject(new TypeError("network error"));
+    xhr.onabort = () => reject(new DOMException("aborted", "AbortError"));
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(body as unknown as XMLHttpRequestBodyInit);
+  });
+}
+
 export class Api {
   readonly workspace: string;
   #csrf: string;
   #fetch: FetchFn;
+  /** True with the fetch of the browser: an upload may then report its progress. */
+  #native: boolean;
   /** Called on a 401: the session is gone. */
   onUnauthenticated: () => void = () => {};
 
-  constructor(workspace: string, csrf: string, fetchFn: FetchFn = (input, init) => fetch(input, init)) {
+  constructor(workspace: string, csrf: string, fetchFn?: FetchFn) {
     this.workspace = workspace;
     this.#csrf = csrf;
-    this.#fetch = fetchFn;
+    this.#fetch = fetchFn ?? ((input, init) => fetch(input, init));
+    this.#native = !fetchFn;
   }
 
   get base(): string {
@@ -213,10 +242,11 @@ export class Api {
     signal?: AbortSignal,
     retry = method === "GET" || method === "HEAD",
     onRetry?: (notice: RetryNotice) => void,
+    onProgress?: UploadProgress,
   ): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.#sendOnce(method, path, body, signal);
+        return await this.#sendOnce(method, path, body, signal, onProgress);
       } catch (err) {
         // A 502 the server wrote itself is an answer, a provider that
         // failed for good: only a proxy standing in for it is resent.
@@ -235,7 +265,7 @@ export class Api {
     }
   }
 
-  async #sendOnce(method: string, path: string, body?: BodyInit | object | null, signal?: AbortSignal): Promise<Response> {
+  async #sendOnce(method: string, path: string, body?: BodyInit | object | null, signal?: AbortSignal, onProgress?: UploadProgress): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
     let payload: BodyInit | undefined;
     if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = this.#csrf;
@@ -249,7 +279,11 @@ export class Api {
 
     let response: Response;
     try {
-      response = await this.#fetch(path, { method, headers, body: payload, credentials: "same-origin", signal });
+      // fetch does not tell how much of a body went out: XMLHttpRequest does.
+      response =
+        onProgress && this.#native && typeof XMLHttpRequest !== "undefined" && body instanceof Uint8Array
+          ? await upload(method, path, headers, body, signal, onProgress)
+          : await this.#fetch(path, { method, headers, body: payload, credentials: "same-origin", signal });
     } catch (err) {
       if (signal?.aborted) throw err;
       throw new ApiError(0, NETWORK);
@@ -289,9 +323,9 @@ export class Api {
     return this.#json("POST", `${this.base}/lease`, { holder, takeover });
   }
 
-  async putBlob(sha: string, bytes: Uint8Array): Promise<void> {
+  async putBlob(sha: string, bytes: Uint8Array, onProgress?: UploadProgress): Promise<void> {
     // The address is the digest of the content: sending it twice is harmless.
-    await this.#send("PUT", `${this.base}/blobs/${sha}`, bytes, undefined, true);
+    await this.#send("PUT", `${this.base}/blobs/${sha}`, bytes, undefined, true, undefined, onProgress);
   }
 
   async getBlob(sha: string): Promise<Uint8Array> {

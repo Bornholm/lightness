@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/lib/api";
 import { HOME, manifestToSnapshot, sha256 } from "../src/lib/files";
-import { Publisher, type PublishApi } from "../src/lib/publisher";
+import { Publisher, type PublishApi, UPLOAD_PROGRESS_BYTES } from "../src/lib/publisher";
 import { Shell } from "../src/lib/shell";
 import type { Batch, Manifest } from "../src/lib/types";
 import { haveWasm, NodeWorker } from "./nodeWorker";
@@ -23,7 +23,7 @@ class FakeServer implements PublishApi {
 
   constructor(public manifest: Manifest = {}) {}
 
-  async putBlob(sha: string, bytes: Uint8Array) {
+  async putBlob(sha: string, bytes: Uint8Array, _onProgress?: (sent: number, total: number) => void) {
     expect(await sha256(bytes)).toBe(sha);
     this.blobs.set(sha, bytes);
   }
@@ -103,6 +103,33 @@ describe.skipIf(!haveWasm)("publication with the real module", () => {
       expect(ok).toBe(true);
       expect(r.server.commits).toEqual([]);
       expect(r.publisher.pendingMutations.size).toBe(0);
+    });
+  });
+
+  describe("uploads", () => {
+    it("shows the progress of a large file, and tells a person's file from the agent's", async () => {
+      r = await rig();
+      const putBlob = r.server.putBlob.bind(r.server);
+      r.server.putBlob = async (sha, bytes, onProgress) => {
+        onProgress?.(bytes.byteLength / 2, bytes.byteLength);
+        await putBlob(sha, bytes);
+      };
+      const seen: unknown[] = [];
+      r.publisher.subscribe(() => seen.push(r.publisher.state));
+
+      await r.shell.run({ op: "write_file", path: "charte.txt", content: "x".repeat(UPLOAD_PROGRESS_BYTES) }, "human");
+      expect(r.publisher.agentPending).toBe(false);
+      expect(await r.publisher.publish("human")).toBe(true);
+
+      expect(seen).toContainEqual({ kind: "saving", revision: 1, upload: { path: "charte.txt", sent: UPLOAD_PROGRESS_BYTES / 2, total: UPLOAD_PROGRESS_BYTES } });
+      expect(r.publisher.state).toEqual({ kind: "saved", revision: 2 });
+
+      await r.shell.run({ op: "write_file", path: "notes.md", content: "court\n" }, "agent");
+      expect(r.publisher.agentPending).toBe(true);
+      seen.length = 0;
+      expect(await r.publisher.publish("agent")).toBe(true);
+      expect(seen.some((state) => (state as { upload?: unknown }).upload)).toBe(false);
+      expect(r.publisher.agentPending).toBe(false);
     });
   });
 

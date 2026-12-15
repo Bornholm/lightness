@@ -12,7 +12,7 @@ import { contentOf, localTree, type ShellSnapshot } from "./files";
 import type { Batch, Manifest, Mutation, Origin } from "./types";
 
 export interface PublishApi {
-  putBlob(sha: string, bytes: Uint8Array): Promise<void>;
+  putBlob(sha: string, bytes: Uint8Array, onProgress?: (sent: number, total: number) => void): Promise<void>;
   commit(batch: Batch): Promise<{ revision: number; replayed: boolean }>;
   saveAgentState(reads: Record<string, string>, cwd: string): Promise<void>;
 }
@@ -26,9 +26,20 @@ export interface PublishSource {
 
 export type SaveState =
   | { kind: "saved"; revision: number }
-  | { kind: "saving"; revision: number }
+  | { kind: "saving"; revision: number; upload?: Upload }
   | { kind: "unsaved"; revision: number; reason: string; code: string }
   | { kind: "readonly"; revision: number; reason?: string };
+
+/** A file on its way to the server, while it is long enough to show. */
+export interface Upload {
+  /** Workspace path. */
+  path: string;
+  sent: number;
+  total: number;
+}
+
+/** From this size on, the progress of a file is shown. */
+export const UPLOAD_PROGRESS_BYTES = 256 << 10;
 
 interface InFlight {
   batch: Batch;
@@ -103,6 +114,16 @@ export class Publisher {
     for (const [path, mutation] of Object.entries(mutations ?? {})) {
       if (!this.#mutations.has(path)) this.#mutations.set(path, mutation);
     }
+  }
+
+  /**
+   * True when a change of the agent or of an extension waits to be
+   * published. A file a person adds alone is not one: the agent need not
+   * wait for it.
+   */
+  get agentPending(): boolean {
+    for (const mutation of this.#mutations.values()) if (mutation.origin !== "human") return true;
+    return false;
   }
 
   /** Mutations not settled by a published batch yet. */
@@ -189,7 +210,18 @@ export class Publisher {
   }
 
   async #send(inflight: InFlight) {
-    for (const [sha, bytes] of inflight.blobs) await this.#api.putBlob(sha, bytes);
+    for (const [sha, bytes] of inflight.blobs) {
+      const path = inflight.batch.upserts.find((u) => u.sha256 === sha)?.path ?? "";
+      let shown = -1;
+      const progress = (sent: number, total: number) => {
+        const percent = Math.floor((sent * 100) / Math.max(1, total));
+        if (percent === shown) return;
+        shown = percent;
+        this.#set({ kind: "saving", revision: this.revision, upload: { path, sent, total } });
+      };
+      await this.#api.putBlob(sha, bytes, bytes.byteLength >= UPLOAD_PROGRESS_BYTES ? progress : undefined);
+      if (this.state.kind === "saving" && this.state.upload) this.#set({ kind: "saving", revision: this.revision });
+    }
     const result = await this.#api.commit(inflight.batch);
     this.manifest = inflight.next;
     this.revision = result.revision;

@@ -17,6 +17,9 @@ import type { SaveState } from "./publisher";
 import type { ToolOutcome } from "./tools";
 import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Turn } from "./types";
 
+/** How long a tool result waits for the upload of a file a person adds. */
+export const PEOPLE_PATIENCE_MS = 5_000;
+
 export interface TurnApi {
   startTurn(content: string, holder: string, command?: boolean, rewind?: number): Promise<{ turn: Turn; message: Message }>;
   step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<{ turn: Turn | null }>;
@@ -29,6 +32,8 @@ export interface TurnApi {
 export interface TurnPublisher {
   publish(fallback?: "agent" | "human"): Promise<boolean>;
   idle(): Promise<void>;
+  /** A change of the agent or of an extension waits to be published. Absent, it is taken as true. */
+  readonly agentPending?: boolean;
   readonly committed: number;
   readonly state: SaveState;
 }
@@ -272,6 +277,23 @@ export class TurnRunner {
     }
   }
 
+  /**
+   * Waits for a publication, or, when only people's files wait, for
+   * PEOPLE_PATIENCE_MS at most: "uploading" then.
+   */
+  async #published(publication: Promise<boolean>): Promise<boolean | "uploading"> {
+    if (this.#deps.publisher.agentPending ?? true) return publication;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const patience = new Promise<"uploading">((resolve) => {
+      timer = setTimeout(() => resolve("uploading"), PEOPLE_PATIENCE_MS);
+    });
+    try {
+      return await Promise.race([publication, patience]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Runs the calls of the last answer that have no result yet. */
   async #runCalls(turnID: string, messages: Message[]) {
     const { api, publisher } = this.#deps;
@@ -301,12 +323,17 @@ export class TurnRunner {
       this.#view.running(null);
 
       // The call completed: what it changed is published before its result
-      // reaches the model, so the model never builds on unsaved files.
-      const saved = await publisher.publish("agent");
+      // reaches the model, so the model never builds on unsaved files. A
+      // file a person adds is not waited for long: the call changed
+      // nothing, and the upload may take minutes.
+      const saved = await this.#published(publisher.publish("agent"));
       if (this.#stopped) return;
 
       let content = outcome.content;
-      if (!saved && publisher.state.kind !== "saved") {
+      if (saved === "uploading") {
+        const upload = publisher.state.kind === "saving" ? publisher.state.upload : undefined;
+        content += `\n[note: a file the user added${upload ? ` (${upload.path})` : ""} is still uploading; this call changed no file. Server tools see it once it is saved.]`;
+      } else if (!saved && publisher.state.kind !== "saved") {
         const reason = "reason" in publisher.state && publisher.state.reason ? `: ${publisher.state.reason}` : "";
         content += `\n[note: the files changed by this call could not be saved${reason}]`;
       }
@@ -371,8 +398,9 @@ export class TurnRunner {
     this.#abort?.abort();
 
     const interrupted = await this.#deps.shell.interrupt();
-    // A batch of a call that completed before the stop goes through.
-    await this.#deps.publisher.idle();
+    // A batch of a call that completed before the stop goes through. A
+    // file a person adds goes on uploading after the stop.
+    await this.#published(this.#deps.publisher.idle().then(() => true));
 
     if (turn && (turn.status === "running" || turn.status === "waiting_interaction")) {
       const { turn: stopped } = await this.#deps.api.stopTurn(turn.id);
