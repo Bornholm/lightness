@@ -174,6 +174,11 @@ export class Controller {
         await this.shell.run({ op: "write_file", path: toShell(path), content }, "plugin");
         void this.publisher.publish("agent");
       },
+      writeBytes: async (path, bytes) => {
+        if (!this.writer) throw new Error("Ce workspace est en lecture seule dans cet onglet.");
+        await this.shell.run({ op: "write_bytes", path: toShell(path), data: encodeBase64(bytes) }, "plugin");
+        void this.publisher.publish("agent");
+      },
       readBytes: async (path) => decodeBase64((await this.shell.run({ op: "read_bytes", path: toShell(path) }, "plugin")).data ?? ""),
       preview: (path) => this.#previews.address(path),
       render: async (request, output) => {

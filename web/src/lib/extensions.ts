@@ -26,6 +26,7 @@
 //   files.list { path }               files.read
 //   files.write { path, content }     files.write
 //   files.readBytes { path }          files.read; the content in base64, 16 MiB at most
+//   files.writeBytes { path, data }   files.write; data in base64, 16 MiB at most
 //   files.preview { path }            preview; an address of the preview of the published files
 //   render.screenshot { path, output, width?, height?, full_page? }
 //                                     render; a PNG of a published page, written at output
@@ -54,7 +55,7 @@
 
 import { ApiError, type Collection, type CollectionContent, type CollectionEntry, type RenderRequest } from "./api";
 import type { ChatCommand } from "./commands";
-import { encodeBase64 } from "./files";
+import { decodeBase64, encodeBase64 } from "./files";
 import { currentTheme, type Theme } from "./theme";
 import type { CompactionRequest, ExtensionInfo, ExtensionSlot, ExtensionViewer, Interaction } from "./types";
 
@@ -125,6 +126,7 @@ export interface HostServices {
   listDir(path: string): Promise<DirEntry[]>;
   writeFile(path: string, content: string): Promise<void>;
   readBytes(path: string): Promise<Uint8Array>;
+  writeBytes(path: string, bytes: Uint8Array): Promise<void>;
   /** The address where the server serves a published file of the workspace. */
   preview(path: string): Promise<string>;
   /**
@@ -231,6 +233,7 @@ export function requestCapability(method: string): string | null {
     case "render.pdf":
       return "render";
     case "files.write":
+    case "files.writeBytes":
       return "files.write";
     case "conversation.read":
       return "conversation.read";
@@ -489,6 +492,18 @@ export class ExtensionHost {
       case "render.screenshot":
       case "render.pdf":
         return await this.#services.render(renderRequest(method, params), renderOutput(method, params.output));
+      case "files.writeBytes": {
+        if (typeof params.data !== "string") throw new ExtensionCallError("invalid_params", "Le contenu doit être une chaîne en base64.");
+        if (params.data.length > Math.ceil(MAX_FILE_BYTES / 3) * 4) throw new ExtensionCallError("too_large", "Ce contenu dépasse 16 Mio.");
+        let bytes: Uint8Array;
+        try {
+          bytes = decodeBase64(params.data);
+        } catch {
+          throw new ExtensionCallError("invalid_params", "Le contenu n'est pas du base64.");
+        }
+        await this.#services.writeBytes(framePath(params.path), bytes);
+        return null;
+      }
       case "files.write": {
         if (typeof params.content !== "string") throw new ExtensionCallError("invalid_params", "Le contenu doit être une chaîne.");
         if (params.content.length > MAX_FILE_CHARS) throw new ExtensionCallError("too_large", "Ce contenu est trop grand.");

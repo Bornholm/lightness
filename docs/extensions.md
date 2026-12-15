@@ -88,9 +88,11 @@ printf 'name: OpenDesign\nkind: design\n' > "$LIGHTNESS_DEFINITIONS_DIR/collecti
 
 Then synchronize the definitions, turn the collection on and allow it in the policy of the roles, family "Collections". Each plugin and each design system keeps its own licence, which `design_show` gives.
 
-The agent gets four tools. `design_search` lists the plugins and the design systems that match words. `design_show` describes one. `design_use` writes the method of a plugin, the design system and the craft rules under `.design/` in the workspace, and returns the brief the agent follows, `.design/BRIEF.md`. The agent writes the deliverable at the root of the workspace, and the HTML preview shows it.
+The agent gets six tools. `design_search` lists the plugins and the design systems that match words. `design_show` describes one. `design_use` writes the method of a plugin, the design system and the craft rules under `.design/` in the workspace, and returns the brief the agent follows, `.design/BRIEF.md`. The agent writes the deliverable at the root of the workspace, and the HTML preview shows it.
 
 `design_create` starts a design system of the workspace, when the user asks for one, from a brand charter for example. It writes a design system of the collections as a reference of the format, and the craft rules, under `.design/`, and returns the brief: read the sources (`pdf_read` for a PDF), ask what they leave open, then write `DESIGN.md`, `tokens.css`, `components.html`, `manifest.json` and `USAGE.md` under `design-systems/<id>/`. The brief asks for the contrast ratios of the palette. Once written, the design system of the workspace joins the catalogue, ahead of the collections: `design_use` and the panel take it like the others.
+
+`design_screenshot` lets the agent check what it built. For an HTML page or an SVG picture, the server renders the saved files in a browser, a window of 1,280×800 pixels by default or the whole page; this needs a [rendering service](operations.md#rendering-pages) and the `render` capability. For a PDF, the extension draws the page itself with pdf.js, without the server. The PNG goes under `.design/screenshots/`, and back to the agent as an image of its result: a model that accepts images sees it. `design_pdf` prints an HTML page to PDF with the same service, at the paper size of the page's `@page` rule or at a size the agent names. The instructions of the extension ask the agent to capture a page after changing it, and to write a page meant for print before calling `design_pdf`.
 
 The panel "Design" lists the design systems and lets the person choose the one of the workspace, kept in `.design/settings.json`. `design_use` applies it unless the request names another.
 
@@ -169,7 +171,7 @@ The extension and the application exchange messages through `postMessage`, using
 | `files.read`, `files.list`, `files.readBytes` | `files.read` |
 | `files.preview` | `preview` |
 | `render.screenshot`, `render.pdf` | `render` |
-| `files.write` | `files.write` |
+| `files.write`, `files.writeBytes` | `files.write` |
 | `conversation.read` | `conversation.read` |
 | `collections.list`, `collections.files`, `collections.read` | `collections.read` |
 | `interaction.answer`, `interaction.cancel` | `interactions`, and only from the frame of that request |
@@ -183,7 +185,7 @@ The extension and the application exchange messages through `postMessage`, using
 
 The context handed to the extension at the handshake carries the interface theme, `light` or `dark`. The application sends a `theme` event when it changes. The SDK then sets `data-theme` and `color-scheme` on the frame's root element. An extension that declares its colors with `light-dark()` follows the theme with no extra code. An extension that ignores the theme stays readable, because the browser paints an opaque background behind a frame whose color scheme differs from the page's.
 
-`files.readBytes` returns a file's content in base64, up to 16 MiB. Above that, the application rejects the read with the code `too_large`.
+`files.readBytes` returns a file's content in base64, up to 16 MiB. Above that, the application rejects the read with the code `too_large`. `files.writeBytes` writes bytes given in base64, 16 MiB at most, under the same rules as `files.write`.
 
 A tool answers with text, or with an object `{ content, status, images }`. `images` lists up to 4 paths of PNG, JPEG or WebP pictures of the workspace, 5 MiB at most each, such as a screenshot the tool just wrote. The application publishes the tool's writes before it sends the result, and the server keeps the version of each picture. A model that accepts images sees the 4 latest pictures of the conversation. Any other model gets each path and a note saying it does not see images. The administrator sets this per model, in « Fournisseurs LLM », and for the models a provider discovers.
 

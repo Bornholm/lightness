@@ -9,6 +9,13 @@ import { compose, loadCatalog, search, show, withWorkspace } from "./tools.js";
 import { create } from "./create.js";
 import { readSettings, writeSettings } from "./compose.js";
 import { join } from "./plugin.js";
+import { print, screenshot } from "./shoot.js";
+
+/** Draws a page of a PDF, loading pdf.js at the first capture. */
+async function drawPdfPage(bytes, page, width) {
+  const { drawPdfPage: draw } = await import("./pdfpage.js");
+  return draw(bytes, page, width);
+}
 
 const root = /** @type {HTMLElement} */ (document.getElementById("root"));
 
@@ -185,6 +192,8 @@ if (root) {
       lightness.registerTool("show", (args) => answer(async () => show(await catalog(lightness), args ?? {})));
       lightness.registerTool("use", (args) => answer(async () => compose(await catalog(lightness), lightness.files, args ?? {}, lang)));
       lightness.registerTool("create", (args) => answer(async () => create(await catalog(lightness), lightness.files, args ?? {})));
+      lightness.registerTool("screenshot", (args) => answer(() => screenshot(lightness, args ?? {}, drawPdfPage)));
+      lightness.registerTool("pdf", (args) => answer(() => print(lightness, args ?? {})));
       lightness.panel("gallery", () => showPanel(lightness));
     })
     .catch(fatal);

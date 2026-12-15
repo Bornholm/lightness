@@ -62,6 +62,9 @@ function services(overrides: Partial<HostServices> = {}): HostServices & { log: 
       log.push(`preview ${path}`);
       return `/preview/jeton/${path}`;
     },
+    writeBytes: async (path, bytes) => {
+      log.push(`writeBytes ${path} ${bytes.length}`);
+    },
     render: async (request, output) => {
       log.push(`render ${JSON.stringify(request)} ${output}`);
       return { path: output, size: 3 };

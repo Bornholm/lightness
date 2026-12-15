@@ -2,7 +2,7 @@
   "id": "design",
   "name": "Design",
   "description": "Donne à l'agent des méthodes de design (pages, tableaux de bord, prototypes, présentations) et des design systems, lus dans les collections de type « design » de l'instance. L'agent choisit une méthode, l'extension en écrit le brief dans .design/, et un panneau permet de choisir le design system du workspace. L'agent peut aussi créer un design system pour le workspace, à partir d'une charte par exemple.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": [
@@ -11,7 +11,8 @@
     "files.read",
     "files.write",
     "collections.read",
-    "context"
+    "context",
+    "render"
   ],
   "contributions": {
     "tools": [
@@ -167,6 +168,90 @@
             }
           }
         }
+      },
+      {
+        "name": "screenshot",
+        "kind": "local",
+        "description": "Take a screenshot of a deliverable of the workspace to check how it looks: an HTML page or an SVG picture, rendered in a browser on the server from the saved files, or one page of a PDF. Writes a PNG under .design/screenshots/ and shows it to you when your model sees images. Use it after writing or changing a page, and look for overflowing text, broken layout, missing pictures and poor contrast.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "The page to capture, relative to the root of the workspace: a .html, .htm or .svg file, or a .pdf file."
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "For a PDF, the page to capture. 1 by default."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 320,
+              "maximum": 3840,
+              "description": "The width of the window in CSS pixels, or of the picture of a PDF page. 1280 by default; 390 shows a phone."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 4096,
+              "description": "For a page, the height of the window in CSS pixels. 800 by default."
+            },
+            "full_page": {
+              "type": "boolean",
+              "description": "For a page, capture the whole page instead of the window."
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "The PNG file to write, ending with .png. .design/screenshots/<path>.png by default."
+            }
+          }
+        }
+      },
+      {
+        "name": "pdf",
+        "kind": "local",
+        "description": "Print an HTML page or an SVG picture of the workspace to a PDF document, in a browser on the server, from the saved files. The page decides its paper size with a CSS @page rule, unless paper is given. Use it when the user asks for a PDF: write the page for print first (a @page rule, page breaks, no fixed elements), then print it.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "The page to print, relative to the root of the workspace: a .html, .htm or .svg file."
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "The PDF file to write, ending with .pdf. The path of the page with .pdf by default."
+            },
+            "paper": {
+              "type": "string",
+              "enum": [
+                "A3",
+                "A4",
+                "A5",
+                "Letter",
+                "Legal"
+              ],
+              "description": "The paper size, overriding the @page rule of the page."
+            },
+            "landscape": {
+              "type": "boolean",
+              "description": "With paper, print in landscape."
+            }
+          }
+        }
       }
     ],
     "panels": [
@@ -176,6 +261,6 @@
         "slot": "side"
       }
     ],
-    "instructions": "You can build designed deliverables with the design tools: web pages, landing pages, dashboards, reports, prototypes, slide decks.\n\nWhen the user asks for one, or asks to restyle one:\n1. Call design_search with a few English words that describe the deliverable, and pick the plugin that fits. Call design_show when two plugins seem to fit.\n2. Call design_use with the plugin and the user's request as brief. Pass a design system only when the user named one or asked for a style one matches; otherwise the one chosen for the workspace applies.\n3. Follow the brief design_use returns. Read the files it names under .design/ with read_file when a step asks for them, not all at once.\n\nWhen the user asks to create, adapt or extract a design system, a theme, a style guide or a UI kit, for example from a brand charter, call design_create instead, then follow its brief. The design systems of the workspace live under design-systems/<id>/ and design_use takes them like the others.\n\nWrite the deliverable at the root of the workspace, never under .design/. Do not edit the files of .design/: they are replaced at the next design_use or design_create.\n\nThe preview of the workspace has no network: load no font, script, stylesheet or image from another site.\n\nFor a small change to a page that already exists, edit the page directly: the tools are for starting a deliverable or redoing its design."
+    "instructions": "You can build designed deliverables with the design tools: web pages, landing pages, dashboards, reports, prototypes, slide decks.\n\nWhen the user asks for one, or asks to restyle one:\n1. Call design_search with a few English words that describe the deliverable, and pick the plugin that fits. Call design_show when two plugins seem to fit.\n2. Call design_use with the plugin and the user's request as brief. Pass a design system only when the user named one or asked for a style one matches; otherwise the one chosen for the workspace applies.\n3. Follow the brief design_use returns. Read the files it names under .design/ with read_file when a step asks for them, not all at once.\n\nWhen the user asks to create, adapt or extract a design system, a theme, a style guide or a UI kit, for example from a brand charter, call design_create instead, then follow its brief. The design systems of the workspace live under design-systems/<id>/ and design_use takes them like the others.\n\nWrite the deliverable at the root of the workspace, never under .design/. Do not edit the files of .design/: they are replaced at the next design_use or design_create.\n\nCheck what you build: after writing or changing a page, call design_screenshot on it, fix what looks wrong, and capture it again. design_screenshot also shows a page of a PDF. When the user asks for a PDF, write an HTML page meant for print and call design_pdf.\n\nThe preview of the workspace has no network: load no font, script, stylesheet or image from another site.\n\nFor a small change to a page that already exists, edit the page directly: the tools are for starting a deliverable or redoing its design."
   }
 }

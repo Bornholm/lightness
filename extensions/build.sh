@@ -3,7 +3,7 @@
 #   dist/extensions/<id>.zip       the reference extensions and the examples
 #   dist/test-extensions/<id>.zip  extensions that only the browser tests use
 # Each package gets the built SDK as lightness-sdk.js. The reference
-# extensions also get the shared base.css and dom.js. The pdf extension gets
+# extensions also get the shared base.css and dom.js. The pdf and design extensions get
 # pdf.js from web/node_modules/pdfjs-dist (a devDependency of web/, so
 # install the dependencies of web/ first), and the design extension gets
 # js-yaml the same way: the link extensions/design/js-yaml.mjs is for the
@@ -60,7 +60,7 @@ package() {
   (cd "$dir" && find . -type f ! -name 'README.md' -print0 | xargs -0 -I{} cp --parents {} "$work/")
   cp "$sdk" "$work/lightness-sdk.js"
   if [[ "$id" == pdf ]]; then add_pdfjs "$work"; fi
-  if [[ "$id" == design ]]; then add_jsyaml "$work"; fi
+  if [[ "$id" == design ]]; then add_jsyaml "$work"; add_pdfjs "$work"; fi
   if [[ "$shared" == yes ]]; then
     cp "$root/extensions/shared/base.css" "$root/extensions/shared/dom.js" "$work/"
   fi

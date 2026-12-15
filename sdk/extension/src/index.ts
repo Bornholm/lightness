@@ -219,6 +219,8 @@ export interface Lightness {
     write(path: string, content: string): Promise<void>;
     /** Reads a file as bytes, 16 MiB at most (code too_large beyond). Needs files.read. */
     readBytes(path: string): Promise<Uint8Array>;
+    /** Writes bytes as a plugin, 16 MiB at most, under the same rule as write. Needs files.write. */
+    writeBytes(path: string, bytes: Uint8Array): Promise<void>;
     /**
      * The address where the server serves the last published revision of a
      * file, "/preview/<token>/<path>": the relative links of a page work from
@@ -473,6 +475,9 @@ class Client implements Lightness {
       await this.request("files.write", { path, content });
     },
     readBytes: async (path: string) => decodeBase64(await this.request<string>("files.readBytes", { path })),
+    writeBytes: async (path: string, bytes: Uint8Array) => {
+      await this.request("files.writeBytes", { path, data: encodeBase64(bytes) });
+    },
     preview: (path: string) => this.request<string>("files.preview", { path }),
     onChange: (handler: () => void) => {
       this.#fileHandlers.push(handler);
@@ -535,6 +540,12 @@ function decodeBase64(data: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let off = 0; off < bytes.length; off += 0x8000) binary += String.fromCharCode(...bytes.subarray(off, off + 0x8000));
+  return btoa(binary);
 }
 
 let connecting: Promise<Lightness> | null = null;

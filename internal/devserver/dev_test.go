@@ -32,10 +32,15 @@
 package devserver
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +58,7 @@ import (
 
 	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	httpserver "github.com/bornholm/lightness/internal/http"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
@@ -110,6 +116,9 @@ var demos = []struct {
 	}},
 	{"notation", "rating_ask", map[string]any{"question": "Ce résumé vous convient-il ?", "low": "Pas du tout", "high": "Tout à fait"}},
 	{"sonde", "probe_check", map[string]any{}},
+	{"capture de la page", "design_screenshot", map[string]any{"path": "page.html"}},
+	{"capture du rapport", "design_screenshot", map[string]any{"path": "rapport.pdf", "page": 1, "width": 600}},
+	{"imprime la page", "design_pdf", map[string]any{"path": "page.html", "paper": "A4"}},
 	{"texte du pdf", "pdf_read", map[string]any{"path": "doc.pdf"}},
 	{"catalogue design", "design_search", map[string]any{"query": "dashboard"}},
 	{"brief design", "design_use", map[string]any{"plugin": "dashboard", "brief": "Suivi des ventes", "inputs": map[string]any{"topic": "ventes"}}},
@@ -475,6 +484,11 @@ func TestServe(t *testing.T) {
 
 		testkit.MCPLoopback(opts.MCP)
 		catalog = opts.MCP
+
+		// A renderer that loads nothing: a white picture, and a PDF of
+		// one empty page.
+		opts.Renders.Renderer = fakeRenderer{}
+		opts.Renders.CallbackURL = "http://renderer.invalid"
 	})
 	fake := testkit.NewLLM(t)
 	fake.Respond = respond
@@ -938,4 +952,23 @@ func TestAnalysis(t *testing.T) {
 	messages = append(messages, map[string]any{"role": "user", "content": "PDF du rapport"})
 	expect(next("# Analyse\n"), "read_file", `"path":"rapport.md"`)
 	expect(next("produced"), "documents_render_pdf", `"markdown":"# Analyse\n"`)
+}
+
+// fakeRenderer stands in for Gotenberg in the browser tests.
+type fakeRenderer struct{}
+
+func (fakeRenderer) Screenshot(_ context.Context, shot port.Screenshot) ([]byte, error) {
+	picture := image.NewRGBA(image.Rect(0, 0, shot.Width/10, shot.Height/10))
+	draw.Draw(picture, picture.Bounds(), image.White, image.Point{}, draw.Src)
+
+	var out bytes.Buffer
+	if err := png.Encode(&out, picture); err != nil {
+		return nil, err
+	}
+
+	return out.Bytes(), nil
+}
+
+func (fakeRenderer) Print(context.Context, port.PrintOptions) ([]byte, error) {
+	return []byte("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 595 842]/Parent 2 0 R>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"), nil
 }
