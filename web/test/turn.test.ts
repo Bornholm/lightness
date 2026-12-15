@@ -162,6 +162,30 @@ describe("TurnRunner", () => {
     }
   });
 
+  it("does not wait for a small upload either, which shows no progress", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = new FakeApi([
+        { messages: [msg("assistant", { tool_calls: [call("c1", "shell_exec")] })], status: "running" },
+        { messages: [msg("assistant", { content: "Vu." })], status: "done" },
+      ]);
+      const { runner, publisher } = setup(api, async () => ({ content: "ok", status: "ok" }));
+      const small = publisher as unknown as { agentPending: boolean; uploading: boolean; state: SaveState; publish: () => Promise<boolean> };
+      small.agentPending = false;
+      small.uploading = true;
+      small.state = { kind: "saving", revision: 1 };
+      small.publish = () => new Promise<boolean>(() => {});
+
+      const sent = runner.send("regarde");
+      await vi.advanceTimersByTimeAsync(PEOPLE_PATIENCE_MS + 10);
+      await sent;
+
+      expect(api.log.find((l) => l.startsWith("result c1"))).toMatch(/^result c1 ok ok\n\[note: a file the user added is still uploading;/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for a slow publication that is no upload, and says it failed", async () => {
     vi.useFakeTimers();
     try {

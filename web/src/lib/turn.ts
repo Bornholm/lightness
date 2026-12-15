@@ -34,6 +34,8 @@ export interface TurnPublisher {
   idle(): Promise<void>;
   /** A change of the agent or of an extension waits to be published. Absent, it is taken as true. */
   readonly agentPending?: boolean;
+  /** Blobs of a batch are on their way, whatever their size. */
+  readonly uploading?: boolean;
   readonly committed: number;
   readonly state: SaveState;
 }
@@ -293,7 +295,7 @@ export class TurnRunner {
     try {
       const first = await Promise.race([publication, patience]);
       if (first !== "patience") return first;
-      const uploading = publisher.state.kind === "saving" && !!publisher.state.upload;
+      const uploading = publisher.uploading ?? (publisher.state.kind === "saving" && !!publisher.state.upload);
       if (uploading && !(publisher.agentPending ?? true)) return "uploading";
       return await publication;
     } finally {

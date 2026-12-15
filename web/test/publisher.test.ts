@@ -147,9 +147,11 @@ describe.skipIf(!haveWasm)("publication with the real module", () => {
       r = await rig();
       let progress: ((sent: number, total: number) => void) | undefined;
       let release = () => {};
-      r.server.putBlob = (_sha, _bytes, onProgress) => {
+      const putBlob = r.server.putBlob.bind(r.server);
+      r.server.putBlob = async (sha, bytes, onProgress) => {
         progress = onProgress;
-        return new Promise<void>((resolve) => (release = resolve));
+        await new Promise<void>((resolve) => (release = resolve));
+        await putBlob(sha, bytes);
       };
 
       await r.shell.run({ op: "write_file", path: "charte.txt", content: "y".repeat(UPLOAD_PROGRESS_BYTES) }, "human");
@@ -162,8 +164,16 @@ describe.skipIf(!haveWasm)("publication with the real module", () => {
       progress!(UPLOAD_PROGRESS_BYTES / 2, UPLOAD_PROGRESS_BYTES);
       expect(r.publisher.state.kind).toBe("readonly");
       expect(r.publisher.writer).toBe(false);
+      expect(r.publisher.uploading).toBe(true);
       release();
-      await publication;
+
+      // The end of the run leaves it read-only too, and sends no commit
+      // with the lost lease.
+      expect(await publication).toBe(false);
+      expect(r.publisher.state.kind).toBe("readonly");
+      expect(r.publisher.writer).toBe(false);
+      expect(r.publisher.uploading).toBe(false);
+      expect(r.server.commits).toEqual([]);
     });
   });
 

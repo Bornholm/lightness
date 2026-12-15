@@ -82,6 +82,7 @@ export class Publisher {
    */
   #agentPaths = new Map<string, number>();
   #agentChanges = 0;
+  #uploading = false;
   #inflight: InFlight | null = null;
   #queue: Promise<unknown> = Promise.resolve();
   #pending: Promise<boolean> | null = null;
@@ -172,22 +173,37 @@ export class Publisher {
   }
 
   async #run(fallback: Origin): Promise<boolean> {
-    if (this.state.kind === "readonly") return false;
+    if (this.#readOnly()) return false;
     this.#set({ kind: "saving", revision: this.revision });
 
+    // The lease may be lost at any await: the tab is then read-only, and
+    // nothing of this run may make it writable again.
     try {
       // A batch left over from a lost answer goes first, unchanged.
       for (let round = 0; round < 8; round++) {
+        if (this.#readOnly()) return false;
         if (!this.#inflight && !(await this.#prepare(fallback))) break;
         await this.#send(this.#inflight!);
       }
+      if (this.#readOnly()) return false;
       await this.#saveAgentState();
+      if (this.#readOnly()) return false;
       this.#set({ kind: "saved", revision: this.revision });
       return true;
     } catch (err) {
-      this.#fail(err);
+      if (!this.#readOnly()) this.#fail(err);
       return false;
     }
+  }
+
+  /** A method, so a check after an await is not narrowed away by one before. */
+  #readOnly(): boolean {
+    return this.state.kind === "readonly";
+  }
+
+  /** True while blobs of a batch are on their way, whatever their size. */
+  get uploading(): boolean {
+    return this.#uploading;
   }
 
   /** Builds the next batch. False when there is nothing to publish. */
@@ -226,21 +242,28 @@ export class Publisher {
   }
 
   async #send(inflight: InFlight) {
-    for (const [sha, bytes] of inflight.blobs) {
-      const path = inflight.batch.upserts.find((u) => u.sha256 === sha)?.path ?? "";
-      let shown = -1;
-      const progress = (sent: number, total: number) => {
-        // A batch dropped meanwhile, by a lost lease for one, shows nothing:
-        // the state it left stays.
-        if (this.#inflight !== inflight || this.state.kind !== "saving") return;
-        const percent = uploadPercent({ path, sent, total });
-        if (percent === shown) return;
-        shown = percent;
-        this.#set({ kind: "saving", revision: this.revision, upload: { path, sent, total } });
-      };
-      await this.#api.putBlob(sha, bytes, bytes.byteLength >= UPLOAD_PROGRESS_BYTES ? progress : undefined);
-      if (this.state.kind === "saving" && this.state.upload) this.#set({ kind: "saving", revision: this.revision });
+    this.#uploading = inflight.blobs.size > 0;
+    try {
+      for (const [sha, bytes] of inflight.blobs) {
+        const path = inflight.batch.upserts.find((u) => u.sha256 === sha)?.path ?? "";
+        let shown = -1;
+        const progress = (sent: number, total: number) => {
+          // A batch dropped meanwhile, by a lost lease for one, shows nothing:
+          // the state it left stays.
+          if (this.#inflight !== inflight || this.state.kind !== "saving") return;
+          const percent = uploadPercent({ path, sent, total });
+          if (percent === shown) return;
+          shown = percent;
+          this.#set({ kind: "saving", revision: this.revision, upload: { path, sent, total } });
+        };
+        await this.#api.putBlob(sha, bytes, bytes.byteLength >= UPLOAD_PROGRESS_BYTES ? progress : undefined);
+        if (this.state.kind === "saving" && this.state.upload) this.#set({ kind: "saving", revision: this.revision });
+      }
+    } finally {
+      this.#uploading = false;
     }
+    // Dropped meanwhile: the batch is not committed with a lost lease.
+    if (this.#readOnly()) throw new Error("the tab became read-only");
     const result = await this.#api.commit(inflight.batch);
     this.manifest = inflight.next;
     this.revision = result.revision;

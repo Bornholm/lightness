@@ -4,7 +4,9 @@
 import { expect, test } from "@playwright/test";
 import { createWorkspace, fileRow, publishedBytes, saveStatus, signIn } from "./helpers";
 
-test("a large file a person adds is uploaded whole, its progress shown on the way", async ({ page }) => {
+test("a large file a person adds is uploaded whole, its progress shown on the way", async ({ page, browserName }) => {
+  // The slow link is emulated through CDP, which only Chromium speaks.
+  test.skip(browserName !== "chromium", "needs CDP");
   test.setTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
@@ -19,11 +21,10 @@ test("a large file a person adds is uploaded whole, its progress shown on the wa
   await page.exposeFunction("recordSave", (text: string) => labels.push(text));
   await page.evaluate(() => {
     const status = document.querySelector("[data-save]")!;
-    new MutationObserver(() => (window as unknown as { recordSave: (t: string) => void }).recordSave(status.textContent ?? "")).observe(status, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-    });
+    const scope = window as unknown as { recordSave: (t: string) => void; stopRecording: () => void };
+    const observer = new MutationObserver(() => scope.recordSave(status.textContent ?? ""));
+    observer.observe(status, { subtree: true, childList: true, characterData: true });
+    scope.stopRecording = () => observer.disconnect();
   });
 
   // A slow link, so the progress has time to show: 600 KiB at 200 KiB/s.
@@ -35,6 +36,7 @@ test("a large file a person adds is uploaded whole, its progress shown on the wa
   await expect.poll(async () => (await publishedBytes(page, id, "grand.bin"))?.equals(large) ?? false).toBe(true);
   await expect(saveStatus(page)).toHaveText(/Enregistré/);
 
+  await page.evaluate(() => (window as unknown as { stopRecording: () => void }).stopRecording());
   const progress = labels.filter((l) => l.startsWith("Envoi"));
   expect(progress.length).toBeGreaterThan(0);
   for (const label of progress) expect(label).toMatch(/^Envoi de grand\.bin : \d+ % \(/);
