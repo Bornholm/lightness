@@ -228,6 +228,22 @@ func TestPluginReplacesItsOwnOutput(t *testing.T) {
 		t.Fatalf("an extension could not replace its own output: %+v", err)
 	}
 
+	// Written aside then moved in place, the file is still its own.
+	if err := vfs.WriteFile(guard, "/.design/tmp", []byte("v2b"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := guard.Rename("/.design/tmp", "/.design/OUT.md"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+	guard.SetActor(war.Plugin)
+
+	if err := vfs.WriteFile(guard, "/.design/OUT.md", []byte("v2c"), 0o644); err != nil {
+		t.Fatalf("an extension could not replace the file it renamed: %+v", err)
+	}
+
 	guard.EndRequest()
 	guard.SetActor(war.Human)
 

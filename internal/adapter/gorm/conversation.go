@@ -64,6 +64,10 @@ func (s *Store) RewindAndCreateTurn(ctx context.Context, turn *model.Turn, first
 
 		var from model.Turn
 		if err := tx.First(&from, "id = ? AND workspace_id = ?", edited.TurnID, turn.WorkspaceID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return port.ErrInvalid
+			}
+
 			return err
 		}
 
@@ -76,6 +80,7 @@ func (s *Store) RewindAndCreateTurn(ctx context.Context, turn *model.Turn, first
 			tx.Where("workspace_id = ? AND seq >= ?", turn.WorkspaceID, fromSeq).Delete(&model.Message{}),
 			tx.Where("workspace_id = ? AND up_to_seq >= ?", turn.WorkspaceID, fromSeq).Delete(&model.Compaction{}),
 			tx.Where("workspace_id = ? AND turn_id IN ?", turn.WorkspaceID, turns).Delete(&model.Interaction{}),
+			tx.Where("workspace_id = ? AND turn_id IN ?", turn.WorkspaceID, turns).Delete(&model.Invocation{}),
 			tx.Where("workspace_id = ? AND id IN ?", turn.WorkspaceID, turns).Delete(&model.Turn{}),
 			// Only the reads: the working directory stays.
 			tx.Model(&model.AgentState{}).Where("workspace_id = ?", turn.WorkspaceID).Updates(map[string]any{"reads": "{}", "updated_at": first.CreatedAt}),

@@ -298,6 +298,7 @@ func (g *FS) Remove(p string) error {
 
 	g.invalidate(p)
 	g.reads.Forget(p)
+	delete(g.written, p)
 
 	return nil
 }
@@ -338,6 +339,15 @@ func (g *FS) Rename(oldPath, newPath string) error {
 		// is still true at its new path.
 		known := g.reads.Version(p)
 		g.reads.Forget(p)
+
+		// So is what a plugin wrote, for a plugin that moves its file.
+		wrote, ok := g.written[p]
+		delete(g.written, p)
+		delete(g.written, target)
+
+		if ok && g.actor == war.Plugin {
+			g.written[target] = wrote
+		}
 
 		if g.actor.Records() && known != "" {
 			g.reads.Record(target, known)
@@ -421,6 +431,7 @@ func (g *FS) ReplaceWith(other *vfs.Memory) error {
 
 	g.versions = map[string]string{}
 	g.pending = map[string]string{}
+	g.written = map[string]string{}
 	g.reads.Load(nil)
 
 	return nil

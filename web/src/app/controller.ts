@@ -472,7 +472,8 @@ export class Controller {
     const invocation = parseCommand(text);
     if (invocation) {
       const command = this.commands.find((entry) => entry.name === invocation.name);
-      const expanded = command && (command.source === "workspace" || command.source === "definition" || (command.source === "plugin" && command.sends));
+      // An unknown name goes to the server, which says it is unknown.
+      const expanded = !command || command.source === "workspace" || command.source === "definition" || (command.source === "plugin" && command.sends);
       if (!expanded) {
         this.notice = { kind: "warn", text: "Un message modifié ne peut pas être une commande qui s'exécute dans l'onglet. Envoyez-la depuis la saisie." };
         this.emit();

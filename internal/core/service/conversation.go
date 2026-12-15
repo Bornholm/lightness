@@ -299,6 +299,14 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		return nil, nil, err
 	}
 
+	// The message to replace is checked before a command of a plugin runs
+	// its tool; the transaction checks it again.
+	if rewind > 0 {
+		if err := c.checkRewind(ctx, workspace.ID, rewind); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	typed := ""
 
 	if command {
@@ -333,7 +341,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 	}
 
 	if errors.Is(err, port.ErrInvalid) && rewind > 0 {
-		return nil, nil, errors.WithStack(&TurnError{Code: InvalidRewind, Message: "Ce message ne peut pas être modifié : seul un message de l'utilisateur se renvoie."})
+		return nil, nil, errors.WithStack(&TurnError{Code: InvalidRewind, Message: invalidRewindMessage})
 	}
 	if errors.Is(err, port.ErrConflict) {
 		return nil, nil, errors.WithStack(&TurnError{Code: TurnInProgress, Message: "Un tour est déjà en cours dans ce workspace."})
@@ -901,3 +909,20 @@ func (c *Conversations) SaveAgentState(ctx context.Context, principal *Principal
 
 	return errors.WithStack(c.Store.SaveAgentState(ctx, &model.AgentState{WorkspaceID: workspaceID, Reads: reads, Dir: dir, UpdatedAt: c.now()}))
 }
+
+// checkRewind tells whether the message at seq is one of the user that a
+// new message may replace.
+func (c *Conversations) checkRewind(ctx context.Context, workspaceID string, seq int) error {
+	messages, err := c.Store.ListMessages(ctx, workspaceID, seq-1)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if len(messages) == 0 || messages[0].Seq != seq || messages[0].Role != model.RoleUser {
+		return errors.WithStack(&TurnError{Code: InvalidRewind, Message: invalidRewindMessage})
+	}
+
+	return nil
+}
+
+const invalidRewindMessage = "Ce message ne peut pas être modifié : seul un message de l'utilisateur se renvoie."

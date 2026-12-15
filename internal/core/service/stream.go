@@ -211,29 +211,33 @@ func Stream(ctx context.Context, resolved *Resolved, messages []chat.Message, to
 var ProviderRetryDelay = 2 * time.Second
 
 // ProviderFailureMessage says why a turn stopped on an error of the
-// provider, with what the provider answered: the logs do not outlive a
-// deployment, the turn does.
+// provider. The turn keeps the HTTP status, which outlives the logs of a
+// deployment; the body of the answer stays in the logs, since it may quote
+// the request, credentials included.
 func ProviderFailureMessage(err error) string {
 	if errors.Is(err, ErrStreamIdle) {
 		return fmt.Sprintf("Le fournisseur du modèle n'a rien envoyé pendant %v : le tour est arrêté. Vous pouvez renvoyer votre message.", StreamIdleTimeout)
 	}
 
-	message := "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message."
-
 	var httpErr *llm.HTTPError
-	if errors.As(err, &httpErr) {
-		detail := strings.Join(strings.Fields(httpErr.Body), " ")
-		if len(detail) > 300 {
-			detail = strings.ToValidUTF8(detail[:300], "") + "…"
-		}
-
-		message += fmt.Sprintf(" (HTTP %d", httpErr.StatusCode)
-		if detail != "" {
-			message += " : " + detail
-		}
-
-		message += ")"
+	if !errors.As(err, &httpErr) {
+		return "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message."
 	}
 
-	return message
+	reason := ""
+
+	switch status := httpErr.StatusCode; {
+	case status == 401 || status == 403:
+		reason = " : il refuse l'accès, la clé ou le jeton n'est peut-être plus valable"
+	case status == 404:
+		reason = " : il ne connaît pas ce modèle"
+	case status == 413:
+		reason = " : la requête est trop grande"
+	case status == 429:
+		reason = " : trop de requêtes, réessayez dans un moment"
+	case status >= 500:
+		reason = " : il est indisponible"
+	}
+
+	return fmt.Sprintf("Le fournisseur du modèle a renvoyé une erreur HTTP %d%s. Vous pouvez renvoyer votre message.", httpErr.StatusCode, reason)
 }

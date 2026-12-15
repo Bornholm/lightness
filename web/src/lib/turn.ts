@@ -147,7 +147,15 @@ export class TurnRunner {
     this.#committedAtStart = this.#deps.publisher.committed;
 
     const started = await api.startTurn(content, this.#deps.holder, command, rewind);
-    if (rewind > 0) await this.#view.rewound?.(rewind);
+    if (rewind > 0) {
+      // The server cut the conversation and opened the turn: whatever the
+      // tab fails to tidy, the turn is driven.
+      try {
+        await this.#view.rewound?.(rewind);
+      } catch (err) {
+        console.warn("rewind", err);
+      }
+    }
     this.#view.message(started.message);
     this.#setTurn(started.turn);
 

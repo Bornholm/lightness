@@ -26,8 +26,8 @@ func TestProviderFailures(t *testing.T) {
 		t.Fatalf("a passing refusal was not retried: %+v", out)
 	}
 
-	// A refusal that is not passing is not retried, and the turn keeps
-	// what the provider answered.
+	// A refusal that is not passing is not retried, and the turn keeps its
+	// status, not the body, which may quote the request.
 	a.llm.Script(testkit.Reply{Status: http.StatusBadRequest})
 	calls := len(a.llm.Calls())
 
@@ -39,7 +39,7 @@ func TestProviderFailures(t *testing.T) {
 	}
 
 	session := a.session("observer")
-	if session.Turn == nil || session.Turn.Status != "failed" || !strings.Contains(session.Turn.Error, "HTTP 400") || !strings.Contains(session.Turn.Error, "scripted failure") {
+	if session.Turn == nil || session.Turn.Status != "failed" || !strings.Contains(session.Turn.Error, "HTTP 400") || strings.Contains(session.Turn.Error, "scripted failure") {
 		t.Fatalf("the failed turn: %+v", session.Turn)
 	}
 }
