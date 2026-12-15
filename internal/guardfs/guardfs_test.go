@@ -194,3 +194,57 @@ func TestReadOnlyHandleCannotChangeItsFile(t *testing.T) {
 		t.Errorf("a change was reported: %v", mutations)
 	}
 }
+
+// An extension replaces what it wrote itself while nobody changed it; once
+// someone did, it is held to what the agent read again.
+func TestPluginReplacesItsOwnOutput(t *testing.T) {
+	guard := guardfs.New(vfs.NewMemory(vfs.MemoryOptions{}))
+
+	guard.SetActor(war.Human)
+
+	if err := vfs.WriteFile(guard, "/notes.md", []byte("à moi"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+	guard.SetActor(war.Plugin)
+
+	if err := vfs.WriteFile(guard, "/notes.md", []byte("remplacé"), 0o644); err == nil {
+		t.Fatalf("an extension replaced a file of the user nobody read")
+	}
+
+	if err := guard.Mkdir("/.design", 0o755); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := vfs.WriteFile(guard, "/.design/BRIEF.md", []byte("v1"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+	guard.SetActor(war.Plugin)
+
+	if err := vfs.WriteFile(guard, "/.design/BRIEF.md", []byte("v2"), 0o644); err != nil {
+		t.Fatalf("an extension could not replace its own output: %+v", err)
+	}
+
+	guard.EndRequest()
+	guard.SetActor(war.Human)
+
+	if err := vfs.WriteFile(guard, "/.design/BRIEF.md", []byte("retouché"), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	guard.EndRequest()
+	guard.SetActor(war.Plugin)
+
+	if err := vfs.WriteFile(guard, "/.design/BRIEF.md", []byte("v3"), 0o644); err == nil {
+		t.Fatalf("an extension replaced its output after the user changed it")
+	}
+
+	guard.SetActor(war.Agent)
+
+	if err := vfs.WriteFile(guard, "/.design/BRIEF.md", []byte("agent"), 0o644); err == nil {
+		t.Fatalf("the agent replaced an output of an extension it never read")
+	}
+}

@@ -47,6 +47,11 @@ type FS struct {
 	// this type, which drops the entries it makes stale.
 	versions  map[string]string
 	mutations map[string]Mutation
+	// written holds the version of the files an extension or a server
+	// tool wrote last. One may replace its own output while nobody
+	// changed it since: that version is then still the current one. It
+	// lasts as long as the tab, like what it protects against.
+	written map[string]string
 }
 
 // New guards inner. Requests are the agent's until SetActor says otherwise.
@@ -58,6 +63,7 @@ func New(inner vfs.FileSystem) *FS {
 		pending:   map[string]string{},
 		versions:  map[string]string{},
 		mutations: map[string]Mutation{},
+		written:   map[string]string{},
 	}
 }
 
@@ -171,7 +177,7 @@ func (g *FS) allow(op, p string, existed bool) error {
 			return err
 		}
 
-		if err := g.reads.Check(p, current); err != nil {
+		if err := g.reads.Check(p, current); err != nil && (g.actor != war.Plugin || g.written[p] != current) {
 			return &fs.PathError{Op: op, Path: p, Err: err}
 		}
 
@@ -583,6 +589,12 @@ func (f *file) Close() error {
 
 	if f.writing {
 		f.fs.invalidate(f.path)
+	}
+
+	if err == nil && f.writing && f.actor == war.Plugin {
+		if version, verr := f.fs.version(f.path); verr == nil {
+			f.fs.written[f.path] = version
+		}
 	}
 
 	if err != nil || !f.actor.Records() {
