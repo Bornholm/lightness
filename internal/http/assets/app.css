@@ -195,3 +195,7 @@ tr.refuse td { background: var(--danger-bg); }
 .login .card { width: 100%; max-width: 400px; padding: 32px; gap: 16px; background: var(--ground); }
 .login .btn { min-height: 44px; }
 .login-top { position: absolute; top: 8px; right: 8px; }
+
+/* A preformatted text wraps inside its card: a long line widened the whole
+   page, as the instructions of an extension did. */
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; max-height: 480px; overflow: auto; }

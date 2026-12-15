@@ -1,4 +1,4 @@
-import { Fragment } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
@@ -196,14 +196,18 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
   }
 
   return (
-    <details class={`tool tool-${tone}`}>
-      <summary>
+    <Fold
+      class={`tool tool-${tone}`}
+      summary={
+        <>
         <span class={call.side === "server" ? "tag server" : call.extension ? "tag ext" : "tag"}>
           {call.side === "server" ? "Serveur" : call.extension ? "Extension" : "Local"}
         </span>
         <span class="tool-name">{call.name}</span>
         <span class="tool-status">{status}</span>
-      </summary>
+        </>
+      }
+    >
       <div class="tool-body">
         <CallArguments call={call} />
         {result?.tool_status === "unknown" && (
@@ -222,7 +226,7 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
           </>
         )}
       </div>
-    </details>
+    </Fold>
   );
 }
 
@@ -562,10 +566,9 @@ function UserMessage({ message: m }: { message: Message }) {
       {m.command ? (
         <>
           <p class="msg-command">{m.command}</p>
-          <details class="msg-expanded">
-            <summary>Texte envoyé à l'agent</summary>
+          <Fold class="msg-expanded" summary="Texte envoyé à l'agent">
             <p>{m.content}</p>
-          </details>
+          </Fold>
         </>
       ) : (
         <p>{m.content}</p>
@@ -576,5 +579,20 @@ function UserMessage({ message: m }: { message: Message }) {
         </button>
       )}
     </article>
+  );
+}
+
+/**
+ * A block that unfolds. Its content exists only while it is open: Chromium
+ * painted the content of closed blocks, a scrolling one above all, over
+ * the blocks that follow in a long conversation.
+ */
+function Fold({ class: className, summary, children }: { class: string; summary: ComponentChildren; children: ComponentChildren }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details class={className} open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>{summary}</summary>
+      {open && children}
+    </details>
   );
 }
