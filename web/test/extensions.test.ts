@@ -352,6 +352,34 @@ describe("ExtensionHost", () => {
     expect(frame.posted.filter((m) => m.type === "call")).toEqual([]);
     await expect(host.call(notes, "tool", { name: "slow" })).rejects.toMatchObject({ code: "timeout" });
   });
+
+  it("lets a call outlast its timeout while its frame waits for a rendering", async () => {
+    let finish: (value: { path: string; size: number }) => void = () => {};
+    const host = new ExtensionHost(
+      services({ render: () => new Promise((resolve) => (finish = resolve)) }),
+      { callTimeoutMs: 30 },
+    );
+    const frame = new FakeFrame();
+    const design = ext("design", ["tools", "render"]);
+    host.register(frame, design, { mode: "background" });
+    send(host, frame, { type: "hello" });
+
+    const result = host.call(design, "tool", { name: "screenshot", arguments: {} });
+    await settle();
+    const call = frame.last("call");
+    send(host, frame, { type: "request", id: "r1", method: "render.screenshot", params: { path: "index.html", output: "shot.png" } });
+
+    // Past the timeout, the rendering still runs: the call waits.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    finish({ path: "shot.png", size: 3 });
+    await settle();
+    expect(frame.posted.find((m) => m.id === "r1")).toMatchObject({ ok: true });
+    send(host, frame, { type: "result", id: call.id, ok: true, result: { content: "ok", images: ["shot.png"] } });
+    await expect(result).resolves.toEqual({ content: "ok", images: ["shot.png"] });
+
+    // Once the rendering is over, the usual timeout applies again.
+    await expect(host.call(design, "tool", { name: "slow" })).rejects.toMatchObject({ code: "timeout" });
+  });
 });
 
 describe("viewers, bytes and preview (phase 7)", () => {

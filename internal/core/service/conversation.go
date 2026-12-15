@@ -842,16 +842,19 @@ func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal
 	var refs []model.ImageRef
 
 	if len(images) > 0 {
+		// The result is recorded even when its pictures cannot be checked:
+		// they are then left out, with a line that says so.
 		manifest, err := c.Workspaces.Manifest(ctx, workspace)
 		if err != nil {
-			return nil, err
-		}
+			slog.WarnContext(ctx, "the images of a tool result could not be checked", slog.String("error", err.Error()))
+			content += "\n[the images of this result could not be checked and were left out]"
+		} else {
+			var notes []string
 
-		var notes []string
-
-		refs, notes = resultImages(manifest, images)
-		for _, note := range notes {
-			content += "\n[" + note + "]"
+			refs, notes = resultImages(manifest, images)
+			for _, note := range notes {
+				content += "\n[" + note + "]"
+			}
 		}
 	}
 
@@ -1035,6 +1038,7 @@ func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("image %q left out: not a path of the workspace", raw))
 		case seen[path]:
+			// A path named twice is shown once, without a note.
 		case len(refs) == model.MaxResultImages:
 			notes = append(notes, fmt.Sprintf("image %s left out: a result shows %d images at most", path, model.MaxResultImages))
 		case model.ImageMediaType(path) == "":

@@ -205,16 +205,7 @@ func (r *Renders) Render(ctx context.Context, principal *Principal, workspaceID 
 		return nil, err
 	}
 
-	manifest, err := r.Workspaces.Manifest(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-
-	if entry, ok := manifest[path]; !ok || entry.Dir {
-		return nil, errors.Wrapf(ErrNotPublished, "%s", path)
-	}
-
-	// Refused at once without the capability, before any wait.
+	// Refused at once without the capability, before anything is read.
 	ok, err := r.Previews.allowed(ctx, principal, workspace, model.CapabilityRender)
 	if err != nil {
 		return nil, err
@@ -225,6 +216,15 @@ func (r *Renders) Render(ctx context.Context, principal *Principal, workspaceID 
 			Kind: model.ResourceExtension, ID: model.CapabilityRender,
 			Decision: model.Decision{Reason: model.DecisionRoleNotAllowed},
 		})
+	}
+
+	manifest, err := r.Workspaces.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	if entry, ok := manifest[path]; !ok || entry.Dir {
+		return nil, errors.Wrapf(ErrNotPublished, "%s", path)
 	}
 
 	// The timeout bounds the wait for a slot and the rendering together.

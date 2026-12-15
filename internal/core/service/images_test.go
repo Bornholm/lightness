@@ -18,20 +18,27 @@ func TestCutPointCountsTheImagesSent(t *testing.T) {
 		})
 	}
 
-	one := chat.MessageTokens(chat.Message{Content: "capture"})
+	// Without vision, each picture is a line of its message.
+	blind := chat.MessageTokens(chat.Message{Content: "capture" + imageNote("shot.png", false, 0)})
 
-	if cut := cutPoint(messages, "current", 10*one, false); cut != 0 {
-		t.Errorf("without vision, the pictures were counted: the cut is at %d", cut)
+	if cut := cutPoint(messages, "current", 10*blind, false); cut != 0 {
+		t.Errorf("without vision, the messages were not counted as sent: the cut is at %d", cut)
 	}
 
-	// With vision, the four latest pictures cost their tokens: they leave
-	// no room for the older messages.
-	withImages := chat.MessageTokens(chat.Message{Content: "capture", Images: []chat.Image{{}}})
-	if cut := cutPoint(messages, "current", 4*withImages+6*one, true); cut != 0 {
-		t.Errorf("with vision, more than the latest pictures were counted: the cut is at %d", cut)
+	if cut := cutPoint(messages, "current", 10*blind-1, false); cut == 0 {
+		t.Errorf("without vision, the lines that replace the pictures were not counted")
 	}
 
-	if cut := cutPoint(messages, "current", 4*withImages+6*one-1, true); cut == 0 {
+	// With vision, the four latest pictures cost their tokens, the older
+	// ones a line each.
+	seen := chat.MessageTokens(chat.Message{Content: "capture", Images: []chat.Image{{}}})
+	older := chat.MessageTokens(chat.Message{Content: "capture" + imageNote("shot.png", true, MaxViewImages)})
+
+	if cut := cutPoint(messages, "current", 4*seen+6*older, true); cut != 0 {
+		t.Errorf("with vision, the messages were not counted as sent: the cut is at %d", cut)
+	}
+
+	if cut := cutPoint(messages, "current", 4*seen+6*older-1, true); cut == 0 {
 		t.Errorf("with vision, the latest pictures were not counted")
 	}
 }

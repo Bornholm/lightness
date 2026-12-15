@@ -65,11 +65,11 @@ export const SDK_VERSION = "1";
 /** How long a frame has to answer a call of the host. */
 export const CALL_TIMEOUT_MS = 30_000;
 /**
- * How long a tool of an extension with the capability render may take: a
- * rendering waits for a slot and loads the page in a browser, a minute by
- * default on the server.
+ * How long a call of the host may last while its frame waits for a
+ * rendering: a rendering waits for a slot and loads the page in a browser,
+ * a minute by default on the server. The usual timeout applies otherwise.
  */
-export const RENDER_TOOL_TIMEOUT_MS = 180_000;
+export const RENDER_CALL_TIMEOUT_MS = 180_000;
 /** How long a shown frame has to say it rendered, before the kernel renders the block. */
 export const READY_TIMEOUT_MS = 5_000;
 /** How long the extension has to write a summary. */
@@ -171,6 +171,8 @@ interface FrameRecord {
   ready: boolean;
   waiters: (() => void)[];
   readyTimer: ReturnType<typeof setTimeout> | null;
+  /** The renderings the frame waits for: its calls do not expire meanwhile. */
+  rendering: number;
 }
 
 interface PendingCall {
@@ -334,7 +336,7 @@ export class ExtensionHost {
 
   /** Registers the window of a frame, before it loads. */
   register(window: FrameWindow, extension: ExtensionInfo, context: FrameContext, listeners: FrameListeners = {}): FrameHandle {
-    const record: FrameRecord = { window, extension, context, listeners, welcomed: false, ready: false, waiters: [], readyTimer: null };
+    const record: FrameRecord = { window, extension, context, listeners, welcomed: false, ready: false, waiters: [], readyTimer: null, rendering: 0 };
     this.#frames.set(window, record);
     if (listeners.onTimeout && context.mode !== "background") {
       record.readyTimer = setTimeout(() => {
@@ -496,8 +498,16 @@ export class ExtensionHost {
       case "files.preview":
         return await this.#services.preview(framePath(params.path));
       case "render.screenshot":
-      case "render.pdf":
-        return await this.#services.render(renderRequest(method, params), renderOutput(method, params.output));
+      case "render.pdf": {
+        const request = renderRequest(method, params);
+        const output = renderOutput(method, params.output);
+        record.rendering++;
+        try {
+          return await this.#services.render(request, output);
+        } finally {
+          record.rendering--;
+        }
+      }
       case "files.writeBytes": {
         if (typeof params.data !== "string") throw new ExtensionCallError("invalid_params", "Le contenu doit être une chaîne en base64.");
         if (params.data.length > Math.ceil(MAX_FILE_BYTES / 3) * 4) throw new ExtensionCallError("too_large", "Ce contenu dépasse 16 Mio.");
@@ -577,20 +587,27 @@ export class ExtensionHost {
     }
 
     const id = `h${++this.#next}`;
+    const started = Date.now();
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => {
-          this.#pending.delete(id);
-          reject(new ExtensionCallError("timeout", `L'extension « ${extension.name} » n'a pas répondu à temps.`));
-        },
-        Math.max(0, deadline - Date.now()),
-      );
-      this.#pending.set(id, { frame: record, resolve, reject, timer });
+      // A frame that waits for a rendering is not late: its call gets more
+      // time, up to RENDER_CALL_TIMEOUT_MS.
+      const expire = () => {
+        const pending = this.#pending.get(id);
+        if (!pending) return;
+        if (record.rendering > 0 && Date.now() - started < RENDER_CALL_TIMEOUT_MS) {
+          pending.timer = setTimeout(expire, 1000);
+          return;
+        }
+        this.#pending.delete(id);
+        reject(new ExtensionCallError("timeout", `L'extension « ${extension.name} » n'a pas répondu à temps.`));
+      };
+      this.#pending.set(id, { frame: record, resolve, reject, timer: setTimeout(expire, Math.max(0, deadline - Date.now())) });
       options.signal?.addEventListener(
         "abort",
         () => {
-          if (!this.#pending.delete(id)) return;
-          clearTimeout(timer);
+          const pending = this.#pending.get(id);
+          if (!pending || !this.#pending.delete(id)) return;
+          clearTimeout(pending.timer);
           reject(new DOMException("aborted", "AbortError"));
         },
         { once: true },

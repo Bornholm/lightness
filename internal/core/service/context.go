@@ -183,15 +183,20 @@ func cutPoint(messages []model.Message, turnID string, keep int, vision bool) in
 
 	for i := len(messages) - 1; i >= 0; i-- {
 		message := toChat(messages[i])
-		// Only the pictures the model is sent count, as keepImages leaves
-		// them: the latest, for a model that sees them.
-		if !vision || images >= MaxViewImages {
-			message.Images = nil
-		} else if len(message.Images) > MaxViewImages-images {
-			message.Images = message.Images[:MaxViewImages-images]
+		// The message counts as keepImages leaves it: the latest pictures
+		// for a model that sees them, a line for each of the others.
+		var kept []chat.Image
+
+		for _, image := range message.Images {
+			if note := imageNote(image.Path, vision, images+len(kept)); note != "" {
+				message.Content += note
+			} else {
+				kept = append(kept, image)
+			}
 		}
 
-		images += len(message.Images)
+		message.Images = kept
+		images += len(kept)
 		tokens := chat.MessageTokens(message)
 		if messages[i].TurnID != turnID && used+tokens > keep {
 			break
@@ -338,12 +343,9 @@ func keepImages(view []chat.Message, vision bool) []chat.Message {
 		var images []chat.Image
 
 		for _, image := range view[i].Images {
-			switch {
-			case !vision:
-				view[i].Content += "\n[image " + image.Path + " is saved in the workspace; this model does not see images]"
-			case kept >= MaxViewImages:
-				view[i].Content += "\n[image " + image.Path + " is no longer shown: only the latest images are]"
-			default:
+			if note := imageNote(image.Path, vision, kept); note != "" {
+				view[i].Content += note
+			} else {
 				images = append(images, image)
 				kept++
 			}
@@ -353,6 +355,25 @@ func keepImages(view []chat.Message, vision bool) []chat.Message {
 	}
 
 	return view
+}
+
+// imageNote is the line that replaces a picture the model is not sent, or
+// "" when it is sent: kept pictures are already sent, the later ones in
+// the history.
+func imageNote(path string, vision bool, kept int) string {
+	switch {
+	case !vision:
+		return "\n[image " + path + " is saved in the workspace; this model does not see images]"
+	case kept >= MaxViewImages:
+		return "\n[image " + path + " is no longer shown: only the latest images are]"
+	}
+
+	return ""
+}
+
+// unreadImage is the line that replaces a picture that could not be read.
+func unreadImage(path string) string {
+	return "\n[image " + path + " could not be read]"
 }
 
 // loadImages reads the pictures the view keeps, by the digest of their
@@ -365,7 +386,7 @@ func (c *Conversations) loadImages(ctx context.Context, principal *Principal, wo
 			data, err := c.readImage(ctx, principal, workspace, image.SHA256)
 			if err != nil {
 				slog.WarnContext(ctx, "image of a tool result not read", slog.String("path", image.Path), slog.String("error", err.Error()))
-				view[i].Content += "\n[image " + image.Path + " could not be read]"
+				view[i].Content += unreadImage(image.Path)
 
 				continue
 			}

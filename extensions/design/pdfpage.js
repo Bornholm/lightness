@@ -30,8 +30,8 @@ function pdfjs() {
 export async function drawPdfPage(bytes, number, width) {
   const lib = await pdfjs();
   const task = lib.getDocument({ ...OPTIONS, wasmUrl: new URL("./pdfjs/wasm/", import.meta.url).href, data: bytes });
-  const doc = await task.promise;
   try {
+    const doc = await task.promise;
     if (number > doc.numPages) throw new Error(`The PDF has ${doc.numPages} page${doc.numPages > 1 ? "s" : ""}: there is no page ${number}.`);
     const page = await doc.getPage(number);
     const unit = page.getViewport({ scale: 1 });

@@ -206,7 +206,13 @@ func (p *Previews) evict(userID string) {
 	}
 
 	if len(p.grants) >= p.max() {
-		key, _ := oldest(func(previewGrant) bool { return true })
+		// The oldest preview goes first; a rendering only when no preview
+		// is left.
+		key, _ := oldest(func(g previewGrant) bool { return g.capability == model.CapabilityPreview })
+		if key == "" {
+			key, _ = oldest(func(previewGrant) bool { return true })
+		}
+
 		delete(p.grants, key)
 	}
 }
