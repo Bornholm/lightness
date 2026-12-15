@@ -42,6 +42,8 @@ func main() {
 		if input, err = io.ReadAll(os.Stdin); err == nil {
 			fmt.Print(strings.ToUpper(string(input)))
 		}
+	case "env":
+		fmt.Println(os.Getenv(args[0]))
 	case "args":
 		fmt.Println(strings.Join(args, "\n"))
 	case "dial":

@@ -10,7 +10,7 @@ import (
 	"github.com/bornholm/lightness/internal/core/port"
 )
 
-func (s *Store) SaveShellModule(ctx context.Context, module *model.ShellModule, code []byte, max int) error {
+func (s *Store) SaveShellModule(ctx context.Context, module *model.ShellModule, code, base []byte, max int) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing model.ShellModule
 
@@ -38,7 +38,7 @@ func (s *Store) SaveShellModule(ctx context.Context, module *model.ShellModule, 
 			return err
 		}
 
-		return tx.Save(&model.ShellModuleCode{Name: module.Name, Data: code}).Error
+		return tx.Save(&model.ShellModuleCode{Name: module.Name, Data: code, Base: base}).Error
 	})
 
 	return translate(err)
@@ -65,14 +65,18 @@ func (s *Store) GetShellModule(ctx context.Context, name string) (*model.ShellMo
 func (s *Store) GetShellModuleCode(ctx context.Context, sha256 string) (*model.ShellModule, []byte, error) {
 	var module model.ShellModule
 	// The same code may be installed under two names: an enabled one is
-	// enough to serve it.
-	if err := s.db.WithContext(ctx).Where("sha256 = ? AND enabled = ?", sha256, true).Order("name").First(&module).Error; err != nil {
+	// enough to serve it. So is an archive of a base.
+	if err := s.db.WithContext(ctx).Where("(sha256 = ? OR base_sha256 = ?) AND enabled = ?", sha256, sha256, true).Order("name").First(&module).Error; err != nil {
 		return nil, nil, translate(err)
 	}
 
 	var code model.ShellModuleCode
 	if err := s.db.WithContext(ctx).First(&code, "name = ?", module.Name).Error; err != nil {
 		return nil, nil, translate(err)
+	}
+
+	if module.SHA256 != sha256 {
+		return &module, code.Base, nil
 	}
 
 	return &module, code.Data, nil
@@ -85,6 +89,15 @@ func (s *Store) ShellModuleCode(ctx context.Context, name string) ([]byte, error
 	}
 
 	return code.Data, nil
+}
+
+func (s *Store) ShellModuleBase(ctx context.Context, name string) ([]byte, error) {
+	var code model.ShellModuleCode
+	if err := s.db.WithContext(ctx).Select("name", "base").First(&code, "name = ?", name).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return code.Base, nil
 }
 
 func (s *Store) SetShellModuleEnabled(ctx context.Context, name string, enabled bool) error {

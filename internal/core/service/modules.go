@@ -1,12 +1,16 @@
 package service
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -61,14 +65,26 @@ func (m *ShellModules) List(ctx context.Context) ([]model.ShellModule, error) {
 	return modules, errors.WithStack(err)
 }
 
-// Install adds a module to the catalogue, or replaces the code and the
-// description of the one of that name. A new module starts disabled, for
+// ModuleBase is the base of a module: a tar archive, gzipped or not, that
+// the shell unpacks below Path, for the module to read.
+type ModuleBase struct {
+	Path    string
+	Archive []byte
+}
+
+// Install adds a module to the catalogue, or replaces the code, the base and
+// the description of the one of that name. base is nil for a module without
+// one. A new module starts disabled, for
 // an administrator to enable: it is code that runs in the browser of the
 // users. A replaced one keeps its state.
-func (m *ShellModules) Install(ctx context.Context, name, description string, code []byte) (*model.ShellModule, error) {
+func (m *ShellModules) Install(ctx context.Context, name, description string, code []byte, base *ModuleBase) (*model.ShellModule, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 
 	if err := m.Check(name, description, code); err != nil {
+		return nil, err
+	}
+
+	if err := CheckModuleBase(base); err != nil {
 		return nil, err
 	}
 
@@ -79,7 +95,15 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 		CreatedAt: now, UpdatedAt: now,
 	}
 
-	switch err := m.Store.SaveShellModule(ctx, module, code, model.MaxShellModules); {
+	var archive []byte
+
+	if base != nil {
+		sum := sha256.Sum256(base.Archive)
+		module.BasePath, module.BaseSHA256, module.BaseSize = path.Clean(base.Path), hex.EncodeToString(sum[:]), int64(len(base.Archive))
+		archive = base.Archive
+	}
+
+	switch err := m.Store.SaveShellModule(ctx, module, code, archive, model.MaxShellModules); {
 	case errors.Is(err, port.ErrConflict):
 		return nil, refuseModule("Le catalogue contient déjà %d modules, le maximum.", model.MaxShellModules)
 	case err != nil:
@@ -110,6 +134,76 @@ func (m *ShellModules) Check(name, description string, code []byte) error {
 	return nil
 }
 
+// baseRoots are the directories a base may go under: those of the programs
+// of a system. The workspace lives under /home, and the files of a base
+// must not hide one of its files.
+var baseRoots = []string{"/usr/", "/opt/"}
+
+// CheckModuleBase tells whether a base can be installed: a directory under
+// /usr or /opt, and a tar archive, gzipped or not, whose files fit the
+// memory of the shell. nil is no base, which is fine. A refusal is a
+// *ShellModuleError.
+func CheckModuleBase(base *ModuleBase) error {
+	if base == nil {
+		return nil
+	}
+
+	dir := path.Clean(base.Path)
+	if !path.IsAbs(base.Path) || !slices.ContainsFunc(baseRoots, func(root string) bool { return strings.HasPrefix(dir+"/", root) && dir+"/" != root }) {
+		return refuseModule("La base doit aller dans un dossier sous /usr ou /opt, pas « %s ».", base.Path)
+	}
+
+	if len(base.Archive) > model.MaxShellModuleBytes {
+		return refuseModule("L'archive de la base dépasse %d Mio.", model.MaxShellModuleBytes>>20)
+	}
+
+	if err := checkArchive(base.Archive); err != nil {
+		return refuseModule("L'archive de la base n'est pas utilisable : %s.", err)
+	}
+
+	return nil
+}
+
+// checkArchive reads a tar archive, gzipped or not, as the shell will
+// unpack it, and refuses one whose files would not fit its memory.
+func checkArchive(archive []byte) error {
+	var in io.Reader = bytes.NewReader(archive)
+
+	if bytes.HasPrefix(archive, []byte{0x1f, 0x8b}) {
+		gz, err := gzip.NewReader(in)
+		if err != nil {
+			return errors.New("le gzip est illisible")
+		}
+
+		in = gz
+	}
+
+	reader := tar.NewReader(in)
+
+	var total int64
+
+	for files := 0; ; files++ {
+		header, err := reader.Next()
+
+		switch {
+		case errors.Is(err, io.EOF) && files > 0:
+			return nil
+		case err != nil:
+			return errors.New("ce n'est pas une archive tar lisible")
+		}
+
+		total += header.Size
+		if total > model.MaxShellModuleBaseBytes {
+			return errors.Errorf("ses fichiers dépassent %d Mio une fois décompressés", model.MaxShellModuleBaseBytes>>20)
+		}
+
+		// Read the content too: a truncated archive fails here.
+		if _, err := io.Copy(io.Discard, reader); err != nil {
+			return errors.New("l'archive est tronquée")
+		}
+	}
+}
+
 // SetEnabled turns a module on or off for everyone.
 func (m *ShellModules) SetEnabled(ctx context.Context, name string, enabled bool) error {
 	return errors.WithStack(m.Store.SetShellModuleEnabled(ctx, name, enabled))
@@ -120,7 +214,8 @@ func (m *ShellModules) Delete(ctx context.Context, name string) error {
 	return errors.WithStack(m.Store.DeleteShellModule(ctx, name))
 }
 
-// Code returns the code whose digest is sha256, for an enabled module.
+// Code returns the code or the archive of a base whose digest is sha256, for
+// an enabled module.
 func (m *ShellModules) Code(ctx context.Context, sha256 string) ([]byte, error) {
 	_, code, err := m.Store.GetShellModuleCode(ctx, sha256)
 

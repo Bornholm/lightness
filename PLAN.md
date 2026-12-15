@@ -5,7 +5,7 @@ Ce plan découpe `SPECS.md` en six phases livrables, puis ajoute une phase 6 qui
 ## 1. Contraintes de départ
 
 - Licence AGPL-3.0-or-later. Les SDK publics (plugin serveur, extension Web) restent dans le même dépôt sous la même licence tant qu'aucune exception n'est décidée.
-- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.7.0`, sans `replace`.
+- Le shell et le système de fichiers viennent de `github.com/bornholm/hardness`. `go.mod` épingle la version publiée `v0.8.0`, sans `replace`.
 - Les appels LLM passent par `github.com/bornholm/genai` (v0.50.0, tag publié). Un `go.work` local non commité pointe vers `../genai` pour développer contre la copie de travail.
 - Premier fournisseur d'identité certifié : une forge Gitea, en OIDC. L'abstraction doit accepter GitLab, Google et tout fournisseur OIDC à découverte, plus GitHub qui ne parle que OAuth2.
 - Commits au format Conventional Commits, une ligne de sujet, sans corps ni trailer.
@@ -101,6 +101,8 @@ L'extension `pdf` donne à l'agent `pdf_read` (texte des pages et couleurs utili
 L'extension `design` (`extensions/design`, non livrée par défaut) porte en JavaScript le catalogue et la composition d'eskiss. Elle lit le YAML avec js-yaml, dépendance de développement de `web/` que `extensions/build.sh` copie dans l'archive, comme pdf.js pour l'extension `pdf`. Elle lit les collections de type `design` (disposition d'OpenDesign ou dépôt de plugins eskiss), donne à l'agent `design_search`, `design_show` et `design_use`, écrit le brief et ses fichiers sous `.design/` dans le workspace, et un panneau choisit le design system du workspace.
 
 L'administrateur tient ainsi un catalogue de modules ajoutés au shell comme commandes (`model.ShellModule`, `service.ShellModules`, page `/admin/modules`). Le serveur valide la structure du binaire (imports de `wasi_snapshot_preview1` seulement, export `_start`), refuse un nom déjà pris par le shell, et sert le code par empreinte sur `/api/shell-modules/{sha256}` aux utilisateurs connectés. La session liste les modules activés que la politique admet sous leur nom, et `*` les couvre. La page les télécharge et les compile elle-même avant de démarrer le Worker, puis lui passe les `WebAssembly.Module` : un module qui ne charge pas est écarté au lieu d'empêcher le shell de démarrer, ce que ferait une URL donnée à hardness. Une commande d'outil serveur du même nom l'emporte sur un module.
+
+Depuis hardness v0.8.0, un module peut avoir une base : une archive tar que le shell décompresse sous un dossier, en lecture seule, hors des instantanés et des quotas. `module.yaml` la nomme avec le dossier, sous `/usr` ou `/opt` pour ne jamais masquer un fichier du workspace. Le serveur la sert par empreinte comme le code, et la page la passe au Worker avec les modules. Une écriture dans la base copie le fichier dans le workspace : le sandbox exporte donc `PYTHONDONTWRITEBYTECODE=1`, sans quoi Python y écrirait ses `__pycache__`. `misc/modules/hardness-modules.sh` installe dans un dossier de définitions les modules de la release de hardness épinglée : `python3` avec sa bibliothèque, `sqlite3` et `jq`, vérifiés par SHA-256.
 
 - Le paquet `internal/war` contient la règle, en Go pur, testable sur le serveur. Une version de fichier est le SHA-256 de son contenu.
 - `guardfs` enveloppe `vfs.Memory`. Chaque requête au module porte un acteur, `agent` ou `human`, et une origine. Pour l'agent, une lecture effective (ouverture en lecture suivie d'au moins un `Read` abouti) enregistre le couple chemin et version. Toute mutation d'un fichier existant (ouverture en écriture ou en ajout, troncature, `Rename`, `Remove`, `Chmod`, `Chtimes`) exige que la version enregistrée soit la version courante. Sinon l'appel échoue avec une erreur qui demande de relire. `Stat` et `ReadDir` n'enregistrent rien (WAR-01).
@@ -574,7 +576,7 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Révision partielle visible | Objets adressés par contenu, pointeur de révision avancé en une transaction, pannes injectées dans la suite de conformité |
 | Isolation des plugins impossible sur l'hôte | Le superviseur teste les contrôles et refuse de démarrer. La documentation liste les prérequis du noyau Linux |
 | Extension Web qui sort de son bac | Iframe sans origine, CSP sans réseau, test qui tente d'atteindre `parent.document` et `fetch` |
-| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.7.0` |
+| Dépôt hardness sans tag | Levé : `go.mod` épingle `v0.8.0` |
 | Description d'outil MCP qui détourne l'agent | Instantané approuvé par l'administrateur, suspension au moindre changement, description bornée en taille |
 | Serveur MCP utilisé pour atteindre le réseau interne | Garde sur les adresses résolues, redirections refusées, liste d'hôtes tenue par l'opérateur |
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |

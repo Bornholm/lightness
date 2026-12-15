@@ -1,6 +1,9 @@
 package definitions_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"os"
@@ -73,7 +76,8 @@ restrictions:
 	write(t, dir, "templates/csv/files/AGENTS.md", "# Consignes\n")
 	write(t, dir, "templates/csv/files/data/exemple.csv", "a,b\n1,2\n")
 	write(t, dir, "skills/charte/SKILL.md", "---\nname: Charte\ndescription: La charte de rédaction.\n---\n\n# Charte\n\nÉcrire court.\n")
-	write(t, dir, "modules/outil/module.yaml", "description: Un outil\n")
+	write(t, dir, "modules/outil/module.yaml", "description: Un outil\nbase:\n  path: /opt/outil\n  file: lib.tar.gz\n")
+	write(t, dir, "modules/outil/lib.tar.gz", string(baseArchive()))
 	write(t, dir, "modules/outil/outil.wasm", string(tinyModule))
 }
 
@@ -252,6 +256,10 @@ func TestExport(t *testing.T) {
 		t.Errorf("the export does not read back the same:\n%+v\n%+v", got, want)
 	}
 
+	if base := got.Modules[0].Base; base == nil || base.Path != "/opt/outil" {
+		t.Errorf("the export lost the base of the module: %+v", base)
+	}
+
 	if _, err := definitions.Export(ctx, store, out); err == nil {
 		t.Errorf("an export into a directory that is not empty was accepted")
 	}
@@ -336,4 +344,18 @@ func TestSync_FailedPublication(t *testing.T) {
 			t.Errorf("%s is not loaded once turned on: %v", id, err)
 		}
 	}
+}
+
+// baseArchive is a gzipped tar archive of one file.
+func baseArchive() []byte {
+	var buf bytes.Buffer
+
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "lib.txt", Mode: 0o644, Size: 3, Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte("lib"))
+	_ = tw.Close()
+	_ = gz.Close()
+
+	return buf.Bytes()
 }

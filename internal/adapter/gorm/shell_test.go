@@ -15,7 +15,7 @@ func TestShellModules(t *testing.T) {
 	ctx := t.Context()
 
 	save := func(name, digest string) error {
-		return store.SaveShellModule(ctx, &model.ShellModule{Name: name, SHA256: digest, Enabled: true}, []byte("code of "+digest), 2)
+		return store.SaveShellModule(ctx, &model.ShellModule{Name: name, SHA256: digest, Enabled: true}, []byte("code of "+digest), nil, 2)
 	}
 
 	if err := errors.Join(save("a", "d1"), save("b", "d2")); err != nil {

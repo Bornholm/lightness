@@ -1,6 +1,7 @@
 package definitions
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ type ExportStore interface {
 	ListSkills(ctx context.Context) ([]model.Skill, error)
 	ListShellModules(ctx context.Context) ([]model.ShellModule, error)
 	ShellModuleCode(ctx context.Context, name string) ([]byte, error)
+	ShellModuleBase(ctx context.Context, name string) ([]byte, error)
 }
 
 // Export writes the templates, the skills and the modules of the database as
@@ -111,7 +113,30 @@ func Export(ctx context.Context, store ExportStore, dir string) (int, error) {
 			return 0, errors.WithStack(err)
 		}
 
-		encoded, err := yaml.Marshal(moduleManifest{Description: module.Description})
+		manifest := moduleManifest{Description: module.Description}
+
+		if module.BasePath != "" {
+			archive, err := store.ShellModuleBase(ctx, module.Name)
+			if err != nil {
+				return 0, errors.WithStack(err)
+			}
+
+			file := "base.tar"
+			if bytes.HasPrefix(archive, []byte{0x1f, 0x8b}) {
+				file += ".gz"
+			}
+
+			manifest.Base = &struct {
+				Path string `yaml:"path"`
+				File string `yaml:"file"`
+			}{Path: module.BasePath, File: file}
+
+			if err := write(archive, ModulesDir, module.Name, file); err != nil {
+				return 0, err
+			}
+		}
+
+		encoded, err := yaml.Marshal(manifest)
 		if err != nil {
 			return 0, errors.WithStack(err)
 		}

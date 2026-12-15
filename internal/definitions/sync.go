@@ -255,7 +255,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 
 		// A new module is installed disabled, and one that is replaced
 		// keeps its state: the module itself holds whether it is enabled.
-		if _, err := s.Modules.Install(ctx, module.Name, module.Description, module.Code); err != nil {
+		if _, err := s.Modules.Install(ctx, module.Name, module.Description, module.Code, module.Base); err != nil {
 			return errors.WithStack(err)
 		}
 

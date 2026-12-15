@@ -1,7 +1,9 @@
 package http_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
@@ -316,7 +318,7 @@ func TestShellCommandsPolicyForm(t *testing.T) {
 	a := newAgentApp(t, 8000)
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
 
-	if err := a.Store.SaveShellModule(t.Context(), &model.ShellModule{Name: "sonde", SHA256: "abc", Enabled: true}, []byte("x"), model.MaxShellModules); err != nil {
+	if err := a.Store.SaveShellModule(t.Context(), &model.ShellModule{Name: "sonde", SHA256: "abc", Enabled: true}, []byte("x"), nil, model.MaxShellModules); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
@@ -344,5 +346,111 @@ func TestShellCommandsPolicyForm(t *testing.T) {
 
 	if strings.Contains(page, `name="shell_commands_allow_known" value="sonde" checked`) {
 		t.Errorf("a module that is only denied shows as allowed")
+	}
+}
+
+// tarGz packs files into a gzipped tar archive.
+func tarGz(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		_, _ = tw.Write([]byte(content))
+	}
+
+	_ = tw.Close()
+	_ = gz.Close()
+
+	return buf.Bytes()
+}
+
+// A module may bring a base, files it reads below a directory of /usr or
+// /opt, such as the standard library of Python: the session names it, and
+// the page fetches the archive by digest like the code.
+func TestShellModuleBase(t *testing.T) {
+	dir := t.TempDir()
+	a := newAgentApp(t, 8000, func(opts *httpserver.Options) { opts.Definitions.Dir = dir })
+	admin := a.Login(testkit.Verified(testkit.AdminEmail))
+	module := filepath.Join(dir, "modules", "lang")
+	archive := tarGz(t, map[string]string{"lang/lib.txt": "library"})
+
+	put := func(basePath string, base []byte) bool {
+		t.Helper()
+
+		if err := os.MkdirAll(module, 0o755); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		manifest := "description: Langage\nbase:\n  path: " + basePath + "\n  file: lib.tar.gz\n"
+		for file, content := range map[string][]byte{"module.yaml": []byte(manifest), "lang.wasm": wasmModule(wasi, "_start"), "lib.tar.gz": base} {
+			if err := os.WriteFile(filepath.Join(module, file), content, 0o644); err != nil {
+				t.Fatalf("%+v", err)
+			}
+		}
+
+		admin.Form("/admin/definitions/sync", nil)
+		last, err := a.Store.LastDefinitionSync(t.Context())
+
+		return err == nil && last.OK
+	}
+
+	for name, attempt := range map[string]struct {
+		path    string
+		archive []byte
+	}{
+		"a base over the workspace": {"/home/user", archive},
+		"a base on /usr itself":     {"/usr", archive},
+		"a relative path":           {"usr/local/lib", archive},
+		"an escape from /usr":       {"/usr/../home", archive},
+		"not an archive":            {"/usr/local/lib", []byte("not a tar")},
+		"a truncated archive":       {"/usr/local/lib", archive[:len(archive)/2]},
+	} {
+		if put(attempt.path, attempt.archive) {
+			t.Errorf("%s: the synchronization accepted it", name)
+		}
+	}
+
+	if !put("/usr/local/lib", archive) {
+		t.Fatalf("the module with its base was refused")
+	}
+
+	admin.Form("/admin/modules/enable", url.Values{"name": {"lang"}})
+
+	var out struct {
+		Modules []struct {
+			Name       string `json:"name"`
+			BasePath   string `json:"base_path"`
+			BaseSHA256 string `json:"base_sha256"`
+		} `json:"shell_modules"`
+	}
+	if status := a.client.JSON(http.MethodGet, "/api/workspaces/"+a.ws+"/session?holder=tab", nil, &out); status != http.StatusOK || len(out.Modules) != 1 {
+		t.Fatalf("the session answered %d with %+v", status, out.Modules)
+	}
+
+	if out.Modules[0].BasePath != "/usr/local/lib" || out.Modules[0].BaseSHA256 == "" {
+		t.Fatalf("the session does not name the base: %+v", out.Modules[0])
+	}
+
+	path := "/api/shell-modules/" + out.Modules[0].BaseSHA256
+	if status, body := a.client.Raw(http.MethodGet, path, nil); status != http.StatusOK || !bytes.Equal(body, archive) {
+		t.Errorf("the archive answered %d, %d bytes", status, len(body))
+	}
+
+	if _, page := admin.Raw(http.MethodGet, "/admin/modules", nil); !strings.Contains(string(page), "/usr/local/lib") {
+		t.Errorf("the administration does not show where the base goes")
+	}
+
+	admin.Form("/admin/modules/disable", url.Values{"name": {"lang"}})
+
+	if status, _ := a.client.Raw(http.MethodGet, path, nil); status != http.StatusNotFound {
+		t.Errorf("the archive of a disabled module answered %d", status)
 	}
 }

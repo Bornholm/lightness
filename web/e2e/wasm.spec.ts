@@ -6,7 +6,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { base, createWorkspace, device, fileRow, publishedBytes, saveStatus, signIn, signInNextAs } from "./helpers";
+import { base, createWorkspace, device, fileRow, publishedBytes, saveStatus, session, signIn, signInNextAs } from "./helpers";
+import { gzipSync } from "node:zlib";
+import { tar } from "../test/tar";
 
 const probe = () => readFileSync(fileURLToPath(new URL("../test/fixtures/probe.wasm", import.meta.url)));
 
@@ -139,6 +141,67 @@ test("a module of the directory of definitions is a command of the shell once an
     await expect(output).toContainText("statut-127");
   } finally {
     // The definitions are those of every test that follows.
+    rmSync(join(definitions, "modules"), { recursive: true, force: true });
+    await sync();
+    await context.close();
+  }
+
+  expect(errors).toEqual([]);
+});
+
+test("a module of the catalogue reads its base, which stays out of the workspace", async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  const definitions = process.env.E2E_DEFINITIONS_DIR;
+  if (!definitions) throw new Error("E2E_DEFINITIONS_DIR is not set: the global setup did not start the server");
+  const module = join(definitions, "modules", "langue");
+
+  const { context, page: admin } = await device(browser);
+  await signInNextAs(admin, "root@exemple.fr");
+  await signIn(admin);
+  await signInNextAs(admin);
+
+  const sync = async () => {
+    await admin.goto(base() + "/admin/definitions");
+    await admin.getByRole("button", { name: "Synchroniser maintenant" }).click();
+  };
+
+  try {
+    mkdirSync(module, { recursive: true });
+    writeFileSync(join(module, "module.yaml"), "description: Langage de démonstration\nfile: langue.wasm\nbase:\n  path: /usr/local/lib\n  file: lib.tar.gz\n");
+    writeFileSync(join(module, "langue.wasm"), probe());
+    writeFileSync(join(module, "lib.tar.gz"), gzipSync(tar("langue/lib.txt", "bibliothèque de la langue")));
+    await sync();
+    await expect(admin.getByText("Définitions appliquées.")).toBeVisible();
+
+    await admin.goto(base() + "/admin/modules");
+    await expect(admin.getByText("/usr/local/lib")).toBeVisible();
+    await admin.getByRole("button", { name: "Activer langue" }).click();
+    await expect(admin.getByText("Module « langue » activé.")).toBeVisible();
+
+    await signIn(page);
+    const id = await createWorkspace(page, { name: `Base ${Date.now()}` });
+    await expect(saveStatus(page)).toHaveText(/Enregistré/);
+
+    const command = page.getByRole("textbox", { name: /Commande/ });
+    const output = page.getByRole("log", { name: "Sortie du terminal" });
+    const run = async (script: string) => {
+      await command.fill(script);
+      await command.press("Enter");
+    };
+
+    await run("langue cat /usr/local/lib/langue/lib.txt; echo; langue env PYTHONDONTWRITEBYTECODE; echo fin-$?");
+    await expect(output).toContainText("bibliothèque de la langue");
+    await expect(output).toContainText("fin-0");
+
+    // The base is no file of the workspace: nothing of it is published.
+    await run("echo trace > trace.txt");
+    await expect.poll(async () => (await publishedBytes(page, id, "trace.txt"))?.toString("utf8"), { timeout: 15_000 }).toBe("trace\n");
+    expect(Object.keys((await session(page, id)).manifest).filter((path) => path.includes("langue") || path.includes("usr"))).toEqual([]);
+    await expect(fileRow(page, "lib.txt")).toHaveCount(0);
+  } finally {
     rmSync(join(definitions, "modules"), { recursive: true, force: true });
     await sync();
     await context.close();

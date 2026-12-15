@@ -23,6 +23,11 @@ import (
 	"github.com/bornholm/lightness/internal/war"
 )
 
+// Env is what every session exports. Python would write the compiled form
+// of each module it imports beside it, so into the workspace when the
+// module is in a base, and would hold back what print writes.
+var Env = []string{"PYTHONDONTWRITEBYTECODE=1", "PYTHONUNBUFFERED=1"}
+
 // Module holds one session. Requests are handled one at a time.
 type Module struct {
 	// Host runs the commands the page registers. Nil outside WebAssembly.
@@ -106,6 +111,8 @@ func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 		m.guard.SetActor(war.System)
 
 		opts.FS = m.guard
+		opts.Shell.Env = append(opts.Shell.Env, Env...)
+
 		if m.Host != nil {
 			opts.Host = m.host
 		}

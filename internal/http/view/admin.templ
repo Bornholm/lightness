@@ -619,6 +619,9 @@ templ ShellModules(d ShellModulesData) {
 					<div class="stack tight">
 						<h2><code>{ module.Name }</code></h2>
 						<span class="muted">{ moduleSize(module.Size) } · empreinte <code>{ module.SHA256[:12] }</code></span>
+						if module.BasePath != "" {
+							<span class="muted">Base de { moduleSize(module.BaseSize) } dans <code>{ module.BasePath }</code></span>
+						}
 					</div>
 					if module.Enabled {
 						<span class="tag">Activé</span>

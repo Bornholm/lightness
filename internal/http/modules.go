@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"net/http"
 	"strconv"
 
@@ -36,7 +37,13 @@ func (s *Server) handleShellModuleCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h := w.Header()
-	h.Set("Content-Type", "application/wasm")
+	// The archive of a base shares the address space of the code.
+	if bytes.HasPrefix(code, []byte("\x00asm")) {
+		h.Set("Content-Type", "application/wasm")
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+	}
+
 	// The address names the content. A disabled or replaced module stops
 	// being listed in the session, so a cached copy is never asked for.
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")

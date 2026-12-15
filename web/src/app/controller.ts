@@ -273,6 +273,7 @@ export class Controller {
           ? { url: `/api/workspaces/${encodeURIComponent(this.config.workspace)}/shell-calls`, timeout: this.sandbox.timeout_ms || 10000, token: this.config.csrf }
           : null,
         modules: loaded.modules,
+        base: loaded.base,
         onChanges: () => this.emit(),
       });
 

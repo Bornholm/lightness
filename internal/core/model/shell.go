@@ -10,6 +10,10 @@ import (
 const (
 	MaxShellModuleBytes = 32 << 20
 	MaxShellModules     = 20
+	// MaxShellModuleBaseBytes bounds what the archive of a base holds once
+	// unpacked: the base lives in the memory of the shell, capped at 512
+	// MiB with everything else.
+	MaxShellModuleBaseBytes = 128 << 20
 )
 
 // ShellModule is a WebAssembly program, built for WASI preview 1, that an
@@ -20,11 +24,18 @@ type ShellModule struct {
 	Name        string `gorm:"primaryKey" json:"name"`
 	Description string `json:"description"`
 	// SHA256 is the digest of the code: the address the page fetches it at.
-	SHA256    string    `json:"sha256"`
-	Size      int64     `json:"size"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	// BasePath is the directory where the shell unpacks the base of the
+	// module, the files it reads and cannot change, such as the standard
+	// library of a language. Empty when the module has none. BaseSHA256
+	// is the digest of the archive, BaseSize its size.
+	BasePath   string    `json:"base_path,omitempty"`
+	BaseSHA256 string    `json:"base_sha256,omitempty"`
+	BaseSize   int64     `json:"base_size,omitempty"`
+	Enabled    bool      `json:"enabled"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ShellModuleCode holds the code of a module, apart from its description so
@@ -32,6 +43,8 @@ type ShellModule struct {
 type ShellModuleCode struct {
 	Name string `gorm:"primaryKey"`
 	Data []byte
+	// Base is the archive of the base, a tar gzipped or not.
+	Base []byte
 }
 
 var shellModuleName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)

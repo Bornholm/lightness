@@ -349,21 +349,33 @@ The browser runs the module, at the speed of compiled code. `script_timeout_ms` 
 
 A module learns of a refused write as an error code, and reports it in its own words. When a person changed a file since the agent read it, the agent's module fails on it with an input/output error, where a command of the shell says the file changed. The agent is told to read the file once, `cat file > /dev/null` for a binary one, and to run the command again.
 
-#### SQLite
+#### Python, SQLite and jq
 
-The `sqlite3` shell runs as a module: databases are files of the workspace, saved and versioned like the others. `misc/modules/sqlite3/build.sh` builds it from the SQLite amalgamation with wasi-sdk, as a file of about 1.7 MB.
+Each release of hardness carries three modules built for its shell: CPython 3.15 with its standard library, the `sqlite3` shell and jq. `misc/modules/hardness-modules.sh` downloads them at the version `go.mod` pins, checks each file against the SHA-256 the release publishes, and writes them into a directory of definitions:
 
 ```sh
-WASI_SDK=/opt/wasi-sdk SQLITE=./sqlite-amalgamation-3550000 misc/modules/sqlite3/build.sh "$LIGHTNESS_DEFINITIONS_DIR/modules/sqlite3/sqlite3.wasm"
+misc/modules/hardness-modules.sh "$LIGHTNESS_DEFINITIONS_DIR"
 ```
 
-with, beside it, `modules/sqlite3/module.yaml`:
+It writes `modules/python3`, `modules/sqlite3` and `modules/jq`, each with its `module.yaml` and the licenses. They arrive disabled at the next synchronization. The page downloads them only for the roles allowed to run them: 8 MB for Python and 2.9 MB for its library, then 1.9 and 1.5 MB. The browser keeps them in its cache, under their digest.
+
+Python runs scripts and `python3 -c`, with `json`, `csv`, `re`, `datetime` and the rest of the standard library. It has no network, so no `pip`, and no `sqlite3` module. Its first run in a page takes about 200 ms, the next ones less. The shell exports `PYTHONDONTWRITEBYTECODE=1`, so Python writes no compiled module into the workspace.
+
+The `sqlite3` shell runs on databases held as files of the workspace, saved and versioned like the others. Queries, transactions, `.import --csv` and the `-json` and `-csv` outputs work, `.system` and `.shell` do not. A database is read and written whole at each save of the workspace, so this suits databases of a few megabytes.
+
+#### The base of a module
+
+A module may need files of its own, such as the standard library of Python. `module.yaml` names an archive of its directory, a tar gzipped or not, and the directory where the shell unpacks it:
 
 ```yaml
-description: "SQLite 3 databases held as files: sqlite3 base.db 'select 1'"
+description: "Python 3.15 et sa bibliothèque standard"
+file: python.wasm
+base:
+  path: /usr/local/lib
+  file: python-lib.tar.gz
 ```
 
-Queries, transactions, `.import --csv` and the `-json` and `-csv` outputs work. The build has no write-ahead log, no extension loading, and neither `.system` nor `.shell`. A database is read and written whole at each save of the workspace, so this suits databases of a few megabytes.
+The directory is under `/usr` or `/opt`, so it never hides a file of the workspace. The archive weighs 32 MiB at most, and 128 MiB once unpacked. The shell reads the base and cannot change it: writing to one of its files makes a copy in the workspace, and nothing of the base is saved or published. A page that cannot fetch the base leaves the module out, with a notice.
 
 ### Execution limits
 
@@ -402,6 +414,7 @@ templates/<key>/files/...       the files a new workspace starts with, as text
 skills/<key>/SKILL.md           a YAML front matter (name, description), then the skill
 modules/<name>/module.yaml      description, and file when the directory holds several .wasm
 modules/<name>/<file>.wasm      the WebAssembly module
+modules/<name>/<archive>        the base of the module, when module.yaml names one
 collections/<key>/...           files the extensions read, as they are
 collections/<key>.yaml          name, description, kind (optional)
 extensions/<id>.zip             the package of a Web extension

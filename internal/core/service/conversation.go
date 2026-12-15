@@ -111,11 +111,13 @@ func (c *Conversations) now() time.Time {
 }
 
 // ShellModuleView is a module of the catalogue as the page needs it: its
-// command, and the digest it fetches the code by.
+// command, and the digest it fetches the code by, and those of its base.
 type ShellModuleView struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	SHA256      string `json:"sha256"`
+	BasePath    string `json:"base_path,omitempty"`
+	BaseSHA256  string `json:"base_sha256,omitempty"`
 }
 
 // SessionView is everything a tab needs to open a workspace.
@@ -205,7 +207,7 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 
 	view.ShellModules = make([]ShellModuleView, 0, len(modules))
 	for _, module := range modules {
-		view.ShellModules = append(view.ShellModules, ShellModuleView{Name: module.Name, Description: module.Description, SHA256: module.SHA256})
+		view.ShellModules = append(view.ShellModules, ShellModuleView{Name: module.Name, Description: module.Description, SHA256: module.SHA256, BasePath: module.BasePath, BaseSHA256: module.BaseSHA256})
 	}
 
 	// The right to a server tool in the shell is its own: the command it

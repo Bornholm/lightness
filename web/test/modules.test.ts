@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+import { tar } from "./tar";
 import { describe, expect, it } from "vitest";
 import { loadShellModules } from "../src/lib/modules";
 import { Hardness } from "../src/vendor/hardness/hardness.js";
@@ -50,6 +52,35 @@ describe.skipIf(!haveWasm || !existsSync(probePath))("modules of the catalogue",
   });
 
   it("starts with no module at all", async () => {
-    expect(await loadShellModules(null)).toEqual({ modules: {}, failed: [] });
+    expect(await loadShellModules(null)).toEqual({ modules: {}, base: [], failed: [] });
+  });
+
+  it("hands the base of a module to the shell, which the module reads", async () => {
+    const archive = gzipSync(tar("lang/lib.txt", "bibliothèque"));
+    const fetcher = async (url: string) => {
+      if (url.endsWith("/code")) return new Response(readFileSync(probePath));
+      if (url.endsWith("/lib")) return new Response(archive);
+      return new Response("not found", { status: 404 });
+    };
+
+    const loaded = await loadShellModules(
+      [
+        { name: "sonde", description: "", sha256: "code", base_path: "/usr/local/lib", base_sha256: "lib" },
+        { name: "orphelin", description: "", sha256: "code", base_path: "/opt/x", base_sha256: "absent" },
+      ],
+      fetcher,
+    );
+
+    expect(Object.keys(loaded.modules)).toEqual(["sonde"]);
+    expect(loaded.failed).toEqual(["orphelin"]);
+    expect(loaded.base.map((b) => b.path)).toEqual(["/usr/local/lib"]);
+
+    const shell = await Hardness.load(readFileSync(wasmPath), { modules: loaded.modules as any, base: loaded.base as any });
+    const run = (script: string) => (shell.callRaw({ op: "exec", actor: "agent", script } as any) as any).result;
+
+    expect(run("sonde cat /usr/local/lib/lang/lib.txt")).toMatchObject({ exit_code: 0, stdout: "bibliothèque" });
+    // Python must not write its compiled modules into the workspace.
+    expect(run("sonde env PYTHONDONTWRITEBYTECODE").stdout).toBe("1\n");
   });
 });
+

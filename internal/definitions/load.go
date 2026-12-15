@@ -10,6 +10,7 @@
 //	skills/<key>/SKILL.md           a front matter (name, description), then the skill
 //	modules/<name>/module.yaml      description, and the file when there are several
 //	modules/<name>/<file>.wasm      the WebAssembly module
+//	modules/<name>/<archive>        the base of the module, when module.yaml names one
 //	collections/<key>/...           files the extensions read, as they are
 //	collections/<key>.yaml          name, description, kind
 //	extensions/<id>.zip             a Web extension, and <id>.yaml beside it
@@ -84,7 +85,9 @@ type Module struct {
 	Name        string
 	Description string
 	Code        []byte
-	Digest      string
+	// Base holds the files the module reads, nil for none.
+	Base   *service.ModuleBase
+	Digest string
 }
 
 // Tree is everything a directory defines.
@@ -123,6 +126,12 @@ type skillManifest struct {
 type moduleManifest struct {
 	Description string `yaml:"description"`
 	File        string `yaml:"file,omitempty"`
+	// Base names an archive of the directory and where the shell unpacks
+	// it.
+	Base *struct {
+		Path string `yaml:"path"`
+		File string `yaml:"file"`
+	} `yaml:"base,omitempty"`
 }
 
 // loader reads a directory and collects what is wrong with it.
@@ -517,7 +526,7 @@ func (l *loader) module(name string) (Module, bool) {
 		file = found[0]
 	}
 
-	if file != path.Base(file) || strings.HasPrefix(file, ".") {
+	if !inDirectory(file) {
 		l.problem(where, "file doit nommer un fichier du dossier")
 
 		return Module{}, false
@@ -530,6 +539,27 @@ func (l *loader) module(name string) (Module, bool) {
 
 	module := Module{Name: name, Description: strings.TrimSpace(manifest.Description), Code: code}
 
+	if manifest.Base != nil {
+		if !inDirectory(manifest.Base.File) {
+			l.problem(where, "base.file doit nommer un fichier du dossier")
+
+			return Module{}, false
+		}
+
+		archive, ok := l.read(path.Join(dir, manifest.Base.File), model.MaxShellModuleBytes)
+		if !ok {
+			return Module{}, false
+		}
+
+		module.Base = &service.ModuleBase{Path: manifest.Base.Path, Archive: archive}
+
+		if err := service.CheckModuleBase(module.Base); err != nil {
+			l.problem(where, "%s", err)
+
+			return Module{}, false
+		}
+	}
+
 	if l.modules != nil {
 		if err := l.modules.Check(module.Name, module.Description, module.Code); err != nil {
 			l.problem(dir, "%s", err)
@@ -539,9 +569,22 @@ func (l *loader) module(name string) (Module, bool) {
 	}
 
 	sum := sha256.Sum256(code)
-	module.Digest = digest(module.Description, hex.EncodeToString(sum[:]))
+	parts := []any{module.Description, hex.EncodeToString(sum[:])}
+
+	// A module without a base keeps the digest it had before bases.
+	if module.Base != nil {
+		base := sha256.Sum256(module.Base.Archive)
+		parts = append(parts, path.Clean(module.Base.Path), hex.EncodeToString(base[:]))
+	}
+
+	module.Digest = digest(parts...)
 
 	return module, true
+}
+
+// inDirectory reports whether file names a file of the directory itself.
+func inDirectory(file string) bool {
+	return file != "" && file == path.Base(file) && !strings.HasPrefix(file, ".")
 }
 
 // digest names the content of a definition: it changes when the content

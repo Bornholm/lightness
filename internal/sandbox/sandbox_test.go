@@ -1,6 +1,8 @@
 package sandbox_test
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -529,5 +531,33 @@ func TestNoWebAssemblyModules(t *testing.T) {
 		} else {
 			t.Logf("%q: exit %d, %s", script, res.Result.ExitCode, strings.TrimSpace(res.Result.Stderr))
 		}
+	}
+}
+
+// The base of a module is read below the files of the workspace: the
+// shell reads it, publishes none of it, and Python learns not to write its
+// compiled modules beside it.
+func TestModuleBase(t *testing.T) {
+	b := newBox(t, nil)
+
+	var archive bytes.Buffer
+
+	tw := tar.NewWriter(&archive)
+	_ = tw.WriteHeader(&tar.Header{Name: "lang/lib.txt", Mode: 0o644, Size: 7, Typeflag: tar.TypeReg})
+	_, _ = tw.Write([]byte("library"))
+	_ = tw.Close()
+
+	raw, _ := json.Marshal(map[string]any{"op": "add_base", "path": "/usr/local/lib"})
+	if out, _ := b.m.HandleWithPayload(raw, archive.Bytes()); !strings.Contains(string(out), `"ok":true`) {
+		t.Fatalf("add_base: %s", out)
+	}
+
+	res := b.call(map[string]any{"op": "exec", "actor": "agent", "script": "cat /usr/local/lib/lang/lib.txt; echo \" $PYTHONDONTWRITEBYTECODE$PYTHONUNBUFFERED\""})
+	if res.Result == nil || res.Result.Stdout != "library 11\n" {
+		t.Fatalf("unexpected result: %+v %s", res.Result, res.Error)
+	}
+
+	if mutations := b.call(map[string]any{"op": "war_take"}).Mutations; len(mutations) != 0 {
+		t.Errorf("reading the base changed the workspace: %v", mutations)
 	}
 }
