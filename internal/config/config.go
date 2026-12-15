@@ -28,6 +28,7 @@ type Config struct {
 
 	UserStorage UserStorage `envPrefix:"USER_STORAGE_"`
 	MCP         MCP         `envPrefix:"MCP_"`
+	Render      Render      `envPrefix:"RENDER_"`
 
 	// DefaultExtensions installs and approves the Web extensions the
 	// binary ships with (PDF viewer, HTML preview, memory) at start.
@@ -93,6 +94,18 @@ type MCP struct {
 }
 
 // IdentityProvider configures one way of signing in.
+// Render configures the service that takes screenshots of pages and prints
+// them to PDF, a Gotenberg. Without URL, extensions cannot render.
+type Render struct {
+	// URL is the address of Gotenberg.
+	URL string `env:"URL"`
+	// CallbackURL is the address where Gotenberg reaches lightness, on the
+	// network they share. It defaults to HTTP_BASE_URL.
+	CallbackURL string `env:"CALLBACK_URL"`
+	// Timeout bounds one rendering.
+	Timeout time.Duration `env:"TIMEOUT" envDefault:"60s"`
+}
+
 type IdentityProvider struct {
 	Name string `env:"-"`
 	// Type is "oidc" (Gitea, GitLab, Google, Keycloak...) or "github".

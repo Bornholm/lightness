@@ -23,7 +23,8 @@ export type Capability =
   | "preview"
   | "context"
   | "collections.read"
-  | "commands";
+  | "commands"
+  | "render";
 
 /** What a command of the conversation returns: a notice for the user, a message for the agent, both or neither. */
 export type CommandResult = void | { notice?: string; prompt?: string };
@@ -133,7 +134,26 @@ export interface CompactionRequest {
 }
 
 /** A tool result: a string, or a content with a status. */
-export type ToolResult = string | { content: string; status?: "ok" | "error" };
+/**
+ * What a tool answers. images lists up to 4 PNG, JPEG or WebP pictures of
+ * the workspace the result shows, such as a screenshot the tool wrote: a
+ * model that accepts images sees them.
+ */
+export type ToolResult = string | { content: string; status?: "ok" | "error"; images?: string[] };
+
+/** A screenshot of a published page, in a window of width×height CSS pixels (1280×800 by default). */
+export interface ScreenshotOptions {
+  width?: number;
+  height?: number;
+  /** The whole page instead of the window. */
+  full_page?: boolean;
+}
+
+/** A PDF of a published page. Without paper, the page decides with its CSS @page size, A4 when it says nothing. */
+export interface PrintOptions {
+  paper?: "A3" | "A4" | "A5" | "Letter" | "Legal";
+  landscape?: boolean;
+}
 
 /** An error of the host: a refused capability, a refused answer, a timeout. */
 export class LightnessError extends Error {
@@ -214,6 +234,18 @@ export interface Lightness {
   };
   readonly conversation: {
     read(): Promise<ConversationEntry[]>;
+  };
+  /**
+   * Renders a page of the workspace on the server, in a browser: the host
+   * publishes the pending changes first, then writes the result at output
+   * as a plugin. Only HTML pages and SVG pictures are rendered. Needs
+   * render, and a rendering service on the instance.
+   */
+  readonly render: {
+    /** Writes a PNG at output, which ends with .png. */
+    screenshot(path: string, output: string, options?: ScreenshotOptions): Promise<{ path: string; size: number }>;
+    /** Writes a PDF at output, which ends with .pdf. */
+    pdf(path: string, output: string, options?: PrintOptions): Promise<{ path: string; size: number }>;
   };
   /**
    * The collections of files the instance holds for the extensions: those
@@ -449,6 +481,12 @@ class Client implements Lightness {
 
   conversation = {
     read: () => this.request<ConversationEntry[]>("conversation.read"),
+  };
+
+  render = {
+    screenshot: (path: string, output: string, options: ScreenshotOptions = {}) =>
+      this.request<{ path: string; size: number }>("render.screenshot", { ...options, path, output }),
+    pdf: (path: string, output: string, options: PrintOptions = {}) => this.request<{ path: string; size: number }>("render.pdf", { ...options, path, output }),
   };
 
   collections = {

@@ -34,8 +34,12 @@ type PreviewGrant struct {
 type previewGrant struct {
 	userID      string
 	workspaceID string
-	issuedAt    time.Time
-	expiresAt   time.Time
+	// capability is what an active extension of the person must hold for
+	// the token to serve: preview, or render for a token given to the
+	// service that renders pages.
+	capability string
+	issuedAt   time.Time
+	expiresAt  time.Time
 }
 
 // Previews hands out and checks the tokens of the preview addresses. A
@@ -90,15 +94,15 @@ func notServed() error {
 }
 
 // allowed tells whether an extension active for the principal in the
-// workspace has the capability preview.
-func (p *Previews) allowed(ctx context.Context, principal *Principal, workspace *model.Workspace) (bool, error) {
+// workspace has the capability.
+func (p *Previews) allowed(ctx context.Context, principal *Principal, workspace *model.Workspace, capability string) (bool, error) {
 	active, err := p.Extensions.Active(ctx, principal.Policies, Restriction(workspace))
 	if err != nil {
 		return false, err
 	}
 
 	return slices.ContainsFunc(active, func(extension model.Extension) bool {
-		return slices.Contains(extension.Approved, model.CapabilityPreview)
+		return slices.Contains(extension.Approved, capability)
 	}), nil
 }
 
@@ -111,14 +115,20 @@ func (p *Previews) Issue(ctx context.Context, principal *Principal, workspaceID 
 		return nil, err
 	}
 
-	ok, err := p.allowed(ctx, principal, workspace)
+	return p.issue(ctx, principal, workspace, model.CapabilityPreview, p.ttl())
+}
+
+// issue gives a token for a workspace the principal opened, bound to a
+// capability one of their active extensions must hold.
+func (p *Previews) issue(ctx context.Context, principal *Principal, workspace *model.Workspace, capability string, ttl time.Duration) (*PreviewGrant, error) {
+	ok, err := p.allowed(ctx, principal, workspace, capability)
 	if err != nil {
 		return nil, err
 	}
 
 	if !ok {
 		return nil, errors.WithStack(&ForbiddenError{
-			Kind: model.ResourceExtension, ID: model.CapabilityPreview,
+			Kind: model.ResourceExtension, ID: capability,
 			Decision: model.Decision{Reason: model.DecisionRoleNotAllowed},
 		})
 	}
@@ -129,7 +139,7 @@ func (p *Previews) Issue(ctx context.Context, principal *Principal, workspaceID 
 	}
 
 	now := p.now()
-	grant := previewGrant{userID: principal.User.ID, workspaceID: workspace.ID, issuedAt: now, expiresAt: now.Add(p.ttl())}
+	grant := previewGrant{userID: principal.User.ID, workspaceID: workspace.ID, capability: capability, issuedAt: now, expiresAt: now.Add(ttl)}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -143,6 +153,14 @@ func (p *Previews) Issue(ctx context.Context, principal *Principal, workspaceID 
 	p.grants[hashToken(token)] = grant
 
 	return &PreviewGrant{Token: token, ExpiresAt: grant.expiresAt}, nil
+}
+
+// Revoke forgets a token before it expires.
+func (p *Previews) Revoke(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	delete(p.grants, hashToken(token))
 }
 
 // purge forgets the expired grants. The caller holds the lock.
@@ -234,7 +252,7 @@ func (p *Previews) resolve(ctx context.Context, token string) (*Principal, *mode
 		return nil, nil, noPreview(err)
 	}
 
-	ok, err := p.allowed(ctx, principal, workspace)
+	ok, err := p.allowed(ctx, principal, workspace, grant.capability)
 	if err != nil {
 		return nil, nil, err
 	}

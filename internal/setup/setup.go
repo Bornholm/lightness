@@ -4,11 +4,13 @@ package setup
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
+	"github.com/bornholm/lightness/internal/adapter/gotenberg"
 	"github.com/bornholm/lightness/internal/adapter/identity"
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
 	"github.com/bornholm/lightness/internal/adapter/netguard"
@@ -335,11 +337,22 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	previews := &service.Previews{Access: access, Workspaces: workspaces, Extensions: extensions}
 
+	renders := &service.Renders{Previews: previews, Workspaces: workspaces, Timeout: conf.Render.Timeout}
+	if conf.Render.URL != "" {
+		renders.Renderer = &gotenberg.Client{URL: conf.Render.URL, Client: &http.Client{}}
+		renders.CallbackURL = conf.Render.CallbackURL
+
+		if renders.CallbackURL == "" {
+			renders.CallbackURL = conf.HTTP.BaseURL
+		}
+	}
+
 	return httpserver.Options{
 		Conversations:     conversations,
 		MCP:               mcp,
 		Extensions:        extensions,
 		Previews:          previews,
+		Renders:           renders,
 		Workspaces:        workspaces,
 		WorkspaceStore:    store,
 		Storages:          storages,

@@ -31,6 +31,9 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
 | `LIGHTNESS_DEFINITIONS_DIR` | empty | Directory that holds the workspace templates, the skills and the modules of the shell as files. See [Definitions directory](#definitions-directory). |
 | `LIGHTNESS_DEFAULT_EXTENSIONS` | `true` | Installs and approves at startup the Web extensions shipped with the binary. See [extensions.md](extensions.md#built-in-extensions). |
+| `LIGHTNESS_RENDER_URL` | empty | Address of a Gotenberg service. Extensions with the `render` capability then take screenshots of published pages and print them to PDF. See [Rendering pages](#rendering-pages). |
+| `LIGHTNESS_RENDER_CALLBACK_URL` | `LIGHTNESS_HTTP_BASE_URL` | Address where Gotenberg reaches lightness, on the network they share. |
+| `LIGHTNESS_RENDER_TIMEOUT` | `60s` | Longest a rendering may take. |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
 | `LIGHTNESS_IDPS` | empty | Comma-separated names of the identity providers. |
 | `LIGHTNESS_IDP_<NAME>_TYPE` | `oidc` | `oidc` or `github`. |
@@ -241,6 +244,8 @@ There are two authentication modes.
 In `user_token` mode, the provider declares an OAuth2 client separate from the sign-in one. It gives an issuer with discovery or both the authorization and token URLs, the client ID, a reference to its secret, an audience and scopes. The audience goes into the `audience` and `resource` parameters of the authorization request. The callback address to register is `<LIGHTNESS_HTTP_BASE_URL>/llm/<provider id>/callback`. The ID is shown under the provider name once the provider is saved. The lightness sign-in token is never sent to the LLM provider.
 
 A model belongs to a provider. It has the name the provider gives it, a label, a context window and a maximum output smaller than the window. The window is used to compute compaction. A model shows up for a user only if their role's policy allows it, resource `models`. A disabled provider or model is no longer offered, and a send that targets it is rejected with the `model_not_allowed` error. There is never a fallback to another model.
+
+A model may accept images. Check « Le modèle accepte les images » when you add it, or use « Accepter les images » on its row. Such a model sees the screenshots and pictures that extension tools return, the 4 latest of the conversation. Any other model gets the path of each picture and a note saying it does not see it. For the models a provider discovers, the box « Les modèles découverts acceptent les images » in « Découverte des modèles » sets this for all of them. A provider refuses a request with an image for a model that does not read images: check the box only for models that do.
 
 The relay rejects any redirect from the provider to an origin other than its base URL.
 
@@ -501,6 +506,21 @@ kind: design
 A collection that is on is read by the extensions that have the `collections.read` capability, for the roles whose policy allows it in the family "Collections".
 
 What an instance held before, made in the forms of an earlier version, stays in use and is marked "Hors dossier". It can only be removed. `lightness definitions export -o DIR` writes the templates, the skills and the modules of the database as a directory, to start the repository from them. A definition of the directory with the same key takes over the old one, still on.
+
+## Rendering pages
+
+lightness has no browser of its own. To take a screenshot of a page or print it to PDF, the server calls [Gotenberg](https://gotenberg.dev), run as a separate service. Its Chromium loads the page from lightness, by an address of the preview, `<LIGHTNESS_RENDER_CALLBACK_URL>/preview/<token>/<path>`. The server issues the token for this one rendering, bound to the person, the workspace and the `render` capability. It revokes the token when the rendering ends, and the token expires after 2 minutes anyway. The page gets the policy of every preview: its scripts run, but reach no network.
+
+The server renders HTML pages and SVG pictures of the latest published revision. The application publishes the pending changes first. A screenshot is a PNG of a window of 1,280×800 CSS pixels by default, 4,096 pixels a side at most, or of the whole page. A PDF follows the page's CSS `@page` size, or a paper size (A3, A4, A5, Letter, Legal), portrait or landscape. At most 4 renderings run at once on the instance, and Gotenberg answers 32 MiB at most.
+
+Run Gotenberg on a network it shares with lightness, and keep it off the public network: it has no authentication. Restrict where its Chromium may go to the callback address, so a page cannot make it reach anything else:
+
+```sh
+docker run -d --name gotenberg --network lightness gotenberg/gotenberg:8 \
+  gotenberg --chromium-allow-list='^http://lightness:3000/preview/.*' --api-timeout=90s
+```
+
+Then set `LIGHTNESS_RENDER_URL=http://gotenberg:3000` and `LIGHTNESS_RENDER_CALLBACK_URL=http://lightness:3000` on lightness. Without `LIGHTNESS_RENDER_URL`, a rendering answers 503 `render_unavailable`, and the tools that need it say so.
 
 ## Where data goes
 

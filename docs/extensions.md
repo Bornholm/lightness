@@ -57,6 +57,7 @@ An extension gets only the capabilities that the administrator approved. The app
 | `preview` | Get an address where the server serves the workspace's published files, for a preview. |
 | `context` | Add fixed text and the content of workspace files to the agent's instructions. |
 | `collections.read` | Read the collections of files the instance holds, among those the role of the person may use. See [Collections](#collections). |
+| `render` | Have the server take a screenshot of a published page, or print it to PDF, and write the result in the workspace. See [Rendering pages](#rendering-pages). |
 | `commands` | Answer commands of the conversation that the user types after `/`. The extension returns a notice for the user, or a text sent to the agent as the user's message. |
 
 ## Built-in extensions
@@ -167,6 +168,7 @@ The extension and the application exchange messages through `postMessage`, using
 |---|---|
 | `files.read`, `files.list`, `files.readBytes` | `files.read` |
 | `files.preview` | `preview` |
+| `render.screenshot`, `render.pdf` | `render` |
 | `files.write` | `files.write` |
 | `conversation.read` | `conversation.read` |
 | `collections.list`, `collections.files`, `collections.read` | `collections.read` |
@@ -231,6 +233,12 @@ Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inlin
 The displayed page runs its scripts, but without an origin. It reads no cookie and no application document, reaches no network and submits no form. The files of an extension with the `preview` capability are served with `frame-src 'self'` in addition to their usual policy. The preview frame therefore cannot navigate outside the instance, which closes data exfiltration through a redirect.
 
 The preview does not carry `frame-ancestors`. Its parent is the extension's frame, which has no origin, and no value of this directive accepts such a parent. A page that knows the address can therefore frame it, but cannot read anything in it. The token in the address is the only access. It expires after one hour and appears in no log.
+
+### Rendering pages
+
+An extension with the `render` capability asks the server for a screenshot or a PDF of an HTML page or an SVG picture of the workspace, with `render.screenshot` or `render.pdf`. The SDK offers them as `render.screenshot(path, output, { width, height, full_page })` and `render.pdf(path, output, { paper, landscape })`. The application publishes the pending changes, calls `POST /api/workspaces/{id}/render`, then writes the PNG or the PDF at `output` with the actor `plugin`. A screenshot written there can go back to the agent in the `images` of a tool result.
+
+The server loads the page in a browser outside the instance, a Gotenberg service, through a preview address with a token issued for this rendering alone. It refuses when no extension active for the person has the `render` capability, and answers 503 `render_unavailable` when the instance has no rendering service. [operations.md](operations.md#rendering-pages) explains how to set one up.
 
 ### Instructions for the agent
 

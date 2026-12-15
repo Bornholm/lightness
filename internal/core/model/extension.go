@@ -24,6 +24,9 @@ const (
 	// CapabilityPreview lets an extension ask for an address where the
 	// server serves the published files of the workspace.
 	CapabilityPreview = "preview"
+	// CapabilityRender lets an extension have the server take a screenshot
+	// of a published page of the workspace, or print it to PDF.
+	CapabilityRender = "render"
 	// CapabilityContext lets an extension add text to the instructions of
 	// the agent: its own, and files of the workspace.
 	CapabilityContext = "context"
@@ -41,6 +44,7 @@ var Capabilities = []string{
 	CapabilityTools, CapabilityInteractions, CapabilityCompaction, CapabilityPanels, CapabilityMenus,
 	CapabilityActions, CapabilityRenderers, CapabilityFilesRead, CapabilityFilesWrite, CapabilityConversation,
 	CapabilityViewers, CapabilityPreview, CapabilityContext, CapabilityCollections, CapabilityCommands,
+	CapabilityRender,
 }
 
 // ExtensionSDK is the version of the mediated API the kernel speaks.

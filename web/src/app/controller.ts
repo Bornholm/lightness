@@ -176,6 +176,20 @@ export class Controller {
       },
       readBytes: async (path) => decodeBase64((await this.shell.run({ op: "read_bytes", path: toShell(path) }, "plugin")).data ?? ""),
       preview: (path) => this.#previews.address(path),
+      render: async (request, output) => {
+        if (!this.writer) throw new Error("Ce workspace est en lecture seule dans cet onglet.");
+        // The server renders the published files: what the agent just
+        // wrote is published first.
+        const saved = await this.publisher.publish("agent");
+        if (!saved && this.publisher.state.kind !== "saved") {
+          const state = this.publisher.state;
+          throw new Error(`les fichiers n'ont pas pu être publiés avant le rendu${"reason" in state && state.reason ? ` : ${state.reason}` : ""}`);
+        }
+        const { bytes } = await this.api.render(request);
+        await this.shell.run({ op: "write_bytes", path: toShell(output), data: encodeBase64(bytes) }, "plugin");
+        void this.publisher.publish("agent");
+        return { path: output, size: bytes.length };
+      },
       collections: async () => (await this.api.collections()).collections,
       collectionFiles: (key) => this.api.collectionFiles(key),
       collectionRead: async (key, paths) => (await this.api.collectionRead(key, paths)).files,

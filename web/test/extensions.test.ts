@@ -62,6 +62,10 @@ function services(overrides: Partial<HostServices> = {}): HostServices & { log: 
       log.push(`preview ${path}`);
       return `/preview/jeton/${path}`;
     },
+    render: async (request, output) => {
+      log.push(`render ${JSON.stringify(request)} ${output}`);
+      return { path: output, size: 3 };
+    },
     collections: async () => [{ key: "chartes", name: "Chartes", description: "", kind: "design" }],
     collectionFiles: async (key) => {
       log.push(`files ${key}`);
@@ -412,6 +416,35 @@ describe("viewers, bytes and preview (phase 7)", () => {
     expect(allowed.posted.find((m) => m.id === "2")).toMatchObject({ ok: false, error: { code: "invalid_params" } });
     expect(denied.posted.find((m) => m.id === "3")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
     expect(s.log).toEqual(["preview site/index.html"]);
+  });
+
+  it("renders a published page only with the capability render", async () => {
+    const s = services();
+    const host = new ExtensionHost(s);
+    const allowed = new FakeFrame();
+    const denied = new FakeFrame();
+    host.register(allowed, ext("design", ["tools", "render"]), { mode: "background" });
+    host.register(denied, ext("html", ["viewers", "preview"]), { mode: "background" });
+    send(host, allowed, { type: "hello" });
+    send(host, denied, { type: "hello" });
+
+    const shot = { path: "site/index.html", output: ".design/shot.png", width: 800, full_page: true };
+    send(host, allowed, { type: "request", id: "1", method: "render.screenshot", params: shot });
+    send(host, allowed, { type: "request", id: "2", method: "render.pdf", params: { path: "site/index.html", output: "out/site.pdf", paper: "A4" } });
+    send(host, allowed, { type: "request", id: "3", method: "render.screenshot", params: { ...shot, output: "shot.pdf" } });
+    send(host, allowed, { type: "request", id: "4", method: "render.screenshot", params: { ...shot, width: -3 } });
+    send(host, allowed, { type: "request", id: "5", method: "render.pdf", params: { path: "../x.html", output: "x.pdf" } });
+    send(host, denied, { type: "request", id: "6", method: "render.screenshot", params: shot });
+    await settle();
+
+    expect(allowed.posted.find((m) => m.id === "1")).toMatchObject({ ok: true, result: { path: ".design/shot.png", size: 3 } });
+    expect(allowed.posted.find((m) => m.id === "2")).toMatchObject({ ok: true, result: { path: "out/site.pdf" } });
+    for (const id of ["3", "4", "5"]) expect(allowed.posted.find((m) => m.id === id)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(denied.posted.find((m) => m.id === "6")).toMatchObject({ ok: false, error: { code: "capability_denied" } });
+    expect(s.log).toEqual([
+      `render {"kind":"screenshot","path":"site/index.html","width":800,"full_page":true} .design/shot.png`,
+      `render {"kind":"pdf","path":"site/index.html","paper":"A4","landscape":false} out/site.pdf`,
+    ]);
   });
 
   it("reads the collections only with the capability collections.read", async () => {

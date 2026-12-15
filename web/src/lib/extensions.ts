@@ -27,6 +27,10 @@
 //   files.write { path, content }     files.write
 //   files.readBytes { path }          files.read; the content in base64, 16 MiB at most
 //   files.preview { path }            preview; an address of the preview of the published files
+//   render.screenshot { path, output, width?, height?, full_page? }
+//                                     render; a PNG of a published page, written at output
+//   render.pdf { path, output, paper?, landscape? }
+//                                     render; a PDF of a published page, written at output
 //   conversation.read {}              conversation.read
 //   collections.list {}               collections.read; the collections the person may read
 //   collections.files { key }         collections.read; the files of one
@@ -48,7 +52,7 @@
 // A viewer frame shows a file of the editor and fills its area: the host
 // ignores the heights it asks for.
 
-import { ApiError, type Collection, type CollectionContent, type CollectionEntry } from "./api";
+import { ApiError, type Collection, type CollectionContent, type CollectionEntry, type RenderRequest } from "./api";
 import type { ChatCommand } from "./commands";
 import { encodeBase64 } from "./files";
 import { currentTheme, type Theme } from "./theme";
@@ -123,6 +127,11 @@ export interface HostServices {
   readBytes(path: string): Promise<Uint8Array>;
   /** The address where the server serves a published file of the workspace. */
   preview(path: string): Promise<string>;
+  /**
+   * Publishes the pending changes, has the server render a published page,
+   * and writes the result at output, as the extension.
+   */
+  render(request: RenderRequest, output: string): Promise<{ path: string; size: number }>;
   /** The collections of files of the instance the person may read. */
   collections(): Promise<Collection[]>;
   collectionFiles(key: string): Promise<{ files: CollectionEntry[]; truncated: boolean }>;
@@ -179,6 +188,36 @@ function collectionKey(key: unknown): string {
   return key;
 }
 
+function optionalNumber(value: unknown, name: string): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) throw new ExtensionCallError("invalid_params", `${name} doit être un entier positif.`);
+  return value;
+}
+
+/** The rendering a frame asks for. The server checks the rest. */
+function renderRequest(method: string, params: Record<string, unknown>): RenderRequest {
+  const path = framePath(params.path);
+  if (method === "render.screenshot") {
+    return {
+      kind: "screenshot",
+      path,
+      width: optionalNumber(params.width, "width"),
+      height: optionalNumber(params.height, "height"),
+      full_page: params.full_page === true,
+    };
+  }
+  if (params.paper !== undefined && typeof params.paper !== "string") throw new ExtensionCallError("invalid_params", "paper doit être une chaîne.");
+  return { kind: "pdf", path, paper: params.paper as string | undefined, landscape: params.landscape === true };
+}
+
+/** Where a rendering is written: a PNG for a screenshot, a PDF for a print. */
+function renderOutput(method: string, output: unknown): string {
+  const path = framePath(output);
+  const suffix = method === "render.screenshot" ? ".png" : ".pdf";
+  if (!path.toLowerCase().endsWith(suffix)) throw new ExtensionCallError("invalid_params", `Le fichier produit doit finir par ${suffix}.`);
+  return path;
+}
+
 /** The capability a request of a frame needs. */
 export function requestCapability(method: string): string | null {
   switch (method) {
@@ -188,6 +227,9 @@ export function requestCapability(method: string): string | null {
       return "files.read";
     case "files.preview":
       return "preview";
+    case "render.screenshot":
+    case "render.pdf":
+      return "render";
     case "files.write":
       return "files.write";
     case "conversation.read":
@@ -444,6 +486,9 @@ export class ExtensionHost {
       }
       case "files.preview":
         return await this.#services.preview(framePath(params.path));
+      case "render.screenshot":
+      case "render.pdf":
+        return await this.#services.render(renderRequest(method, params), renderOutput(method, params.output));
       case "files.write": {
         if (typeof params.content !== "string") throw new ExtensionCallError("invalid_params", "Le contenu doit être une chaîne.");
         if (params.content.length > MAX_FILE_CHARS) throw new ExtensionCallError("too_large", "Ce contenu est trop grand.");

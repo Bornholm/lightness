@@ -18,6 +18,17 @@ import type {
   Workspace,
 } from "./types";
 
+/** A rendering of a published page of the workspace. */
+export interface RenderRequest {
+  kind: "screenshot" | "pdf";
+  path: string;
+  width?: number;
+  height?: number;
+  full_page?: boolean;
+  paper?: string;
+  landscape?: boolean;
+}
+
 export class ApiError extends Error {
   /** HTTP status, 0 when the request did not reach the server. */
   readonly status: number;
@@ -441,6 +452,15 @@ export class Api {
 
   async proposeCompaction(turnID: string, extension: string, upToSeq: number, summary: string): Promise<void> {
     await this.#json("POST", `${this.base}/turns/${turnID}/compaction`, { extension, up_to_seq: upToSeq, summary });
+  }
+
+  /**
+   * Has the server take a screenshot of a published page, or print it to
+   * PDF. Answers the bytes and their type.
+   */
+  async render(request: RenderRequest, signal?: AbortSignal): Promise<{ type: string; bytes: Uint8Array }> {
+    const response = await this.#send("POST", `${this.base}/render`, request, signal, true);
+    return { type: response.headers.get("Content-Type") ?? "", bytes: new Uint8Array(await response.arrayBuffer()) };
   }
 
   /** Asks for an address where the server serves the published files of the workspace. */

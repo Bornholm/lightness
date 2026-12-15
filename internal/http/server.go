@@ -54,8 +54,11 @@ type Options struct {
 	// the skills and the modules of the shell.
 	Definitions *definitions.Syncer
 	// ShellModules is the catalogue of WebAssembly modules of the shell.
-	ShellModules   *service.ShellModules
-	Previews       *service.Previews
+	ShellModules *service.ShellModules
+	Previews     *service.Previews
+	// Renders takes screenshots of published pages and prints them to
+	// PDF. Nil, or without a renderer, the route answers 503.
+	Renders        *service.Renders
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
 	// PersonalStorages serves the locations users keep for themselves.
@@ -124,6 +127,7 @@ func New(opts Options) (*Server, error) {
 	s.mountConversation()
 	s.mountExtensions()
 	s.mountPreview()
+	s.mountRender()
 	s.mountAPI()
 	s.mountAdmin()
 	s.mountUsers()
