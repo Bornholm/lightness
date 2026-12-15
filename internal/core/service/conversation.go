@@ -44,6 +44,9 @@ const (
 	// UnknownCommand means no command of the conversation has the name
 	// typed.
 	UnknownCommand TurnCode = "unknown_command"
+	// CommandSends means the command is typed in the conversation, not
+	// run apart.
+	CommandSends TurnCode = "command_sends"
 	// CommandFailed means the tool of a command of a plugin failed.
 	CommandFailed TurnCode = "command_failed"
 )
@@ -78,7 +81,9 @@ type Conversations struct {
 	// MCP servers. Remote and MCP may be nil.
 	ServerTools []ServerTool
 	Remote      RemoteTools
-	MCP         *MCP
+	// Audit records the calls of the commands of the plugins. May be nil.
+	Audit port.AuditStore
+	MCP   *MCP
 	// Modules is the catalogue of WebAssembly modules added to the shell
 	// as commands. It may be nil.
 	Modules *ShellModules
@@ -273,20 +278,6 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		return nil, nil, err
 	}
 
-	typed := ""
-
-	if command {
-		if len(content) > maxUserMessageBytes {
-			return nil, nil, errors.Wrap(port.ErrInvalid, "message")
-		}
-
-		typed = strings.TrimSpace(content)
-
-		if content, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
-			return nil, nil, err
-		}
-	}
-
 	if strings.TrimSpace(content) == "" || len(content) > maxUserMessageBytes {
 		return nil, nil, errors.Wrap(port.ErrInvalid, "message")
 	}
@@ -298,6 +289,26 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, workspace.ModelID, Restriction(workspace))
 	if err != nil {
 		return nil, nil, err
+	}
+
+	typed := ""
+
+	if command {
+		typed = strings.TrimSpace(content)
+
+		// A command of a plugin runs its tool here: everything that would
+		// refuse the turn is checked before.
+		if err := c.idle(ctx, workspace.ID); err != nil {
+			return nil, nil, err
+		}
+
+		if content, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
+			return nil, nil, err
+		}
+
+		if len(content) > maxUserMessageBytes {
+			return nil, nil, errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + strings.TrimPrefix(strings.Fields(typed)[0], "/") + " a rendu un texte trop long pour un message."})
+		}
 	}
 
 	now := c.now()

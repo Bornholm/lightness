@@ -108,4 +108,14 @@ func TestCheckCommand(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+
+	input["required"] = []any{"text", "n"}
+	for name, command := range map[string]Command{
+		"another required": {Name: "count", Description: "x", Argument: "text"},
+		"no argument":      {Name: "count", Description: "x"},
+	} {
+		if CheckCommand(command, input) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 }

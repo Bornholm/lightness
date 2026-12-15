@@ -297,6 +297,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		CommandTaken: sandbox.CommandTaken,
 		BaseCommands: sandbox.Commands,
 		Modules:      modules,
+		Audit:        store,
 	}
 
 	// An MCP server cannot take the name of a command of the shell, nor

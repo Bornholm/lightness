@@ -160,6 +160,15 @@ func CheckCommand(command Command, input map[string]any) error {
 		return errors.Errorf("command %q: the hint holds 80 characters at most", command.Name)
 	}
 
+	// The command fills one property at most: the tool may not require
+	// another.
+	required, _ := input["required"].([]any)
+	for _, name := range required {
+		if name != command.Argument {
+			return errors.Errorf("command %q: the input schema requires %v, which the command cannot give", command.Name, name)
+		}
+	}
+
 	if command.Argument == "" {
 		return nil
 	}

@@ -79,8 +79,23 @@ func TestPluginCommands(t *testing.T) {
 		t.Errorf("/wordcount reached the model: %d requests", calls)
 	}
 
+	// The call is in the audit log.
+	entries, err := a.Store.ListAudit(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	audited := false
+	for _, entry := range entries {
+		audited = audited || (entry.Action == "command.run" && entry.Target == "/wordcount text.word_count" && entry.Status == "ok" && entry.CorrelationID != "")
+	}
+
+	if !audited {
+		t.Errorf("no audit entry for /wordcount: %+v", entries)
+	}
+
 	// A command that sends is not run apart.
-	if status, _ := run("textstats", "un deux"); status != http.StatusNotFound {
+	if status, _ := run("textstats", "un deux"); status != http.StatusUnprocessableEntity {
 		t.Errorf("/textstats ran apart: %d", status)
 	}
 
@@ -105,5 +120,25 @@ func TestPluginCommands(t *testing.T) {
 		t.Errorf("the message of /textstats: %+v", started.Message)
 	}
 
+	// While a turn is open, neither kind of command runs its tool.
+	if status, _ := run("wordcount", "un"); status != http.StatusConflict {
+		t.Errorf("/wordcount during a turn answered %d", status)
+	}
+
+	if status, _ := a.client.Raw(http.MethodPost, "/api/workspaces/"+a.ws+"/turns", map[string]any{"content": "/textstats un", "holder": "tab", "command": true}); status != http.StatusConflict {
+		t.Errorf("/textstats during a turn answered %d", status)
+	}
+
 	a.step(started.Turn.ID)
+
+	// A command of the workspace with the same name hides the plugin's.
+	a.publish(map[string]string{"commands/wordcount.md": "Compte les mots de : $ARGUMENTS\n"})
+
+	if got := listed(); got != "workspace:wordcount:true plugin:textstats:true" {
+		t.Fatalf("the commands with one hidden: %s", got)
+	}
+
+	if status, _ := run("wordcount", "un"); status != http.StatusUnprocessableEntity {
+		t.Errorf("a hidden command of a plugin answered %d", status)
+	}
 }

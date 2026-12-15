@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -253,7 +254,7 @@ func (c *Conversations) pluginCommands(principal *Principal, workspace *model.Wo
 }
 
 // runPluginCommand calls the tool of a command with what was typed, and
-// returns its text.
+// returns its text. The call goes in the audit log, as a call of the agent.
 func (c *Conversations) runPluginCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, entry CommandEntry, args string) (string, error) {
 	arguments := map[string]any{}
 	if argument := entry.remote.Command.Argument; argument != "" {
@@ -266,15 +267,24 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 	}
 
 	correlation := uuid.NewString()
+	started := c.now()
 
 	result, err := c.callRemote(ctx, *entry.remote, raw, correlation, principal, workspace)
+
+	c.auditCommand(ctx, principal, workspace, entry, correlation, started, err)
+
 	if err != nil {
 		var failure *RemoteFailure
 
 		detail := "le plugin est indisponible."
 
-		if errors.As(err, &failure) && failure.Detail != "" && (failure.Kind == RemoteFailed || failure.Kind == RemoteInvalid) {
+		switch {
+		case errors.As(err, &failure) && failure.Detail != "" && (failure.Kind == RemoteFailed || failure.Kind == RemoteInvalid):
 			detail = failure.Detail
+		case errors.As(err, &failure) && failure.Reached() && entry.remote.External():
+			detail = "l'outil a pu agir avant de s'interrompre. Vérifiez avant de relancer."
+		case errors.As(err, &failure) && failure.Reached():
+			detail = "l'outil s'est interrompu."
 		}
 
 		slog.WarnContext(ctx, "plugin command failed", slog.String("command", entry.Name), slog.String("correlation", correlation), slog.String("error", err.Error()))
@@ -283,6 +293,17 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 	}
 
 	text := strings.TrimSpace(result.Content)
+
+	// A command carries text only: the files the tool made are named.
+	if len(result.Files) > 0 {
+		names := make([]string, 0, len(result.Files))
+		for _, file := range result.Files {
+			names = append(names, file.Name)
+		}
+
+		text = strings.TrimSpace(text + "\n\n(L'outil a produit des fichiers qu'une commande ne transmet pas : " + strings.Join(names, ", ") + ".)")
+	}
+
 	if text == "" {
 		return "", errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " n'a rien répondu."})
 	}
@@ -290,8 +311,26 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 	return text, nil
 }
 
+func (c *Conversations) auditCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, entry CommandEntry, correlation string, started time.Time, err error) {
+	if c.Audit == nil {
+		return
+	}
+
+	status := "ok"
+	if err != nil {
+		status = "failed"
+	}
+
+	if err := c.Audit.AppendAudit(ctx, &model.AuditEntry{
+		Actor: principal.User.ID, WorkspaceID: workspace.ID, Action: "command.run", Target: "/" + entry.Name + " " + entry.remote.Name,
+		Decision: "allowed", Status: status, CorrelationID: correlation, StartedAt: started, DurationMs: c.now().Sub(started).Milliseconds(),
+	}); err != nil {
+		slog.WarnContext(ctx, "could not audit a command", slog.String("error", err.Error()))
+	}
+}
+
 // RunCommand runs a command of a plugin whose answer is for the user only,
-// and returns that answer.
+// and returns that answer. Like a turn, it waits for the open turn to end.
 func (c *Conversations) RunCommand(ctx context.Context, principal *Principal, workspaceID, name, args string) (string, error) {
 	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
 	if err != nil {
@@ -302,10 +341,31 @@ func (c *Conversations) RunCommand(ctx context.Context, principal *Principal, wo
 		return "", errors.Wrap(port.ErrInvalid, "arguments")
 	}
 
-	for _, entry := range c.pluginCommands(principal, workspace, map[string]bool{}) {
-		if entry.Name == name && !entry.Sends {
-			return c.runPluginCommand(ctx, principal, workspace, entry, args)
+	manifest, err := c.Workspaces.Manifest(ctx, workspace)
+	if err != nil {
+		return "", err
+	}
+
+	entries, err := c.chatCommands(ctx, principal, workspace, manifest)
+	if err != nil {
+		return "", err
+	}
+
+	for _, entry := range entries {
+		switch {
+		case entry.Name != name:
+			continue
+		case entry.Source != CommandSourcePlugin:
+			return "", errors.WithStack(&TurnError{Code: CommandSends, Message: "/" + name + " ne vient pas d'un plugin : tapez-la dans la conversation."})
+		case entry.Sends:
+			return "", errors.WithStack(&TurnError{Code: CommandSends, Message: "/" + name + " envoie un message à l'agent : tapez-la dans la conversation."})
 		}
+
+		if err := c.idle(ctx, workspace.ID); err != nil {
+			return "", err
+		}
+
+		return c.runPluginCommand(ctx, principal, workspace, entry, args)
 	}
 
 	return "", errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Commande inconnue : /" + name + "."})

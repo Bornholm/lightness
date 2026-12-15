@@ -276,10 +276,10 @@ plugin.Tool{
 | `Name` | What the user types after `/`: lower case letters, digits, `-` and `_`, starting with a letter. `help`, `compact` and `reset` belong to the server. |
 | `Description` | What the command does, for the user, 300 characters at most. |
 | `Hint` | What to type after the name, 80 characters at most. |
-| `Argument` | The property of `Input`, of type string, that receives the text typed. Empty when the tool takes no argument. |
+| `Argument` | The property of `Input`, of type string, that receives the text typed. Empty when the tool takes no argument. The schema may require no other property. |
 | `Prompt` | `true`: the text the tool returns is sent to the agent as the user's message. `false`: it is shown to the user, and the agent sees nothing. |
 
-The command is offered to the roles whose policy allows its tool in the `server_tools_agent` family. A tool with the `transmit` or `modify_external` effect needs an approved destination, as for the agent. Typing the command is the confirmation. A command of the workspace or of the directory of definitions with the same name comes first. The field is an addition to version 1 of the contract: a plugin built with an earlier SDK still works, without commands. `plugins/examples/wordcount` declares one command of each kind.
+The command is offered to the roles whose policy allows its tool in the `server_tools_agent` family. A tool with the `transmit` or `modify_external` effect needs an approved destination, as for the agent. Typing the command is the confirmation, and the audit log records each call as `command.run`. A command runs only when no turn is open. It carries text only: the server names the files the tool returns and drops them. A command of the workspace or of the directory of definitions with the same name comes first. The field is an addition to version 1 of the contract: a plugin built with an earlier SDK still works, without commands. When two plugins declare the same command, the first tool in alphabetical order keeps it. `plugins/examples/wordcount` declares one command of each kind.
 
 ### Declared effects
 
