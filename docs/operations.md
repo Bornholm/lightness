@@ -406,6 +406,7 @@ collections/<key>/...           files the extensions read, as they are
 collections/<key>.yaml          name, description, kind (optional)
 extensions/<id>.zip             the package of a Web extension
 extensions/<id>.yaml            enabled (optional)
+commands/<name>.md              a command of the conversation
 ```
 
 The name of a directory is the key of the definition, the one the policies name: lower case letters, digits, `-` and `_`. Files beside the definitions, a README for one, are left alone.
@@ -453,6 +454,23 @@ Without this file, the extension waits on `/admin/extensions` for an administrat
 An extension an administrator disabled stays disabled, whatever the directory says and whatever a new version asks for. Removing its package from the directory deletes the extension and this decision with it: a package that comes back is a new extension. The policy of each role still decides who uses an extension, family `extensions`.
 
 An extension of the directory is replaced and removed there. The form of `/admin/extensions` still installs the others. `lightness definitions export` does not write the extensions: keep their packages.
+
+### Commands
+
+A command is a text the user sends by typing its name after `/` in the conversation: `/review rapport.md`. The agent receives the text of the file, with the arguments in place of `$ARGUMENTS`, or after the text when it has no such place. The conversation shows what was typed, and the text sent on demand.
+
+```markdown
+---
+description: Relit un fichier et liste les fautes.
+argument-hint: <fichier>
+---
+
+Relis $ARGUMENTS. Liste les fautes d'orthographe et de grammaire, ligne par ligne, sans corriger le fichier.
+```
+
+The front matter is optional. Without `description`, the first line of the text stands for it. A file holds 16 KiB at most. The name of the file is the name of the command: lower case letters, digits, `-` and `_`, starting with a letter. `help`, `compact` and `reset` are the commands of the server, and a directory that names one of them is refused.
+
+A command arrives turned off. Turn it on, on `/admin/commands`, and it is offered in every workspace. A workspace can hold its own commands in the same form, `commands/<name>.md` among its files: they come first, and a command of the workspace hides the one of the directory with the same name.
 
 ### Collections
 

@@ -313,7 +313,17 @@ export function Messages() {
           if (m.role === "user")
             item = (
               <article key={m.id} class="msg msg-user" aria-label="Votre message">
-                <p>{m.content}</p>
+                {m.command ? (
+                  <>
+                    <p class="msg-command">{m.command}</p>
+                    <details class="msg-expanded">
+                      <summary>Texte envoyé à l'agent</summary>
+                      <p>{m.content}</p>
+                    </details>
+                  </>
+                ) : (
+                  <p>{m.content}</p>
+                )}
               </article>
             );
           else if (m.role === "assistant") item = <AssistantMessage key={m.id} message={m} results={results} turn={lastTurn} runningCall={c.runningCall} />;

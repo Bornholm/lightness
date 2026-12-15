@@ -19,6 +19,7 @@ var definitionPages = map[model.DefinitionKind]string{
 	model.DefinitionModule:     shellModulesPage,
 	model.DefinitionCollection: collectionsPage,
 	model.DefinitionExtension:  extensionsPage,
+	model.DefinitionCommand:    "/admin/commands",
 }
 
 func (s *Server) mountDefinitions() {

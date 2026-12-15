@@ -77,4 +77,10 @@ type ConversationStore interface {
 	// PublishSkill stores a new version, with the next number.
 	PublishSkill(ctx context.Context, skill *model.Skill) error
 	DeleteSkill(ctx context.Context, key string) error
+	// ListChatCommands returns the commands of the conversation of the
+	// directory of definitions.
+	ListChatCommands(ctx context.Context) ([]model.ChatCommand, error)
+	// PublishChatCommand creates or replaces a command.
+	PublishChatCommand(ctx context.Context, command *model.ChatCommand) error
+	DeleteChatCommand(ctx context.Context, key string) error
 }

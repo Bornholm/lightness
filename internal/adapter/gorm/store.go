@@ -90,6 +90,7 @@ var models = []any{
 	&model.Compaction{},
 	&model.AgentState{},
 	&model.Skill{},
+	&model.ChatCommand{},
 	&model.Interaction{},
 	&model.Invocation{},
 	&model.Extension{},

@@ -530,6 +530,50 @@ templ Skills(d SkillsData) {
 	}
 }
 
+type CommandsData struct {
+	Page
+	Commands    []model.ChatCommand
+	States      map[string]DefinitionState
+	Definitions DefinitionsBanner
+	FlashKind   string
+	Flash       string
+}
+
+templ Commands(d CommandsData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Commandes de la conversation</h1>
+			@definitionsNote(d.Definitions, "Les commandes")
+			<p class="hint">Une commande activée se propose dans tous les workspaces quand on tape « / ». Son texte part vers l'agent, avec les arguments à la place de <code>$ARGUMENTS</code>. Une commande du workspace, <code>commands/&lt;nom&gt;.md</code>, passe avant celle de même nom.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		for _, command := range d.Commands {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2><code>{ "/" + command.Key }</code></h2>
+						if command.ArgumentHint != "" {
+							<span class="muted">Arguments : { command.ArgumentHint }</span>
+						}
+					</div>
+					@definitionTag(d.States[command.Key])
+				</div>
+				<p>{ command.Description }</p>
+				<details>
+					<summary>Texte envoyé à l'agent</summary>
+					<pre class="mono" style="white-space: pre-wrap; margin-top: 12px">{ command.Content }</pre>
+				</details>
+				<div class="row">
+					@definitionActions(d.Page, "command", command.Key, "/"+command.Key, d.States[command.Key])
+				</div>
+			</section>
+		}
+		if len(d.Commands) == 0 {
+			<p class="muted">Aucune commande n'est définie. Elles viennent du dossier des définitions, <code>commands/&lt;nom&gt;.md</code>.</p>
+		}
+	}
+}
+
 // CollectionView is a collection as the administration lists it.
 type CollectionView struct {
 	Key         string

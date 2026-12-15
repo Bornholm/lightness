@@ -78,3 +78,12 @@ export function mergeCommands(...lists: ChatCommand[][]): ChatCommand[] {
   }
   return out;
 }
+
+/** What the files commands/<name>.md of a manifest are, to see them change. */
+export function commandFiles(manifest: Record<string, { sha256?: string }>): string {
+  return Object.keys(manifest)
+    .filter((path) => path.startsWith("commands/") && path.endsWith(".md"))
+    .sort()
+    .map((path) => `${path}:${manifest[path]?.sha256 ?? ""}`)
+    .join("\n");
+}

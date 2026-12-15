@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createWorkspace, send, session, signIn } from "./helpers";
+import { createWorkspace, saveStatus, send, session, signIn } from "./helpers";
 
 async function turnDone(page: Page, id: string) {
   await expect.poll(async () => (await session(page, id)).turn?.status ?? "done").toBe("done");
@@ -53,4 +53,30 @@ test("the commands of the conversation: suggestions, /help, /reset, /compact", a
   await expect(page.getByRole("log", { name: "Conversation" }).getByRole("note")).toHaveCount(2);
   const state = await session(page, id);
   expect(state.marks.map((m: { kind: string }) => m.kind)).toEqual(["compact", "reset"]);
+});
+
+test("a command of the workspace: a file commands/<name>.md becomes a message", async ({ page }) => {
+  await signIn(page);
+  const id = await createWorkspace(page, { name: `Commande du workspace ${Date.now()}` });
+
+  // Written from the terminal: the composer offers it once saved.
+  const terminal = page.getByRole("textbox", { name: /Commande/ });
+  await terminal.fill("mkdir -p commands && printf '%s\\n' '---' 'description: Résume un fichier' 'argument-hint: <fichier>' '---' 'Résume $ARGUMENTS en trois lignes.' > commands/resume.md");
+  await terminal.press("Enter");
+  await expect(saveStatus(page)).toHaveText(/Enregistré · révision 2/);
+
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.fill("/resu");
+  await expect(page.getByRole("listbox", { name: "Commandes" }).getByRole("option")).toHaveText([/\/resume <fichier>\s*Résume un fichier/]);
+  await box.press("Tab");
+  await box.pressSequentially("notes.md");
+  await box.press("Enter");
+
+  const log = page.getByRole("log", { name: "Conversation" });
+  const mine = log.getByLabel("Votre message").last();
+  await expect(mine.locator(".msg-command")).toHaveText("/resume notes.md");
+  await mine.getByText("Texte envoyé à l'agent").click();
+  await expect(mine).toContainText("Résume notes.md en trois lignes.");
+  await expect(log).toContainText("Vous avez dit : Résume notes.md en trois lignes.");
+  await expect.poll(async () => (await session(page, id)).turn?.status ?? "done").toBe("done");
 });

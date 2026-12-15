@@ -90,6 +90,9 @@ type Message struct {
 	TurnID      string `gorm:"index"`
 	Role        string `gorm:"not null"`
 	Content     string
+	// Command is what the user typed, "/name arguments", when the
+	// message is a command: Content is then the text it became.
+	Command string
 	// ToolCalls is set on assistant messages.
 	ToolCalls []ToolCallRecord `gorm:"serializer:json"`
 	// ToolCallID, ToolName and ToolStatus are set on tool messages.
@@ -146,6 +149,17 @@ type AgentState struct {
 	Reads       map[string]string `gorm:"serializer:json"`
 	Dir         string
 	UpdatedAt   time.Time
+}
+
+// ChatCommand is a command of the conversation the directory of definitions
+// holds: its content, with the arguments in place of $ARGUMENTS, is the
+// message the agent receives.
+type ChatCommand struct {
+	Key          string `gorm:"primaryKey"`
+	Description  string
+	ArgumentHint string
+	Content      string
+	PublishedAt  time.Time
 }
 
 // Skill is one immutable version of an administered skill.

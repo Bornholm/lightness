@@ -15,6 +15,9 @@ const (
 	// DefinitionExtension is a Web extension. Like a module, it holds its
 	// own state: pending, approved or disabled.
 	DefinitionExtension DefinitionKind = "extension"
+	// DefinitionCommand is a command of the conversation: a text sent to
+	// the agent when the user types its name after "/".
+	DefinitionCommand DefinitionKind = "command"
 )
 
 // Definition records one definition that came from the definitions directory:

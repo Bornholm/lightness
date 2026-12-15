@@ -15,7 +15,7 @@ import type { ToolOutcome } from "./tools";
 import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Turn } from "./types";
 
 export interface TurnApi {
-  startTurn(content: string, holder: string): Promise<{ turn: Turn; message: Message }>;
+  startTurn(content: string, holder: string, command?: boolean): Promise<{ turn: Turn; message: Message }>;
   step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<{ turn: Turn | null }>;
   postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome>;
   invokeTool(turnID: string, callID: string, signal?: AbortSignal, confirmed?: boolean): Promise<CallOutcome>;
@@ -129,12 +129,13 @@ export class TurnRunner {
    * Runs a whole turn. Errors of the server are thrown as they come: the
    * caller tells the user. A stop ends it quietly.
    */
-  async send(content: string): Promise<void> {
+  /** Opens a turn. A command, "/name arguments", becomes its text on the server. */
+  async send(content: string, command = false): Promise<void> {
     const { api } = this.#deps;
     this.#stopped = false;
     this.#committedAtStart = this.#deps.publisher.committed;
 
-    const started = await api.startTurn(content, this.#deps.holder);
+    const started = await api.startTurn(content, this.#deps.holder, command);
     this.#view.message(started.message);
     this.#setTurn(started.turn);
 

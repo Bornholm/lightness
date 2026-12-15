@@ -185,6 +185,9 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .command-description { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-mark { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--muted); font-size: 12px; }
 .conv-mark::before, .conv-mark::after { content: ""; flex: 1; border-top: 1px dashed var(--line-strong); }
+.msg-command { font-family: var(--mono); font-weight: 600; }
+.msg-expanded summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.msg-expanded p { white-space: pre-wrap; margin-top: 4px; }
 .command-help { flex: 1 1 100%; display: grid; gap: 4px; margin: 4px 0 0; }
 .command-help > div { display: flex; gap: 12px; }
 .command-help dt { flex: none; font-family: var(--mono); font-weight: 600; }

@@ -394,7 +394,7 @@ func runDefinitions(ctx context.Context, conf *config.Config, apply bool) error 
 			return errProblems
 		}
 
-		fmt.Fprintf(os.Stdout, "Définitions valides : %d modèles de workspace, %d skills, %d modules, %d collections, %d extensions.\n", len(tree.Templates), len(tree.Skills), len(tree.Modules), len(tree.Collections), len(tree.Extensions))
+		fmt.Fprintf(os.Stdout, "Définitions valides : %d modèles de workspace, %d skills, %d modules, %d collections, %d extensions, %d commandes.\n", len(tree.Templates), len(tree.Skills), len(tree.Modules), len(tree.Collections), len(tree.Extensions), len(tree.Commands))
 
 		return nil
 	}

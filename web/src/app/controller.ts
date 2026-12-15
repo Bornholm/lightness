@@ -14,7 +14,7 @@ import { Shell } from "../lib/shell";
 import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
 import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
 import type { CatalogEntry, ExtensionInfo, Interaction, Mark, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
-import { BUILTIN, mergeCommands, type ChatCommand, type Invocation } from "../lib/commands";
+import { BUILTIN, commandFiles, mergeCommands, type ChatCommand, type Invocation } from "../lib/commands";
 
 export interface Notice {
   kind: "info" | "ok" | "warn" | "danger";
@@ -114,6 +114,8 @@ export class Controller {
   marks: Mark[] = [];
   /** A command of the conversation is running. */
   commanding = false;
+  /** The commands of the conversation the server expands. */
+  serverCommands: ChatCommand[] = [];
   turn: Turn | null = null;
   draft: string | null = null;
   runningCall: string | null = null;
@@ -235,6 +237,7 @@ export class Controller {
       this.sandbox = session.sandbox ?? {};
       this.messages = session.messages ?? [];
       this.marks = session.marks ?? [];
+      this.serverCommands = session.commands ?? [];
       this.turn = session.turn;
       this.extensions = session.extensions ?? [];
       this.interactions = session.interactions ?? [];
@@ -276,7 +279,11 @@ export class Controller {
         { manifest: session.manifest ?? {}, revision: session.workspace.revision, epoch: lease.epoch, writer: lease.writer },
       );
       this.publisher.rememberAgentState(reads, session.state?.cwd ?? "");
-      this.publisher.subscribe(() => this.emit());
+      this.publisher.subscribe(() => {
+        this.#watchCommands();
+        this.emit();
+      });
+      this.#commandFiles = commandFiles(this.publisher.manifest);
 
       this.shell = new Shell(worker as any, this.publisher, reads, snapshot.cwd);
       this.shell.subscribe(() => this.emit());
@@ -409,15 +416,18 @@ export class Controller {
     this.emit();
   }
 
-  /** Sends a message and runs the turn it opens. False when it was refused. */
-  async send(content: string): Promise<boolean> {
+  /**
+   * Sends a message and runs the turn it opens. False when it was refused.
+   * A command is sent as typed, "/name arguments": the server expands it.
+   */
+  async send(content: string, command = false): Promise<boolean> {
     if (!this.#runner || this.sending || !content.trim()) return false;
     this.sending = true;
     this.notice = null;
     this.emit();
     const before = this.messages.length;
     try {
-      await this.#runner.send(content);
+      await this.#runner.send(content, command);
     } catch (err) {
       this.#show(err);
       if (this.turn && this.turn.status === "running" && err instanceof ApiError) {
@@ -433,9 +443,25 @@ export class Controller {
     return accepted;
   }
 
+  #commandFiles = "";
+
+  /** Lists the commands again when a file commands/<name>.md changed. */
+  #watchCommands() {
+    const files = commandFiles(this.publisher.manifest);
+    if (files === this.#commandFiles) return;
+    this.#commandFiles = files;
+    this.api.commands().then(
+      (commands) => {
+        this.serverCommands = commands;
+        this.emit();
+      },
+      () => {},
+    );
+  }
+
   /** The commands of the conversation: the built-in ones first. */
   get commands(): ChatCommand[] {
-    return mergeCommands(BUILTIN);
+    return mergeCommands(BUILTIN, this.serverCommands);
   }
 
   /**
@@ -448,6 +474,10 @@ export class Controller {
       this.notice = { kind: "warn", text: `Commande inconnue : /${invocation.name}. /help liste les commandes ; commencez par « // » pour envoyer le texte tel quel.` };
       this.emit();
       return false;
+    }
+    if (command.source === "workspace" || command.source === "definition") {
+      // A turn like a message: the server expands it and says so.
+      return this.send(`/${invocation.name}${invocation.args ? " " + invocation.args : ""}`, true);
     }
     if (command.name === "help") {
       this.notice = { kind: "info", text: "Les commandes de la conversation :", commands: this.commands };

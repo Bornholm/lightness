@@ -1,6 +1,7 @@
 // Client of the workspace API. Every request that writes carries the CSRF
 // token; every error comes back as an ApiError holding the server's message.
 
+import type { ChatCommand } from "./commands";
 import { readSSE } from "./sse";
 import type {
   ApiErrorBody,
@@ -202,6 +203,11 @@ export class Api {
     return (await this.#json<{ workspace: Workspace }>("PATCH", this.base, patch)).workspace;
   }
 
+  /** The commands of the conversation the server expands. */
+  async commands(): Promise<ChatCommand[]> {
+    return (await this.#json<{ commands: ChatCommand[] }>("GET", `${this.base}/commands`)).commands ?? [];
+  }
+
   /** /reset: the agent forgets the conversation. */
   async reset(): Promise<Mark> {
     return (await this.#json<{ mark: Mark }>("POST", `${this.base}/reset`, {})).mark;
@@ -212,8 +218,8 @@ export class Api {
     return (await this.#json<{ mark: Mark }>("POST", `${this.base}/compact`, {})).mark;
   }
 
-  startTurn(content: string, holder: string): Promise<{ turn: Turn; message: Message }> {
-    return this.#json("POST", `${this.base}/turns`, { content, holder });
+  startTurn(content: string, holder: string, command = false): Promise<{ turn: Turn; message: Message }> {
+    return this.#json("POST", `${this.base}/turns`, command ? { content, holder, command } : { content, holder });
   }
 
   /**

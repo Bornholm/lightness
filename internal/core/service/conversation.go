@@ -41,6 +41,9 @@ const (
 	// NothingToDo means a command of the conversation has nothing to act
 	// on: nothing to forget, nothing to summarize.
 	NothingToDo TurnCode = "nothing_to_do"
+	// UnknownCommand means no command of the conversation has the name
+	// typed.
+	UnknownCommand TurnCode = "unknown_command"
 )
 
 // TurnError is a refused operation on a turn.
@@ -130,6 +133,8 @@ type SessionView struct {
 	Connections []MCPConnectionNeeded `json:"mcp_connections"`
 	// Marks are where the user reset or compacted the conversation.
 	Marks []Mark `json:"-"`
+	// Commands are the commands of the conversation the server expands.
+	Commands []CommandEntry `json:"-"`
 }
 
 // Session returns the state of a workspace for a tab that opens it. A turn
@@ -241,6 +246,10 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
+	if view.Commands, err = c.chatCommands(ctx, workspace, manifest); err != nil {
+		return nil, err
+	}
+
 	if view.Models, err = c.LLM.Catalog(ctx, principal, Restriction(workspace)); err != nil {
 		return nil, err
 	}
@@ -253,11 +262,27 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 }
 
 // StartTurn opens a turn with the user's message. The model is the one
-// selected in the workspace, checked now: the turn keeps it to its end.
-func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, workspaceID, holder, content string) (*model.Turn, *model.Message, error) {
+// selected in the workspace, checked now: the turn keeps it to its end. A
+// command, "/name arguments", becomes the text it stands for; the message
+// keeps what was typed.
+func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, workspaceID, holder, content string, command bool) (*model.Turn, *model.Message, error) {
 	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	typed := ""
+
+	if command {
+		if len(content) > maxUserMessageBytes {
+			return nil, nil, errors.Wrap(port.ErrInvalid, "message")
+		}
+
+		typed = strings.TrimSpace(content)
+
+		if content, err = c.expandCommand(ctx, workspace, typed); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	if strings.TrimSpace(content) == "" || len(content) > maxUserMessageBytes {
@@ -278,7 +303,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		WorkspaceID: workspace.ID, Status: model.TurnRunning, ModelID: resolved.Model.ID, ProviderID: resolved.Provider.ID,
 		Holder: holder, StartedAt: now,
 	}
-	message := &model.Message{Role: model.RoleUser, Content: content, CreatedAt: now}
+	message := &model.Message{Role: model.RoleUser, Content: content, Command: typed, CreatedAt: now}
 
 	err = c.Store.CreateTurn(ctx, turn, message)
 	if errors.Is(err, port.ErrConflict) {

@@ -17,6 +17,7 @@ func (s *Server) mountConversation() {
 	s.mux.Handle("PUT /api/workspaces/{id}/agent-state", s.Authenticated(s.handleAgentState))
 	s.mux.Handle("POST /api/workspaces/{id}/turns", s.Authenticated(s.handleTurnStart))
 	s.mux.Handle("POST /api/workspaces/{id}/reset", s.Authenticated(s.handleReset))
+	s.mux.Handle("GET /api/workspaces/{id}/commands", s.Authenticated(s.handleCommandList))
 	s.mux.Handle("POST /api/workspaces/{id}/compact", s.Authenticated(s.handleCompact))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/steps", s.Authenticated(s.handleTurnStep))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-results", s.Authenticated(s.handleToolResult))
@@ -31,6 +32,7 @@ type messageJSON struct {
 	TurnID     string                 `json:"turn_id"`
 	Role       string                 `json:"role"`
 	Content    string                 `json:"content"`
+	Command    string                 `json:"command,omitempty"`
 	ToolCalls  []model.ToolCallRecord `json:"tool_calls,omitempty"`
 	ToolCallID string                 `json:"tool_call_id,omitempty"`
 	ToolName   string                 `json:"tool_name,omitempty"`
@@ -40,7 +42,7 @@ type messageJSON struct {
 
 func toMessageJSON(m *model.Message) messageJSON {
 	return messageJSON{
-		ID: m.ID, Seq: m.Seq, TurnID: m.TurnID, Role: m.Role, Content: m.Content, ToolCalls: m.ToolCalls,
+		ID: m.ID, Seq: m.Seq, TurnID: m.TurnID, Role: m.Role, Content: m.Content, Command: m.Command, ToolCalls: m.ToolCalls,
 		ToolCallID: m.ToolCallID, ToolName: m.ToolName, ToolStatus: m.ToolStatus,
 		CreatedAt: m.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 	}
@@ -99,7 +101,17 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"shell_modules":   view.ShellModules,
 		"mcp_connections": view.Connections,
 		"marks":           toMarksJSON(view.Marks),
+		"commands":        commandsJSON(view.Commands),
 	})
+}
+
+// commandsJSON is never null, for the tab.
+func commandsJSON(commands []service.CommandEntry) []service.CommandEntry {
+	if commands == nil {
+		return []service.CommandEntry{}
+	}
+
+	return commands
 }
 
 type markJSON struct {
@@ -119,6 +131,18 @@ func toMarksJSON(marks []service.Mark) []markJSON {
 	}
 
 	return out
+}
+
+// handleCommandList lists the commands the server expands.
+func (s *Server) handleCommandList(w http.ResponseWriter, r *http.Request) {
+	commands, err := s.Conversations.Commands(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, map[string]any{"commands": commandsJSON(commands)})
 }
 
 // handleReset makes the agent forget the conversation: /reset.
@@ -169,6 +193,8 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Content string `json:"content"`
 		Holder  string `json:"holder"`
+		// Command asks to read Content as "/name arguments".
+		Command bool `json:"command"`
 	}
 	if err := DecodeJSON(w, r, 1<<20, &req); err != nil {
 		s.WriteError(w, r, err)
@@ -176,7 +202,7 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	turn, message, err := s.Conversations.StartTurn(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.Holder, req.Content)
+	turn, message, err := s.Conversations.StartTurn(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.Holder, req.Content, req.Command)
 	if err != nil {
 		s.WriteError(w, r, err)
 

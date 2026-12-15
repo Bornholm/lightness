@@ -22,6 +22,9 @@ type Store interface {
 	ListSkills(ctx context.Context) ([]model.Skill, error)
 	PublishSkill(ctx context.Context, skill *model.Skill) error
 	DeleteSkill(ctx context.Context, key string) error
+
+	PublishChatCommand(ctx context.Context, command *model.ChatCommand) error
+	DeleteChatCommand(ctx context.Context, key string) error
 }
 
 // Syncer applies a directory of definitions to the database.
@@ -108,7 +111,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		return errors.WithStack(err)
 	}
 
-	before := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}}
+	before := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}, model.DefinitionCommand: {}}
 	for _, entry := range entries {
 		// A kind this version does not know is left alone.
 		if before[entry.Kind] != nil {
@@ -133,7 +136,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 
 	// What exists without coming from the directory was made by hand
 	// before: a definition of the same key takes it over, still in use.
-	legacy := map[model.DefinitionKind]map[string]bool{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}}
+	legacy := map[model.DefinitionKind]map[string]bool{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}, model.DefinitionCommand: {}}
 	for _, template := range templates {
 		legacy[model.DefinitionTemplate][template.Key] = true
 	}
@@ -162,7 +165,7 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 	}
 
 	now := outcome.At
-	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}}
+	seen := known{model.DefinitionTemplate: {}, model.DefinitionSkill: {}, model.DefinitionModule: {}, model.DefinitionCollection: {}, model.DefinitionExtension: {}, model.DefinitionCommand: {}}
 
 	// record notes a definition of the directory, and returns what to save
 	// once it is published: it is new, or its content changed. Nil when
@@ -314,6 +317,29 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 		}
 	}
 
+	for _, command := range tree.Commands {
+		entry, err := record(model.DefinitionCommand, command.Key, command.Digest)
+		if err != nil {
+			return err
+		}
+
+		if entry == nil {
+			continue
+		}
+
+		published := &model.ChatCommand{
+			Key: command.Key, Description: command.Description, ArgumentHint: command.ArgumentHint,
+			Content: command.Content, PublishedAt: now,
+		}
+		if err := s.Store.PublishChatCommand(ctx, published); err != nil {
+			return errors.WithStack(err)
+		}
+
+		if err := done(entry); err != nil {
+			return err
+		}
+	}
+
 	// What left the directory is removed. The workspaces made from a
 	// template keep their files, and a conversation keeps what it read.
 	for _, entry := range entries {
@@ -338,6 +364,8 @@ func (s *Syncer) apply(ctx context.Context, tree *Tree, outcome *model.Definitio
 			err = s.Modules.Delete(ctx, entry.Key)
 		case model.DefinitionExtension:
 			err = s.Extensions.Delete(ctx, entry.Key)
+		case model.DefinitionCommand:
+			err = s.Store.DeleteChatCommand(ctx, entry.Key)
 		}
 
 		if err != nil && !errors.Is(err, port.ErrNotFound) {

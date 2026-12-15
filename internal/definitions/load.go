@@ -12,6 +12,8 @@
 //	modules/<name>/<file>.wasm      the WebAssembly module
 //	collections/<key>/...           files the extensions read, as they are
 //	collections/<key>.yaml          name, description, kind
+//	extensions/<id>.zip             a Web extension, and <id>.yaml beside it
+//	commands/<name>.md              a command of the conversation
 package definitions
 
 import (
@@ -93,6 +95,7 @@ type Tree struct {
 	// Collections are described here and served from the directory.
 	Collections []Collection
 	Extensions  []Extension
+	Commands    []Command
 }
 
 // ModuleChecker tells whether a module can be installed.
@@ -181,6 +184,7 @@ func Load(root string, modules ModuleChecker, extensions ExtensionChecker) (*Tre
 	}
 
 	tree.Extensions = l.extensions()
+	tree.Commands = l.commands()
 
 	return tree, l.problems, nil
 }

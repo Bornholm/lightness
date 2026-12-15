@@ -1,3 +1,4 @@
+import type { ChatCommand } from "./commands";
 // Shapes of the JSON the server sends and receives. See internal/http.
 
 import type { ShellModule } from "./modules";
@@ -55,6 +56,8 @@ export interface Message {
   turn_id: string;
   role: "user" | "assistant" | "tool" | "system";
   content: string;
+  /** What the user typed, "/name arguments", when the message is a command. */
+  command?: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   tool_name?: string;
@@ -208,6 +211,8 @@ export interface Session {
   mcp_connections?: { server: string; label: string }[] | null;
   /** Where the user reset or compacted the conversation. */
   marks?: Mark[] | null;
+  /** The commands of the conversation the server expands. */
+  commands?: ChatCommand[] | null;
 }
 
 /** A /reset or a /compact, shown after the message after_seq. */

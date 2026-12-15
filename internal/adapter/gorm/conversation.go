@@ -431,4 +431,21 @@ func (s *Store) DeleteSkill(ctx context.Context, key string) error {
 	return translate(s.db.WithContext(ctx).Delete(&model.Skill{}, "key = ?", key).Error)
 }
 
+func (s *Store) ListChatCommands(ctx context.Context) ([]model.ChatCommand, error) {
+	var commands []model.ChatCommand
+	if err := s.db.WithContext(ctx).Order("key").Find(&commands).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return commands, nil
+}
+
+func (s *Store) PublishChatCommand(ctx context.Context, command *model.ChatCommand) error {
+	return translate(s.db.WithContext(ctx).Save(command).Error)
+}
+
+func (s *Store) DeleteChatCommand(ctx context.Context, key string) error {
+	return translate(s.db.WithContext(ctx).Delete(&model.ChatCommand{}, "key = ?", key).Error)
+}
+
 var _ port.ConversationStore = &Store{}

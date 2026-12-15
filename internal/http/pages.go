@@ -30,6 +30,7 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("POST /admin/templates/delete", s.Admin(s.handleTemplateDelete))
 
 	s.mux.Handle("GET /admin/skills", s.Admin(s.handleSkills))
+	s.mux.Handle("GET /admin/commands", s.Admin(s.handleCommands))
 	s.mux.Handle("POST /admin/skills/delete", s.Admin(s.handleSkillDelete))
 }
 
@@ -525,6 +526,27 @@ func (s *Server) knownTemplates(r *http.Request) ([]view.KnownResource, error) {
 	}
 
 	return known, nil
+}
+
+func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
+	commands, err := s.Conversations.Store.ListChatCommands(r.Context())
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	states, banner, err := s.definitionStates(r, model.DefinitionCommand)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	data := view.CommandsData{Page: s.Page(r, "Commandes de la conversation", "commands"), Commands: commands, States: states, Definitions: banner}
+	data.FlashKind, data.Flash = flash(r)
+
+	render(w, r, http.StatusOK, view.Commands(data))
 }
 
 func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
