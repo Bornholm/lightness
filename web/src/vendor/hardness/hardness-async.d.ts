@@ -1,11 +1,17 @@
 // Types of hardness-async.js.
 
-import type { ChangeSet, Config, Entry, ExecResult, Request, Response, Snapshot } from "./hardness.js";
+import type { ChangeSet, Config, Entry, ExecResult, OnOutput, Request, Response, Snapshot } from "./hardness.js";
 import type { Remote } from "./remote-commands.js";
 import type { Store } from "./stores.js";
 
 export { HardnessError, HardnessInterrupted } from "./hardness.js";
 export { deleteOPFSFiles, OPFSBusyError } from "./opfs.js";
+
+export interface WorkerCallOptions {
+  /** For an exec request: what the script prints, as it prints it. */
+  onOutput?: OnOutput | null;
+  signal?: AbortSignal | null;
+}
 
 export interface WorkerOptions {
   /** URL of hardness.wasm. Default: next to hardness-async.js. */
@@ -38,6 +44,11 @@ export interface WorkerOptions {
    */
   modules?: Record<string, { description?: string; source: string | URL | Uint8Array | ArrayBuffer | WebAssembly.Module }>;
   /**
+   * Files below those of the session, see BaseArchive. A source cannot be a
+   * Response here: give its URL. A restarted worker loads them again.
+   */
+  base?: { path: string; source: string | URL | Blob | Uint8Array | ArrayBuffer }[];
+  /**
    * Limits and policy of the session, see Config. A script that outlasts
    * timeout_ms by more than 5 seconds has the worker restarted.
    */
@@ -64,8 +75,15 @@ export declare class HardnessWorker {
   flush(): Promise<void>;
   /** True while a call waits for its answer. */
   readonly busy: boolean;
-  call(request: Request): Promise<Response>;
-  exec(script: string): Promise<ExecResult>;
+  /**
+   * Sends a request. Calls run one after the other. signal cancels this
+   * call: it rejects with the reason of the signal, and a call the worker
+   * is running stops as with interrupt(), the files coming back as the last
+   * completed call left them, while the calls after it still run.
+   */
+  call(request: Request, options?: WorkerCallOptions): Promise<Response>;
+  /** Runs a script. onOutput gets what it prints as it runs. */
+  exec(script: string, options?: WorkerCallOptions): Promise<ExecResult>;
   readFile(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array>;
   writeFile(path: string, content: string): Promise<Entry>;
