@@ -246,7 +246,9 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 // comment on its stream. A proxy gives up on an answer that stays silent
 // too long, 60 seconds for the nginx of Dokku, and a model may think longer
 // than that before its first word, or wait between two retries. The first
-// one opens the stream: a step that fails before keeps its HTTP status.
+// one opens the stream, and so does a notice of a retry of the provider: a
+// step that fails before either keeps its HTTP status, and one that fails
+// after them answers 200 with an error event.
 var StepHeartbeat = 15 * time.Second
 
 func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {

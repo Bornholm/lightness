@@ -58,7 +58,9 @@ func TestProviderFailures(t *testing.T) {
 	a.llm.Script(failures...)
 	calls := len(a.llm.Calls())
 
-	if out := a.step(a.start("Toujours là ?")); out.Turn.Status == "done" {
+	// The notices of the retries opened the stream: the failure comes as
+	// an error event of an answer in 200.
+	if out := a.step(a.start("Toujours là ?")); out.Status != http.StatusOK || out.Turn.Status == "done" || out.Error.Error.Code == "" {
 		t.Fatalf("a provider that never answers did not fail the turn: %+v", out)
 	}
 
@@ -226,5 +228,34 @@ func TestStepHeartbeat(t *testing.T) {
 	// A step refused at once keeps its status: no heartbeat came before.
 	if out := a.step("no-such-turn"); out.Status == http.StatusOK {
 		t.Errorf("a step of an unknown turn answered %d", out.Status)
+	}
+}
+
+// A step sent again while the first still runs waits for it, then finds
+// the turn as the first left it: the model is asked once.
+func TestConcurrentSteps(t *testing.T) {
+	a := newAgentApp(t, 8000)
+	a.llm.Script(testkit.Reply{Content: "Une seule fois.", Stall: 300 * time.Millisecond}, testkit.Reply{Content: "Deux fois !"})
+
+	turn := a.start("Bonjour")
+	calls := len(a.llm.Calls())
+
+	outs := make(chan stepOut, 2)
+	for range 2 {
+		go func() { outs <- a.step(turn) }()
+	}
+
+	first, second := <-outs, <-outs
+	if got := len(a.llm.Calls()) - calls; got != 1 {
+		t.Errorf("the model was asked %d times", got)
+	}
+
+	done := first
+	if done.Text == "" {
+		done, second = second, first
+	}
+
+	if done.Text != "Une seule fois." || second.Status != http.StatusConflict {
+		t.Errorf("the steps: %+v / %+v", done, second)
 	}
 }

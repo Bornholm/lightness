@@ -229,11 +229,13 @@ export class TurnRunner {
             }
           },
           onReasoning: (text) => {
+            activity.retry = undefined;
             // The end is what tells what the model does now.
             activity.reasoning = (activity.reasoning + text).slice(-MAX_REASONING_CHARS);
             this.#view.activity?.({ ...activity });
           },
           onToolProgress: (tool, chars) => {
+            activity.retry = undefined;
             activity.tool = tool;
             activity.toolChars = chars;
             this.#view.activity?.({ ...activity });
@@ -245,6 +247,12 @@ export class TurnRunner {
           },
           onInteraction: (interaction) => this.#view.interaction?.(interaction),
           onRetry: (notice) => {
+            // What came of the failed attempt goes: the next one starts over.
+            draft = "";
+            this.#view.draft("");
+            activity.reasoning = "";
+            activity.tool = "";
+            activity.toolChars = 0;
             activity.retry = retryText(notice);
             this.#view.activity?.({ ...activity });
           },

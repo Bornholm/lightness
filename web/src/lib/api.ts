@@ -23,12 +23,18 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly body: ApiErrorBody;
+  /**
+   * The server of lightness wrote the answer, an error of its own: a proxy
+   * did not stand in for it.
+   */
+  readonly fromServer: boolean;
 
-  constructor(status: number, body: ApiErrorBody) {
+  constructor(status: number, body: ApiErrorBody, fromServer = false) {
     super(body.message);
     this.status = status;
     this.code = body.code;
     this.body = body;
+    this.fromServer = fromServer;
   }
 
   /**
@@ -201,7 +207,9 @@ export class Api {
       try {
         return await this.#sendOnce(method, path, body, signal);
       } catch (err) {
-        const transient = err instanceof ApiError && (err.status === 0 || TRANSIENT.has(err.status));
+        // A 502 the server wrote itself is an answer, a provider that
+        // failed for good: only a proxy standing in for it is resent.
+        const transient = err instanceof ApiError && (err.status === 0 || (TRANSIENT.has(err.status) && !err.fromServer));
         if (!retry || !transient || attempt > RETRIES || signal?.aborted) throw err;
         const delay = retryBaseMs * 2 ** (attempt - 1) * (0.8 + Math.random() * 0.4);
         onRetry?.({
@@ -252,6 +260,7 @@ export class Api {
     return new ApiError(
       response.status,
       body ?? { code: response.status >= 500 ? "internal" : "http", message: `Le serveur a répondu ${response.status}.` },
+      body !== undefined,
     );
   }
 
@@ -322,56 +331,84 @@ export class Api {
   /**
    * Runs one step of a turn. Deltas and messages are handed over as they
    * arrive; an error event throws an ApiError, an abort throws the abort.
+   * A stream that breaks before the answer is saved is asked again: the
+   * server keeps nothing of a step it could not finish, and a step that
+   * still runs makes the next one wait for it.
    */
   async step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<StepOutcome> {
+    for (let attempt = 1; ; attempt++) {
+      const result = await this.#stepOnce(turnID, handlers, signal);
+      if (!(result instanceof ApiError)) return result;
+      if (attempt > RETRIES || signal?.aborted) throw result;
+      const delay = retryBaseMs * 2 ** (attempt - 1) * (0.8 + Math.random() * 0.4);
+      handlers.onRetry?.({ attempt, of: RETRIES, delayMs: delay, source: "server", reason: "la connexion a été coupée pendant la réponse" });
+      await sleep(delay, signal);
+    }
+  }
+
+  /** One attempt of step: the outcome, or the error of a cut the step may get past. */
+  async #stepOnce(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<StepOutcome | ApiError> {
     // A step cut before its first event saved nothing: the turn takes it
     // again, and refuses it once its answer is saved.
     const response = await this.#send("POST", `${this.base}/turns/${turnID}/steps`, null, signal, true, handlers.onRetry);
-    if (!response.body) throw new ApiError(0, NETWORK);
+    const cut = new ApiError(0, { code: "network", message: "Le flux de réponse a été coupé avant la fin." });
+    if (!response.body) return cut;
 
     let outcome: StepOutcome | null = null;
     let failure: ApiError | null = null;
+    // Once a message came, the server saved the answer: asking again
+    // would not give it back.
+    let saved = false;
 
-    await readSSE(response.body, ({ event, data }) => {
-      let parsed: any;
-      try {
-        parsed = JSON.parse(data);
-      } catch {
-        return;
-      }
-      switch (event) {
-        case "delta":
-          if (typeof parsed?.content === "string") handlers.onDelta(parsed.content);
-          if (typeof parsed?.reasoning === "string") handlers.onReasoning?.(parsed.reasoning);
-          if (typeof parsed?.tool === "string") handlers.onToolProgress?.(parsed.tool, Number(parsed.tool_chars) || 0);
-          if (parsed?.retry && typeof parsed.retry === "object") {
-            handlers.onRetry?.({
-              attempt: Number(parsed.retry.attempt) || 0,
-              of: Number(parsed.retry.of) || 0,
-              delayMs: Number(parsed.retry.delay_ms) || 0,
-              source: "provider",
-              reason: String(parsed.retry.reason ?? ""),
-            });
-          }
-          break;
-        case "message":
-          handlers.onMessage(parsed as Message);
-          break;
-        case "interaction":
-          handlers.onInteraction?.(parsed as Interaction);
-          break;
-        case "done":
-          outcome = { turn: (parsed?.turn as Turn) ?? null };
-          break;
-        case "error":
-          failure = new ApiError(200, parsed?.error ?? { code: "internal", message: "Erreur pendant le tour." });
-          break;
-      }
-    });
+    try {
+      await readSSE(response.body, ({ event, data }) => {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          return;
+        }
+        switch (event) {
+          case "delta":
+            if (typeof parsed?.content === "string") handlers.onDelta(parsed.content);
+            if (typeof parsed?.reasoning === "string") handlers.onReasoning?.(parsed.reasoning);
+            if (typeof parsed?.tool === "string") handlers.onToolProgress?.(parsed.tool, Number(parsed.tool_chars) || 0);
+            if (parsed?.retry && typeof parsed.retry === "object") {
+              handlers.onRetry?.({
+                attempt: Number(parsed.retry.attempt) || 0,
+                of: Number(parsed.retry.of) || 0,
+                delayMs: Number(parsed.retry.delay_ms) || 0,
+                source: "provider",
+                reason: String(parsed.retry.reason ?? ""),
+              });
+            }
+            break;
+          case "message":
+            saved = true;
+            handlers.onMessage(parsed as Message);
+            break;
+          case "interaction":
+            saved = true;
+            handlers.onInteraction?.(parsed as Interaction);
+            break;
+          case "done":
+            outcome = { turn: (parsed?.turn as Turn) ?? null };
+            break;
+          case "error":
+            failure = new ApiError(200, parsed?.error ?? { code: "internal", message: "Erreur pendant le tour." }, true);
+            break;
+        }
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (saved) throw cut;
+      return cut;
+    }
 
     if (failure) throw failure;
-    if (!outcome) throw new ApiError(0, { code: "network", message: "Le flux de réponse a été coupé avant la fin." });
-    return outcome;
+    if (outcome) return outcome;
+    if (saved) throw cut;
+    return cut;
   }
 
   postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome> {

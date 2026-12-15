@@ -41,7 +41,19 @@ export interface TreeState {
 
 const key = (workspace: string) => `lightness:files:${workspace}`;
 
-export function loadTreeState(workspace: string, storage: Pick<Storage, "getItem"> | null = globalThis.localStorage ?? null): TreeState {
+/**
+ * The storage of the page, or null: reading the property itself throws in
+ * a page whose cookies are blocked or whose origin is opaque.
+ */
+function pageStorage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadTreeState(workspace: string, storage: Pick<Storage, "getItem"> | null = pageStorage()): TreeState {
   try {
     const parsed = JSON.parse(storage?.getItem(key(workspace)) ?? "null");
     if (parsed && Array.isArray(parsed.expanded)) {
@@ -53,7 +65,7 @@ export function loadTreeState(workspace: string, storage: Pick<Storage, "getItem
   return { expanded: [], showHidden: false };
 }
 
-export function saveTreeState(workspace: string, state: TreeState, storage: Pick<Storage, "setItem"> | null = globalThis.localStorage ?? null) {
+export function saveTreeState(workspace: string, state: TreeState, storage: Pick<Storage, "setItem"> | null = pageStorage()) {
   try {
     storage?.setItem(key(workspace), JSON.stringify(state));
   } catch {

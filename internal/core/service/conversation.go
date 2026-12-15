@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -72,6 +73,9 @@ const (
 // step by step; the server keeps the history and decides what the model is
 // sent and which tools it may call.
 type Conversations struct {
+	// steps holds the turns that have a step running.
+	steps turnLocks
+
 	Store      port.ConversationStore
 	Workspaces *Workspaces
 	LLM        *LLM
@@ -514,6 +518,16 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 		return nil, err
 	}
 
+	// A tab sends a step again when its connection broke: the first one
+	// may still run until the server sees the break. The second waits for
+	// it, then finds the turn as the first left it, instead of asking the
+	// model a second time.
+	release, err := c.steps.lock(ctx, turnID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	defer release()
+
 	turn, err := c.Store.GetTurn(ctx, workspaceID, turnID)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -930,3 +944,52 @@ func (c *Conversations) checkRewind(ctx context.Context, workspaceID string, seq
 }
 
 const invalidRewindMessage = "Ce message ne peut pas être modifié : seul un message de l'utilisateur se renvoie."
+
+// turnLocks lets one step of a turn run at a time, in one server.
+type turnLocks struct {
+	mu    sync.Mutex
+	turns map[string]*turnLock
+}
+
+type turnLock struct {
+	held    chan struct{}
+	waiters int
+}
+
+// lock waits until no other step of the turn runs, or ctx ends.
+func (l *turnLocks) lock(ctx context.Context, turnID string) (func(), error) {
+	l.mu.Lock()
+	if l.turns == nil {
+		l.turns = map[string]*turnLock{}
+	}
+
+	entry := l.turns[turnID]
+	if entry == nil {
+		entry = &turnLock{held: make(chan struct{}, 1)}
+		l.turns[turnID] = entry
+	}
+
+	entry.waiters++
+	l.mu.Unlock()
+
+	done := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+
+		if entry.waiters--; entry.waiters == 0 {
+			delete(l.turns, turnID)
+		}
+	}
+
+	select {
+	case entry.held <- struct{}{}:
+		return func() {
+			<-entry.held
+			done()
+		}, nil
+	case <-ctx.Done():
+		done()
+
+		return nil, ctx.Err()
+	}
+}

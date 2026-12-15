@@ -249,9 +249,15 @@ func Retryable(err error) bool {
 		return false
 	}
 
+	// A rate limit or an empty answer the provider reports without an HTTP
+	// error, or a status that may pass.
+	if llm.IsRetryable(err) {
+		return true
+	}
+
 	var httpErr *llm.HTTPError
 	if errors.As(err, &httpErr) {
-		return llm.IsRetryable(err)
+		return false
 	}
 
 	var netErr net.Error
@@ -262,6 +268,10 @@ func Retryable(err error) bool {
 // RetryReason says in a few words what the provider answered, for the tab
 // to show while it waits.
 func RetryReason(err error) string {
+	if errors.Is(err, llm.ErrNoMessage) {
+		return "le fournisseur a renvoyé une réponse vide"
+	}
+
 	var httpErr *llm.HTTPError
 	if errors.As(err, &httpErr) {
 		if httpErr.StatusCode == 429 {
@@ -269,6 +279,10 @@ func RetryReason(err error) string {
 		}
 
 		return fmt.Sprintf("le fournisseur est indisponible (HTTP %d)", httpErr.StatusCode)
+	}
+
+	if errors.Is(err, llm.ErrRateLimit) {
+		return "le fournisseur limite les requêtes"
 	}
 
 	return "la connexion au fournisseur a été coupée"

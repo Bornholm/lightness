@@ -46,7 +46,6 @@ test("folders start folded, hidden files are shown on demand, and the explorer r
   await expect(saveStatus(page)).toHaveText(/Enregistré/);
   await expect(folder(".cache")).toBeVisible();
   await expect(folder("docs")).toHaveAttribute("aria-expanded", "true");
-  await page.locator(".files").screenshot({ path: "/tmp/claude-1000/s/057006920943/scratchpad/explorer.png" });
 
   expect(errors).toEqual([]);
 });
