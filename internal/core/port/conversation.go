@@ -13,6 +13,12 @@ type ConversationStore interface {
 	// CreateTurn opens a turn with its first message, numbering both. It
 	// returns ErrConflict when the workspace already has an open turn.
 	CreateTurn(ctx context.Context, turn *model.Turn, first *model.Message) error
+	// RewindAndCreateTurn removes the user message at fromSeq and all that
+	// follows it (messages, turns, their requests, the compactions that
+	// cover them), forgets what the agent read, then opens the turn as
+	// CreateTurn does. All of it or nothing. ErrInvalid when fromSeq is not
+	// the message of a user, ErrConflict when a turn is open.
+	RewindAndCreateTurn(ctx context.Context, turn *model.Turn, first *model.Message, fromSeq int) error
 	GetTurn(ctx context.Context, workspaceID, turnID string) (*model.Turn, error)
 	// LastTurn returns the most recent turn of a workspace, or ErrNotFound.
 	LastTurn(ctx context.Context, workspaceID string) (*model.Turn, error)

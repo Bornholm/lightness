@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -32,51 +33,117 @@ func nextSeq(tx *gorm.DB, workspaceID string) (int, error) {
 
 func (s *Store) CreateTurn(ctx context.Context, turn *model.Turn, first *model.Message) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockWorkspace(tx, turn.WorkspaceID); err != nil {
+		if err := lockIdle(tx, turn.WorkspaceID); err != nil {
 			return err
 		}
 
-		var open int64
-
-		err := tx.Model(&model.Turn{}).
-			Where("workspace_id = ? AND status IN ?", turn.WorkspaceID, []model.TurnStatus{model.TurnRunning, model.TurnWaitingInteraction}).
-			Count(&open).Error
-		if err != nil {
-			return err
-		}
-		if open > 0 {
-			return port.ErrConflict
-		}
-
-		var last int
-		if err := tx.Model(&model.Turn{}).Where("workspace_id = ?", turn.WorkspaceID).
-			Select("COALESCE(MAX(number), 0)").Scan(&last).Error; err != nil {
-			return err
-		}
-
-		turn.Number = last + 1
-		if turn.ID == "" {
-			turn.ID = uuid.NewString()
-		}
-
-		if err := tx.Create(turn).Error; err != nil {
-			return err
-		}
-
-		seq, err := nextSeq(tx, turn.WorkspaceID)
-		if err != nil {
-			return err
-		}
-
-		first.Seq, first.TurnID, first.WorkspaceID = seq, turn.ID, turn.WorkspaceID
-		if first.ID == "" {
-			first.ID = uuid.NewString()
-		}
-
-		return tx.Create(first).Error
+		return createTurn(tx, turn, first)
 	})
 
 	return translate(err)
+}
+
+func (s *Store) RewindAndCreateTurn(ctx context.Context, turn *model.Turn, first *model.Message, fromSeq int) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockIdle(tx, turn.WorkspaceID); err != nil {
+			return err
+		}
+
+		var edited model.Message
+		if err := tx.First(&edited, "workspace_id = ? AND seq = ?", turn.WorkspaceID, fromSeq).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return port.ErrInvalid
+			}
+
+			return err
+		}
+
+		if edited.Role != model.RoleUser || edited.TurnID == "" {
+			return port.ErrInvalid
+		}
+
+		var from model.Turn
+		if err := tx.First(&from, "id = ? AND workspace_id = ?", edited.TurnID, turn.WorkspaceID).Error; err != nil {
+			return err
+		}
+
+		var turns []string
+		if err := tx.Model(&model.Turn{}).Where("workspace_id = ? AND number >= ?", turn.WorkspaceID, from.Number).Pluck("id", &turns).Error; err != nil {
+			return err
+		}
+
+		steps := []*gorm.DB{
+			tx.Where("workspace_id = ? AND seq >= ?", turn.WorkspaceID, fromSeq).Delete(&model.Message{}),
+			tx.Where("workspace_id = ? AND up_to_seq >= ?", turn.WorkspaceID, fromSeq).Delete(&model.Compaction{}),
+			tx.Where("workspace_id = ? AND turn_id IN ?", turn.WorkspaceID, turns).Delete(&model.Interaction{}),
+			tx.Where("workspace_id = ? AND id IN ?", turn.WorkspaceID, turns).Delete(&model.Turn{}),
+			// Only the reads: the working directory stays.
+			tx.Model(&model.AgentState{}).Where("workspace_id = ?", turn.WorkspaceID).Updates(map[string]any{"reads": "{}", "updated_at": first.CreatedAt}),
+		}
+
+		for _, step := range steps {
+			if step.Error != nil {
+				return step.Error
+			}
+		}
+
+		return createTurn(tx, turn, first)
+	})
+
+	return translate(err)
+}
+
+// lockIdle locks the workspace for a write of its conversation, and returns
+// ErrConflict when a turn is open.
+func lockIdle(tx *gorm.DB, workspaceID string) error {
+	if err := lockWorkspace(tx, workspaceID); err != nil {
+		return err
+	}
+
+	var open int64
+
+	err := tx.Model(&model.Turn{}).
+		Where("workspace_id = ? AND status IN ?", workspaceID, []model.TurnStatus{model.TurnRunning, model.TurnWaitingInteraction}).
+		Count(&open).Error
+	if err != nil {
+		return err
+	}
+
+	if open > 0 {
+		return port.ErrConflict
+	}
+
+	return nil
+}
+
+// createTurn numbers and writes a turn and its first message.
+func createTurn(tx *gorm.DB, turn *model.Turn, first *model.Message) error {
+	var last int
+	if err := tx.Model(&model.Turn{}).Where("workspace_id = ?", turn.WorkspaceID).
+		Select("COALESCE(MAX(number), 0)").Scan(&last).Error; err != nil {
+		return err
+	}
+
+	turn.Number = last + 1
+	if turn.ID == "" {
+		turn.ID = uuid.NewString()
+	}
+
+	if err := tx.Create(turn).Error; err != nil {
+		return err
+	}
+
+	seq, err := nextSeq(tx, turn.WorkspaceID)
+	if err != nil {
+		return err
+	}
+
+	first.Seq, first.TurnID, first.WorkspaceID = seq, turn.ID, turn.WorkspaceID
+	if first.ID == "" {
+		first.ID = uuid.NewString()
+	}
+
+	return tx.Create(first).Error
 }
 
 func (s *Store) GetTurn(ctx context.Context, workspaceID, turnID string) (*model.Turn, error) {

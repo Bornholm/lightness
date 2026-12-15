@@ -249,3 +249,23 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
   .status-file { display: none; }
   .file-name { font-size: 15px; }
 }
+
+/* What the model does before its answer is whole. */
+.msg-draft .reasoning summary { cursor: pointer; color: var(--muted); }
+.msg-draft .reasoning p {
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 0.85em;
+  color: var(--muted);
+  margin: 0.4em 0;
+}
+.msg-draft .tool-progress { margin: 0.4em 0 0; }
+
+/* Editing a message of the user to send it again. */
+.msg-user { position: relative; }
+.msg-user .msg-edit { opacity: 0; transition: opacity 0.15s; float: right; margin-top: 0.2em; }
+.msg-user:hover .msg-edit, .msg-user .msg-edit:focus-visible { opacity: 1; }
+@media (hover: none) { .msg-user .msg-edit { opacity: 1; } }
+.msg-editing textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+.msg-edit-actions { display: flex; justify-content: flex-end; gap: 0.5em; margin-top: 0.4em; }

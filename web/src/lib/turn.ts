@@ -9,13 +9,16 @@
 // request makes the turn run again, and resume() picks the loop up.
 
 import { HardnessInterrupted } from "../vendor/hardness/hardness.js";
-import { ApiError, type CallOutcome, type StepHandlers } from "./api";
+import { type Activity, ApiError, type CallOutcome, type StepHandlers } from "./api";
+
+/** The end of the reasoning kept for display. */
+const MAX_REASONING_CHARS = 4000;
 import type { SaveState } from "./publisher";
 import type { ToolOutcome } from "./tools";
 import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Turn } from "./types";
 
 export interface TurnApi {
-  startTurn(content: string, holder: string, command?: boolean): Promise<{ turn: Turn; message: Message }>;
+  startTurn(content: string, holder: string, command?: boolean, rewind?: number): Promise<{ turn: Turn; message: Message }>;
   step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<{ turn: Turn | null }>;
   postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome>;
   invokeTool(turnID: string, callID: string, signal?: AbortSignal, confirmed?: boolean): Promise<CallOutcome>;
@@ -39,6 +42,10 @@ export interface TurnView {
   message(message: Message): void;
   /** Text of the answer being written, or null when there is none. */
   draft(text: string | null): void;
+  /** What the model does before its answer is whole, or null. */
+  activity?(activity: Activity | null): void;
+  /** The conversation was cut before the message of this number. */
+  rewound?(fromSeq: number): Promise<void> | void;
   turn(turn: Turn): void;
   /** The local call running in the shell, or null. */
   running(callID: string | null): void;
@@ -130,12 +137,17 @@ export class TurnRunner {
    * caller tells the user. A stop ends it quietly.
    */
   /** Opens a turn. A command, "/name arguments", becomes its text on the server. */
-  async send(content: string, command = false): Promise<void> {
+  /**
+   * Starts a turn with the user's message. rewind, when above 0, is the
+   * user message it replaces: the server removed it and all that followed.
+   */
+  async send(content: string, command = false, rewind = 0): Promise<void> {
     const { api } = this.#deps;
     this.#stopped = false;
     this.#committedAtStart = this.#deps.publisher.committed;
 
-    const started = await api.startTurn(content, this.#deps.holder, command);
+    const started = await api.startTurn(content, this.#deps.holder, command, rewind);
+    if (rewind > 0) await this.#view.rewound?.(rewind);
     this.#view.message(started.message);
     this.#setTurn(started.turn);
 
@@ -178,6 +190,7 @@ export class TurnRunner {
       this.#looping = false;
       this.#abort = null;
       this.#view.draft(null);
+      this.#view.activity?.(null);
       this.#view.running(null);
     }
   }
@@ -193,13 +206,25 @@ export class TurnRunner {
       }
       this.#abort = new AbortController();
       let draft = "";
+      const activity: Activity = { reasoning: "", tool: "", toolChars: 0 };
       this.#view.draft("");
+      this.#view.activity?.(null);
       const outcome = await api.step(
         turnID,
         {
           onDelta: (text) => {
             draft += text;
             this.#view.draft(draft);
+          },
+          onReasoning: (text) => {
+            // The end is what tells what the model does now.
+            activity.reasoning = (activity.reasoning + text).slice(-MAX_REASONING_CHARS);
+            this.#view.activity?.({ ...activity });
+          },
+          onToolProgress: (tool, chars) => {
+            activity.tool = tool;
+            activity.toolChars = chars;
+            this.#view.activity?.({ ...activity });
           },
           onMessage: (message) => {
             messages.push(message);
@@ -211,6 +236,7 @@ export class TurnRunner {
         this.#abort.signal,
       );
       this.#view.draft(null);
+      this.#view.activity?.(null);
       if (outcome.turn) this.#setTurn(outcome.turn);
       const status = outcome.turn?.status;
       // A turn that waits for the user still takes the results of the

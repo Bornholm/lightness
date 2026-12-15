@@ -4,7 +4,7 @@
 import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
 import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
-import { Api, ApiError, type InteractionOutcome } from "../lib/api";
+import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
 import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { loadShellModules } from "../lib/modules";
@@ -14,7 +14,7 @@ import { Shell } from "../lib/shell";
 import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
 import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
 import type { CatalogEntry, ExtensionInfo, Interaction, Mark, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
-import { BUILTIN, commandFiles, mergeCommands, type ChatCommand, type Invocation } from "../lib/commands";
+import { BUILTIN, commandFiles, mergeCommands, parseCommand, unescapeSlash, type ChatCommand, type Invocation } from "../lib/commands";
 
 export interface Notice {
   kind: "info" | "ok" | "warn" | "danger";
@@ -118,6 +118,8 @@ export class Controller {
   serverCommands: ChatCommand[] = [];
   turn: Turn | null = null;
   draft: string | null = null;
+  /** What the model does before its answer is whole. */
+  activity: Activity | null = null;
   runningCall: string | null = null;
   sending = false;
   stopping = false;
@@ -209,6 +211,11 @@ export class Controller {
 
   get busy(): boolean {
     return this.sending;
+  }
+
+  /** A message can be sent now: the tab writes and nothing runs. */
+  get canSend(): boolean {
+    return this.writer && !this.sending && !this.waiting && !this.commanding && !(this.turn && (this.turn.status === "running" || this.turn.status === "waiting_interaction"));
   }
 
   /** The turn waits for the user's answer to a request. */
@@ -313,6 +320,11 @@ export class Controller {
             this.draft = text;
             this.emit();
           },
+          activity: (activity) => {
+            this.activity = activity;
+            this.emit();
+          },
+          rewound: (fromSeq) => this.#rewound(fromSeq),
           turn: (turn) => {
             this.turn = turn;
             this.emit();
@@ -420,15 +432,19 @@ export class Controller {
    * Sends a message and runs the turn it opens. False when it was refused.
    * A command is sent as typed, "/name arguments": the server expands it.
    */
-  async send(content: string, command = false, notice: Notice | null = null): Promise<boolean> {
+  async send(content: string, command = false, notice: Notice | null = null, rewind = 0): Promise<boolean> {
     if (!this.#runner || this.sending || !content.trim()) return false;
     this.sending = true;
     // A command that sends a text may also say something: it stays.
     this.notice = notice;
     this.emit();
     const before = this.messages.length;
+    let rewound = false;
+    this.#onRewound = () => {
+      rewound = true;
+    };
     try {
-      await this.#runner.send(content, command);
+      await this.#runner.send(content, command, rewind);
     } catch (err) {
       this.#show(err);
       if (this.turn && this.turn.status === "running" && err instanceof ApiError) {
@@ -439,9 +455,45 @@ export class Controller {
       this.sending = false;
       this.emit();
     }
+    this.#onRewound = null;
     // Accepted when the server recorded the message.
-    const accepted = this.messages.length > before;
-    return accepted;
+    return rewound || this.messages.length > before;
+  }
+
+  #onRewound: (() => void) | null = null;
+
+  /**
+   * Sends again an edited message of the user: the server removes it and
+   * all that followed, then starts a turn with the new text. A command is
+   * sent as such when the server expands it; the others are refused.
+   */
+  async resend(seq: number, text: string): Promise<boolean> {
+    if (!this.canSend) return false;
+    const invocation = parseCommand(text);
+    if (invocation) {
+      const command = this.commands.find((entry) => entry.name === invocation.name);
+      const expanded = command && (command.source === "workspace" || command.source === "definition" || (command.source === "plugin" && command.sends));
+      if (!expanded) {
+        this.notice = { kind: "warn", text: "Un message modifié ne peut pas être une commande qui s'exécute dans l'onglet. Envoyez-la depuis la saisie." };
+        this.emit();
+        return false;
+      }
+      return this.send(text.trim(), true, null, seq);
+    }
+    return this.send(unescapeSlash(text), false, null, seq);
+  }
+
+  /** What the conversation keeps of itself after it was cut before fromSeq. */
+  async #rewound(fromSeq: number) {
+    this.messages = this.messages.filter((m) => m.seq < fromSeq);
+    this.marks = this.marks.filter((mark) => mark.after_seq < fromSeq);
+    const turns = new Set(this.messages.map((m) => m.turn_id));
+    this.interactions = this.interactions.filter((i) => turns.has(i.turn_id));
+    // The agent forgets what it read in what was removed.
+    await this.shell.loadReads({});
+    this.publisher.rememberAgentState({}, this.shell.cwd);
+    this.#onRewound?.();
+    this.emit();
   }
 
   #commandFiles = "";

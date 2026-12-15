@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bornholm/genai/llm"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/google/uuid"
@@ -47,6 +49,8 @@ const (
 	// CommandSends means the command is typed in the conversation, not
 	// run apart.
 	CommandSends TurnCode = "command_sends"
+	// InvalidRewind means the message to replace is not one of the user.
+	InvalidRewind TurnCode = "invalid_rewind"
 	// CommandFailed means the tool of a command of a plugin failed.
 	CommandFailed TurnCode = "command_failed"
 )
@@ -272,7 +276,11 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 // selected in the workspace, checked now: the turn keeps it to its end. A
 // command, "/name arguments", becomes the text it stands for; the message
 // keeps what was typed.
-func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, workspaceID, holder, content string, command bool) (*model.Turn, *model.Message, error) {
+//
+// rewind, when above 0, is the sequence number of a user message the new one
+// replaces: that message and all that follows are removed from the
+// conversation first. The files stay as they are.
+func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, workspaceID, holder, content string, command bool, rewind int) (*model.Turn, *model.Message, error) {
 	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
 	if err != nil {
 		return nil, nil, err
@@ -318,7 +326,15 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 	}
 	message := &model.Message{Role: model.RoleUser, Content: content, Command: typed, CreatedAt: now}
 
-	err = c.Store.CreateTurn(ctx, turn, message)
+	if rewind > 0 {
+		err = c.Store.RewindAndCreateTurn(ctx, turn, message, rewind)
+	} else {
+		err = c.Store.CreateTurn(ctx, turn, message)
+	}
+
+	if errors.Is(err, port.ErrInvalid) && rewind > 0 {
+		return nil, nil, errors.WithStack(&TurnError{Code: InvalidRewind, Message: "Ce message ne peut pas être modifié : seul un message de l'utilisateur se renvoie."})
+	}
 	if errors.Is(err, port.ErrConflict) {
 		return nil, nil, errors.WithStack(&TurnError{Code: TurnInProgress, Message: "Un tour est déjà en cours dans ce workspace."})
 	}
@@ -548,12 +564,26 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 	}
 
 	completion, err := Stream(ctx, resolved, view, specs, onDelta)
+
+	// A refusal of the provider before anything came is often passing (a
+	// rate limit, an overloaded server): it is tried once more.
+	if err != nil && ctx.Err() == nil && !StartedStreaming(err) && llm.IsRetryable(err) {
+		slog.WarnContext(ctx, "provider failure, retrying", slog.String("turn", turn.ID), slog.String("error", err.Error()))
+
+		select {
+		case <-time.After(ProviderRetryDelay):
+			completion, err = Stream(ctx, resolved, view, specs, onDelta)
+		case <-ctx.Done():
+		}
+	}
+
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.WithStack(ctx.Err())
 		}
 
-		c.fail(ctx, turn, "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message.")
+		slog.WarnContext(ctx, "provider failure", slog.String("turn", turn.ID), slog.String("error", err.Error()))
+		c.fail(ctx, turn, ProviderFailureMessage(err))
 
 		return nil, errors.WithStack(&UpstreamFailure{Err: err})
 	}

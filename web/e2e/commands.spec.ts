@@ -45,7 +45,7 @@ test("the commands of the conversation: suggestions, /help, /reset, /compact", a
   await send(page, "/inconnue");
   await expect(page.getByRole("alert")).toContainText("Commande inconnue : /inconnue");
   await send(page, "//reset tel quel");
-  await expect(log.getByLabel("Votre message").last()).toHaveText("/reset tel quel");
+  await expect(log.getByLabel("Votre message").last().locator("p").first()).toHaveText("/reset tel quel");
   await turnDone(page, id);
 
   // The marks stay where they were after a reload.
@@ -96,7 +96,7 @@ test("a command of an extension: /remember of the memory", async ({ page }) => {
   // With one, its text goes to the agent as the user's message.
   await send(page, "/remember les montants sont HT");
   const log = page.getByRole("log", { name: "Conversation" });
-  await expect(log.getByLabel("Votre message").last()).toHaveText("Remember this, as a memory of this workspace, following your rules on memory: les montants sont HT");
+  await expect(log.getByLabel("Votre message").last().locator("p").first()).toHaveText("Remember this, as a memory of this workspace, following your rules on memory: les montants sont HT");
   await expect(log).toContainText("Vous avez dit : Remember this");
   // What the extension said stays beside the turn it sent.
   await expect(page.getByRole("status").filter({ hasText: "il enregistre ce souvenir" })).toBeVisible();

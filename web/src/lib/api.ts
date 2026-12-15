@@ -47,8 +47,21 @@ const NETWORK: ApiErrorBody = {
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** What the model does before its answer is whole. */
+export interface Activity {
+  /** Its reasoning so far, "" when it shows none. */
+  reasoning: string;
+  /** The tool call it is writing, and the size of its arguments so far. */
+  tool: string;
+  toolChars: number;
+}
+
 export interface StepHandlers {
   onDelta(content: string): void;
+  /** Reasoning of the model, as it comes. */
+  onReasoning?(text: string): void;
+  /** Progress of a tool call being written. */
+  onToolProgress?(tool: string, chars: number): void;
   onMessage(message: Message): void;
   /** A request the step shows in the conversation. */
   onInteraction?(interaction: Interaction): void;
@@ -223,8 +236,11 @@ export class Api {
     return (await this.#json<{ mark: Mark }>("POST", `${this.base}/compact`, {})).mark;
   }
 
-  startTurn(content: string, holder: string, command = false): Promise<{ turn: Turn; message: Message }> {
-    return this.#json("POST", `${this.base}/turns`, command ? { content, holder, command } : { content, holder });
+  startTurn(content: string, holder: string, command = false, rewind = 0): Promise<{ turn: Turn; message: Message }> {
+    const body: Record<string, unknown> = { content, holder };
+    if (command) body.command = true;
+    if (rewind > 0) body.rewind = rewind;
+    return this.#json("POST", `${this.base}/turns`, body);
   }
 
   /**
@@ -248,6 +264,8 @@ export class Api {
       switch (event) {
         case "delta":
           if (typeof parsed?.content === "string") handlers.onDelta(parsed.content);
+          if (typeof parsed?.reasoning === "string") handlers.onReasoning?.(parsed.reasoning);
+          if (typeof parsed?.tool === "string") handlers.onToolProgress?.(parsed.tool, Number(parsed.tool_chars) || 0);
           break;
         case "message":
           handlers.onMessage(parsed as Message);

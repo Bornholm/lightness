@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 // LLMCall is a request the fake provider received.
@@ -28,6 +29,10 @@ type Reply struct {
 	Status int
 	// RedirectTo, when set, makes the provider redirect there.
 	RedirectTo string
+	// Reasoning is streamed first, as reasoning_content.
+	Reasoning string
+	// Stall keeps the stream silent this long after its first chunk.
+	Stall time.Duration
 }
 
 type ReplyToolCall struct {
@@ -176,6 +181,18 @@ func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	send(map[string]any{"role": "assistant", "content": ""}, nil)
+
+	if reply.Reasoning != "" {
+		send(map[string]any{"reasoning_content": reply.Reasoning}, nil)
+	}
+
+	if reply.Stall > 0 {
+		select {
+		case <-time.After(reply.Stall):
+		case <-r.Context().Done():
+			return
+		}
+	}
 
 	// Two chunks, so a test sees real streaming.
 	if reply.Content != "" {

@@ -217,6 +217,9 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 		Holder  string `json:"holder"`
 		// Command asks to read Content as "/name arguments".
 		Command bool `json:"command"`
+		// Rewind replaces the user message of this sequence number, and
+		// removes all that follows it, before the turn starts.
+		Rewind int `json:"rewind"`
 	}
 	if err := DecodeJSON(w, r, 1<<20, &req); err != nil {
 		s.WriteError(w, r, err)
@@ -224,7 +227,7 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	turn, message, err := s.Conversations.StartTurn(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.Holder, req.Content, req.Command)
+	turn, message, err := s.Conversations.StartTurn(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.Holder, req.Content, req.Command, req.Rewind)
 	if err != nil {
 		s.WriteError(w, r, err)
 

@@ -298,7 +298,7 @@ export function Messages() {
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [c.messages.length, c.draft, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length, c.marks.length]);
+  }, [c.messages.length, c.draft, c.activity?.tool, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length, c.marks.length]);
 
   const lastTurn = c.turn;
   const marksAfter = new Map<number, Mark[]>();
@@ -311,21 +311,7 @@ export function Messages() {
           const after = marksAfter.get(m.seq) ?? [];
           let item = null;
           if (m.role === "user")
-            item = (
-              <article key={m.id} class="msg msg-user" aria-label="Votre message">
-                {m.command ? (
-                  <>
-                    <p class="msg-command">{m.command}</p>
-                    <details class="msg-expanded">
-                      <summary>Texte envoyé à l'agent</summary>
-                      <p>{m.content}</p>
-                    </details>
-                  </>
-                ) : (
-                  <p>{m.content}</p>
-                )}
-              </article>
-            );
+            item = <UserMessage key={m.id} message={m} />;
           else if (m.role === "assistant") item = <AssistantMessage key={m.id} message={m} results={results} turn={lastTurn} runningCall={c.runningCall} />;
           if (after.length === 0) return item;
           return (
@@ -340,7 +326,19 @@ export function Messages() {
       </div>
       {c.draft !== null && (
         <div class="msg msg-assistant msg-draft" aria-busy="true" aria-label="Réponse en cours">
-          {c.draft ? <Markdown source={c.draft} /> : <p class="muted">L'agent réfléchit…</p>}
+          {c.activity?.reasoning ? (
+            <details class="reasoning">
+              <summary>{c.draft || c.activity.tool ? "Raisonnement" : "L'agent réfléchit…"}</summary>
+              <p>{c.activity.reasoning}</p>
+            </details>
+          ) : null}
+          {c.draft ? <Markdown source={c.draft} /> : null}
+          {c.activity?.tool ? (
+            <p class="muted tool-progress">
+              Prépare <code>{c.activity.tool}</code> ({formatChars(c.activity.toolChars)})…
+            </p>
+          ) : null}
+          {!c.draft && !c.activity?.tool && !c.activity?.reasoning ? <p class="muted">L'agent réfléchit…</p> : null}
         </div>
       )}
       {!c.sending && <TurnState turn={lastTurn} />}
@@ -502,5 +500,81 @@ export function Composer() {
         </div>
       </form>
     </div>
+  );
+}
+
+/** A size of text, for the progress of a call being written. */
+function formatChars(n: number): string {
+  if (n < 1000) return `${n} caractères`;
+  return `${(n / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k caractères`;
+}
+
+/**
+ * A message of the user. It can be edited and sent again: the conversation
+ * then restarts from it, and what followed is removed.
+ */
+function UserMessage({ message: m }: { message: Message }) {
+  const c = useController();
+  const [editing, setEditing] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (editing !== null) area.current?.focus();
+  }, [editing !== null]);
+
+  if (editing !== null) {
+    const submit = async (event?: Event) => {
+      event?.preventDefault();
+      if (!editing.trim()) return;
+      if (await c.resend(m.seq, editing)) setEditing(null);
+    };
+    const later = c.messages.some((other) => other.seq > m.seq);
+    return (
+      <form class="msg msg-user msg-editing" aria-label="Modifier votre message" onSubmit={submit}>
+        <textarea
+          ref={area}
+          rows={Math.min(12, Math.max(2, editing.split("\n").length))}
+          value={editing}
+          aria-label="Nouveau texte du message"
+          onInput={(e) => setEditing((e.target as HTMLTextAreaElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(null);
+            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
+          }}
+        />
+        {later && <p class="muted small">La conversation repart de ce message : ce qui suit est retiré. Les fichiers restent tels qu'ils sont.</p>}
+        <div class="msg-edit-actions">
+          <button type="button" class="btn quiet small" onClick={() => setEditing(null)}>
+            Annuler
+          </button>
+          <button type="submit" class="btn primary small" disabled={!editing.trim() || !c.canSend}>
+            Renvoyer
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  // A text that starts with "/" was typed with "//": it is shown as typed.
+  const typed = m.command || (m.content.startsWith("/") ? "/" + m.content : m.content);
+  return (
+    <article class="msg msg-user" aria-label="Votre message">
+      {m.command ? (
+        <>
+          <p class="msg-command">{m.command}</p>
+          <details class="msg-expanded">
+            <summary>Texte envoyé à l'agent</summary>
+            <p>{m.content}</p>
+          </details>
+        </>
+      ) : (
+        <p>{m.content}</p>
+      )}
+      {c.canSend && (
+        <button type="button" class="msg-edit btn quiet small" onClick={() => setEditing(typed)} aria-label="Modifier ce message et le renvoyer" title="Modifier et renvoyer">
+          Modifier
+        </button>
+      )}
+    </article>
   );
 }
