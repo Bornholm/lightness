@@ -340,6 +340,53 @@ func (s *Store) LatestCompaction(ctx context.Context, workspaceID string) (*mode
 	return &compaction, nil
 }
 
+func (s *Store) SaveCommandCompaction(ctx context.Context, compaction *model.Compaction) error {
+	if compaction.ID == "" {
+		compaction.ID = uuid.NewString()
+	}
+
+	compaction.Command = true
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockWorkspace(tx, compaction.WorkspaceID); err != nil {
+			return err
+		}
+
+		var open int64
+
+		err := tx.Model(&model.Turn{}).
+			Where("workspace_id = ? AND status IN ?", compaction.WorkspaceID, []model.TurnStatus{model.TurnRunning, model.TurnWaitingInteraction}).
+			Count(&open).Error
+		if err != nil {
+			return err
+		}
+
+		if open > 0 {
+			return port.ErrConflict
+		}
+
+		if compaction.Strategy == model.CompactionReset {
+			last, err := nextSeq(tx, compaction.WorkspaceID)
+			if err != nil {
+				return err
+			}
+
+			compaction.UpToSeq = last - 1
+
+			// Only the reads: the working directory stays.
+			err = tx.Model(&model.AgentState{}).Where("workspace_id = ?", compaction.WorkspaceID).
+				Updates(map[string]any{"reads": "{}", "updated_at": compaction.CreatedAt}).Error
+			if err != nil {
+				return err
+			}
+		}
+
+		return tx.Create(compaction).Error
+	})
+
+	return translate(err)
+}
+
 func (s *Store) ListCommandCompactions(ctx context.Context, workspaceID string) ([]model.Compaction, error) {
 	var compactions []model.Compaction
 

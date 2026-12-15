@@ -298,7 +298,7 @@ export function Messages() {
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [c.messages.length, c.draft, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length]);
+  }, [c.messages.length, c.draft, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length, c.marks.length]);
 
   const lastTurn = c.turn;
   const marksAfter = new Map<number, Mark[]>();

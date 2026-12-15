@@ -41,6 +41,11 @@ type ConversationStore interface {
 	SaveCompaction(ctx context.Context, compaction *model.Compaction) error
 	// LatestCompaction returns the compaction in force, or ErrNotFound.
 	LatestCompaction(ctx context.Context, workspaceID string) (*model.Compaction, error)
+	// SaveCommandCompaction records a compaction the user asked for, at
+	// once with the check that no turn is open (ErrConflict). A reset
+	// covers every message stored at that moment, whatever UpToSeq says,
+	// and forgets the reads of the agent.
+	SaveCommandCompaction(ctx context.Context, compaction *model.Compaction) error
 	// ListCommandCompactions returns the compactions the user asked for,
 	// in order.
 	ListCommandCompactions(ctx context.Context, workspaceID string) ([]model.Compaction, error)

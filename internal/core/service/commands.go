@@ -94,28 +94,11 @@ func (c *Conversations) Reset(ctx context.Context, principal *Principal, workspa
 		return nil, errors.WithStack(&TurnError{Code: NothingToDo, Message: "L'agent n'a rien à oublier : la conversation est déjà vide."})
 	}
 
-	upTo := 0
-	if len(messages) > 0 {
-		upTo = messages[len(messages)-1].Seq
-	} else if latest, err := c.Store.LatestCompaction(ctx, workspace.ID); err == nil {
-		upTo = latest.UpToSeq
-	}
-
-	compaction := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: upTo, Strategy: model.CompactionReset, Command: true, CreatedAt: c.now()}
-	if err := c.Store.SaveCompaction(ctx, compaction); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	// What the agent read went with what it remembers: it reads again
-	// before it writes. The working directory stays.
-	state, err := c.Store.GetAgentState(ctx, workspace.ID)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	state.Reads, state.UpdatedAt = map[string]string{}, c.now()
-	if err := c.Store.SaveAgentState(ctx, state); err != nil {
-		return nil, errors.WithStack(err)
+	// The store covers every message stored when it writes, and forgets
+	// what the agent read, in one transaction.
+	compaction := &model.Compaction{WorkspaceID: workspace.ID, Strategy: model.CompactionReset, CreatedAt: c.now()}
+	if err := c.saveCommandCompaction(ctx, compaction); err != nil {
+		return nil, err
 	}
 
 	mark := toMark(*compaction)
@@ -170,15 +153,26 @@ func (c *Conversations) Compact(ctx context.Context, principal *Principal, works
 
 	compaction := &model.Compaction{
 		WorkspaceID: workspace.ID, UpToSeq: messages[len(messages)-1].Seq, Summary: summary,
-		Strategy: strategy, Command: true, CreatedAt: c.now(),
+		Strategy: strategy, CreatedAt: c.now(),
 	}
-	if err := c.Store.SaveCompaction(ctx, compaction); err != nil {
-		return nil, errors.WithStack(err)
+	if err := c.saveCommandCompaction(ctx, compaction); err != nil {
+		return nil, err
 	}
 
 	mark := toMark(*compaction)
 
 	return &mark, nil
+}
+
+// saveCommandCompaction records a compaction of /reset or /compact, refused
+// if a turn opened meanwhile.
+func (c *Conversations) saveCommandCompaction(ctx context.Context, compaction *model.Compaction) error {
+	err := c.Store.SaveCommandCompaction(ctx, compaction)
+	if errors.Is(err, port.ErrConflict) {
+		return errors.WithStack(&TurnError{Code: TurnInProgress, Message: "Un tour est en cours : attendez sa fin ou arrêtez-le."})
+	}
+
+	return errors.WithStack(err)
 }
 
 // marks returns where the user reset or compacted the conversation.

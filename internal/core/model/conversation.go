@@ -137,7 +137,7 @@ type Compaction struct {
 	Strategy    string
 	// Command is true when the user asked for it, with /reset or
 	// /compact: the conversation shows where it took place.
-	Command   bool
+	Command   bool `gorm:"not null;default:false"`
 	CreatedAt time.Time
 }
 
