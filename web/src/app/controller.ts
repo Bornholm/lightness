@@ -490,11 +490,18 @@ export class Controller {
     this.marks = this.marks.filter((mark) => mark.after_seq < fromSeq);
     const turns = new Set(this.messages.map((m) => m.turn_id));
     this.interactions = this.interactions.filter((i) => turns.has(i.turn_id));
-    // The agent forgets what it read in what was removed.
-    await this.shell.loadReads({});
-    this.publisher.rememberAgentState({}, this.shell.cwd);
+    // The server cut the conversation: the edit is done, whatever follows.
     this.#onRewound?.();
     this.emit();
+    // The agent forgets what it read in what was removed. The server did
+    // so already; a tab that fails here learns it at its next load.
+    try {
+      await this.shell.loadReads({});
+      this.publisher.rememberAgentState({}, this.shell.cwd);
+    } catch {
+      this.notice = { kind: "warn", text: "La conversation repart de votre message, mais l'onglet n'a pas pu oublier les lectures de l'agent : rechargez la page avant qu'il n'écrive." };
+      this.emit();
+    }
   }
 
   #commandFiles = "";

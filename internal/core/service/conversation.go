@@ -913,12 +913,12 @@ func (c *Conversations) SaveAgentState(ctx context.Context, principal *Principal
 // checkRewind tells whether the message at seq is one of the user that a
 // new message may replace.
 func (c *Conversations) checkRewind(ctx context.Context, workspaceID string, seq int) error {
-	messages, err := c.Store.ListMessages(ctx, workspaceID, seq-1)
-	if err != nil {
+	message, err := c.Store.GetMessageAt(ctx, workspaceID, seq)
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
 		return errors.WithStack(err)
 	}
 
-	if len(messages) == 0 || messages[0].Seq != seq || messages[0].Role != model.RoleUser {
+	if err != nil || message.Role != model.RoleUser {
 		return errors.WithStack(&TurnError{Code: InvalidRewind, Message: invalidRewindMessage})
 	}
 

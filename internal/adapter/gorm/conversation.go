@@ -568,3 +568,12 @@ func (s *Store) DeleteChatCommand(ctx context.Context, key string) error {
 }
 
 var _ port.ConversationStore = &Store{}
+
+func (s *Store) GetMessageAt(ctx context.Context, workspaceID string, seq int) (*model.Message, error) {
+	var message model.Message
+	if err := s.db.WithContext(ctx).First(&message, "workspace_id = ? AND seq = ?", workspaceID, seq).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &message, nil
+}

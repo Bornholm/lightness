@@ -41,6 +41,9 @@ type ConversationStore interface {
 	// of them is blocking, the turn waits.
 	AppendAnswer(ctx context.Context, message *model.Message, afterSeq int, interactions []*model.Interaction) error
 	GetMessage(ctx context.Context, id string) (*model.Message, error)
+	// GetMessageAt returns the message of a workspace at a sequence
+	// number, or ErrNotFound.
+	GetMessageAt(ctx context.Context, workspaceID string, seq int) (*model.Message, error)
 	// ListMessages returns the messages after a sequence number, in order.
 	ListMessages(ctx context.Context, workspaceID string, afterSeq int) ([]model.Message, error)
 

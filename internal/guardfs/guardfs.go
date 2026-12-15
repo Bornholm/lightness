@@ -340,12 +340,12 @@ func (g *FS) Rename(oldPath, newPath string) error {
 		known := g.reads.Version(p)
 		g.reads.Forget(p)
 
-		// So is what a plugin wrote, for a plugin that moves its file.
+		// So is what a plugin wrote, whoever moves the file.
 		wrote, ok := g.written[p]
 		delete(g.written, p)
 		delete(g.written, target)
 
-		if ok && g.actor == war.Plugin {
+		if ok {
 			g.written[target] = wrote
 		}
 
