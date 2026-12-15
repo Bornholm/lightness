@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -137,6 +140,10 @@ func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder
 
 func toChat(message model.Message) chat.Message {
 	out := chat.Message{Role: chat.Role(message.Role), Content: message.Content, ToolCallID: message.ToolCallID}
+	for _, image := range message.Images {
+		out.Images = append(out.Images, chat.Image{Path: image.Path, SHA256: image.SHA256, MediaType: image.MediaType})
+	}
+
 	for _, call := range message.ToolCalls {
 		out.ToolCalls = append(out.ToolCalls, chat.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
 	}
@@ -257,7 +264,8 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	view := buildView(plan.system, plan.previous, plan.messages)
+	vision := resolved != nil && resolved.Model != nil && resolved.Model.Vision
+	view := keepImages(buildView(plan.system, plan.previous, plan.messages), vision)
 
 	if plan.cut > 0 {
 		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
@@ -266,7 +274,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 			MaxTokens: plan.maxSummaryTokens(), Resolved: resolved,
 		})
 
-		view = buildView(plan.system, next.Summary, plan.messages[plan.cut:])
+		view = keepImages(buildView(plan.system, next.Summary, plan.messages[plan.cut:]), vision)
 
 		// The compaction is kept only if it lets the request through: a
 		// turn that is blocked anyway must not cost the next ones the
@@ -289,7 +297,86 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		})
 	}
 
+	c.loadImages(ctx, principal, workspace, view)
+
 	return view, nil
+}
+
+// MaxViewImages is how many pictures a request carries at most: the latest
+// ones, which show the work as it is now.
+const MaxViewImages = 4
+
+// keepImages leaves on the view the pictures a model is sent: the latest
+// MaxViewImages when it accepts images, none otherwise. A picture left out
+// becomes a line of its message that says where it is.
+func keepImages(view []chat.Message, vision bool) []chat.Message {
+	kept := 0
+
+	for i := len(view) - 1; i >= 0; i-- {
+		if len(view[i].Images) == 0 {
+			continue
+		}
+
+		var images []chat.Image
+
+		for _, image := range view[i].Images {
+			switch {
+			case !vision:
+				view[i].Content += "\n[image " + image.Path + " is saved in the workspace; this model does not see images]"
+			case kept >= MaxViewImages:
+				view[i].Content += "\n[image " + image.Path + " is no longer shown: only the latest images are]"
+			default:
+				images = append(images, image)
+				kept++
+			}
+		}
+
+		view[i].Images = images
+	}
+
+	return view
+}
+
+// loadImages reads the pictures the view keeps, by the digest of their
+// version. One that cannot be read is left out with a line that says so.
+func (c *Conversations) loadImages(ctx context.Context, principal *Principal, workspace *model.Workspace, view []chat.Message) {
+	for i := range view {
+		var images []chat.Image
+
+		for _, image := range view[i].Images {
+			data, err := c.readImage(ctx, principal, workspace, image.SHA256)
+			if err != nil {
+				slog.WarnContext(ctx, "image of a tool result not read", slog.String("path", image.Path), slog.String("error", err.Error()))
+				view[i].Content += "\n[image " + image.Path + " could not be read]"
+
+				continue
+			}
+
+			image.Data = data
+			images = append(images, image)
+		}
+
+		view[i].Images = images
+	}
+}
+
+func (c *Conversations) readImage(ctx context.Context, principal *Principal, workspace *model.Workspace, sha string) (string, error) {
+	reader, size, err := c.Workspaces.OpenBlob(ctx, principal, workspace.ID, sha)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = reader.Close() }()
+
+	if size > model.MaxResultImageBytes {
+		return "", errors.New("too large")
+	}
+
+	data, err := io.ReadAll(io.LimitReader(reader, model.MaxResultImageBytes+1))
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	return base64.StdEncoding.EncodeToString(data), nil
 }
 
 // CompactionRequest is what an extension is given to summarize.

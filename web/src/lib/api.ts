@@ -411,9 +411,10 @@ export class Api {
     return cut;
   }
 
-  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome> {
+  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">, images?: string[]): Promise<CallOutcome> {
     // A result sent twice is replayed, not recorded twice.
-    return this.#json("POST", `${this.base}/turns/${turnID}/tool-results`, { tool_call_id: callID, content, status }, undefined, true);
+    const body = images?.length ? { tool_call_id: callID, content, status, images } : { tool_call_id: callID, content, status };
+    return this.#json("POST", `${this.base}/turns/${turnID}/tool-results`, body, undefined, true);
   }
 
   /** Runs a server tool. confirmed says a person agreed to an action that needs it. */

@@ -20,7 +20,7 @@ import type { Interaction, Message, ProducedFile, Tool, ToolCall, ToolStatus, Tu
 export interface TurnApi {
   startTurn(content: string, holder: string, command?: boolean, rewind?: number): Promise<{ turn: Turn; message: Message }>;
   step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<{ turn: Turn | null }>;
-  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome>;
+  postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">, images?: string[]): Promise<CallOutcome>;
   invokeTool(turnID: string, callID: string, signal?: AbortSignal, confirmed?: boolean): Promise<CallOutcome>;
   declineTool(turnID: string, callID: string): Promise<CallOutcome>;
   stopTurn(turnID: string): Promise<{ turn: Turn }>;
@@ -311,7 +311,7 @@ export class TurnRunner {
         content += `\n[note: the files changed by this call could not be saved${reason}]`;
       }
 
-      const { message } = await api.postToolResult(turnID, call.id, content, outcome.status);
+      const { message } = await api.postToolResult(turnID, call.id, content, outcome.status, outcome.images);
       messages.push(message);
       this.#view.message(message);
     }

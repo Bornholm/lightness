@@ -403,6 +403,7 @@ templ providerFields(p model.LLMProvider, kinds []string) {
 				<label>Fenêtre de contexte par défaut<input type="number" name="default_context_window" min="0" value={ intValue(p.DefaultContextWindow) }/></label>
 				<label>Sortie maximale par défaut<input type="number" name="default_max_output_tokens" min="0" value={ intValue(p.DefaultMaxOutputTokens) }/><span class="hint">Pour un modèle dont le fournisseur ne donne pas les tailles.</span></label>
 			</div>
+			<label class="inline"><input type="checkbox" name="discovered_vision" value="true" checked?={ p.DiscoveredVision }/> Les modèles découverts acceptent les images</label>
 		</div>
 	</details>
 	<details open?={ p.SessionHeader != "" }>
@@ -447,7 +448,7 @@ templ LLM(d LLMData) {
 				}
 				<div class="table-wrap">
 					<table>
-						<thead><tr><th>Modèle</th><th>Nom chez le fournisseur</th><th>Contexte</th><th>Sortie max.</th><th>État</th><th>Identifiant</th><th></th></tr></thead>
+						<thead><tr><th>Modèle</th><th>Nom chez le fournisseur</th><th>Contexte</th><th>Sortie max.</th><th>Images</th><th>État</th><th>Identifiant</th><th></th></tr></thead>
 						<tbody>
 							for _, m := range d.Models[provider.ID] {
 								<tr>
@@ -455,6 +456,13 @@ templ LLM(d LLMData) {
 									<td class="mono">{ m.Name }</td>
 									<td>{ strconv.Itoa(m.ContextWindow) }</td>
 									<td>{ strconv.Itoa(m.MaxOutputTokens) }</td>
+									<td>
+										if m.Vision {
+											<span class="yes">Acceptées</span>
+										} else {
+											<span class="muted">Non</span>
+										}
+									</td>
 									<td>
 										if m.Enabled {
 											<span class="yes">Activé</span>
@@ -476,6 +484,17 @@ templ LLM(d LLMData) {
 													}
 												</button>
 											</form>
+											<form method="post" action="/admin/llm/models/vision">
+												@csrf(d.Page)
+												<input type="hidden" name="id" value={ m.ID }/>
+												<button class="btn quiet">
+													if m.Vision {
+														Refuser les images
+													} else {
+														Accepter les images
+													}
+												</button>
+											</form>
 											<form method="post" action="/admin/llm/models/delete">
 												@csrf(d.Page)
 												<input type="hidden" name="id" value={ m.ID }/>
@@ -491,18 +510,25 @@ templ LLM(d LLMData) {
 									<td class="mono">{ m.Name }</td>
 									<td>{ strconv.Itoa(m.ContextWindow) }</td>
 									<td>{ strconv.Itoa(m.MaxOutputTokens) }</td>
+									<td>
+										if m.Vision {
+											<span class="yes">Acceptées</span>
+										} else {
+											<span class="muted">Non</span>
+										}
+									</td>
 									<td><span class="yes">Découvert</span></td>
 									<td class="mono">{ m.ID }</td>
 									<td></td>
 								</tr>
 							}
 							if note := d.DiscoveryNotes[provider.ID]; note != "" {
-								<tr><td colspan="7" class="muted">{ note }</td></tr>
+								<tr><td colspan="8" class="muted">{ note }</td></tr>
 							} else if provider.DiscoverModels && !provider.Enabled {
-								<tr><td colspan="7" class="muted">Activez le fournisseur pour lire la liste de ses modèles.</td></tr>
+								<tr><td colspan="8" class="muted">Activez le fournisseur pour lire la liste de ses modèles.</td></tr>
 							} else if len(d.Models[provider.ID]) == 0 && len(d.Discovered[provider.ID]) > 0 {
 							} else if len(d.Models[provider.ID]) == 0 {
-								<tr><td colspan="7" class="muted">Aucun modèle exposé. Ajoutez-en un, ou activez la découverte dans « Modifier le fournisseur ».</td></tr>
+								<tr><td colspan="8" class="muted">Aucun modèle exposé. Ajoutez-en un, ou activez la découverte dans « Modifier le fournisseur ».</td></tr>
 							}
 						</tbody>
 					</table>
@@ -518,6 +544,8 @@ templ LLM(d LLMData) {
 							<label>Fenêtre de contexte (tokens)<input type="number" min="1" name="context_window" value="128000" required/></label>
 							<label>Sortie maximale (tokens)<input type="number" min="1" name="max_output_tokens" value="4096" required/></label>
 						</div>
+						<label class="inline"><input type="checkbox" name="vision" value="true"/> Le modèle accepte les images</label>
+						<span class="hint">Il voit alors les captures d'écran et les images que les outils renvoient. Un modèle qui ne les accepte pas reçoit leur chemin.</span>
 						<div><button class="btn primary">Ajouter le modèle</button></div>
 					</form>
 				</details>

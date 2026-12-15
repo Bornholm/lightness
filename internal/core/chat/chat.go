@@ -32,7 +32,23 @@ type Message struct {
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	// ToolCallID is set on tool messages: the call this result answers.
 	ToolCallID string `json:"tool_call_id,omitempty"`
+	// Images are the pictures a tool result shows, sent to a model that
+	// accepts images.
+	Images []Image `json:"-"`
 }
+
+// Image is a picture a tool result shows: its path in the workspace, the
+// digest of its version, and its content in base64 once loaded.
+type Image struct {
+	Path      string
+	SHA256    string
+	MediaType string
+	Data      string
+}
+
+// imageTokens is what a picture is counted for in the budget of a request:
+// providers count a few hundred to a couple of thousand tokens.
+const imageTokens = 1500
 
 // ToolSpec describes a tool to the model. The relay never executes it.
 type ToolSpec struct {
@@ -48,7 +64,19 @@ func ToLLM(messages []Message) []llm.Message {
 	for _, m := range messages {
 		switch {
 		case m.Role == RoleTool:
-			converted = append(converted, llm.NewToolMessage(m.ToolCallID, llm.NewToolResult(m.Content)))
+			var attachments []llm.Attachment
+
+			for _, image := range m.Images {
+				if image.Data == "" {
+					continue
+				}
+
+				if attachment, err := llm.NewImageAttachment(image.MediaType, image.Data, false); err == nil {
+					attachments = append(attachments, attachment)
+				}
+			}
+
+			converted = append(converted, llm.NewToolMessage(m.ToolCallID, llm.NewToolResult(m.Content, attachments...)))
 		case m.Role == RoleAssistant && len(m.ToolCalls) > 0:
 			calls := make([]llm.ToolCall, 0, len(m.ToolCalls))
 			for _, call := range m.ToolCalls {
@@ -94,7 +122,7 @@ func EstimateTokens(text string) int {
 
 // MessageTokens approximates the tokens a message costs in a request.
 func MessageTokens(m Message) int {
-	total := 4 + EstimateTokens(m.Content)
+	total := 4 + EstimateTokens(m.Content) + len(m.Images)*imageTokens
 	for _, call := range m.ToolCalls {
 		total += 4 + EstimateTokens(call.Name) + EstimateTokens(call.Arguments)
 	}

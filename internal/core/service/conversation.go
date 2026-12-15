@@ -417,14 +417,14 @@ func pending(messages []model.Message) []pendingCall {
 	return calls
 }
 
-func (c *Conversations) appendResult(ctx context.Context, turn *model.Turn, p pendingCall, content string, status model.ToolStatus) (*model.Message, bool, error) {
+func (c *Conversations) appendResult(ctx context.Context, turn *model.Turn, p pendingCall, content string, status model.ToolStatus, images ...model.ImageRef) (*model.Message, bool, error) {
 	if len(content) > maxToolResultBytes {
 		content = strings.ToValidUTF8(content[:maxToolResultBytes], "") + "\n[output cut: it was larger than what a tool result may hold]"
 	}
 
 	message := &model.Message{
 		ID: resultID(turn.ID, p.Assistant.Seq, p.Call.ID), WorkspaceID: turn.WorkspaceID, TurnID: turn.ID,
-		Role: model.RoleTool, Content: content, ToolCallID: p.Call.ID, ToolName: p.Call.Name, ToolStatus: status, CreatedAt: c.now(),
+		Role: model.RoleTool, Content: content, ToolCallID: p.Call.ID, ToolName: p.Call.Name, ToolStatus: status, Images: images, CreatedAt: c.now(),
 	}
 
 	err := c.Store.AppendMessage(ctx, message)
@@ -825,17 +825,37 @@ func (c *Conversations) resolveCall(ctx context.Context, principal *Principal, w
 
 // PostToolResult records the result of a tool the browser ran. A result is
 // recorded once: posting it again returns the first one.
-func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal, workspaceID, turnID, callID, content string, status model.ToolStatus) (*ToolOutcome, error) {
+//
+// images names pictures of the workspace the result shows, such as a
+// screenshot an extension took: the tab published them before it sends the
+// result, and they are kept by the digest of that version.
+func (c *Conversations) PostToolResult(ctx context.Context, principal *Principal, workspaceID, turnID, callID, content string, status model.ToolStatus, images []string) (*ToolOutcome, error) {
 	if status != model.ToolOK && status != model.ToolError {
 		return nil, errors.Wrap(port.ErrInvalid, "tool status")
 	}
 
-	_, turn, call, outcome, err := c.resolveCall(ctx, principal, workspaceID, turnID, callID, model.ToolLocal)
+	workspace, turn, call, outcome, err := c.resolveCall(ctx, principal, workspaceID, turnID, callID, model.ToolLocal)
 	if err != nil || outcome != nil {
 		return outcome, err
 	}
 
-	message, replayed, err := c.appendResult(ctx, turn, call, content, status)
+	var refs []model.ImageRef
+
+	if len(images) > 0 {
+		manifest, err := c.Workspaces.Manifest(ctx, workspace)
+		if err != nil {
+			return nil, err
+		}
+
+		var notes []string
+
+		refs, notes = resultImages(manifest, images)
+		for _, note := range notes {
+			content += "\n[" + note + "]"
+		}
+	}
+
+	message, replayed, err := c.appendResult(ctx, turn, call, content, status, refs...)
 	if err != nil {
 		return nil, err
 	}
@@ -992,4 +1012,43 @@ func (l *turnLocks) lock(ctx context.Context, turnID string) (func(), error) {
 
 		return nil, ctx.Err()
 	}
+}
+
+// resultImages keeps the paths that name pictures of the published revision
+// a model can read, and says why it left the others out.
+func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []string) {
+	var (
+		refs  []model.ImageRef
+		notes []string
+		seen  = map[string]bool{}
+	)
+
+	for _, raw := range paths {
+		path, err := NormalizePath(raw)
+
+		switch {
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("image %q left out: not a path of the workspace", raw))
+		case seen[path]:
+		case len(refs) == model.MaxResultImages:
+			notes = append(notes, fmt.Sprintf("image %s left out: a result shows %d images at most", path, model.MaxResultImages))
+		case model.ImageMediaType(path) == "":
+			notes = append(notes, fmt.Sprintf("image %s left out: only PNG, JPEG and WebP pictures are shown", path))
+		default:
+			entry, ok := manifest[path]
+
+			switch {
+			case !ok || entry.Dir:
+				notes = append(notes, fmt.Sprintf("image %s left out: no such file was saved", path))
+			case entry.Size > model.MaxResultImageBytes:
+				notes = append(notes, fmt.Sprintf("image %s left out: larger than %d MiB", path, model.MaxResultImageBytes>>20))
+			default:
+				refs = append(refs, model.ImageRef{Path: path, SHA256: entry.SHA256, MediaType: model.ImageMediaType(path)})
+			}
+		}
+
+		seen[path] = true
+	}
+
+	return refs, notes
 }

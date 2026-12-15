@@ -527,6 +527,26 @@ Un message qui commence par « / » suivi d'un nom connu lance une commande au l
 - L'explorateur de fichiers montre les dossiers repliés et cache les fichiers dont le nom commence par un point, avec un bouton pour les afficher. Un fichier qui s'ouvre déplie ses dossiers. L'état se garde par workspace dans le `localStorage`.
 - La suppression d'un workspace, déjà possible dans ses paramètres, s'atteint aussi depuis sa carte sur la page d'accueil et depuis le bouton « Paramètres » de l'en-tête.
 
+### Phase 10 : rendu et vision
+
+L'agent prend des captures d'écran d'une page HTML ou d'une page de PDF du workspace, et l'extension `design` produit des PDF à partir d'une page HTML. Un modèle qui accepte les images voit ces captures.
+
+#### Choix
+
+- Le rendu passe par un service Gotenberg séparé, que le serveur appelle. Chromium tourne hors du conteneur de lightness, sans accès à ses données, et l'image de lightness ne grossit pas. Sans service configuré (`LIGHTNESS_RENDER_URL` vide), la capacité est absente et les outils le disent.
+- Gotenberg charge la page par l'adresse de l'aperçu, `/preview/<jeton>/<chemin>`, sur le réseau interne (`LIGHTNESS_RENDER_CALLBACK_URL`). Les liens relatifs, feuilles de style et images, marchent sans réécriture. Le jeton est émis pour le seul rendu, valable 2 minutes, et révoqué après. Gotenberg n'atteint que cette adresse : sa liste d'autorisation ne nomme qu'elle.
+- Une page de PDF se capture par une page interne, `/render/pdf/<jeton>/<chemin>`, qui la dessine avec pdf.js, celui de l'extension `pdf`, puis Gotenberg en fait la capture.
+- Nouvelle capacité d'extension `render` : `render.screenshot` (chemin, largeur, hauteur, page entière, page du PDF) et `render.pdf` (chemin, format, orientation). L'application publie d'abord les changements en attente, pour que le rendu voie la page telle que l'agent l'a écrite, puis écrit le résultat dans le workspace avec l'acteur `plugin`.
+- Le résultat d'un outil d'extension peut nommer des images du workspace (`images`, 4 au plus, PNG, JPEG ou WebP, 5 Mio chacune). Le serveur garde leur chemin et leur empreinte sur le message.
+- Un modèle porte un drapeau « accepte les images », et un fournisseur qui découvre ses modèles le porte pour eux. Pour un tel modèle, la composition ajoute après les résultats d'outils un message de l'utilisateur qui porte les images, lues dans le stockage par leur empreinte. Seules les 4 dernières images de la conversation partent, les plus anciennes sont remplacées par leur chemin. Un modèle sans le drapeau reçoit le chemin et une note : il ne voit pas l'image.
+- L'extension `design` gagne `design_screenshot` et `design_pdf`.
+
+#### Étapes
+
+1. Vision : drapeau des modèles et des fournisseurs, images des résultats d'outils, composition.
+2. Rendu : service Gotenberg, jetons de rendu, page des PDF, route `POST /api/workspaces/{id}/render`, capacité `render` dans l'hôte des extensions.
+3. Outils de `design`, documentation, déploiement de Gotenberg à côté de l'instance.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |

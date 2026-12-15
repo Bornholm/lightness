@@ -44,6 +44,8 @@ export interface ToolOutcome {
   exitCode?: number;
   /** The module crashed during the call and was replaced. */
   crashed?: boolean;
+  /** Paths of pictures of the workspace the result shows, such as a screenshot. */
+  images?: string[];
 }
 
 export const LOCAL_TOOLS = ["shell_exec", "read_file", "write_file", "list_dir"];

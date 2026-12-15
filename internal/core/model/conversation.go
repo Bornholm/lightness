@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // TurnStatus is where a turn stands.
 type TurnStatus string
@@ -96,12 +99,46 @@ type Message struct {
 	// ToolCalls is set on assistant messages.
 	ToolCalls []ToolCallRecord `gorm:"serializer:json"`
 	// ToolCallID, ToolName and ToolStatus are set on tool messages.
-	ToolCallID       string
-	ToolName         string
-	ToolStatus       ToolStatus
+	ToolCallID string
+	ToolName   string
+	ToolStatus ToolStatus
+	// Images are the pictures of the workspace a tool result shows, such
+	// as a screenshot: the model sees them when it accepts images.
+	Images           []ImageRef `gorm:"serializer:json"`
 	PromptTokens     int64
 	CompletionTokens int64
 	CreatedAt        time.Time
+}
+
+// ImageRef is a picture of the workspace, by its path and the digest of the
+// version a message shows.
+type ImageRef struct {
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256"`
+	MediaType string `json:"media_type"`
+}
+
+// Limits of the images of a tool result.
+const (
+	MaxResultImages     = 4
+	MaxResultImageBytes = 5 << 20
+)
+
+// ImageMediaType is the type of a picture a model reads, by the suffix of
+// its path, or "" for another file.
+func ImageMediaType(path string) string {
+	lower := strings.ToLower(path)
+
+	switch {
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png"
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		return "image/jpeg"
+	case strings.HasSuffix(lower, ".webp"):
+		return "image/webp"
+	}
+
+	return ""
 }
 
 // Invocation records that a server tool was called, before the call starts.

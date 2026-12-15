@@ -70,6 +70,7 @@ func (s *Server) mountAdmin() {
 	s.mux.Handle("POST /admin/llm/providers/delete", s.Admin(s.handleProviderDelete))
 	s.mux.Handle("POST /admin/llm/models", s.Admin(s.handleModelCreate))
 	s.mux.Handle("POST /admin/llm/models/toggle", s.Admin(s.handleModelToggle))
+	s.mux.Handle("POST /admin/llm/models/vision", s.Admin(s.handleModelVision))
 	s.mux.Handle("POST /admin/llm/models/delete", s.Admin(s.handleModelDelete))
 
 	s.mux.Handle("GET /admin/audit", s.Admin(s.handleAudit))
@@ -776,6 +777,7 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	provider.DiscoverModels = r.PostFormValue("discover_models") == "true"
 	provider.DefaultContextWindow = int(formInt(r, "default_context_window"))
 	provider.DefaultMaxOutputTokens = int(formInt(r, "default_max_output_tokens"))
+	provider.DiscoveredVision = r.PostFormValue("discovered_vision") == "true"
 	provider.SessionHeader = strings.TrimSpace(r.PostFormValue("session_header"))
 	provider.UpdatedAt = time.Now()
 	provider.OAuth = model.OAuthClient{
@@ -872,6 +874,7 @@ func (s *Server) handleModelCreate(w http.ResponseWriter, r *http.Request) {
 		Label:           strings.TrimSpace(r.PostFormValue("label")),
 		ContextWindow:   int(formInt(r, "context_window")),
 		MaxOutputTokens: int(formInt(r, "max_output_tokens")),
+		Vision:          r.PostFormValue("vision") == "true",
 		Enabled:         true,
 		CreatedAt:       time.Now(),
 		UpdatedAt:       time.Now(),
@@ -915,6 +918,27 @@ func (s *Server) handleModelToggle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.audit(r, "llm.model.toggle", m.ID, "ok")
+	flashRedirect(w, r, "/admin/llm", "ok", "Modèle mis à jour.")
+}
+
+func (s *Server) handleModelVision(w http.ResponseWriter, r *http.Request) {
+	m, err := s.LLMStore.GetModel(r.Context(), r.PostFormValue("id"))
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	m.Vision = !m.Vision
+	m.UpdatedAt = time.Now()
+
+	if err := s.LLMStore.SaveModel(r.Context(), m); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "llm.model.vision", m.ID, "ok")
 	flashRedirect(w, r, "/admin/llm", "ok", "Modèle mis à jour.")
 }
 

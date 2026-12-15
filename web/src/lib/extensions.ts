@@ -740,11 +740,20 @@ export async function compactWithExtension(
 }
 
 /** What a local tool of an extension returned, as the model reads it. */
-export function toolContent(result: unknown): { content: string; status: "ok" | "error" } {
+export function toolContent(result: unknown): { content: string; status: "ok" | "error"; images?: string[] } {
   if (typeof result === "string") return { content: result, status: "ok" };
   if (result && typeof result === "object" && "content" in result) {
-    const r = result as { content: unknown; status?: unknown };
-    return { content: typeof r.content === "string" ? r.content : JSON.stringify(r.content), status: r.status === "error" ? "error" : "ok" };
+    const r = result as { content: unknown; status?: unknown; images?: unknown };
+    const out: { content: string; status: "ok" | "error"; images?: string[] } = {
+      content: typeof r.content === "string" ? r.content : JSON.stringify(r.content),
+      status: r.status === "error" ? "error" : "ok",
+    };
+    // The server checks each path against the published files.
+    if (Array.isArray(r.images)) {
+      const images = r.images.filter((p): p is string => typeof p === "string").slice(0, 4);
+      if (images.length) out.images = images;
+    }
+    return out;
   }
   return { content: JSON.stringify(result ?? null), status: "ok" };
 }

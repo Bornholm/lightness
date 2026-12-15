@@ -9,6 +9,7 @@ import {
   PreviewAddresses,
   PROTOCOL,
   resolvePanels,
+  toolContent,
   viewerFor,
   type FrameWindow,
   type HostServices,
@@ -664,5 +665,17 @@ describe("commands of the extensions", () => {
     expect(needsBackground(memory)).toBe(true);
     expect(needsBackground(without)).toBe(false);
     expect(callCapability("command")).toBe("commands");
+  });
+});
+
+describe("toolContent", () => {
+  it("keeps the images a result names, four at most", () => {
+    const out = toolContent({ content: "capture", images: ["a.png", 3, "b.png", "c.png", "d.png", "e.png"] });
+    expect(out).toEqual({ content: "capture", status: "ok", images: ["a.png", "b.png", "c.png", "d.png"] });
+  });
+
+  it("sends no images when there are none", () => {
+    expect(toolContent({ content: "ok", images: [] })).toEqual({ content: "ok", status: "ok" });
+    expect(toolContent("texte")).toEqual({ content: "texte", status: "ok" });
   });
 });

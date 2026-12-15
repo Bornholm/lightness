@@ -362,6 +362,8 @@ func (s *Server) handleToolResult(w http.ResponseWriter, r *http.Request) {
 		ToolCallID string           `json:"tool_call_id"`
 		Content    string           `json:"content"`
 		Status     model.ToolStatus `json:"status"`
+		// Images are paths of pictures of the workspace the result shows.
+		Images []string `json:"images"`
 	}
 	if err := DecodeJSON(w, r, 4<<20, &req); err != nil {
 		s.WriteError(w, r, err)
@@ -369,7 +371,7 @@ func (s *Server) handleToolResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	outcome, err := s.Conversations.PostToolResult(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), r.PathValue("turn"), req.ToolCallID, req.Content, req.Status)
+	outcome, err := s.Conversations.PostToolResult(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), r.PathValue("turn"), req.ToolCallID, req.Content, req.Status, req.Images)
 	s.writeOutcome(w, r, outcome, err)
 }
 

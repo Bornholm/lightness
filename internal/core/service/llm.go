@@ -222,7 +222,7 @@ func sized(p *model.LLMProvider, d model.DiscoveredModel) model.LLMModel {
 
 	return model.LLMModel{
 		ID: model.DiscoveredID(p.ID, d.Name), ProviderID: p.ID, Name: d.Name, Label: label,
-		ContextWindow: window, MaxOutputTokens: output, Enabled: true,
+		ContextWindow: window, MaxOutputTokens: output, Vision: p.DiscoveredVision, Enabled: true,
 	}
 }
 
@@ -299,6 +299,7 @@ func (l *LLM) Catalog(ctx context.Context, principal *Principal, restriction pol
 			ProviderID:    p.ID,
 			ProviderName:  p.Name,
 			AuthMode:      p.AuthMode,
+			Vision:        m.Vision,
 			Linked:        p.AuthMode != model.AuthUserToken || slices.Contains(linked, p.ID),
 			Discovered:    discoveredBy(&p, m.ID),
 			ContextWindow: m.ContextWindow,
@@ -409,7 +410,7 @@ func (l *LLM) find(ctx context.Context, modelID string) (*model.LLMModel, *model
 		return nil, nil, errors.WithStack(port.ErrNotFound)
 	}
 
-	return &model.LLMModel{ID: modelID, ProviderID: p.ID, Name: name, Enabled: true}, p, nil
+	return &model.LLMModel{ID: modelID, ProviderID: p.ID, Name: name, Vision: p.DiscoveredVision, Enabled: true}, p, nil
 }
 
 // Available reports whether a model exists and works for the principal,

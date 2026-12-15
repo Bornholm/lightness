@@ -50,6 +50,8 @@ type LLMProvider struct {
 	// model whose provider does not say.
 	DefaultContextWindow   int
 	DefaultMaxOutputTokens int
+	// DiscoveredVision says the discovered models accept images.
+	DiscoveredVision bool
 	// SessionHeader names the HTTP header some providers ask for, which
 	// carries an identifier that stays the same along a conversation, for
 	// their routing and their prompt cache. Empty sends none.
@@ -90,9 +92,12 @@ type LLMModel struct {
 	Label           string
 	ContextWindow   int
 	MaxOutputTokens int
-	Enabled         bool
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// Vision says the model accepts images: it is sent the screenshots
+	// and pictures tools return.
+	Vision    bool
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // DiscoveredSeparator sits between the identifier of a provider and the
@@ -134,6 +139,8 @@ type CatalogEntry struct {
 	ContextWindow int  `json:"context_window"`
 	// Discovered tells the provider listed the model itself.
 	Discovered bool `json:"discovered,omitempty"`
+	// Vision tells the model accepts images.
+	Vision bool `json:"vision,omitempty"`
 }
 
 // UserProviderToken is the encrypted OAuth2 token a user holds for an LLM
