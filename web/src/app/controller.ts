@@ -420,10 +420,11 @@ export class Controller {
    * Sends a message and runs the turn it opens. False when it was refused.
    * A command is sent as typed, "/name arguments": the server expands it.
    */
-  async send(content: string, command = false): Promise<boolean> {
+  async send(content: string, command = false, notice: Notice | null = null): Promise<boolean> {
     if (!this.#runner || this.sending || !content.trim()) return false;
     this.sending = true;
-    this.notice = null;
+    // A command that sends a text may also say something: it stays.
+    this.notice = notice;
     this.emit();
     const before = this.messages.length;
     try {
@@ -444,14 +445,30 @@ export class Controller {
   }
 
   #commandFiles = "";
+  #commandsAsked = 0;
+  #commandsAt = 0;
 
   /** Lists the commands again when a file commands/<name>.md changed. */
   #watchCommands() {
     const files = commandFiles(this.publisher.manifest);
     if (files === this.#commandFiles) return;
     this.#commandFiles = files;
+    this.refreshCommands(true);
+  }
+
+  /**
+   * Asks the server for its commands again: those of the directory of
+   * definitions change without this tab knowing. Not more than every 30 s
+   * unless forced. Only the answer to the last request counts.
+   */
+  refreshCommands(force = false) {
+    const now = Date.now();
+    if (!force && now - this.#commandsAt < 30_000) return;
+    this.#commandsAt = now;
+    const asked = ++this.#commandsAsked;
     this.api.commands().then(
       (commands) => {
+        if (asked !== this.#commandsAsked) return;
         this.serverCommands = commands;
         this.emit();
       },
@@ -534,7 +551,7 @@ export class Controller {
       this.commanding = false;
       this.emit();
       // What an extension asks to send goes as the user's message.
-      if (prompt) void this.send(prompt);
+      if (prompt) void this.send(prompt, false, this.notice);
     }
   }
 

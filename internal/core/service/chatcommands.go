@@ -181,6 +181,8 @@ func (c *Conversations) chatCommands(ctx context.Context, principal *Principal, 
 
 		spec, err := ParseCommand([]byte(raw))
 		if err != nil {
+			slog.WarnContext(ctx, "workspace command invalid", slog.String("command", name), slog.String("error", err.Error()))
+
 			continue
 		}
 

@@ -212,4 +212,5 @@ test("/remember asks the agent to save the fact, or says what to type", async ()
   assert.match(remember("  les montants sont HT ").prompt, /^Remember this, as a memory of this workspace, following your rules on memory: les montants sont HT$/);
   assert.match(remember("").notice, /Écrivez ce que l'agent doit retenir/);
   assert.equal(remember(undefined).prompt, undefined);
+  assert.match(remember("x").notice, /il enregistre ce souvenir/);
 });

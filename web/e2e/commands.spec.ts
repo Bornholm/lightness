@@ -98,5 +98,7 @@ test("a command of an extension: /remember of the memory", async ({ page }) => {
   const log = page.getByRole("log", { name: "Conversation" });
   await expect(log.getByLabel("Votre message").last()).toHaveText("Remember this, as a memory of this workspace, following your rules on memory: les montants sont HT");
   await expect(log).toContainText("Vous avez dit : Remember this");
+  // What the extension said stays beside the turn it sent.
+  await expect(page.getByRole("status").filter({ hasText: "il enregistre ce souvenir" })).toBeVisible();
   await expect.poll(async () => (await session(page, id)).turn?.status ?? "done").toBe("done");
 });

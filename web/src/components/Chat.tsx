@@ -435,8 +435,11 @@ export function Composer() {
             aria-controls="command-list"
             aria-activedescendant={open ? `command-${suggestions[current]!.name}` : undefined}
             onInput={(e) => {
-              setText((e.target as HTMLTextAreaElement).value);
+              const value = (e.target as HTMLTextAreaElement).value;
+              setText(value);
               setActive(0);
+              // The list of the server may have changed since the page opened.
+              if (value === "/") c.refreshCommands();
             }}
             onKeyDown={(e) => {
               if (open) {
