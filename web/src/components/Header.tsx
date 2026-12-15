@@ -91,6 +91,9 @@ export function Header() {
       <span id="stop-hint" class="sr-only">
         Arrête le tour en cours et le script qui tourne. Ce qu'un script interrompu a écrit n'est pas enregistré.
       </span>
+      <a class="btn quiet small" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`}>
+        Paramètres
+      </a>
       <ThemeToggle />
       <a class="account" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label={`Paramètres du workspace, compte de ${c.config.user}`} title="Paramètres du workspace">
         {initials(c.config.user)}

@@ -43,10 +43,11 @@ templ Home(d HomeData) {
 		}
 		<div class="grid">
 			for _, w := range d.Workspaces {
-				<a class="card card-link" href={ templ.SafeURL("/w/" + w.ID) }>
-					<h2>{ w.Name }</h2>
+				<div class="card card-link ws-card">
+					<h2><a class="stretch" href={ templ.SafeURL("/w/" + w.ID) }>{ w.Name }</a></h2>
 					<span class="muted">Révision { strconv.Itoa(w.Revision) } · { Bytes(w.UsedBytes) } · modifié le { w.UpdatedAt.Format("02/01/2006 15:04") }</span>
-				</a>
+					<a class="ws-card-action" href={ templ.SafeURL("/w/" + w.ID + "/settings") } aria-label={ "Paramètres et suppression de " + w.Name }>Paramètres et suppression</a>
+				</div>
 			}
 		</div>
 		if len(d.Storages) == 0 && len(d.MyStorages) == 0 {
