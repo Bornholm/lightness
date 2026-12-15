@@ -164,41 +164,76 @@ func CheckModuleBase(base *ModuleBase) error {
 	return nil
 }
 
+// maxBaseEntries bounds the files and directories of a base.
+const maxBaseEntries = 100_000
+
 // checkArchive reads a tar archive, gzipped or not, as the shell will
-// unpack it, and refuses one whose files would not fit its memory.
+// unpack it, and refuses what the shell would refuse when the page loads:
+// a name that leaves the directory of the base, a link or a special file.
+// It also refuses an archive whose files would not fit the memory of the
+// shell, and a gzip stream that does not check out to its end.
 func checkArchive(archive []byte) error {
-	var in io.Reader = bytes.NewReader(archive)
+	var (
+		in io.Reader = bytes.NewReader(archive)
+		gz *gzip.Reader
+	)
 
 	if bytes.HasPrefix(archive, []byte{0x1f, 0x8b}) {
-		gz, err := gzip.NewReader(in)
-		if err != nil {
+		var err error
+		if gz, err = gzip.NewReader(in); err != nil {
 			return errors.New("le gzip est illisible")
 		}
 
+		gz.Multistream(false)
 		in = gz
 	}
 
-	reader := tar.NewReader(in)
+	// Headers count with the content: an archive of empty entries is not
+	// free to unpack.
+	unpacked := &io.LimitedReader{R: in, N: model.MaxShellModuleBaseBytes + 1}
+	reader := tar.NewReader(unpacked)
+	tooLarge := errors.Errorf("ses fichiers dépassent %d Mio une fois décompressés", model.MaxShellModuleBaseBytes>>20)
 
-	var total int64
-
-	for files := 0; ; files++ {
+	for entries := 0; ; entries++ {
 		header, err := reader.Next()
 
 		switch {
-		case errors.Is(err, io.EOF) && files > 0:
+		case unpacked.N <= 0:
+			return tooLarge
+		case errors.Is(err, io.EOF) && entries == 0:
+			return errors.New("l'archive est vide")
+		case errors.Is(err, io.EOF):
+			// The rest of the gzip stream holds its checksum.
+			if gz != nil {
+				if _, err := io.Copy(io.Discard, gz); err != nil {
+					return errors.New("le gzip est tronqué ou corrompu")
+				}
+			}
+
 			return nil
 		case err != nil:
 			return errors.New("ce n'est pas une archive tar lisible")
+		case entries >= maxBaseEntries:
+			return errors.Errorf("elle compte plus de %d entrées", maxBaseEntries)
 		}
 
-		total += header.Size
-		if total > model.MaxShellModuleBaseBytes {
-			return errors.Errorf("ses fichiers dépassent %d Mio une fois décompressés", model.MaxShellModuleBaseBytes>>20)
+		name := strings.TrimPrefix(header.Name, "./")
+		if strings.HasPrefix(name, "/") || slices.Contains(strings.Split(name, "/"), "..") {
+			return errors.Errorf("« %s » sort du dossier de la base", header.Name)
+		}
+
+		switch header.Typeflag {
+		case tar.TypeReg, tar.TypeDir, tar.TypeXGlobalHeader:
+		default:
+			return errors.Errorf("« %s » n'est ni un fichier ni un dossier : le shell refuse les liens", header.Name)
 		}
 
 		// Read the content too: a truncated archive fails here.
 		if _, err := io.Copy(io.Discard, reader); err != nil {
+			if unpacked.N <= 0 {
+				return tooLarge
+			}
+
 			return errors.New("l'archive est tronquée")
 		}
 	}

@@ -34,7 +34,16 @@ for file in $files; do
 	curl -fsSL -o "$work/$file" "$base/$file"
 done
 
-(cd "$work" && grep -E " ($(echo "$files" | tr ' ' '|'))\$" modules-checksums.txt | sha256sum -c --quiet -)
+# Every file must have its line: a file the list leaves out would go
+# unchecked.
+grep -E "^[0-9a-f]{64}  ($(echo "$files" | tr ' ' '|'))\$" "$work/modules-checksums.txt" >"$work/expected.txt" || true
+
+if [ "$(wc -l <"$work/expected.txt")" -ne "$(echo "$files" | wc -w)" ]; then
+	echo "$0: modules-checksums.txt does not list each file once" >&2
+	exit 1
+fi
+
+(cd "$work" && sha256sum -c --quiet expected.txt)
 
 # module DIR FILE DESCRIPTION [BASE_PATH BASE_FILE]
 module() {

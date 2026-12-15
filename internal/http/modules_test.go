@@ -406,12 +406,17 @@ func TestShellModuleBase(t *testing.T) {
 		path    string
 		archive []byte
 	}{
-		"a base over the workspace": {"/home/user", archive},
-		"a base on /usr itself":     {"/usr", archive},
-		"a relative path":           {"usr/local/lib", archive},
-		"an escape from /usr":       {"/usr/../home", archive},
-		"not an archive":            {"/usr/local/lib", []byte("not a tar")},
-		"a truncated archive":       {"/usr/local/lib", archive[:len(archive)/2]},
+		"a base over the workspace":   {"/home/user", archive},
+		"a base on /usr itself":       {"/usr", archive},
+		"a relative path":             {"usr/local/lib", archive},
+		"an escape from /usr":         {"/usr/../home", archive},
+		"not an archive":              {"/usr/local/lib", []byte("not a tar")},
+		"a truncated archive":         {"/usr/local/lib", archive[:len(archive)/2]},
+		"a name that leaves the base": {"/usr/local/lib", tarGz(t, map[string]string{"../../home/user/x": "x"})},
+		"an absolute name":            {"/usr/local/lib", tarGz(t, map[string]string{"/home/user/x": "x"})},
+		"a link":                      {"/usr/local/lib", linkArchive(t)},
+		"an empty archive":            {"/usr/local/lib", tarGz(t, nil)},
+		"a corrupted gzip checksum":   {"/usr/local/lib", corrupt(archive)},
 	} {
 		if put(attempt.path, attempt.archive) {
 			t.Errorf("%s: the synchronization accepted it", name)
@@ -453,4 +458,28 @@ func TestShellModuleBase(t *testing.T) {
 	if status, _ := a.client.Raw(http.MethodGet, path, nil); status != http.StatusNotFound {
 		t.Errorf("the archive of a disabled module answered %d", status)
 	}
+}
+
+// linkArchive packs a symbolic link, which the shell does not unpack.
+func linkArchive(t *testing.T) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: "lien", Linkname: "/home/user", Typeflag: tar.TypeSymlink}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	_ = tw.Close()
+
+	return buf.Bytes()
+}
+
+// corrupt changes the CRC of the trailer of a gzip stream, after the tar.
+func corrupt(archive []byte) []byte {
+	out := slices.Clone(archive)
+	out[len(out)-8] ^= 0xff
+
+	return out
 }
