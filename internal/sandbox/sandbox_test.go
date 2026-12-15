@@ -389,6 +389,18 @@ func TestBudgetAndCommandPolicy(t *testing.T) {
 		}
 	}
 
+	// command -v and which see what may run, not a denied command: the
+	// description of shell_exec tells the agent to rely on them.
+	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "command -v cat >/dev/null && which cat >/dev/null && ! command -v rm && ! which rm"})
+	if res.Result == nil || res.Result.ExitCode != 0 {
+		t.Errorf("command -v and which do not follow the policy: %+v", res.Result)
+	}
+
+	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "mkdir -p d/e && rmdir -p d/e && test ! -e d && ls -A"})
+	if res.Result == nil || res.Result.ExitCode != 0 {
+		t.Errorf("rmdir -p and ls -A: %+v", res.Result)
+	}
+
 	res = b.call(map[string]any{"op": "exec", "actor": "agent", "script": "seq 1 1000"})
 	if res.Result == nil || len(res.Result.Stdout) > 64 {
 		t.Errorf("the output limit was not applied: %d bytes", len(res.Result.Stdout))

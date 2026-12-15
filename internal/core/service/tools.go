@@ -135,7 +135,7 @@ func (c *Conversations) shellDescription(set policy.Set, restriction policy.Rest
 
 	return shellIntro + " Its commands: " + strings.Join(names, ", ") + ", and the builtins of the shell (echo, printf, test, cd, read...). " +
 		"They are small implementations built into the shell: they take the common options, not every option of GNU, and no --help nor --version; help lists them. " +
-		"There is no /bin, /usr nor /proc, and command -v, which and type do not see these commands." + shellOutro
+		"There is no /bin nor /proc. command -v, which and type tell whether a command, module included, would run here: command -v jq >/dev/null." + shellOutro
 }
 
 const (

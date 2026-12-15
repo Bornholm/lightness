@@ -48,7 +48,7 @@ func TestShellDescription(t *testing.T) {
 	}
 
 	all := c.shellDescription(set([]string{model.Wildcard}, []string{"rm"}), nil)
-	if !strings.Contains(all, "Its commands: awk, cat, grep, and the builtins") || !strings.Contains(all, "help lists them") || !strings.Contains(all, "command -v, which and type do not see") {
+	if !strings.Contains(all, "Its commands: awk, cat, grep, and the builtins") || !strings.Contains(all, "help lists them") || !strings.Contains(all, "command -v, which and type tell whether a command, module included, would run here") {
 		t.Errorf("unexpected description: %q", all)
 	}
 
