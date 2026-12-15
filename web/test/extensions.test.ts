@@ -650,3 +650,19 @@ describe("FrameReveal", () => {
     expect(reveal.revealed).toBe(false);
   });
 });
+
+describe("commands of the extensions", () => {
+  it("lists them by priority, needs the capability, and runs them in the hidden frame", async () => {
+    const { callCapability, extensionCommands, needsBackground } = await import("../src/lib/extensions");
+    const remember = { name: "remember", description: "Retiens", hint: "<fait>" };
+    const memory = ext("memory", ["commands"], { priority: 1, contributions: { commands: [remember] } } as Partial<ExtensionInfo>);
+    const other = ext("other", ["commands"], { priority: 5, contributions: { commands: [{ name: "remember", description: "Autre" }] } } as Partial<ExtensionInfo>);
+    const without = ext("nocap", [], { contributions: { commands: [{ name: "cite", description: "Cite" }] } } as Partial<ExtensionInfo>);
+
+    expect(extensionCommands([memory, other, without]).map((c) => `${c.owner}:${c.name}`)).toEqual(["other:remember", "memory:remember"]);
+    expect(extensionCommands([memory])[0]).toEqual({ ...remember, source: "extension", owner: "memory" });
+    expect(needsBackground(memory)).toBe(true);
+    expect(needsBackground(without)).toBe(false);
+    expect(callCapability("command")).toBe("commands");
+  });
+});

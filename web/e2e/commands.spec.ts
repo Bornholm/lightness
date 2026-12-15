@@ -14,8 +14,8 @@ test("the commands of the conversation: suggestions, /help, /reset, /compact", a
 
   // "/" suggests the commands; Tab completes the one picked.
   await box.fill("/");
-  await expect(list.getByRole("option")).toHaveText([/\/help/, /\/compact/, /\/reset/]);
-  await box.fill("/re");
+  await expect(list.getByRole("option")).toHaveText([/\/help/, /\/compact/, /\/reset/, /\/remember/]);
+  await box.fill("/res");
   await expect(list.getByRole("option")).toHaveCount(1);
   await box.press("Tab");
   await expect(box).toHaveValue("/reset ");
@@ -41,7 +41,7 @@ test("the commands of the conversation: suggestions, /help, /reset, /compact", a
 
   // /help lists the commands; an unknown one is refused; "//" sends the text.
   await send(page, "/help");
-  await expect(page.getByRole("status").filter({ hasText: "Les commandes de la conversation" }).getByRole("term")).toHaveText([/\/help/, /\/compact/, /\/reset/]);
+  await expect(page.getByRole("status").filter({ hasText: "Les commandes de la conversation" }).getByRole("term")).toHaveText([/\/help/, /\/compact/, /\/reset/, /\/remember/]);
   await send(page, "/inconnue");
   await expect(page.getByRole("alert")).toContainText("Commande inconnue : /inconnue");
   await send(page, "//reset tel quel");
@@ -78,5 +78,25 @@ test("a command of the workspace: a file commands/<name>.md becomes a message", 
   await mine.getByText("Texte envoyé à l'agent").click();
   await expect(mine).toContainText("Résume notes.md en trois lignes.");
   await expect(log).toContainText("Vous avez dit : Résume notes.md en trois lignes.");
+  await expect.poll(async () => (await session(page, id)).turn?.status ?? "done").toBe("done");
+});
+
+test("a command of an extension: /remember of the memory", async ({ page }) => {
+  await signIn(page);
+  const id = await createWorkspace(page, { name: `Commande d'extension ${Date.now()}` });
+  const box = page.getByRole("textbox", { name: "Message" });
+
+  await box.fill("/rem");
+  await expect(page.getByRole("listbox", { name: "Commandes" }).getByRole("option")).toHaveText([/\/remember <ce qu'il faut retenir>\s*Fait retenir/]);
+
+  // Without a fact, the extension says what to type.
+  await send(page, "/remember");
+  await expect(page.getByRole("status").filter({ hasText: "Écrivez ce que l'agent doit retenir" })).toBeVisible();
+
+  // With one, its text goes to the agent as the user's message.
+  await send(page, "/remember les montants sont HT");
+  const log = page.getByRole("log", { name: "Conversation" });
+  await expect(log.getByLabel("Votre message").last()).toHaveText("Remember this, as a memory of this workspace, following your rules on memory: les montants sont HT");
+  await expect(log).toContainText("Vous avez dit : Remember this");
   await expect.poll(async () => (await session(page, id)).turn?.status ?? "done").toBe("done");
 });

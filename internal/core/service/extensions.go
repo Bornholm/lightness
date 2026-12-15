@@ -447,7 +447,39 @@ func checkManifest(manifest model.ExtensionManifest) error {
 		return err
 	}
 
+	if err := checkCommands(contributions.Commands, needs); err != nil {
+		return err
+	}
+
 	return checkContext(contributions, needs)
+}
+
+// maxExtensionCommands bounds the commands of one extension.
+const maxExtensionCommands = 16
+
+func checkCommands(commands []model.ExtensionCommand, needs func(capability, what string) error) error {
+	if len(commands) > maxExtensionCommands {
+		return refuseExtension("Une extension déclare 16 commandes au plus.")
+	}
+
+	names := map[string]bool{}
+
+	for _, command := range commands {
+		if err := needs(model.CapabilityCommands, "une commande"); err != nil {
+			return err
+		}
+
+		if !CommandName.MatchString(command.Name) || names[command.Name] || slices.Contains(BuiltinCommands, command.Name) {
+			return refuseExtension("Nom de commande invalide, en double ou réservé : " + command.Name + ".")
+		}
+		names[command.Name] = true
+
+		if strings.TrimSpace(command.Description) == "" || utf8.RuneCountInString(command.Description) > 300 || utf8.RuneCountInString(command.Hint) > 80 {
+			return refuseExtension("La commande " + command.Name + " doit avoir une description de 300 caractères au plus, et une aide de 80.")
+		}
+	}
+
+	return nil
 }
 
 func checkViewers(viewers []model.ExtensionViewer, needs func(capability, what string) error) error {

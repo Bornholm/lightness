@@ -37,6 +37,7 @@
 //   tool { name, arguments }          tools
 //   compaction { request }            compaction
 //   action { id } / menu { id }       actions / menus
+//   command { name, args }            commands; answers { notice?, prompt? }
 // Events of the host: "interaction" (the request changed), "error" (the
 // server refused an answer), "theme" (the interface went light or dark),
 // "file" { path } (the file a viewer shows changed, or a revision was
@@ -48,6 +49,7 @@
 // ignores the heights it asks for.
 
 import { ApiError, type Collection, type CollectionContent, type CollectionEntry } from "./api";
+import type { ChatCommand } from "./commands";
 import { encodeBase64 } from "./files";
 import { currentTheme, type Theme } from "./theme";
 import type { CompactionRequest, ExtensionInfo, ExtensionSlot, ExtensionViewer, Interaction } from "./types";
@@ -213,6 +215,8 @@ export function callCapability(method: string): string | null {
       return "actions";
     case "menu":
       return "menus";
+    case "command":
+      return "commands";
     default:
       return null;
   }
@@ -625,8 +629,18 @@ export function needsBackground(extension: ExtensionInfo): boolean {
     (has(extension, "tools") && (c.tools ?? []).some((t) => t.kind === "local")) ||
     (has(extension, "compaction") && !!c.compaction) ||
     (has(extension, "menus") && (c.menus ?? []).length > 0) ||
-    (has(extension, "actions") && (c.actions ?? []).length > 0)
+    (has(extension, "actions") && (c.actions ?? []).length > 0) ||
+    (has(extension, "commands") && (c.commands ?? []).length > 0)
   );
+}
+
+/** The commands of the conversation the extensions answer, highest priority first. */
+export function extensionCommands(extensions: ExtensionInfo[]): ChatCommand[] {
+  return byPriority(extensions)
+    .filter((e) => has(e, "commands"))
+    .flatMap((e) =>
+      (e.contributions.commands ?? []).map((c) => ({ name: c.name, description: c.description, hint: c.hint, source: "extension" as const, owner: e.id })),
+    );
 }
 
 /** The extension that summarizes the conversation: the first with the capability. */

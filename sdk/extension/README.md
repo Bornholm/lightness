@@ -34,6 +34,7 @@ A package is a zip archive with `manifest.json` at its root, the entry page and 
 - `id` has 2 to 32 characters, lowercase letters and digits. The model sees the tools as `<id>_<tool>`.
 - `tools[].kind` is `local` or `interaction`. A `local` tool runs in the extension's frame and needs the `tools` capability. An `interaction` tool is a request shown in the conversation and needs the `interactions` capability. A `blocking` interaction makes the turn wait, and must state which schema the response follows. It uses either `response_schema`, where `{"$args": "/path/*/x"}` is replaced by the values found in the call's arguments, or `response_schema_from`, the path of an argument that holds the schema itself.
 - `panels`, `menus` and `actions` take `{ id, title, slot?, exclusive? }`. The panel slots are `files` and `terminal`, which belong to the core and which an `exclusive` panel replaces, and `side`, a free slot and the default. When several extensions request an exclusive slot, it goes to the highest priority, which you set in the administration.
+- `commands` takes `[{ "name": "remember", "description": "…", "hint": "<texte>" }]` and needs the `commands` capability: commands of the conversation, typed after `/`. A name is lowercase letters, digits, `-` and `_`, starting with a letter. `help`, `compact` and `reset` belong to the server. 16 commands at most. A command of the workspace or of the directory of definitions with the same name comes first.
 - `renderers` takes `[{ "tool": "write_file" }]` or `[{ "role": "assistant" }]`, to display a tool result or a message in another way.
 - `compaction: true` makes the extension summarize the older part of the conversation.
 - `viewers` takes `[{ "id": "pdf", "title": "PDF", "suffixes": [".pdf"] }]` and needs the `viewers` capability. The editor opens files whose name ends with one of the suffixes in the extension's frame, ignoring case. A suffix is lowercase and starts with a dot. If several extensions declare the same suffix, the highest priority wins.
@@ -57,6 +58,7 @@ The administrator installs the package (`/admin/extensions`) and approves its ca
 | `files.write` | write a file, with the origin `plugin`. The agent must have read the current version of an existing file. |
 | `conversation.read` | read the conversation's messages |
 | `collections.read` | read the collections of files of the instance |
+| `commands` | answer its commands of the conversation |
 | `viewers` | its file viewers in the editor |
 | `preview` | get the preview address of a published file with `files.preview` |
 | `context` | its `instructions` and `context_files` in the agent's instructions |
@@ -85,6 +87,9 @@ lightness.panel("notes", (panel) => { /* draws the panel */ });
 lightness.renderer("write_file", (data) => { /* data.call, data.result */ });
 lightness.onAction("export", async () => ({ notice: "Exporté." }));
 lightness.onMenu("aide", () => {});
+// /remember <args>: { notice } is shown to the user, { prompt } is sent to
+// the agent as the user's message.
+lightness.onCommand("remember", (args) => ({ prompt: `Remember: ${args}` }));
 // A viewer. render is called when the file opens, then on each
 // file event, when the file changes or a revision is published.
 lightness.viewer("pdf", async (file) => {
@@ -106,7 +111,7 @@ const [file] = await lightness.collections.read("opendesign", ["README.md"]); //
 lightness.resize(); // the frame height also follows the document on its own
 ```
 
-The same entry file serves all of the extension's frames. There is one hidden background frame (tools, compaction, menus, actions) and one frame per displayed item (each request, each panel, each renderer). Register all handlers at load time. The SDK calls only the ones that concern the frame.
+The same entry file serves all of the extension's frames. There is one hidden background frame (tools, compaction, menus, actions, commands) and one frame per displayed item (each request, each panel, each renderer). Register all handlers at load time. The SDK calls only the ones that concern the frame.
 
 A displayed frame must render its content within 5 seconds. Otherwise the core displays the request itself (fallback rendering) and offers to cancel it. When a viewer misses this deadline, the editor displays the file as it would without an extension.
 

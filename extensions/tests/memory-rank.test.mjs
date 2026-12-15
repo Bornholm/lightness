@@ -206,3 +206,10 @@ test("recall: limits", async () => {
   const big = recall(await loadMemories(workspace(many)), "gros", 10).content;
   assert.ok(big.length <= LIMITS.total + 100, `result of ${big.length} characters`);
 });
+
+test("/remember asks the agent to save the fact, or says what to type", async () => {
+  const { remember } = await import("../memory/remember.js");
+  assert.match(remember("  les montants sont HT ").prompt, /^Remember this, as a memory of this workspace, following your rules on memory: les montants sont HT$/);
+  assert.match(remember("").notice, /Écrivez ce que l'agent doit retenir/);
+  assert.equal(remember(undefined).prompt, undefined);
+});

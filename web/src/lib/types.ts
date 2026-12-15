@@ -143,6 +143,7 @@ export interface ExtensionContributions {
   renderers?: { tool?: string; role?: string }[] | null;
   compaction?: boolean;
   viewers?: ExtensionViewer[] | null;
+  commands?: { name: string; description: string; hint?: string }[] | null;
   instructions?: string;
   context_files?: string[] | null;
 }

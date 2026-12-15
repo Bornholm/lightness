@@ -30,6 +30,9 @@ const (
 	// CapabilityCollections lets an extension read the collections of
 	// files the instance holds and the role of the person may use.
 	CapabilityCollections = "collections.read"
+	// CapabilityCommands lets an extension answer commands of the
+	// conversation, typed after "/".
+	CapabilityCommands = "commands"
 )
 
 // Capabilities lists every capability the kernel knows, in the order the
@@ -37,7 +40,7 @@ const (
 var Capabilities = []string{
 	CapabilityTools, CapabilityInteractions, CapabilityCompaction, CapabilityPanels, CapabilityMenus,
 	CapabilityActions, CapabilityRenderers, CapabilityFilesRead, CapabilityFilesWrite, CapabilityConversation,
-	CapabilityViewers, CapabilityPreview, CapabilityContext, CapabilityCollections,
+	CapabilityViewers, CapabilityPreview, CapabilityContext, CapabilityCollections, CapabilityCommands,
 }
 
 // ExtensionSDK is the version of the mediated API the kernel speaks.
@@ -71,6 +74,14 @@ type ExtensionTool struct {
 }
 
 // ExtensionSlot is a place of the interface an extension fills.
+// ExtensionCommand is a command of the conversation an extension answers.
+type ExtensionCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Hint says what to type after the name.
+	Hint string `json:"hint,omitempty"`
+}
+
 type ExtensionSlot struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -107,6 +118,9 @@ type ExtensionContributions struct {
 	Renderers  []ExtensionRenderer `json:"renderers,omitempty"`
 	Compaction bool                `json:"compaction,omitempty"`
 	Viewers    []ExtensionViewer   `json:"viewers,omitempty"`
+	// Commands are commands of the conversation the extension answers in
+	// its hidden frame.
+	Commands []ExtensionCommand `json:"commands,omitempty"`
 	// Instructions is fixed text added to the instructions of the agent.
 	Instructions string `json:"instructions,omitempty"`
 	// ContextFiles are workspace paths whose published content is added to

@@ -22,7 +22,11 @@ export type Capability =
   | "viewers"
   | "preview"
   | "context"
-  | "collections.read";
+  | "collections.read"
+  | "commands";
+
+/** What a command of the conversation returns: a notice for the user, a message for the agent, both or neither. */
+export type CommandResult = void | { notice?: string; prompt?: string };
 
 /** A collection of files the instance holds for the extensions. */
 export interface Collection {
@@ -175,6 +179,12 @@ export interface Lightness {
   /** Handles an entry of the menu. */
   onMenu(id: string, handler: () => void | { notice?: string } | Promise<void | { notice?: string }>): void;
   /**
+   * Answers a command of the conversation the manifest declares: the user
+   * typed "/name args". What it returns as { notice } is shown to the user,
+   * and { prompt } is sent to the agent as the user's message.
+   */
+  onCommand(name: string, handler: (args: string) => CommandResult | Promise<CommandResult>): void;
+  /**
    * Shows a file in the editor, for a viewer of the manifest. render is
    * called once when the frame opens on such a file, then again each time
    * the host sends the event "file": the file changed, or a revision was
@@ -237,6 +247,7 @@ class Client implements Lightness {
   #tools = new Map<string, Handler>();
   #actions = new Map<string, Handler>();
   #menus = new Map<string, Handler>();
+  #commands = new Map<string, Handler>();
   #compaction: Handler | null = null;
   #fileHandlers: (() => void)[] = [];
   #interaction: InteractionView = {};
@@ -321,6 +332,10 @@ class Client implements Lightness {
           break;
         case "menu":
           handler = this.#menus.get(params.id);
+          break;
+        case "command":
+          handler = this.#commands.get(params.name);
+          args = typeof params.args === "string" ? params.args : "";
           break;
       }
       if (!handler) throw new LightnessError("not_handled", `Rien ne traite « ${method} ${params.name ?? params.id ?? ""} » dans cette extension.`);
@@ -413,6 +428,10 @@ class Client implements Lightness {
 
   onMenu(id: string, handler: Handler) {
     this.#menus.set(id, handler);
+  }
+
+  onCommand(name: string, handler: Handler) {
+    this.#commands.set(name, handler);
   }
 
   files = {

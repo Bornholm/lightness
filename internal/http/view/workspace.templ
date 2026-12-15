@@ -776,6 +776,7 @@ var capabilityLabels = map[string]string{
 	model.CapabilityPreview:      "Servir un aperçu des fichiers publiés du workspace",
 	model.CapabilityContext:      "Ajouter du texte et des fichiers aux instructions de l'agent",
 	model.CapabilityCollections:  "Lire les collections de fichiers de l'instance",
+	model.CapabilityCommands:     "Répondre à des commandes de la conversation",
 }
 
 func viewerLine(viewer model.ExtensionViewer) string {
@@ -819,11 +820,14 @@ templ Extensions(d ExtensionsData) {
 					}
 				</ul>
 				{{ contributions := extension.Manifest.Contributions }}
-				if len(contributions.Viewers) > 0 || contributions.Instructions != "" || len(contributions.ContextFiles) > 0 {
+				if len(contributions.Viewers) > 0 || contributions.Instructions != "" || len(contributions.ContextFiles) > 0 || len(contributions.Commands) > 0 {
 					<h3>Contributions</h3>
 					<ul>
 						for _, viewer := range contributions.Viewers {
 							<li>Afficheur de fichiers : { viewerLine(viewer) }</li>
+						}
+						for _, command := range contributions.Commands {
+							<li>Commande <code>{ "/" + command.Name }</code> : { command.Description }</li>
 						}
 						if len(contributions.ContextFiles) > 0 {
 							<li>Fichiers du workspace ajoutés aux instructions de l'agent : <code>{ strings.Join(contributions.ContextFiles, ", ") }</code></li>

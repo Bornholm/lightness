@@ -57,10 +57,11 @@ An extension gets only the capabilities that the administrator approved. The app
 | `preview` | Get an address where the server serves the workspace's published files, for a preview. |
 | `context` | Add fixed text and the content of workspace files to the agent's instructions. |
 | `collections.read` | Read the collections of files the instance holds, among those the role of the person may use. See [Collections](#collections). |
+| `commands` | Answer commands of the conversation that the user types after `/`. The extension returns a notice for the user, or a text sent to the agent as the user's message. |
 
 ## Built-in extensions
 
-The server ships three extensions. `pdf` is a PDF reader, `html` previews HTML pages, and `memory` gives the agent a memory. `pdf` also gives the agent `pdf_read`, which returns the text of the pages of a PDF and the colours its shapes and its text use, most used first: `read_file` and the shell read text only. A long document takes several calls, by ranges of pages. At each start, the server installs the version carried by the binary and approves its capabilities. These extensions work with no action from the administrator.
+The server ships three extensions. `pdf` is a PDF reader, `html` previews HTML pages, and `memory` gives the agent a memory. With `/remember <fact>`, the user asks the agent to save a memory. `pdf` also gives the agent `pdf_read`, which returns the text of the pages of a PDF and the colours its shapes and its text use, most used first: `read_file` and the shell read text only. A long document takes several calls, by ranges of pages. At each start, the server installs the version carried by the binary and approves its capabilities. These extensions work with no action from the administrator.
 
 A role uses them without naming them in its policy. You have three ways to remove them.
 
@@ -176,6 +177,7 @@ The extension and the application exchange messages through `postMessage`, using
 | `tool` | `tools` |
 | `compaction` | `compaction` |
 | `action`, `menu` | `actions`, `menus` |
+| `command` | `commands` |
 
 The context handed to the extension at the handshake carries the interface theme, `light` or `dark`. The application sends a `theme` event when it changes. The SDK then sets `data-theme` and `color-scheme` on the frame's root element. An extension that declares its colors with `light-dark()` follows the theme with no extra code. An extension that ignores the theme stays readable, because the browser paints an opaque background behind a frame whose color scheme differs from the page's.
 

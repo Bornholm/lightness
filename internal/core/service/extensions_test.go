@@ -78,6 +78,7 @@ func TestInstall_ViewersAndContext(t *testing.T) {
 		{"context", []string{"context"}, map[string]any{"instructions": "Lis MEMORY.md.", "context_files": []string{"MEMORY.md", "memory/index.md"}}},
 		{"preview without contribution", []string{"preview", "viewers"}, map[string]any{"viewers": []any{map[string]any{"id": "html", "title": "Page", "suffixes": []string{".html", ".htm"}}}}},
 		{"instructions at the limit", []string{"context"}, map[string]any{"instructions": strings.Repeat("é", service.MaxExtensionInstructions)}},
+		{"commands", []string{"commands"}, map[string]any{"commands": []any{map[string]any{"name": "cite", "description": "Insère une citation", "hint": "<auteur>"}}}},
 	}
 
 	for _, c := range accepted {
@@ -108,6 +109,11 @@ func TestInstall_ViewersAndContext(t *testing.T) {
 		{"context file that needs cleaning", []string{"context"}, map[string]any{"context_files": []string{"./MEMORY.md"}}, "Fichier de contexte invalide"},
 		{"same context file twice", []string{"context"}, map[string]any{"context_files": []string{"MEMORY.md", "MEMORY.md"}}, "Fichier de contexte invalide"},
 		{"unknown capability", []string{"memory"}, map[string]any{}, "Capacité inconnue"},
+		{"command without commands", []string{"tools"}, map[string]any{"commands": []any{map[string]any{"name": "cite", "description": "Insère une citation"}}}, "sans demander la capacité commands"},
+		{"command of the server", []string{"commands"}, map[string]any{"commands": []any{map[string]any{"name": "reset", "description": "Oublie"}}}, "réservé : reset"},
+		{"command in upper case", []string{"commands"}, map[string]any{"commands": []any{map[string]any{"name": "Cite", "description": "x"}}}, "Nom de commande invalide"},
+		{"same command twice", []string{"commands"}, map[string]any{"commands": []any{map[string]any{"name": "cite", "description": "Insère une citation"}, map[string]any{"name": "cite", "description": "Insère une citation"}}}, "en double"},
+		{"command without description", []string{"commands"}, map[string]any{"commands": []any{map[string]any{"name": "cite"}}}, "description"},
 	}
 
 	for _, c := range refused {

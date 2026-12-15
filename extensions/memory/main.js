@@ -5,6 +5,7 @@
 import { connect } from "./lightness-sdk.js";
 import { fatal, h, mount } from "./dom.js";
 import { loadMemories, rank, recall } from "./rank.js";
+import { remember } from "./remember.js";
 
 const root = /** @type {HTMLElement} */ (document.getElementById("root"));
 
@@ -130,6 +131,7 @@ async function showPanel(lightness) {
 connect()
   .then((lightness) => {
     lightness.registerTool("recall", async (args) => recall(await loadMemories(lightness.files), args?.query, args?.limit));
+    lightness.onCommand("remember", (args) => remember(args));
     lightness.panel("list", () => showPanel(lightness));
   })
   .catch(fatal);

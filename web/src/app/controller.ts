@@ -5,7 +5,7 @@ import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
 import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { Api, ApiError, type InteractionOutcome } from "../lib/api";
-import { compactor, compactWithExtension, ExtensionHost, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
+import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { loadShellModules } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
@@ -461,7 +461,7 @@ export class Controller {
 
   /** The commands of the conversation: the built-in ones first. */
   get commands(): ChatCommand[] {
-    return mergeCommands(BUILTIN, this.serverCommands);
+    return mergeCommands(BUILTIN, this.serverCommands, extensionCommands(this.extensions));
   }
 
   /**
@@ -492,7 +492,16 @@ export class Controller {
     this.commanding = true;
     this.notice = null;
     this.emit();
+    let prompt = "";
     try {
+      if (command.source === "extension") {
+        const extension = this.extensions.find((e) => e.id === command.owner);
+        if (!extension) return false;
+        const result = (await this.host.call(extension, "command", { name: command.name, args: invocation.args })) as { notice?: unknown; prompt?: unknown } | null;
+        if (result && typeof result.notice === "string" && result.notice) this.notice = { kind: "info", text: result.notice };
+        if (result && typeof result.prompt === "string") prompt = result.prompt.trim();
+        return true;
+      }
       switch (command.name) {
         case "reset": {
           const mark = await this.api.reset();
@@ -513,11 +522,15 @@ export class Controller {
           return false;
       }
     } catch (err) {
-      this.#show(err);
+      if (command.source === "extension") {
+        this.notice = { kind: "danger", text: `/${command.name} : ${err instanceof Error ? err.message : "la commande a échoué."}` };
+      } else this.#show(err);
       return false;
     } finally {
       this.commanding = false;
       this.emit();
+      // What an extension asks to send goes as the user's message.
+      if (prompt) void this.send(prompt);
     }
   }
 
