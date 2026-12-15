@@ -65,7 +65,14 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .file-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .file-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name .icon { color: var(--muted); }
-.file-name.dir { cursor: default; color: var(--ink-2); }
+.file-name.dir { color: var(--ink-2); }
+/* The chevron of a folder, and the same room before a file, so that names line up. */
+.fold-mark { flex: 0 0 12px; display: inline-flex; margin-right: -4px; color: var(--muted); }
+.fold-mark .icon { transition: transform 0.12s ease; }
+.fold-mark[data-open] .icon { transform: rotate(90deg); }
+.hidden-toggle span { font: 600 12px/1 var(--mono, monospace); }
+.hidden-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+@media (prefers-reduced-motion: reduce) { .fold-mark .icon { transition: none; } }
 .file-name:focus-visible { outline-offset: -2px; }
 .file-meta { display: inline-flex; gap: 8px; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .badge { padding: 0 8px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); font-size: 11px; font-weight: 600; }

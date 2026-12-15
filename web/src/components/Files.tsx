@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { ancestors, isHidden, loadTreeState, saveTreeState, type TreeState, visibleRows } from "../lib/filetree";
 import type { FileRow } from "../app/controller";
 import { useController } from "../app/hooks";
 import { viewerFor } from "../lib/extensions";
@@ -279,7 +280,23 @@ function download(name: string, bytes: Uint8Array) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-function Row({ row, active, onOpen, onRename, onError }: { row: FileRow; active: boolean; onOpen: (path: string) => void; onRename: (path: string) => void; onError: (text: string) => void }) {
+function Row({
+  row,
+  active,
+  expanded,
+  onToggle,
+  onOpen,
+  onRename,
+  onError,
+}: {
+  row: FileRow;
+  active: boolean;
+  expanded: boolean;
+  onToggle: (path: string) => void;
+  onOpen: (path: string) => void;
+  onRename: (path: string) => void;
+  onError: (text: string) => void;
+}) {
   const c = useController();
   const [menuOpen, setMenuOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -312,12 +329,16 @@ function Row({ row, active, onOpen, onRename, onError }: { row: FileRow; active:
   return (
     <li class="file-row" data-active={active ? "true" : undefined} style={{ paddingLeft: `${10 + row.depth * 14}px` }}>
       {row.dir ? (
-        <span class="file-name dir">
+        <button type="button" class="file-name dir" aria-expanded={expanded} aria-label={`Dossier ${row.path}`} onClick={() => onToggle(row.path)}>
+          <span class="fold-mark" data-open={expanded ? "true" : undefined}>
+            <Icon name="chevron" size={12} />
+          </span>
           <Icon name="folder" size={15} />
           <span>{row.name}/</span>
-        </span>
+        </button>
       ) : (
         <button type="button" class="file-name" onClick={() => onOpen(row.path)} aria-label={`Ouvrir ${row.path}`} aria-current={active ? "true" : undefined}>
+          <span class="fold-mark" />
           <Icon name="files" size={15} />
           <span>{row.name}</span>
         </button>
@@ -375,7 +396,27 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
   const [form, setForm] = useState<FormMode | null>(null);
   const [error, setError] = useState("");
   const picker = useRef<HTMLInputElement>(null);
-  const rows = c.files();
+  const workspace = c.api.workspace;
+  const [tree, setTree] = useState<TreeState>(() => loadTreeState(workspace));
+  const expanded = new Set(tree.expanded);
+  const all = c.files();
+  const rows = visibleRows(all, expanded, tree.showHidden, active);
+  const hasHidden = all.some((row) => isHidden(row.path));
+
+  const update = (next: TreeState) => {
+    setTree(next);
+    saveTreeState(workspace, next);
+  };
+  const toggle = (path: string) =>
+    update({ ...tree, expanded: expanded.has(path) ? tree.expanded.filter((p) => p !== path && !p.startsWith(path + "/")) : [...tree.expanded, path] });
+
+  // The folders of a file that opens unfold, so that it stays in the list
+  // once another file is open.
+  useEffect(() => {
+    if (!active) return;
+    const missing = ancestors(active).filter((dir) => !expanded.has(dir));
+    if (missing.length > 0) update({ ...tree, expanded: [...tree.expanded, ...missing] });
+  }, [active]);
 
   const upload = async (event: Event) => {
     const input = event.target as HTMLInputElement;
@@ -414,6 +455,18 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
           <a class="btn ghost icon" href={`${c.api.base}/export.zip`} download aria-label="Exporter en zip" title="Exporter en zip : la dernière révision enregistrée">
             <Icon name="download" />
           </a>
+          {hasHidden && (
+            <button
+              type="button"
+              class="btn ghost icon hidden-toggle"
+              aria-pressed={tree.showHidden}
+              onClick={() => update({ ...tree, showHidden: !tree.showHidden })}
+              aria-label="Afficher les fichiers cachés"
+              title={tree.showHidden ? "Masquer les fichiers et dossiers cachés, ceux dont le nom commence par un point" : "Afficher les fichiers et dossiers cachés, ceux dont le nom commence par un point"}
+            >
+              <span aria-hidden="true">.*</span>
+            </button>
+          )}
         </div>
       </div>
       {form && <PathForm mode={form} onDone={() => setForm(null)} />}
@@ -422,12 +475,23 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
           {error}
         </p>
       )}
-      {rows.length === 0 ? (
+      {all.length === 0 ? (
         <p class="muted empty">Ce workspace ne contient aucun fichier.</p>
+      ) : rows.length === 0 ? (
+        <p class="muted empty">Ce workspace ne contient que des fichiers cachés.</p>
       ) : (
         <ul class="file-list" aria-label="Fichiers du workspace">
           {rows.map((row) => (
-            <Row key={row.path} row={row} active={row.path === active} onOpen={onOpen} onRename={(from) => setForm({ kind: "rename", from })} onError={setError} />
+            <Row
+              key={row.path}
+              row={row}
+              active={row.path === active}
+              expanded={expanded.has(row.path) || (!!active && active.startsWith(row.path + "/"))}
+              onToggle={toggle}
+              onOpen={onOpen}
+              onRename={(from) => setForm({ kind: "rename", from })}
+              onError={setError}
+            />
           ))}
         </ul>
       )}

@@ -68,6 +68,9 @@ test("AC-13: analysis of a CSV, then the same workspace on a second device", asy
   const id = await createWorkspace(one.page, { name: `Ventes ${Date.now()}`, template: "Analyse CSV (v1)", model: DEMO_MODEL });
   const page = one.page;
   await expect(fileRow(page, "AGENTS.md")).toBeVisible();
+  // The folders start folded.
+  await expect(fileRow(page, "data/LISEZMOI.md")).toHaveCount(0);
+  await page.getByRole("button", { name: "Dossier data" }).click();
   await expect(fileRow(page, "data/LISEZMOI.md")).toBeVisible();
   expect(await published(page, id, "AGENTS.md")).toContain("rapport.md");
 
