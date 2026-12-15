@@ -124,12 +124,46 @@ describe.skipIf(!haveWasm)("publication with the real module", () => {
       expect(seen).toContainEqual({ kind: "saving", revision: 1, upload: { path: "charte.txt", sent: UPLOAD_PROGRESS_BYTES / 2, total: UPLOAD_PROGRESS_BYTES } });
       expect(r.publisher.state).toEqual({ kind: "saved", revision: 2 });
 
+      // A person's pending change does not hide the agent's on the same path.
+      await r.shell.run({ op: "write_file", path: "commun.md", content: "personne\n" }, "human");
+      await r.shell.run({ op: "read_file", path: "commun.md" }, "agent");
+      await r.shell.run({ op: "exec", script: "true" }, "agent");
+      await r.shell.run({ op: "write_file", path: "commun.md", content: "agent\n" }, "agent");
+      expect(r.publisher.agentPending).toBe(true);
+      expect(await r.publisher.publish("agent")).toBe(true);
+      expect(r.publisher.agentPending).toBe(false);
+
       await r.shell.run({ op: "write_file", path: "notes.md", content: "court\n" }, "agent");
       expect(r.publisher.agentPending).toBe(true);
       seen.length = 0;
       expect(await r.publisher.publish("agent")).toBe(true);
       expect(seen.some((state) => (state as { upload?: unknown }).upload)).toBe(false);
       expect(r.publisher.agentPending).toBe(false);
+    });
+  });
+
+  describe("lease lost during an upload", () => {
+    it("stays read-only whatever progress comes after", async () => {
+      r = await rig();
+      let progress: ((sent: number, total: number) => void) | undefined;
+      let release = () => {};
+      r.server.putBlob = (_sha, _bytes, onProgress) => {
+        progress = onProgress;
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+
+      await r.shell.run({ op: "write_file", path: "charte.txt", content: "y".repeat(UPLOAD_PROGRESS_BYTES) }, "human");
+      const publication = r.publisher.publish("human");
+      await expect.poll(() => progress !== undefined).toBe(true);
+      progress!(10, UPLOAD_PROGRESS_BYTES);
+      expect(r.publisher.state.kind).toBe("saving");
+
+      r.publisher.readOnly("Un autre onglet a repris l'écriture.");
+      progress!(UPLOAD_PROGRESS_BYTES / 2, UPLOAD_PROGRESS_BYTES);
+      expect(r.publisher.state.kind).toBe("readonly");
+      expect(r.publisher.writer).toBe(false);
+      release();
+      await publication;
     });
   });
 

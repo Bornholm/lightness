@@ -38,6 +38,11 @@ export interface Upload {
   total: number;
 }
 
+/** The share of an upload sent, in whole percent. */
+export function uploadPercent(upload: Upload): number {
+  return Math.floor((upload.sent * 100) / Math.max(1, upload.total));
+}
+
 /** From this size on, the progress of a file is shown. */
 export const UPLOAD_PROGRESS_BYTES = 256 << 10;
 
@@ -46,6 +51,7 @@ interface InFlight {
   blobs: Map<string, Uint8Array>;
   next: Manifest;
   accounted: [string, Mutation][];
+  agentAccounted: [string, number][];
 }
 
 export interface PublisherOptions {
@@ -69,6 +75,13 @@ export class Publisher {
   #source: PublishSource;
   #newID: () => string;
   #mutations = new Map<string, Mutation>();
+  /**
+   * The paths the agent or an extension changed and that wait to be
+   * published, whatever the first change of the path was: a person's
+   * change kept in #mutations must not hide one of the agent.
+   */
+  #agentPaths = new Map<string, number>();
+  #agentChanges = 0;
   #inflight: InFlight | null = null;
   #queue: Promise<unknown> = Promise.resolve();
   #pending: Promise<boolean> | null = null;
@@ -113,6 +126,8 @@ export class Publisher {
   addMutations(mutations: Record<string, Mutation> | undefined) {
     for (const [path, mutation] of Object.entries(mutations ?? {})) {
       if (!this.#mutations.has(path)) this.#mutations.set(path, mutation);
+      // Each change gets its number: a batch settles only those it saw.
+      if (mutation.origin !== "human") this.#agentPaths.set(path, ++this.#agentChanges);
     }
   }
 
@@ -122,8 +137,7 @@ export class Publisher {
    * wait for it.
    */
   get agentPending(): boolean {
-    for (const mutation of this.#mutations.values()) if (mutation.origin !== "human") return true;
-    return false;
+    return this.#agentPaths.size > 0;
   }
 
   /** Mutations not settled by a published batch yet. */
@@ -180,10 +194,11 @@ export class Publisher {
   async #prepare(fallback: Origin): Promise<boolean> {
     const snapshot = this.#source.snapshot();
     const mutations = new Map(this.#mutations);
+    const agentPaths = new Map(this.#agentPaths);
     const changes = diff(this.manifest, await localTree(snapshot), mutations, fallback);
 
     if (isEmpty(changes)) {
-      this.#settle([...mutations]);
+      this.#settle([...mutations], [...agentPaths]);
       return false;
     }
 
@@ -205,6 +220,7 @@ export class Publisher {
       blobs,
       next: applyBatch(this.manifest, changes),
       accounted: [...mutations],
+      agentAccounted: [...agentPaths],
     };
     return true;
   }
@@ -214,7 +230,10 @@ export class Publisher {
       const path = inflight.batch.upserts.find((u) => u.sha256 === sha)?.path ?? "";
       let shown = -1;
       const progress = (sent: number, total: number) => {
-        const percent = Math.floor((sent * 100) / Math.max(1, total));
+        // A batch dropped meanwhile, by a lost lease for one, shows nothing:
+        // the state it left stays.
+        if (this.#inflight !== inflight || this.state.kind !== "saving") return;
+        const percent = uploadPercent({ path, sent, total });
         if (percent === shown) return;
         shown = percent;
         this.#set({ kind: "saving", revision: this.revision, upload: { path, sent, total } });
@@ -226,13 +245,16 @@ export class Publisher {
     this.manifest = inflight.next;
     this.revision = result.revision;
     this.committed++;
-    this.#settle(inflight.accounted);
+    this.#settle(inflight.accounted, inflight.agentAccounted);
     this.#inflight = null;
   }
 
-  #settle(accounted: [string, Mutation][]) {
+  #settle(accounted: [string, Mutation][], agentAccounted: [string, number][]) {
     for (const [path, mutation] of accounted) {
       if (this.#mutations.get(path) === mutation) this.#mutations.delete(path);
+    }
+    for (const [path, change] of agentAccounted) {
+      if (this.#agentPaths.get(path) === change) this.#agentPaths.delete(path);
     }
   }
 

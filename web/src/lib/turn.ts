@@ -279,16 +279,23 @@ export class TurnRunner {
 
   /**
    * Waits for a publication, or, when only people's files wait, for
-   * PEOPLE_PATIENCE_MS at most: "uploading" then.
+   * PEOPLE_PATIENCE_MS at most: "uploading" then, if a file is indeed on
+   * its way. A publication slow for another reason, or a change of the
+   * agent seen meanwhile, is waited for.
    */
   async #published(publication: Promise<boolean>): Promise<boolean | "uploading"> {
-    if (this.#deps.publisher.agentPending ?? true) return publication;
+    const { publisher } = this.#deps;
+    if (publisher.agentPending ?? true) return publication;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const patience = new Promise<"uploading">((resolve) => {
-      timer = setTimeout(() => resolve("uploading"), PEOPLE_PATIENCE_MS);
+    const patience = new Promise<"patience">((resolve) => {
+      timer = setTimeout(() => resolve("patience"), PEOPLE_PATIENCE_MS);
     });
     try {
-      return await Promise.race([publication, patience]);
+      const first = await Promise.race([publication, patience]);
+      if (first !== "patience") return first;
+      const uploading = publisher.state.kind === "saving" && !!publisher.state.upload;
+      if (uploading && !(publisher.agentPending ?? true)) return "uploading";
+      return await publication;
     } finally {
       clearTimeout(timer);
     }

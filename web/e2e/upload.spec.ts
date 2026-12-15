@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import { createWorkspace, fileRow, publishedBytes, saveStatus, signIn } from "./helpers";
 
 test("a large file a person adds is uploaded whole, its progress shown on the way", async ({ page }) => {
+  test.setTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
@@ -25,13 +26,17 @@ test("a large file a person adds is uploaded whole, its progress shown on the wa
     });
   });
 
+  // A slow link, so the progress has time to show: 600 KiB at 200 KiB/s.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 200 << 10 });
+
   await page.locator('input[type="file"]').setInputFiles([{ name: "grand.bin", mimeType: "application/octet-stream", buffer: large }]);
   await expect(fileRow(page, "grand.bin")).toBeVisible();
   await expect.poll(async () => (await publishedBytes(page, id, "grand.bin"))?.equals(large) ?? false).toBe(true);
   await expect(saveStatus(page)).toHaveText(/Enregistré/);
 
-  // The progress may go too fast to see on a local server: when it is
-  // seen, it names the file.
-  for (const label of labels.filter((l) => l.startsWith("Envoi"))) expect(label).toMatch(/^Envoi de grand\.bin : \d+ %/);
+  const progress = labels.filter((l) => l.startsWith("Envoi"));
+  expect(progress.length).toBeGreaterThan(0);
+  for (const label of progress) expect(label).toMatch(/^Envoi de grand\.bin : \d+ % \(/);
   expect(errors).toEqual([]);
 });

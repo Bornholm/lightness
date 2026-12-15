@@ -9,7 +9,7 @@ import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has,
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { loadShellModules } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
-import { Publisher, type SaveState } from "../lib/publisher";
+import { Publisher, type SaveState, uploadPercent } from "../lib/publisher";
 import { Shell } from "../lib/shell";
 import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
 import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
@@ -977,7 +977,7 @@ export class Controller {
         dir: !!entry.is_dir,
         size,
         unsaved: [...pending.keys()].some((p) => p === entry.path || p.startsWith(entry.path + "/")),
-        uploading: upload?.path === path ? Math.floor((upload.sent * 100) / Math.max(1, upload.total)) : undefined,
+        uploading: upload?.path === path ? uploadPercent(upload) : undefined,
       });
     }
     return rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

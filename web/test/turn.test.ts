@@ -162,6 +162,39 @@ describe("TurnRunner", () => {
     }
   });
 
+  it("waits for a slow publication that is no upload, and says it failed", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = new FakeApi([
+        { messages: [msg("assistant", { tool_calls: [call("c1", "shell_exec")] })], status: "running" },
+        { messages: [msg("assistant", { content: "Vu." })], status: "done" },
+      ]);
+      const { runner, publisher } = setup(api, async () => ({ content: "ok", status: "ok" }));
+      const slow = publisher as unknown as { agentPending: boolean; state: SaveState; publish: () => Promise<boolean> };
+      slow.agentPending = false;
+      slow.state = { kind: "saving", revision: 1 };
+      slow.publish = () =>
+        new Promise<boolean>((resolve) =>
+          setTimeout(() => {
+            slow.state = { kind: "unsaved", revision: 1, reason: "le serveur est injoignable", code: "network" };
+            resolve(false);
+          }, PEOPLE_PATIENCE_MS * 3),
+        );
+
+      const sent = runner.send("regarde");
+      await vi.advanceTimersByTimeAsync(PEOPLE_PATIENCE_MS + 10);
+      expect(api.log.some((l) => l.startsWith("result c1"))).toBe(false);
+      await vi.advanceTimersByTimeAsync(PEOPLE_PATIENCE_MS * 3);
+      await sent;
+
+      const result = api.log.find((l) => l.startsWith("result c1"))!;
+      expect(result).toContain("could not be saved: le serveur est injoignable");
+      expect(result).not.toContain("still uploading");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for the publication when the agent changed a file", async () => {
     const api = new FakeApi([
       { messages: [msg("assistant", { tool_calls: [call("c1", "write_file")] })], status: "running" },

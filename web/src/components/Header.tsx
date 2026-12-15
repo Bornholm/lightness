@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { useController } from "../app/hooks";
 import { currentTheme, watchTheme } from "../lib/theme";
+import { uploadPercent } from "../lib/publisher";
 import { formatSize } from "./Files";
 import { Icon } from "./Icon";
 
@@ -27,7 +28,7 @@ export function SaveStatus() {
         <span class="save save-busy">
           <span class="dot" aria-hidden="true" />
           {state.upload
-            ? `Envoi de ${state.upload.path.slice(state.upload.path.lastIndexOf("/") + 1)} : ${Math.floor((state.upload.sent * 100) / Math.max(1, state.upload.total))} % (${formatSize(state.upload.sent)} sur ${formatSize(state.upload.total)})`
+            ? `Envoi de ${state.upload.path.slice(state.upload.path.lastIndexOf("/") + 1)} : ${uploadPercent(state.upload)} % (${formatSize(state.upload.sent)} sur ${formatSize(state.upload.total)})`
             : "Enregistrement…"}
         </span>
       );
