@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bornholm/genai/llm"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/google/uuid"
@@ -576,12 +575,15 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 	completion, err := Stream(ctx, resolved, view, specs, onDelta)
 
 	// A refusal of the provider before anything came is often passing (a
-	// rate limit, an overloaded server): it is tried once more.
-	if err != nil && ctx.Err() == nil && !StartedStreaming(err) && llm.IsRetryable(err) {
-		slog.WarnContext(ctx, "provider failure, retrying", slog.String("turn", turn.ID), slog.String("error", err.Error()))
+	// rate limit, an overloaded server, a broken connection): it is tried
+	// again, a little later each time, and the tab is told.
+	for attempt := 1; attempt <= ProviderRetries && err != nil && ctx.Err() == nil && !StartedStreaming(err) && Retryable(err); attempt++ {
+		delay := retryDelay(attempt)
+		slog.WarnContext(ctx, "provider failure, retrying", slog.String("turn", turn.ID), slog.Int("attempt", attempt), slog.Duration("delay", delay), slog.String("error", err.Error()))
+		onDelta(Delta{Retry: &Retry{Attempt: attempt, Of: ProviderRetries, DelayMS: delay.Milliseconds(), Reason: RetryReason(err)}})
 
 		select {
-		case <-time.After(ProviderRetryDelay):
+		case <-time.After(delay):
 			completion, err = Stream(ctx, resolved, view, specs, onDelta)
 		case <-ctx.Done():
 		}

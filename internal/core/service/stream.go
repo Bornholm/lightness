@@ -3,8 +3,12 @@ package service
 import (
 	"context"
 	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bornholm/genai/llm"
@@ -21,6 +25,20 @@ type Delta struct {
 	// its arguments so far. Sent at most every toolProgressEvery.
 	Tool      string `json:"tool,omitempty"`
 	ToolChars int    `json:"tool_chars,omitempty"`
+	// Retry says the provider refused the request and when it is tried
+	// again.
+	Retry *Retry `json:"retry,omitempty"`
+}
+
+// Retry is a new attempt at a request the provider refused.
+type Retry struct {
+	// Attempt counts the retries from 1, out of Of.
+	Attempt int `json:"attempt"`
+	Of      int `json:"of"`
+	// DelayMS is the wait before it.
+	DelayMS int64 `json:"delay_ms"`
+	// Reason says what the provider answered.
+	Reason string `json:"reason"`
 }
 
 // StreamIdleTimeout is how long a stream may stay silent before it is given
@@ -207,8 +225,54 @@ func Stream(ctx context.Context, resolved *Resolved, messages []chat.Message, to
 	return completion, nil
 }
 
-// ProviderRetryDelay is the wait before the one retry of a refused request.
+// ProviderRetryDelay is the wait before the first retry of a refused
+// request. Each next one waits twice as long, give or take a fifth, so
+// that the tabs a failure stopped at once do not come back at once.
 var ProviderRetryDelay = 2 * time.Second
+
+// ProviderRetries is how many times a refused request is tried again: with
+// the delays above, about 30 seconds in all.
+const ProviderRetries = 4
+
+// retryDelay is the wait before the retry attempt, counted from 1.
+func retryDelay(attempt int) time.Duration {
+	delay := ProviderRetryDelay << (attempt - 1)
+
+	return delay + time.Duration((rand.Float64()-0.5)*0.4*float64(delay))
+}
+
+// Retryable reports whether a failure of the provider may pass: a refusal
+// for a rate limit or an unavailable server, or a connection that broke
+// before an answer, which a proxy or a restarted server causes.
+func Retryable(err error) bool {
+	if errors.Is(err, ErrStreamIdle) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) {
+		return llm.IsRetryable(err)
+	}
+
+	var netErr net.Error
+
+	return errors.As(err, &netErr) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// RetryReason says in a few words what the provider answered, for the tab
+// to show while it waits.
+func RetryReason(err error) string {
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) {
+		if httpErr.StatusCode == 429 {
+			return fmt.Sprintf("le fournisseur limite les requêtes (HTTP %d)", httpErr.StatusCode)
+		}
+
+		return fmt.Sprintf("le fournisseur est indisponible (HTTP %d)", httpErr.StatusCode)
+	}
+
+	return "la connexion au fournisseur a été coupée"
+}
 
 // ProviderFailureMessage says why a turn stopped on an error of the
 // provider. The turn keeps the HTTP status, which outlives the logs of a

@@ -8,28 +8,72 @@ import (
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/service"
+	httpserver "github.com/bornholm/lightness/internal/http"
 	"github.com/bornholm/lightness/internal/testkit"
 )
 
-// A refusal of the provider before anything came is tried once more; a
-// second one fails the turn with what the provider said.
+// A refusal of the provider before anything came is tried again, a little
+// later each time, and the tab is told; once the retries are spent, the
+// turn fails with what the provider said.
 func TestProviderFailures(t *testing.T) {
 	defer func(delay time.Duration) { service.ProviderRetryDelay = delay }(service.ProviderRetryDelay)
 	service.ProviderRetryDelay = 10 * time.Millisecond
 
 	a := newAgentApp(t, 8000)
 
-	a.llm.Script(testkit.Reply{Status: http.StatusServiceUnavailable}, testkit.Reply{Content: "Me voilà."})
+	a.llm.Script(
+		testkit.Reply{Status: http.StatusServiceUnavailable},
+		testkit.Reply{Status: http.StatusTooManyRequests},
+		testkit.Reply{Status: http.StatusBadGateway},
+		testkit.Reply{Content: "Me voilà."},
+	)
 
 	turn := a.start("Bonjour")
-	if out := a.step(turn); out.Turn.Status != "done" || out.Text != "Me voilà." {
-		t.Fatalf("a passing refusal was not retried: %+v", out)
+	out := a.step(turn)
+
+	if out.Turn.Status != "done" || out.Text != "Me voilà." {
+		t.Fatalf("passing refusals were not retried: %+v", out)
+	}
+
+	var retries []service.Retry
+
+	for _, event := range testkit.ParseSSE(out.Raw) {
+		var delta service.Delta
+		if event.Name == "delta" && json.Unmarshal(event.Data, &delta) == nil && delta.Retry != nil {
+			retries = append(retries, *delta.Retry)
+		}
+	}
+
+	if len(retries) != 3 || retries[0].Attempt != 1 || retries[2].Attempt != 3 || retries[0].Of != service.ProviderRetries ||
+		!strings.Contains(retries[1].Reason, "HTTP 429") || retries[2].DelayMS < retries[0].DelayMS {
+		t.Errorf("the tab was not told of the retries: %+v", retries)
+	}
+
+	// Past the retries, the turn fails.
+	failures := make([]testkit.Reply, service.ProviderRetries+1)
+	for i := range failures {
+		failures[i] = testkit.Reply{Status: http.StatusServiceUnavailable}
+	}
+
+	a.llm.Script(failures...)
+	calls := len(a.llm.Calls())
+
+	if out := a.step(a.start("Toujours là ?")); out.Turn.Status == "done" {
+		t.Fatalf("a provider that never answers did not fail the turn: %+v", out)
+	}
+
+	if got := len(a.llm.Calls()) - calls; got != service.ProviderRetries+1 {
+		t.Errorf("the request was sent %d times, want %d", got, service.ProviderRetries+1)
+	}
+
+	if session := a.session("observer"); session.Turn == nil || session.Turn.Status != "failed" || !strings.Contains(session.Turn.Error, "HTTP 503") {
+		t.Fatalf("the turn the provider kept refusing: %+v", session.Turn)
 	}
 
 	// A refusal that is not passing is not retried, and the turn keeps its
 	// status, not the body, which may quote the request.
 	a.llm.Script(testkit.Reply{Status: http.StatusBadRequest})
-	calls := len(a.llm.Calls())
+	calls = len(a.llm.Calls())
 
 	failed := a.start("Encore")
 	a.step(failed)
@@ -157,5 +201,30 @@ func TestRewind(t *testing.T) {
 	seen, _ := json.Marshal(last.Body["messages"])
 	if strings.Contains(string(seen), "Question deux") || strings.Contains(string(seen), "Réponse un.") {
 		t.Errorf("the model still saw what was removed: %s", seen)
+	}
+}
+
+// A step that has nothing to send yet keeps its stream alive: a proxy would
+// otherwise answer 504 to a model that thinks long before its first word.
+func TestStepHeartbeat(t *testing.T) {
+	defer func(every time.Duration) { httpserver.StepHeartbeat = every }(httpserver.StepHeartbeat)
+	httpserver.StepHeartbeat = 20 * time.Millisecond
+
+	a := newAgentApp(t, 8000)
+	a.llm.Script(testkit.Reply{Content: "Après réflexion.", Stall: 300 * time.Millisecond})
+
+	out := a.step(a.start("Réfléchis"))
+
+	if out.Status != http.StatusOK || out.Turn.Status != "done" || out.Text != "Après réflexion." {
+		t.Fatalf("the step: %+v", out)
+	}
+
+	if !strings.Contains(string(out.Raw), ": keepalive\n\n") {
+		t.Errorf("the silent stream had no heartbeat: %q", out.Raw)
+	}
+
+	// A step refused at once keeps its status: no heartbeat came before.
+	if out := a.step("no-such-turn"); out.Status == http.StatusOK {
+		t.Errorf("a step of an unknown turn answered %d", out.Status)
 	}
 }

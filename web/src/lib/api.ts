@@ -54,6 +54,45 @@ export interface Activity {
   /** The tool call it is writing, and the size of its arguments so far. */
   tool: string;
   toolChars: number;
+  /** What is tried again, and when, while the provider or the server fails. */
+  retry?: string;
+}
+
+/** A new attempt at a request that failed in a way that may pass. */
+export interface RetryNotice {
+  /** Counted from 1, out of `of`. */
+  attempt: number;
+  of: number;
+  delayMs: number;
+  /** Who failed: the provider of the model, or the server of lightness. */
+  source: "provider" | "server";
+  reason: string;
+}
+
+/** How many times the tab resends a request that may pass, and the first wait. */
+export const RETRIES = 4;
+export let retryBaseMs = 1000;
+/** For the tests: the first wait before a resend. */
+export function setRetryBaseMs(ms: number) {
+  retryBaseMs = ms;
+}
+
+/** A status a proxy answers while the server restarts or takes too long. */
+const TRANSIENT = new Set([502, 503, 504]);
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export interface StepHandlers {
@@ -65,6 +104,8 @@ export interface StepHandlers {
   onMessage(message: Message): void;
   /** A request the step shows in the conversation. */
   onInteraction?(interaction: Interaction): void;
+  /** The provider or the server failed, and the request is tried again. */
+  onRetry?(notice: RetryNotice): void;
 }
 
 /** What recording the result of a call returns. */
@@ -142,7 +183,40 @@ export class Api {
     return `/api/workspaces/${encodeURIComponent(this.workspace)}`;
   }
 
-  async #send(method: string, path: string, body?: BodyInit | object | null, signal?: AbortSignal): Promise<Response> {
+  /**
+   * Sends a request. An idempotent one, retry set, is sent again when the
+   * network fails or a proxy answers 502, 503 or 504, up to RETRIES times,
+   * waiting twice as long each time: the server restarts at a deployment,
+   * and a proxy may give up on a slow answer.
+   */
+  async #send(
+    method: string,
+    path: string,
+    body?: BodyInit | object | null,
+    signal?: AbortSignal,
+    retry = method === "GET" || method === "HEAD",
+    onRetry?: (notice: RetryNotice) => void,
+  ): Promise<Response> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.#sendOnce(method, path, body, signal);
+      } catch (err) {
+        const transient = err instanceof ApiError && (err.status === 0 || TRANSIENT.has(err.status));
+        if (!retry || !transient || attempt > RETRIES || signal?.aborted) throw err;
+        const delay = retryBaseMs * 2 ** (attempt - 1) * (0.8 + Math.random() * 0.4);
+        onRetry?.({
+          attempt,
+          of: RETRIES,
+          delayMs: delay,
+          source: "server",
+          reason: err.status === 0 ? "le serveur est injoignable" : `le serveur a répondu ${err.status}`,
+        });
+        await sleep(delay, signal);
+      }
+    }
+  }
+
+  async #sendOnce(method: string, path: string, body?: BodyInit | object | null, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
     let payload: BodyInit | undefined;
     if (method !== "GET" && method !== "HEAD") headers["X-CSRF-Token"] = this.#csrf;
@@ -181,8 +255,8 @@ export class Api {
     );
   }
 
-  async #json<T>(method: string, path: string, body?: object | null, signal?: AbortSignal): Promise<T> {
-    const response = await this.#send(method, path, body, signal);
+  async #json<T>(method: string, path: string, body?: object | null, signal?: AbortSignal, retry?: boolean): Promise<T> {
+    const response = await this.#send(method, path, body, signal, retry);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
@@ -196,7 +270,8 @@ export class Api {
   }
 
   async putBlob(sha: string, bytes: Uint8Array): Promise<void> {
-    await this.#send("PUT", `${this.base}/blobs/${sha}`, bytes);
+    // The address is the digest of the content: sending it twice is harmless.
+    await this.#send("PUT", `${this.base}/blobs/${sha}`, bytes, undefined, true);
   }
 
   async getBlob(sha: string): Promise<Uint8Array> {
@@ -205,11 +280,12 @@ export class Api {
   }
 
   commit(batch: Batch): Promise<{ revision: number; replayed: boolean }> {
-    return this.#json("POST", `${this.base}/commits`, batch);
+    // A batch sent twice is replayed, not applied twice.
+    return this.#json("POST", `${this.base}/commits`, batch, undefined, true);
   }
 
   async saveAgentState(reads: Record<string, string>, cwd: string): Promise<void> {
-    await this.#json("PUT", `${this.base}/agent-state`, { reads, cwd });
+    await this.#json("PUT", `${this.base}/agent-state`, { reads, cwd }, undefined, true);
   }
 
   async patchWorkspace(patch: { name?: string; model_id?: string }): Promise<Workspace> {
@@ -248,7 +324,9 @@ export class Api {
    * arrive; an error event throws an ApiError, an abort throws the abort.
    */
   async step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<StepOutcome> {
-    const response = await this.#send("POST", `${this.base}/turns/${turnID}/steps`, null, signal);
+    // A step cut before its first event saved nothing: the turn takes it
+    // again, and refuses it once its answer is saved.
+    const response = await this.#send("POST", `${this.base}/turns/${turnID}/steps`, null, signal, true, handlers.onRetry);
     if (!response.body) throw new ApiError(0, NETWORK);
 
     let outcome: StepOutcome | null = null;
@@ -266,6 +344,15 @@ export class Api {
           if (typeof parsed?.content === "string") handlers.onDelta(parsed.content);
           if (typeof parsed?.reasoning === "string") handlers.onReasoning?.(parsed.reasoning);
           if (typeof parsed?.tool === "string") handlers.onToolProgress?.(parsed.tool, Number(parsed.tool_chars) || 0);
+          if (parsed?.retry && typeof parsed.retry === "object") {
+            handlers.onRetry?.({
+              attempt: Number(parsed.retry.attempt) || 0,
+              of: Number(parsed.retry.of) || 0,
+              delayMs: Number(parsed.retry.delay_ms) || 0,
+              source: "provider",
+              reason: String(parsed.retry.reason ?? ""),
+            });
+          }
           break;
         case "message":
           handlers.onMessage(parsed as Message);
@@ -288,7 +375,8 @@ export class Api {
   }
 
   postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">): Promise<CallOutcome> {
-    return this.#json("POST", `${this.base}/turns/${turnID}/tool-results`, { tool_call_id: callID, content, status });
+    // A result sent twice is replayed, not recorded twice.
+    return this.#json("POST", `${this.base}/turns/${turnID}/tool-results`, { tool_call_id: callID, content, status }, undefined, true);
   }
 
   /** Runs a server tool. confirmed says a person agreed to an action that needs it. */

@@ -180,6 +180,18 @@ func NewSSE(w http.ResponseWriter) *SSE {
 	return &SSE{w: w, flusher: flusher}
 }
 
+// Comment writes a line the client ignores: it keeps a proxy from taking a
+// silent stream for a dead one.
+func (s *SSE) Comment(text string) error {
+	if _, err := fmt.Fprintf(s.w, ": %s\n\n", text); err != nil {
+		return errors.WithStack(err)
+	}
+
+	s.flusher.Flush()
+
+	return nil
+}
+
 // Send writes one event.
 func (s *SSE) Send(event string, data any) error {
 	raw, err := json.Marshal(data)

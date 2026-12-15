@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"time"
 
 	"github.com/pkg/errors"
 
@@ -240,8 +242,19 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 // handleTurnStep streams one step. A refusal before the model answered is a
 // plain JSON error with its status; once text has been sent, a failure is an
 // "error" event carrying the same body.
+// StepHeartbeat is how often a step that has nothing to send writes a
+// comment on its stream. A proxy gives up on an answer that stays silent
+// too long, 60 seconds for the nginx of Dokku, and a model may think longer
+// than that before its first word, or wait between two retries. The first
+// one opens the stream: a step that fails before keeps its HTTP status.
+var StepHeartbeat = 15 * time.Second
+
 func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
-	var sse *SSE
+	var (
+		sse *SSE
+		// mu orders the writes of the step and those of the heartbeat.
+		mu sync.Mutex
+	)
 
 	open := func() bool {
 		if sse == nil {
@@ -251,11 +264,42 @@ func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
 		return sse != nil
 	}
 
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+
+	go func() {
+		defer close(stopped)
+
+		ticker := time.NewTicker(StepHeartbeat)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				mu.Lock()
+				if open() {
+					_ = sse.Comment("keepalive")
+				}
+				mu.Unlock()
+			}
+		}
+	}()
+
 	result, err := s.Conversations.Step(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), r.PathValue("turn"), func(delta service.Delta) {
+		mu.Lock()
+		defer mu.Unlock()
+
 		if open() {
 			_ = sse.Send("delta", delta)
 		}
 	})
+
+	// From here on, only this goroutine writes.
+	close(stop)
+	<-stopped
+
 	if err != nil {
 		if r.Context().Err() != nil {
 			return

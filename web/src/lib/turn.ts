@@ -9,7 +9,7 @@
 // request makes the turn run again, and resume() picks the loop up.
 
 import { HardnessInterrupted } from "../vendor/hardness/hardness.js";
-import { type Activity, ApiError, type CallOutcome, type StepHandlers } from "./api";
+import { type Activity, ApiError, type CallOutcome, type RetryNotice, type StepHandlers } from "./api";
 
 /** The end of the reasoning kept for display. */
 const MAX_REASONING_CHARS = 4000;
@@ -223,6 +223,10 @@ export class TurnRunner {
           onDelta: (text) => {
             draft += text;
             this.#view.draft(draft);
+            if (activity.retry) {
+              activity.retry = undefined;
+              this.#view.activity?.({ ...activity });
+            }
           },
           onReasoning: (text) => {
             // The end is what tells what the model does now.
@@ -240,6 +244,10 @@ export class TurnRunner {
             if (message.role === "assistant") this.#view.draft(null);
           },
           onInteraction: (interaction) => this.#view.interaction?.(interaction),
+          onRetry: (notice) => {
+            activity.retry = retryText(notice);
+            this.#view.activity?.({ ...activity });
+          },
         },
         this.#abort.signal,
       );
@@ -369,4 +377,12 @@ export class TurnRunner {
       alreadySaved: publisher.committed > this.#committedAtStart && publisher.state.kind === "saved",
     };
   }
+}
+
+/** retryText says what failed and when it is tried again. */
+export function retryText(notice: RetryNotice): string {
+  const seconds = Math.max(1, Math.round(notice.delayMs / 1000));
+  const who = notice.source === "provider" ? "Le fournisseur du modèle ne répond pas" : "Le serveur ne répond pas";
+  const why = notice.reason ? ` (${notice.reason})` : "";
+  return `${who}${why} : nouvel essai ${notice.attempt} sur ${notice.of} dans ${seconds} s…`;
 }

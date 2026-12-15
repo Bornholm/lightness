@@ -342,7 +342,12 @@ export function Messages() {
               Prépare <code>{c.activity.tool}</code> ({formatChars(c.activity.toolChars)})…
             </p>
           ) : null}
-          {!c.draft && !c.activity?.tool && !c.activity?.reasoning ? <p class="muted">L'agent réfléchit…</p> : null}
+          {c.activity?.retry ? (
+            <p class="muted tool-progress" role="status">
+              {c.activity.retry}
+            </p>
+          ) : null}
+          {!c.draft && !c.activity?.tool && !c.activity?.reasoning && !c.activity?.retry ? <p class="muted">L'agent réfléchit…</p> : null}
         </div>
       )}
       {!c.sending && <TurnState turn={lastTurn} />}
