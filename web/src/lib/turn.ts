@@ -296,7 +296,11 @@ export class TurnRunner {
       const first = await Promise.race([publication, patience]);
       if (first !== "patience") return first;
       const uploading = publisher.uploading ?? (publisher.state.kind === "saving" && !!publisher.state.upload);
-      if (uploading && !(publisher.agentPending ?? true)) return "uploading";
+      if (uploading && !(publisher.agentPending ?? true)) {
+        // It goes on in the background; its failure shows in the save status.
+        publication.catch(() => {});
+        return "uploading";
+      }
       return await publication;
     } finally {
       clearTimeout(timer);
@@ -341,7 +345,7 @@ export class TurnRunner {
       let content = outcome.content;
       if (saved === "uploading") {
         const upload = publisher.state.kind === "saving" ? publisher.state.upload : undefined;
-        content += `\n[note: a file the user added${upload ? ` (${upload.path})` : ""} is still uploading; this call changed no file. Server tools see it once it is saved.]`;
+        content += `\n[note: a file the user added${upload ? ` (${upload.path})` : ""} is still uploading; the changes of this call, if any, are saved. Server tools see the user's file once it is saved.]`;
       } else if (!saved && publisher.state.kind !== "saved") {
         const reason = "reason" in publisher.state && publisher.state.reason ? `: ${publisher.state.reason}` : "";
         content += `\n[note: the files changed by this call could not be saved${reason}]`;

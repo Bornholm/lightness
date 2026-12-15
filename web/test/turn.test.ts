@@ -156,7 +156,7 @@ describe("TurnRunner", () => {
       await vi.advanceTimersByTimeAsync(PEOPLE_PATIENCE_MS + 10);
       await sent;
 
-      expect(api.log.find((l) => l.startsWith("result c1"))).toMatch(/^result c1 ok ok\n\[note: a file the user added \(charte\.pdf\) is still uploading; this call changed no file/);
+      expect(api.log.find((l) => l.startsWith("result c1"))).toMatch(/^result c1 ok ok\n\[note: a file the user added \(charte\.pdf\) is still uploading; the changes of this call, if any, are saved/);
     } finally {
       vi.useRealTimers();
     }

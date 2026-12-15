@@ -183,6 +183,7 @@ export class Publisher {
       for (let round = 0; round < 8; round++) {
         if (this.#readOnly()) return false;
         if (!this.#inflight && !(await this.#prepare(fallback))) break;
+        if (this.#readOnly()) return false;
         await this.#send(this.#inflight!);
       }
       if (this.#readOnly()) return false;
@@ -245,6 +246,8 @@ export class Publisher {
     this.#uploading = inflight.blobs.size > 0;
     try {
       for (const [sha, bytes] of inflight.blobs) {
+        // A lost lease stops the upload: the batch will never be committed.
+        if (this.#readOnly()) throw new Error("the tab became read-only");
         const path = inflight.batch.upserts.find((u) => u.sha256 === sha)?.path ?? "";
         let shown = -1;
         const progress = (sent: number, total: number) => {
