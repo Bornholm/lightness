@@ -55,9 +55,16 @@ test("design: the agent captures a page and a page of a PDF, and prints a page",
   await done();
   await expect.poll(async () => (await publishedBytes(page, id, "page.pdf"))?.subarray(0, 5).toString() ?? "", { timeout: 20_000 }).toBe("%PDF-");
 
-  // A capture taken again replaces the previous one.
+  // A capture taken again replaces the previous one, in this tab and after
+  // a reload, when the guard no longer remembers who wrote it.
   await send(page, "une autre capture de la page");
   expect((await results("design_screenshot", 3)).tool_status ?? "ok").toBe("ok");
+  await done();
+  await page.reload();
+  await expect(saveStatus(page)).toHaveText(/Enregistré/);
+  await send(page, "encore une capture de la page");
+  const again = await results("design_screenshot", 4);
+  expect(`${again.tool_status ?? "ok"} ${again.content}`).toMatch(/^ok Screenshot of page\.html/);
   await done();
 
   expect(errors).toEqual([]);

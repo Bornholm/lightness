@@ -10,7 +10,9 @@
 //     per line, one entry per batch so that neither side holds a whole
 //     table in memory (a tar entry needs its size before its content);
 //   - objects/<workspace>/<sha256>: each object the current revision of an
-//     active workspace references, once per workspace and digest.
+//     active workspace references, once per workspace and digest, and the
+//     pictures the tool results of its conversation show, when their
+//     object is still there.
 //
 // Objects of staging areas, of older revisions and of workspaces that are
 // not active are left out: the database keeps their rows, but nothing
@@ -86,6 +88,9 @@ type references struct {
 	manifests  map[string]model.Manifest
 	seen       map[string]bool
 	pending    map[string]map[int]model.Manifest
+	// images are the pictures the messages of each workspace show: the
+	// model is sent them by their digest, whatever the current revision.
+	images map[string]map[string]object
 }
 
 func newReferences() *references {
@@ -95,6 +100,7 @@ func newReferences() *references {
 		manifests:  map[string]model.Manifest{},
 		seen:       map[string]bool{},
 		pending:    map[string]map[int]model.Manifest{},
+		images:     map[string]map[string]object{},
 	}
 }
 
@@ -111,6 +117,18 @@ func (r *references) add(row any) {
 			}
 		}
 		delete(r.pending, row.ID)
+	case *model.Message:
+		for _, image := range row.Images {
+			if image.Size <= 0 || image.SHA256 == "" {
+				continue
+			}
+
+			if r.images[row.WorkspaceID] == nil {
+				r.images[row.WorkspaceID] = map[string]object{}
+			}
+
+			r.images[row.WorkspaceID][image.SHA256] = object{sha: image.SHA256, size: image.Size, path: image.Path, optional: true}
+		}
 	case *model.Revision:
 		if !r.seen[row.WorkspaceID] {
 			if r.pending[row.WorkspaceID] == nil {
@@ -129,6 +147,9 @@ type object struct {
 	sha  string
 	size int64
 	path string
+	// optional is a picture of a message: a backup leaves it out when its
+	// object is gone, and a restore does not require it.
+	optional bool
 }
 
 // personal tells whether the files of a workspace are on the storage
@@ -177,6 +198,12 @@ func (r *references) objects(workspace model.Workspace) ([]object, error) {
 		}
 		if _, ok := byDigest[entry.SHA256]; !ok {
 			byDigest[entry.SHA256] = object{sha: entry.SHA256, size: entry.Size, path: p}
+		}
+	}
+
+	for sha, o := range r.images[workspace.ID] {
+		if _, ok := byDigest[sha]; !ok {
+			byDigest[sha] = o
 		}
 	}
 
@@ -319,6 +346,14 @@ func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorF
 		}
 
 		for _, o := range objects {
+			if o.optional {
+				// Checked first: a picture whose object is gone is left out
+				// before anything of it is written.
+				if size, err := connector.Stat(ctx, objectKey(workspace.ID, o.sha)); err != nil || size != o.size {
+					continue
+				}
+			}
+
 			if err := exportObject(ctx, tw, connector, workspace.ID, o, now); err != nil {
 				return nil, errors.Wrapf(err, "workspace %s: file %q (object %s)", workspace.ID, o.path, o.sha)
 			}

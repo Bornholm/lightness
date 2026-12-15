@@ -116,6 +116,7 @@ type ImageRef struct {
 	Path      string `json:"path"`
 	SHA256    string `json:"sha256"`
 	MediaType string `json:"media_type"`
+	Size      int64  `json:"size,omitempty"`
 }
 
 // Limits of the images of a tool result.

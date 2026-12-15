@@ -299,7 +299,7 @@ func (r *restorer) finish(ctx context.Context) error {
 		}
 
 		for _, o := range objects {
-			if !r.restored[workspace.ID][o.sha] {
+			if !r.restored[workspace.ID][o.sha] && !o.optional {
 				return errors.Wrapf(ErrInvalidArchive, "workspace %s: file %q (object %s) is missing from the archive", workspace.ID, o.path, o.sha)
 			}
 		}

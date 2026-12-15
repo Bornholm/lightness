@@ -1047,7 +1047,11 @@ func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []
 
 		switch {
 		case err != nil:
-			notes = append(notes, fmt.Sprintf("image %q left out: not a path of the workspace", raw))
+			if len(raw) > 200 {
+				notes = append(notes, fmt.Sprintf("an image path of %d bytes left out: not a path of the workspace", len(raw)))
+			} else {
+				notes = append(notes, fmt.Sprintf("image %q left out: not a path of the workspace", raw))
+			}
 		case seen[path]:
 			// A path named twice is shown once, without a note.
 		case model.ImageMediaType(path) == "":
@@ -1065,7 +1069,7 @@ func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []
 			case len(refs) == model.MaxResultImages:
 				notes = append(notes, fmt.Sprintf("image %s left out: a result shows %d images at most", path, model.MaxResultImages))
 			default:
-				refs = append(refs, model.ImageRef{Path: path, SHA256: entry.SHA256, MediaType: model.ImageMediaType(path)})
+				refs = append(refs, model.ImageRef{Path: path, SHA256: entry.SHA256, MediaType: model.ImageMediaType(path), Size: entry.Size})
 			}
 		}
 

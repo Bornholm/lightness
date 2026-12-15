@@ -206,14 +206,12 @@ func (p *Previews) evict(userID string) {
 	}
 
 	if len(p.grants) >= p.max() {
-		// The oldest preview goes first; a rendering only when no preview
-		// is left.
-		key, _ := oldest(func(g previewGrant) bool { return g.capability == model.CapabilityPreview })
-		if key == "" {
-			key, _ = oldest(func(previewGrant) bool { return true })
+		// The oldest preview goes. A rendering is never evicted: the
+		// slots bound them, and their token dies with the rendering. The
+		// table may then go over its size by those few.
+		if key, _ := oldest(func(g previewGrant) bool { return g.capability == model.CapabilityPreview }); key != "" {
+			delete(p.grants, key)
 		}
-
-		delete(p.grants, key)
 	}
 }
 

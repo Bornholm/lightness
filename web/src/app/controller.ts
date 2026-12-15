@@ -177,6 +177,7 @@ export class Controller {
       writeBytes: async (path, bytes) => {
         if (!this.writer) throw new Error("Ce workspace est en lecture seule dans cet onglet.");
         await this.shell.run({ op: "write_bytes", path: toShell(path), data: encodeBase64(bytes) }, "plugin");
+        await this.#knownToAgent(path);
         void this.publisher.publish("agent");
       },
       readBytes: async (path) => decodeBase64((await this.shell.run({ op: "read_bytes", path: toShell(path) }, "plugin")).data ?? ""),
@@ -190,8 +191,12 @@ export class Controller {
           const state = this.publisher.state;
           throw new Error(`les fichiers n'ont pas pu être publiés avant le rendu${"reason" in state && state.reason ? ` : ${state.reason}` : ""}`);
         }
-        const { bytes } = await this.api.render(request);
+        const signal = this.#toolSignal ?? undefined;
+        const { bytes } = await this.api.render(request, signal);
+        // Stopped meanwhile: nothing is written.
+        if (signal?.aborted) throw new DOMException("aborted", "AbortError");
         await this.shell.run({ op: "write_bytes", path: toShell(output), data: encodeBase64(bytes) }, "plugin");
+        await this.#knownToAgent(output);
         void this.publisher.publish("agent");
         return { path: output, size: bytes.length };
       },
@@ -726,6 +731,23 @@ export class Controller {
 
   // ---- Extensions ------------------------------------------------------
 
+  /** The signal of the extension tool that runs, for the renderings it asks for. */
+  #toolSignal: AbortSignal | null = null;
+
+  /**
+   * Records a file an extension wrote as bytes as read by the agent: the
+   * tool tells the agent its path, and the agent could not read a picture
+   * or a PDF as text anyway. A later rendering may then replace it, even
+   * after a reload, when the guard no longer knows the extension wrote it.
+   */
+  async #knownToAgent(path: string) {
+    try {
+      await this.shell.run({ op: "read_bytes", path: toShell(path) }, "agent");
+    } catch {
+      // The file was written: only the right to replace it is missing.
+    }
+  }
+
   async #runExtensionTool(call: ToolCall, signal: AbortSignal): Promise<ToolOutcome> {
     const extension = call.extension ? this.extension(call.extension) : undefined;
     if (!extension) return { content: `error: the extension that provides "${call.name}" is not available in this tab`, status: "error" };
@@ -737,7 +759,12 @@ export class Controller {
     }
     const name = call.name.startsWith(`${extension.id}_`) ? call.name.slice(extension.id.length + 1) : call.name;
     try {
-      return toolContent(await this.host.call(extension, "tool", { name, arguments: args }, { signal }));
+      this.#toolSignal = signal;
+      try {
+        return toolContent(await this.host.call(extension, "tool", { name, arguments: args }, { signal }));
+      } finally {
+        this.#toolSignal = null;
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
       return { content: `error: ${err instanceof Error ? err.message : String(err)}`, status: "error" };

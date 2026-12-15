@@ -607,3 +607,43 @@ func TestExport_FailsOnMissingReferencedObject(t *testing.T) {
 		t.Errorf("the error lost its cause: %v", err)
 	}
 }
+
+// The pictures the conversation shows go with the archive, even when the
+// current revision no longer holds them; one whose object is gone does not
+// stop the backup.
+func TestExportRestore_ImagesOfTheConversation(t *testing.T) {
+	ctx := context.Background()
+	src := newSource(t)
+
+	message := &model.Message{
+		ID: "m-image", WorkspaceID: src.first.ID, Seq: 1, Role: model.RoleTool, Content: "capture",
+		Images: []model.ImageRef{
+			{Path: "notes.txt", SHA256: digest(src.replaced), MediaType: "image/png", Size: int64(len(src.replaced))},
+			{Path: "gone.png", SHA256: digest("never stored"), MediaType: "image/png", Size: 12},
+		},
+		CreatedAt: time.Now(),
+	}
+	if err := src.store.AppendMessage(ctx, message); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	archive := src.export()
+
+	dst := newInstance(t)
+	if err := backup.Restore(ctx, dst.store, dst.factory, bytes.NewReader(archive), backup.RestoreOptions{}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	key := objectKey(src.first.ID, digest(src.replaced))
+	if !bytes.Equal(readObject(t, dst.connector, key), []byte(src.replaced)) {
+		t.Errorf("the picture of an earlier version was not restored")
+	}
+
+	report, err := backup.Verify(ctx, dst.store, dst.factory, backup.VerifyOptions{Deep: true})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if !report.OK() {
+		t.Errorf("the restored instance does not verify: %+v", report)
+	}
+}
