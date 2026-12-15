@@ -38,6 +38,9 @@ const (
 	ConfirmationRequired TurnCode = "confirmation_required"
 	// InvalidSummary means the summary an extension proposed was refused.
 	InvalidSummary TurnCode = "invalid_summary"
+	// NothingToDo means a command of the conversation has nothing to act
+	// on: nothing to forget, nothing to summarize.
+	NothingToDo TurnCode = "nothing_to_do"
 )
 
 // TurnError is a refused operation on a turn.
@@ -125,6 +128,8 @@ type SessionView struct {
 	// Connections are the MCP servers whose tools wait for a credential of
 	// the user, for the tab to say so.
 	Connections []MCPConnectionNeeded `json:"mcp_connections"`
+	// Marks are where the user reset or compacted the conversation.
+	Marks []Mark `json:"-"`
 }
 
 // Session returns the state of a workspace for a tab that opens it. A turn
@@ -230,6 +235,10 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 
 	if view.State, err = c.Store.GetAgentState(ctx, workspaceID); err != nil {
 		return nil, errors.WithStack(err)
+	}
+
+	if view.Marks, err = c.marks(ctx, workspaceID); err != nil {
+		return nil, err
 	}
 
 	if view.Models, err = c.LLM.Catalog(ctx, principal, Restriction(workspace)); err != nil {

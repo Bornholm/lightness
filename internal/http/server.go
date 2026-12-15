@@ -232,7 +232,7 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		status := http.StatusConflict
 
 		switch turnErr.Code {
-		case service.ModelRequired, service.ContextTooLarge, service.InvalidResponse, service.InvalidSummary:
+		case service.ModelRequired, service.ContextTooLarge, service.InvalidResponse, service.InvalidSummary, service.NothingToDo:
 			status = http.StatusUnprocessableEntity
 		case service.UnknownToolCall:
 			status = http.StatusNotFound

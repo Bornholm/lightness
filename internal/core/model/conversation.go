@@ -119,6 +119,9 @@ const (
 	CompactionNative    = "native"
 	CompactionTruncated = "truncated"
 	CompactionExtension = "extension"
+	// CompactionReset forgets everything up to UpToSeq: its summary is
+	// empty.
+	CompactionReset = "reset"
 )
 
 // Compaction replaces, in what is sent to the model, every message up to
@@ -129,7 +132,10 @@ type Compaction struct {
 	UpToSeq     int
 	Summary     string
 	Strategy    string
-	CreatedAt   time.Time
+	// Command is true when the user asked for it, with /reset or
+	// /compact: the conversation shows where it took place.
+	Command   bool
+	CreatedAt time.Time
 }
 
 // AgentState is what the agent's sandbox knows beyond the files: the

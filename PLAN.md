@@ -504,6 +504,19 @@ Phase terminée : les critères ci-dessous passent, dans `internal/http/phase8_t
 | P-07 Secrets | `TestPersonalStorages_SecretsAreSealed`, `TestSealer` : chiffré au repos, absent de la ligne. `TestP01` et `TestP05` : absent des journaux, de l'audit et des messages |
 | P-08 Aperçu et sauvegarde | `TestPersonalStorages_Preview` : aperçu servi depuis l'emplacement personnel, refusé après le retrait du droit. `TestPersonalLocation` : archive sans secret en clair ni fichier personnel, sauvegarde et restauration sans la clé, vérification |
 
+### Phase 9 : commandes de la conversation
+
+Un message qui commence par « / » suivi d'un nom connu lance une commande au lieu de partir vers l'agent. La saisie propose les commandes dès le « / ».
+
+#### Ce qui change
+
+- Trois commandes de base. `/reset` fait oublier la conversation à l'agent : l'historique reste stocké et affiché, une marque montre où l'oubli a eu lieu, et les versions lues par l'agent sont oubliées aussi, donc il relit avant d'écrire. `/compact` fait écrire tout de suite par le modèle du workspace un résumé de la conversation, qui remplace les messages dans ce que voit l'agent. `/help` liste les commandes.
+- `/reset` et `/compact` sont des compactions marquées `Command` : un oubli est une compaction de stratégie `reset` au résumé vide. Le noyau n'a pas de second mécanisme pour décider de ce que voit le modèle. La session rend la liste des marques, `marks`.
+- Les commandes attendent la fin du tour en cours (409 `turn_in_progress`). Sans rien à oublier ni à résumer, elles répondent 422 `nothing_to_do`.
+- Trois autres sources de commandes, dans cet ordre de priorité après les commandes de base : les commandes-modèles (un fichier Markdown dont le texte part vers l'agent, avec les arguments), les commandes des extensions Web, traitées dans leur cadre, et celles des plugins serveur. Un nom déjà pris est ignoré : une commande de base ne se remplace pas.
+- « // » au début d'un message l'envoie tel quel, sans la première barre. Un chemin comme `/home/user/a.md` n'est pas une commande.
+- La suppression d'un workspace, déjà possible dans ses paramètres, s'atteint aussi depuis sa carte sur la page d'accueil et depuis le bouton « Paramètres » de l'en-tête.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |

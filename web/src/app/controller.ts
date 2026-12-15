@@ -13,7 +13,8 @@ import { Publisher, type SaveState } from "../lib/publisher";
 import { Shell } from "../lib/shell";
 import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
 import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
-import type { CatalogEntry, ExtensionInfo, Interaction, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
+import type { CatalogEntry, ExtensionInfo, Interaction, Mark, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
+import { BUILTIN, mergeCommands, type ChatCommand, type Invocation } from "../lib/commands";
 
 export interface Notice {
   kind: "info" | "ok" | "warn" | "danger";
@@ -21,6 +22,8 @@ export interface Notice {
   link?: { href: string; label: string };
   /** Points at the model picker. */
   pickModel?: boolean;
+  /** The commands /help lists. */
+  commands?: ChatCommand[];
 }
 
 export interface FileRow {
@@ -107,6 +110,10 @@ export class Controller {
   tools: Tool[] = [];
   sandbox: SandboxConfig = {};
   messages: Message[] = [];
+  /** Where the user reset or compacted the conversation. */
+  marks: Mark[] = [];
+  /** A command of the conversation is running. */
+  commanding = false;
   turn: Turn | null = null;
   draft: string | null = null;
   runningCall: string | null = null;
@@ -227,6 +234,7 @@ export class Controller {
       this.tools = session.tools ?? [];
       this.sandbox = session.sandbox ?? {};
       this.messages = session.messages ?? [];
+      this.marks = session.marks ?? [];
       this.turn = session.turn;
       this.extensions = session.extensions ?? [];
       this.interactions = session.interactions ?? [];
@@ -423,6 +431,64 @@ export class Controller {
     // Accepted when the server recorded the message.
     const accepted = this.messages.length > before;
     return accepted;
+  }
+
+  /** The commands of the conversation: the built-in ones first. */
+  get commands(): ChatCommand[] {
+    return mergeCommands(BUILTIN);
+  }
+
+  /**
+   * Runs a command of the conversation. True when it ran: the composer
+   * then forgets what was typed.
+   */
+  async runChatCommand(invocation: Invocation): Promise<boolean> {
+    const command = this.commands.find((c) => c.name === invocation.name);
+    if (!command) {
+      this.notice = { kind: "warn", text: `Commande inconnue : /${invocation.name}. /help liste les commandes ; commencez par « // » pour envoyer le texte tel quel.` };
+      this.emit();
+      return false;
+    }
+    if (command.name === "help") {
+      this.notice = { kind: "info", text: "Les commandes de la conversation :", commands: this.commands };
+      this.emit();
+      return true;
+    }
+    if (!this.writer || this.sending || this.waiting || this.commanding) {
+      this.notice = { kind: "warn", text: "Une commande attend la fin du tour en cours, dans l'onglet qui écrit." };
+      this.emit();
+      return false;
+    }
+    this.commanding = true;
+    this.notice = null;
+    this.emit();
+    try {
+      switch (command.name) {
+        case "reset": {
+          const mark = await this.api.reset();
+          // The server forgot what the agent read: the shell does too.
+          await this.shell.loadReads({});
+          this.publisher.rememberAgentState({}, this.shell.cwd);
+          this.marks = [...this.marks, mark];
+          this.notice = { kind: "ok", text: "L'agent repart de zéro. La conversation reste affichée, il ne la voit plus." };
+          return true;
+        }
+        case "compact": {
+          const mark = await this.api.compact();
+          this.marks = [...this.marks, mark];
+          this.notice = { kind: "ok", text: "La conversation est résumée : l'agent en voit le résumé." };
+          return true;
+        }
+        default:
+          return false;
+      }
+    } catch (err) {
+      this.#show(err);
+      return false;
+    } finally {
+      this.commanding = false;
+      this.emit();
+    }
   }
 
   /** Drives again a turn that runs after an answer, in this tab. */

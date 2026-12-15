@@ -206,6 +206,15 @@ export interface Session {
   shell_modules?: ShellModule[] | null;
   /** MCP servers whose tools wait for a credential of the user. */
   mcp_connections?: { server: string; label: string }[] | null;
+  /** Where the user reset or compacted the conversation. */
+  marks?: Mark[] | null;
+}
+
+/** A /reset or a /compact, shown after the message after_seq. */
+export interface Mark {
+  after_seq: number;
+  kind: "reset" | "compact";
+  at: string;
 }
 
 export interface Lease {

@@ -85,3 +85,28 @@ describe("binaryHint", () => {
     expect(binaryHint("shell_exec", "not a UTF-8 text file")).toBe("");
   });
 });
+
+describe("commands of the conversation", () => {
+  it("reads a command, not a path nor an escaped slash", async () => {
+    const { parseCommand, unescapeSlash } = await import("../src/lib/commands");
+    expect(parseCommand("/reset")).toEqual({ name: "reset", args: "" });
+    expect(parseCommand("  /review  src/a.ts  ")).toEqual({ name: "review", args: "src/a.ts" });
+    expect(parseCommand("/home/user/a.md est-il lu ?")).toBeNull();
+    expect(parseCommand("//reset")).toBeNull();
+    expect(parseCommand("bonjour /reset")).toBeNull();
+    expect(unescapeSlash("//reset tel quel")).toBe("/reset tel quel");
+    expect(unescapeSlash("bonjour")).toBe("bonjour");
+  });
+
+  it("suggests by the start of the name, and the built-in ones win", async () => {
+    const { BUILTIN, mergeCommands, suggest } = await import("../src/lib/commands");
+    const mine = { name: "reset", description: "la mienne", source: "workspace" as const };
+    const review = { name: "review", description: "relis", source: "workspace" as const };
+    const all = mergeCommands(BUILTIN, [mine, review, { name: "Bad Name", description: "", source: "plugin" as const }]);
+    expect(all.map((c) => c.name)).toEqual(["help", "compact", "reset", "review"]);
+    expect(all.find((c) => c.name === "reset")!.source).toBe("builtin");
+    expect(suggest(all, "/re").map((c) => c.name)).toEqual(["reset", "review"]);
+    expect(suggest(all, "/reset ")).toEqual([]);
+    expect(suggest(all, "bonjour")).toEqual([]);
+  });
+});

@@ -107,8 +107,12 @@ type turnOut struct {
 
 type sessionOut struct {
 	Messages []msgJSON `json:"messages"`
-	Turn     *turnOut  `json:"turn"`
-	State    struct {
+	Marks    []struct {
+		AfterSeq int    `json:"after_seq"`
+		Kind     string `json:"kind"`
+	} `json:"marks"`
+	Turn  *turnOut `json:"turn"`
+	State struct {
 		Reads map[string]string `json:"reads"`
 		Dir   string            `json:"cwd"`
 	} `json:"state"`

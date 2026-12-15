@@ -178,6 +178,17 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .composer textarea:focus-visible { outline: none; }
 .composer > .hint { padding: 0 2px; }
 .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.command-list { list-style: none; margin: 0; padding: 4px 0; border-top: 1px solid var(--line); max-height: 240px; overflow-y: auto; }
+.command-list li { display: flex; gap: 12px; align-items: baseline; padding: 4px 8px; border-radius: var(--r-md); cursor: pointer; }
+.command-list li.active, .command-list li:hover { background: var(--hover); }
+.command-name { flex: none; font-family: var(--mono); font-weight: 600; }
+.command-description { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-mark { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--muted); font-size: 12px; }
+.conv-mark::before, .conv-mark::after { content: ""; flex: 1; border-top: 1px dashed var(--line-strong); }
+.command-help { flex: 1 1 100%; display: grid; gap: 4px; margin: 4px 0 0; }
+.command-help > div { display: flex; gap: 12px; }
+.command-help dt { flex: none; font-family: var(--mono); font-weight: 600; }
+.command-help dd { margin: 0; }
 .model-pick { flex: 0 1 auto; min-width: 0; }
 .model-pick select { width: auto; max-width: min(320px, 100%); padding-left: 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; }
 .model-pick select:hover { color: var(--ink); background: var(--hover); }

@@ -16,6 +16,8 @@ func (s *Server) mountConversation() {
 	s.mux.Handle("GET /api/workspaces/{id}/session", s.Authenticated(s.handleSession))
 	s.mux.Handle("PUT /api/workspaces/{id}/agent-state", s.Authenticated(s.handleAgentState))
 	s.mux.Handle("POST /api/workspaces/{id}/turns", s.Authenticated(s.handleTurnStart))
+	s.mux.Handle("POST /api/workspaces/{id}/reset", s.Authenticated(s.handleReset))
+	s.mux.Handle("POST /api/workspaces/{id}/compact", s.Authenticated(s.handleCompact))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/steps", s.Authenticated(s.handleTurnStep))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-results", s.Authenticated(s.handleToolResult))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-calls/{call}/invoke", s.Authenticated(s.handleToolInvoke))
@@ -96,7 +98,51 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"shell_commands":  view.ShellCommands,
 		"shell_modules":   view.ShellModules,
 		"mcp_connections": view.Connections,
+		"marks":           toMarksJSON(view.Marks),
 	})
+}
+
+type markJSON struct {
+	AfterSeq int    `json:"after_seq"`
+	Kind     string `json:"kind"`
+	At       string `json:"at"`
+}
+
+func toMarkJSON(mark service.Mark) markJSON {
+	return markJSON{AfterSeq: mark.AfterSeq, Kind: mark.Kind, At: mark.At.UTC().Format("2006-01-02T15:04:05Z")}
+}
+
+func toMarksJSON(marks []service.Mark) []markJSON {
+	out := make([]markJSON, 0, len(marks))
+	for _, mark := range marks {
+		out = append(out, toMarkJSON(mark))
+	}
+
+	return out
+}
+
+// handleReset makes the agent forget the conversation: /reset.
+func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
+	mark, err := s.Conversations.Reset(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, map[string]any{"mark": toMarkJSON(*mark)})
+}
+
+// handleCompact summarizes the conversation now: /compact.
+func (s *Server) handleCompact(w http.ResponseWriter, r *http.Request) {
+	mark, err := s.Conversations.Compact(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, map[string]any{"mark": toMarkJSON(*mark)})
 }
 
 func (s *Server) handleAgentState(w http.ResponseWriter, r *http.Request) {

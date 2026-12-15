@@ -340,6 +340,17 @@ func (s *Store) LatestCompaction(ctx context.Context, workspaceID string) (*mode
 	return &compaction, nil
 }
 
+func (s *Store) ListCommandCompactions(ctx context.Context, workspaceID string) ([]model.Compaction, error) {
+	var compactions []model.Compaction
+
+	err := s.db.WithContext(ctx).Where("workspace_id = ? AND command = ?", workspaceID, true).Order("created_at").Find(&compactions).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+
+	return compactions, nil
+}
+
 func (s *Store) GetAgentState(ctx context.Context, workspaceID string) (*model.AgentState, error) {
 	state := model.AgentState{WorkspaceID: workspaceID}
 

@@ -26,6 +26,19 @@ function Notice() {
   return (
     <div class={`notice ${notice.kind === "info" ? "" : notice.kind}`} role={notice.kind === "danger" || notice.kind === "warn" ? "alert" : "status"}>
       <span>{notice.text}</span>
+      {notice.commands && (
+        <dl class="command-help">
+          {notice.commands.map((command) => (
+            <div key={command.name}>
+              <dt>
+                /{command.name}
+                {command.hint ? ` ${command.hint}` : ""}
+              </dt>
+              <dd>{command.description}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {notice.link && (
         <>
           {" "}

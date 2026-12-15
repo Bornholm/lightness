@@ -8,6 +8,7 @@ import type {
   CompactionRequest,
   Interaction,
   Lease,
+  Mark,
   Message,
   ProducedFile,
   Session,
@@ -199,6 +200,16 @@ export class Api {
 
   async patchWorkspace(patch: { name?: string; model_id?: string }): Promise<Workspace> {
     return (await this.#json<{ workspace: Workspace }>("PATCH", this.base, patch)).workspace;
+  }
+
+  /** /reset: the agent forgets the conversation. */
+  async reset(): Promise<Mark> {
+    return (await this.#json<{ mark: Mark }>("POST", `${this.base}/reset`, {})).mark;
+  }
+
+  /** /compact: the model of the workspace summarizes the conversation. */
+  async compact(): Promise<Mark> {
+    return (await this.#json<{ mark: Mark }>("POST", `${this.base}/compact`, {})).mark;
   }
 
   startTurn(content: string, holder: string): Promise<{ turn: Turn; message: Message }> {

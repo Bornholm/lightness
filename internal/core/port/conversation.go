@@ -41,6 +41,9 @@ type ConversationStore interface {
 	SaveCompaction(ctx context.Context, compaction *model.Compaction) error
 	// LatestCompaction returns the compaction in force, or ErrNotFound.
 	LatestCompaction(ctx context.Context, workspaceID string) (*model.Compaction, error)
+	// ListCommandCompactions returns the compactions the user asked for,
+	// in order.
+	ListCommandCompactions(ctx context.Context, workspaceID string) ([]model.Compaction, error)
 
 	// GetAgentState returns the saved state, or an empty one.
 	GetAgentState(ctx context.Context, workspaceID string) (*model.AgentState, error)

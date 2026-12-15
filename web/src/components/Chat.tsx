@@ -1,8 +1,10 @@
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
-import type { Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
+import { parseCommand, suggest, unescapeSlash } from "../lib/commands";
+import type { Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
@@ -276,6 +278,18 @@ function TurnState({ turn }: { turn: Turn | null }) {
   return null;
 }
 
+/** Where the user reset or compacted the conversation. */
+function ConversationMark({ mark }: { mark: Mark }) {
+  const at = new Date(mark.at);
+  const when = Number.isNaN(at.getTime()) ? "" : ` · ${at.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
+  return (
+    <p class="conv-mark" role="note">
+      {mark.kind === "reset" ? "/reset : l'agent ne voit plus ce qui précède" : "/compact : l'agent voit un résumé de ce qui précède"}
+      <span class="muted">{when}</span>
+    </p>
+  );
+}
+
 export function Messages() {
   const c = useController();
   const end = useRef<HTMLDivElement>(null);
@@ -287,19 +301,31 @@ export function Messages() {
   }, [c.messages.length, c.draft, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length]);
 
   const lastTurn = c.turn;
+  const marksAfter = new Map<number, Mark[]>();
+  for (const mark of c.marks) marksAfter.set(mark.after_seq, [...(marksAfter.get(mark.after_seq) ?? []), mark]);
 
   return (
     <div class="messages" role="region" aria-label="Fil de la conversation" tabIndex={0}>
       <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation" class="messages-log">
         {c.messages.map((m) => {
+          const after = marksAfter.get(m.seq) ?? [];
+          let item = null;
           if (m.role === "user")
-            return (
+            item = (
               <article key={m.id} class="msg msg-user" aria-label="Votre message">
                 <p>{m.content}</p>
               </article>
             );
-          if (m.role === "assistant") return <AssistantMessage key={m.id} message={m} results={results} turn={lastTurn} runningCall={c.runningCall} />;
-          return null;
+          else if (m.role === "assistant") item = <AssistantMessage key={m.id} message={m} results={results} turn={lastTurn} runningCall={c.runningCall} />;
+          if (after.length === 0) return item;
+          return (
+            <Fragment key={m.id}>
+              {item}
+              {after.map((mark, i) => (
+                <ConversationMark key={`${mark.at}-${i}`} mark={mark} />
+              ))}
+            </Fragment>
+          );
         })}
       </div>
       {c.draft !== null && (
@@ -343,15 +369,36 @@ function ModelPick() {
 export function Composer() {
   const c = useController();
   const [text, setText] = useState("");
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
-  const disabled = !c.writer || c.sending || c.waiting;
+  const disabled = !c.writer || c.sending || c.waiting || c.commanding;
+  const command = parseCommand(text);
+  const suggestions = dismissed === text ? [] : suggest(c.commands, text);
+  const open = suggestions.length > 0 && !(suggestions.length === 1 && text === "/" + suggestions[0]!.name);
+  const current = open ? Math.min(active, suggestions.length - 1) : -1;
+
+  const complete = (name: string) => {
+    setText(`/${name} `);
+    setActive(0);
+    area.current?.focus();
+  };
 
   const submit = async (event?: Event) => {
     event?.preventDefault();
     const content = text.trim();
-    if (!content || disabled) return;
+    if (!content) return;
+    // /help runs in a tab that reads only; the other commands, like a
+    // message, wait for the tab that writes.
+    if (command && command.name !== "help" && disabled) return;
+    if (!command && disabled) return;
+    if (command) {
+      if (await c.runChatCommand(command)) setText("");
+      area.current?.focus();
+      return;
+    }
     setText("");
-    const accepted = await c.send(content);
+    const accepted = await c.send(unescapeSlash(content));
     if (!accepted) setText(content);
     // Back to the composer, unless the user moved on meanwhile: a turn can
     // end long after it was sent, and focus must not leave what they type in.
@@ -374,8 +421,32 @@ export function Composer() {
             ref={area}
             rows={2}
             value={text}
-            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+            aria-autocomplete="list"
+            aria-controls="command-list"
+            aria-activedescendant={open ? `command-${suggestions[current]!.name}` : undefined}
+            onInput={(e) => {
+              setText((e.target as HTMLTextAreaElement).value);
+              setActive(0);
+            }}
             onKeyDown={(e) => {
+              if (open) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const step = e.key === "ArrowDown" ? 1 : -1;
+                  setActive((current + step + suggestions.length) % suggestions.length);
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.isComposing)) {
+                  e.preventDefault();
+                  complete(suggestions[current]!.name);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDismissed(text);
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
             }}
             aria-describedby={hint ? "composer-hint" : undefined}
@@ -383,6 +454,28 @@ export function Composer() {
             placeholder="Demandez quelque chose à l'agent"
           />
         </label>
+        <ul id="command-list" role="listbox" aria-label="Commandes" class="command-list" hidden={!open}>
+          {open &&
+            suggestions.map((s, i) => (
+              <li
+                key={s.name}
+                id={`command-${s.name}`}
+                role="option"
+                aria-selected={i === current}
+                class={i === current ? "active" : ""}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  complete(s.name);
+                }}
+              >
+                <span class="command-name">
+                  /{s.name}
+                  {s.hint ? <span class="muted"> {s.hint}</span> : null}
+                </span>
+                <span class="command-description">{s.description}</span>
+              </li>
+            ))}
+        </ul>
         {hint && (
           <span id="composer-hint" class="hint">
             {hint}
@@ -390,7 +483,7 @@ export function Composer() {
         )}
         <div class="composer-foot">
           <ModelPick />
-          <button class="btn primary icon" type="submit" disabled={disabled || !text.trim()} aria-label="Envoyer" title="Envoyer">
+          <button class="btn primary icon" type="submit" disabled={(disabled && command?.name !== "help") || !text.trim()} aria-label="Envoyer" title="Envoyer">
             <Icon name="send" />
           </button>
         </div>
