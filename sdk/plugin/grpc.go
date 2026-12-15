@@ -85,7 +85,16 @@ func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1
 			effects = append(effects, effectToProto[effect])
 		}
 
+		var command *pluginv1.Command
+		if tool.Command != nil {
+			command = &pluginv1.Command{
+				Name: tool.Command.Name, Description: tool.Command.Description, Hint: tool.Command.Hint,
+				Argument: tool.Command.Argument, Prompt: tool.Command.Prompt,
+			}
+		}
+
 		res.Tools = append(res.Tools, &pluginv1.Tool{
+			Command:        command,
 			Name:           tool.Name,
 			Description:    tool.Description,
 			InputSchema:    input,

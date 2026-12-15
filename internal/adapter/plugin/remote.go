@@ -11,6 +11,7 @@ import (
 
 	"github.com/bornholm/lightness/internal/core/service"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
+	sdk "github.com/bornholm/lightness/sdk/plugin"
 )
 
 // Remote adapts a supervisor to service.RemoteTools.
@@ -28,7 +29,18 @@ func toTool(tool supervisor.Tool, destinations []string) service.RemoteTool {
 
 	return service.RemoteTool{
 		Name: tool.Name, Plugin: tool.Plugin, Description: tool.Description, Input: tool.Input,
-		Effects: effects, Destinations: destinations,
+		Effects: effects, Destinations: destinations, Command: toCommand(tool.Command),
+	}
+}
+
+func toCommand(command *sdk.Command) *service.RemoteCommand {
+	if command == nil {
+		return nil
+	}
+
+	return &service.RemoteCommand{
+		Name: command.Name, Description: command.Description, Hint: command.Hint,
+		Argument: command.Argument, Prompt: command.Prompt,
 	}
 }
 

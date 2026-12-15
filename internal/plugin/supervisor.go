@@ -79,6 +79,8 @@ type Tool struct {
 	MaxInputBytes  int64
 	MaxOutputBytes int64
 	Effects        []Effect
+	// Command makes the tool a command of the conversation too.
+	Command *sdk.Command
 }
 
 // External tells whether the tool declares an effect outside of the server.
@@ -677,6 +679,18 @@ func (s *Supervisor) checkTools(pluginID string, declared []*pluginv1.Tool) (map
 				Effects:        effects,
 			},
 			input: input,
+		}
+
+		if declared := t.GetCommand(); declared != nil {
+			command := sdk.Command{
+				Name: declared.GetName(), Description: declared.GetDescription(), Hint: declared.GetHint(),
+				Argument: declared.GetArgument(), Prompt: declared.GetPrompt(),
+			}
+			if err := sdk.CheckCommand(command, inputMap); err != nil {
+				return nil, nil, errors.Wrapf(err, "tool %s", name)
+			}
+
+			entry.Command = &command
 		}
 
 		if len(t.GetOutputSchema()) > 0 {

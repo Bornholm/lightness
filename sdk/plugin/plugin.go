@@ -39,7 +39,9 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	goplugin "github.com/hashicorp/go-plugin"
 	"github.com/pkg/errors"
@@ -117,8 +119,59 @@ type Tool struct {
 	// Effects lists what the tool may do besides computing. The server knows
 	// nothing else: an effect left out is an effect the tool must not have.
 	Effects []Effect
+	// Command, when set, makes the tool a command of the conversation too.
+	Command *Command
 	// Handler answers the calls of the tool.
 	Handler Handler
+}
+
+// Command makes a tool a command of the conversation: the user types
+// "/<name> <text>" and the server calls the tool, with the text in the
+// property Argument of the arguments.
+type Command struct {
+	// Name is typed after "/": lower case letters, digits, "-" and "_",
+	// starting with a letter. help, compact and reset belong to the server.
+	Name string
+	// Description says what the command does, in 300 characters at most.
+	Description string
+	// Hint says what to type after the name, in 80 characters at most.
+	Hint string
+	// Argument is the property of the input schema, a string, that
+	// receives what the user typed. Empty when the tool takes no argument.
+	Argument string
+	// Prompt sends the text the tool returns to the agent, as the user's
+	// message. Without it, the text is shown to the user only.
+	Prompt bool
+}
+
+var commandName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+
+// CheckCommand tells what is wrong with the command of a tool whose input
+// schema is input, if anything. The server applies the same check.
+func CheckCommand(command Command, input map[string]any) error {
+	switch {
+	case !commandName.MatchString(command.Name):
+		return errors.Errorf("command %q: the name is lower case letters, digits, - and _, starting with a letter", command.Name)
+	case command.Name == "help" || command.Name == "compact" || command.Name == "reset":
+		return errors.Errorf("command %q: the name belongs to the server", command.Name)
+	case strings.TrimSpace(command.Description) == "" || utf8.RuneCountInString(command.Description) > 300:
+		return errors.Errorf("command %q: the description is required, 300 characters at most", command.Name)
+	case utf8.RuneCountInString(command.Hint) > 80:
+		return errors.Errorf("command %q: the hint holds 80 characters at most", command.Name)
+	}
+
+	if command.Argument == "" {
+		return nil
+	}
+
+	properties, _ := input["properties"].(map[string]any)
+	property, _ := properties[command.Argument].(map[string]any)
+
+	if kind, _ := property["type"].(string); kind != "string" {
+		return errors.Errorf("command %q: the argument %q is not a string property of the input schema", command.Name, command.Argument)
+	}
+
+	return nil
 }
 
 // Handler answers one call. An error is shown to the model as the failure of
@@ -222,6 +275,11 @@ func normalize(tools []Tool) ([]Tool, error) {
 		}
 		if tool.Input == nil {
 			tool.Input = map[string]any{"type": "object"}
+		}
+		if tool.Command != nil {
+			if err := CheckCommand(*tool.Command, tool.Input); err != nil {
+				return nil, errors.Errorf("tool %q: %v", tool.Name, err)
+			}
 		}
 
 		out = append(out, tool)

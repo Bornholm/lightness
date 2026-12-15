@@ -20,6 +20,7 @@ type commandsSession struct {
 		Description string `json:"description"`
 		Hint        string `json:"hint"`
 		Source      string `json:"source"`
+		Sends       bool   `json:"sends"`
 	} `json:"commands"`
 	Messages []struct {
 		Content string `json:"content"`

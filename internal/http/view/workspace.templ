@@ -959,7 +959,12 @@ templ ServerTools(d ServerToolsData) {
 							for _, tool := range plugin.Tools {
 								<tr>
 									<td><code>{ tool.Name }</code></td>
-									<td>{ tool.Description }</td>
+									<td>
+										{ tool.Description }
+										if tool.Command != nil {
+											<br/><span class="muted">Commande <code>{ "/" + tool.Command.Name }</code> : { tool.Command.Description }</span>
+										}
+									</td>
 									<td>
 										{ effects(tool) }
 										if tool.External() {

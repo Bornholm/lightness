@@ -18,6 +18,7 @@ func (s *Server) mountConversation() {
 	s.mux.Handle("POST /api/workspaces/{id}/turns", s.Authenticated(s.handleTurnStart))
 	s.mux.Handle("POST /api/workspaces/{id}/reset", s.Authenticated(s.handleReset))
 	s.mux.Handle("GET /api/workspaces/{id}/commands", s.Authenticated(s.handleCommandList))
+	s.mux.Handle("POST /api/workspaces/{id}/commands/{name}", s.Authenticated(s.handleCommandRun))
 	s.mux.Handle("POST /api/workspaces/{id}/compact", s.Authenticated(s.handleCompact))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/steps", s.Authenticated(s.handleTurnStep))
 	s.mux.Handle("POST /api/workspaces/{id}/turns/{turn}/tool-results", s.Authenticated(s.handleToolResult))
@@ -143,6 +144,27 @@ func (s *Server) handleCommandList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, map[string]any{"commands": commandsJSON(commands)})
+}
+
+// handleCommandRun runs a command of a plugin whose answer is for the user.
+func (s *Server) handleCommandRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Args string `json:"args"`
+	}
+	if err := DecodeJSON(w, r, 1<<20, &req); err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	notice, err := s.Conversations.RunCommand(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), r.PathValue("name"), req.Args)
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, map[string]any{"notice": notice})
 }
 
 // handleReset makes the agent forget the conversation: /reset.

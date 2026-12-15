@@ -89,3 +89,23 @@ func TestDescribeAndInvoke(t *testing.T) {
 		t.Errorf("a failing handler must answer its error in the response, got %v, %v", res, err)
 	}
 }
+
+func TestCheckCommand(t *testing.T) {
+	input := map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}, "n": map[string]any{"type": "integer"}}}
+
+	if err := CheckCommand(Command{Name: "wordcount", Description: "Compte", Argument: "text"}, input); err != nil {
+		t.Errorf("a valid command: %v", err)
+	}
+
+	for name, command := range map[string]Command{
+		"upper case":       {Name: "Count", Description: "x"},
+		"of the server":    {Name: "reset", Description: "x"},
+		"no description":   {Name: "count"},
+		"unknown argument": {Name: "count", Description: "x", Argument: "missing"},
+		"not a string":     {Name: "count", Description: "x", Argument: "n"},
+	} {
+		if CheckCommand(command, input) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -194,8 +194,11 @@ type Tool struct {
 	// Size budget of the content and files of one result, in bytes.
 	MaxOutputBytes uint64   `protobuf:"varint,7,opt,name=max_output_bytes,json=maxOutputBytes,proto3" json:"max_output_bytes,omitempty"`
 	Effects        []Effect `protobuf:"varint,8,rep,packed,name=effects,proto3,enum=lightness.plugin.v1.Effect" json:"effects,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// When set, the tool is also a command of the conversation, which the
+	// user types after "/". A plugin of an earlier version leaves it unset.
+	Command       *Command `protobuf:"bytes,9,opt,name=command,proto3" json:"command,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Tool) Reset() {
@@ -284,6 +287,97 @@ func (x *Tool) GetEffects() []Effect {
 	return nil
 }
 
+func (x *Tool) GetCommand() *Command {
+	if x != nil {
+		return x.Command
+	}
+	return nil
+}
+
+// Command makes a tool a command of the conversation: the user types
+// "/<name> <text>" and the server calls the tool.
+type Command struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lower case letters, digits, "-" and "_", starting with a letter.
+	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// What to type after the name, for the suggestions.
+	Hint string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
+	// The property of the input schema, a string, that receives what the
+	// user typed after the name. Empty when the tool takes no argument.
+	Argument string `protobuf:"bytes,4,opt,name=argument,proto3" json:"argument,omitempty"`
+	// True: the text the tool returns is sent to the agent as the user's
+	// message. False: it is shown to the user, and the agent sees nothing.
+	Prompt        bool `protobuf:"varint,5,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Command) Reset() {
+	*x = Command{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Command) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Command) ProtoMessage() {}
+
+func (x *Command) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Command.ProtoReflect.Descriptor instead.
+func (*Command) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Command) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Command) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *Command) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
+}
+
+func (x *Command) GetArgument() string {
+	if x != nil {
+		return x.Argument
+	}
+	return ""
+}
+
+func (x *Command) GetPrompt() bool {
+	if x != nil {
+		return x.Prompt
+	}
+	return false
+}
+
 // File is a file attached to a call or produced by it.
 type File struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -296,7 +390,7 @@ type File struct {
 
 func (x *File) Reset() {
 	*x = File{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -308,7 +402,7 @@ func (x *File) String() string {
 func (*File) ProtoMessage() {}
 
 func (x *File) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -321,7 +415,7 @@ func (x *File) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use File.ProtoReflect.Descriptor instead.
 func (*File) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{3}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *File) GetName() string {
@@ -359,7 +453,7 @@ type InvokeRequest struct {
 
 func (x *InvokeRequest) Reset() {
 	*x = InvokeRequest{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +465,7 @@ func (x *InvokeRequest) String() string {
 func (*InvokeRequest) ProtoMessage() {}
 
 func (x *InvokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +478,7 @@ func (x *InvokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeRequest.ProtoReflect.Descriptor instead.
 func (*InvokeRequest) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{4}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *InvokeRequest) GetTool() string {
@@ -435,7 +529,7 @@ type InvokeResponse struct {
 
 func (x *InvokeResponse) Reset() {
 	*x = InvokeResponse{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -447,7 +541,7 @@ func (x *InvokeResponse) String() string {
 func (*InvokeResponse) ProtoMessage() {}
 
 func (x *InvokeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -460,7 +554,7 @@ func (x *InvokeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeResponse.ProtoReflect.Descriptor instead.
 func (*InvokeResponse) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{5}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *InvokeResponse) GetContent() isInvokeResponse_Content {
@@ -526,7 +620,7 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x0fDescribeRequest\"n\n" +
 	"\x10DescribeResponse\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\rR\x0fcontractVersion\x12/\n" +
-	"\x05tools\x18\x02 \x03(\v2\x19.lightness.plugin.v1.ToolR\x05tools\"\xac\x02\n" +
+	"\x05tools\x18\x02 \x03(\v2\x19.lightness.plugin.v1.ToolR\x05tools\"\xe4\x02\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12!\n" +
@@ -536,7 +630,14 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"timeout_ms\x18\x05 \x01(\rR\ttimeoutMs\x12&\n" +
 	"\x0fmax_input_bytes\x18\x06 \x01(\x04R\rmaxInputBytes\x12(\n" +
 	"\x10max_output_bytes\x18\a \x01(\x04R\x0emaxOutputBytes\x125\n" +
-	"\aeffects\x18\b \x03(\x0e2\x1b.lightness.plugin.v1.EffectR\aeffects\"S\n" +
+	"\aeffects\x18\b \x03(\x0e2\x1b.lightness.plugin.v1.EffectR\aeffects\x126\n" +
+	"\acommand\x18\t \x01(\v2\x1c.lightness.plugin.v1.CommandR\acommand\"\x87\x01\n" +
+	"\aCommand\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x12\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\x12\x1a\n" +
+	"\bargument\x18\x04 \x01(\tR\bargument\x12\x16\n" +
+	"\x06prompt\x18\x05 \x01(\bR\x06prompt\"S\n" +
 	"\x04File\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -575,30 +676,32 @@ func file_lightness_plugin_v1_plugin_proto_rawDescGZIP() []byte {
 }
 
 var file_lightness_plugin_v1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_lightness_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_lightness_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_lightness_plugin_v1_plugin_proto_goTypes = []any{
 	(Effect)(0),              // 0: lightness.plugin.v1.Effect
 	(*DescribeRequest)(nil),  // 1: lightness.plugin.v1.DescribeRequest
 	(*DescribeResponse)(nil), // 2: lightness.plugin.v1.DescribeResponse
 	(*Tool)(nil),             // 3: lightness.plugin.v1.Tool
-	(*File)(nil),             // 4: lightness.plugin.v1.File
-	(*InvokeRequest)(nil),    // 5: lightness.plugin.v1.InvokeRequest
-	(*InvokeResponse)(nil),   // 6: lightness.plugin.v1.InvokeResponse
+	(*Command)(nil),          // 4: lightness.plugin.v1.Command
+	(*File)(nil),             // 5: lightness.plugin.v1.File
+	(*InvokeRequest)(nil),    // 6: lightness.plugin.v1.InvokeRequest
+	(*InvokeResponse)(nil),   // 7: lightness.plugin.v1.InvokeResponse
 }
 var file_lightness_plugin_v1_plugin_proto_depIdxs = []int32{
 	3, // 0: lightness.plugin.v1.DescribeResponse.tools:type_name -> lightness.plugin.v1.Tool
 	0, // 1: lightness.plugin.v1.Tool.effects:type_name -> lightness.plugin.v1.Effect
-	4, // 2: lightness.plugin.v1.InvokeRequest.attachments:type_name -> lightness.plugin.v1.File
-	4, // 3: lightness.plugin.v1.InvokeResponse.files:type_name -> lightness.plugin.v1.File
-	1, // 4: lightness.plugin.v1.Plugin.Describe:input_type -> lightness.plugin.v1.DescribeRequest
-	5, // 5: lightness.plugin.v1.Plugin.Invoke:input_type -> lightness.plugin.v1.InvokeRequest
-	2, // 6: lightness.plugin.v1.Plugin.Describe:output_type -> lightness.plugin.v1.DescribeResponse
-	6, // 7: lightness.plugin.v1.Plugin.Invoke:output_type -> lightness.plugin.v1.InvokeResponse
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	4, // 2: lightness.plugin.v1.Tool.command:type_name -> lightness.plugin.v1.Command
+	5, // 3: lightness.plugin.v1.InvokeRequest.attachments:type_name -> lightness.plugin.v1.File
+	5, // 4: lightness.plugin.v1.InvokeResponse.files:type_name -> lightness.plugin.v1.File
+	1, // 5: lightness.plugin.v1.Plugin.Describe:input_type -> lightness.plugin.v1.DescribeRequest
+	6, // 6: lightness.plugin.v1.Plugin.Invoke:input_type -> lightness.plugin.v1.InvokeRequest
+	2, // 7: lightness.plugin.v1.Plugin.Describe:output_type -> lightness.plugin.v1.DescribeResponse
+	7, // 8: lightness.plugin.v1.Plugin.Invoke:output_type -> lightness.plugin.v1.InvokeResponse
+	7, // [7:9] is the sub-list for method output_type
+	5, // [5:7] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_lightness_plugin_v1_plugin_proto_init() }
@@ -606,7 +709,7 @@ func file_lightness_plugin_v1_plugin_proto_init() {
 	if File_lightness_plugin_v1_plugin_proto != nil {
 		return
 	}
-	file_lightness_plugin_v1_plugin_proto_msgTypes[5].OneofWrappers = []any{
+	file_lightness_plugin_v1_plugin_proto_msgTypes[6].OneofWrappers = []any{
 		(*InvokeResponse_Text)(nil),
 		(*InvokeResponse_Json)(nil),
 	}
@@ -616,7 +719,7 @@ func file_lightness_plugin_v1_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lightness_plugin_v1_plugin_proto_rawDesc), len(file_lightness_plugin_v1_plugin_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

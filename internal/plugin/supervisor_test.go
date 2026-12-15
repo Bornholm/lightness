@@ -684,8 +684,11 @@ func TestSecondTool(t *testing.T) {
 	var names []string
 	for _, tool := range e.sup.Tools() {
 		names = append(names, tool.Name)
+		if tool.Name == "text.word_count" && (tool.Command == nil || tool.Command.Name != "wordcount" || tool.Command.Argument != "text" || tool.Command.Prompt) {
+			t.Errorf("the command of text.word_count: %+v", tool.Command)
+		}
 	}
-	if strings.Join(names, ",") != "documents.render_pdf,text.word_count" {
+	if strings.Join(names, ",") != "documents.render_pdf,text.stats_for_agent,text.word_count" {
 		t.Fatalf("tools = %v", names)
 	}
 

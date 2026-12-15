@@ -134,7 +134,7 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .ws-chat-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ws-chat-main > .notice { margin: 12px 12px 0; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.notice > span:first-child { flex: 1 1 200px; }
+.notice > span:first-child { flex: 1 1 200px; white-space: pre-line; overflow-wrap: anywhere; }
 
 .messages { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 12px; }
 .messages:focus-visible { outline-offset: -2px; }

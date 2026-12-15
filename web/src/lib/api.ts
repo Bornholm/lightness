@@ -208,6 +208,11 @@ export class Api {
     return (await this.#json<{ commands: ChatCommand[] }>("GET", `${this.base}/commands`)).commands ?? [];
   }
 
+  /** Runs a command of a plugin whose answer is for the user. */
+  async runCommand(name: string, args: string): Promise<string> {
+    return (await this.#json<{ notice: string }>("POST", `${this.base}/commands/${encodeURIComponent(name)}`, { args })).notice;
+  }
+
   /** /reset: the agent forgets the conversation. */
   async reset(): Promise<Mark> {
     return (await this.#json<{ mark: Mark }>("POST", `${this.base}/reset`, {})).mark;

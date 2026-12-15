@@ -40,6 +40,21 @@ type RemoteTool struct {
 	// the user holds no credential: it is not offered to the model, and
 	// its command in the shell says where to give one.
 	Unlinked bool `json:"-"`
+	// Command makes a tool of a plugin a command of the conversation.
+	Command *RemoteCommand `json:"command,omitempty"`
+}
+
+// RemoteCommand is the command of the conversation a tool of a plugin is:
+// the user types "/<Name> <text>", and the text goes in the property
+// Argument of the arguments.
+type RemoteCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Hint        string `json:"hint,omitempty"`
+	Argument    string `json:"argument,omitempty"`
+	// Prompt sends what the tool returns to the agent as the user's
+	// message; otherwise it is shown to the user only.
+	Prompt bool `json:"prompt,omitempty"`
 }
 
 // External tells whether the tool may act outside the instance: send data

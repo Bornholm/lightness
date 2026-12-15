@@ -3,16 +3,19 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 )
 
 // Bounds of the commands of the conversation.
@@ -35,6 +38,7 @@ var BuiltinCommands = []string{"help", "compact", "reset"}
 const (
 	CommandSourceWorkspace  = "workspace"
 	CommandSourceDefinition = "definition"
+	CommandSourcePlugin     = "plugin"
 )
 
 // CommandSpec is a command file once read.
@@ -126,14 +130,21 @@ type CommandEntry struct {
 	Description string `json:"description"`
 	Hint        string `json:"hint,omitempty"`
 	Source      string `json:"source"`
-	// content is the text the command becomes.
+	// Owner is the plugin of a command of a plugin.
+	Owner string `json:"owner,omitempty"`
+	// Sends is true when the command becomes a message to the agent;
+	// false when its answer is shown to the user only.
+	Sends bool `json:"sends"`
+	// content is the text a template command becomes, and remote the tool
+	// a command of a plugin runs.
 	content string
+	remote  *RemoteTool
 }
 
 // chatCommands lists the commands of a workspace: its own files
 // commands/<name>.md first, then those of the directory of definitions an
 // administrator turned on. A name taken already is left out.
-func (c *Conversations) chatCommands(ctx context.Context, workspace *model.Workspace, manifest model.Manifest) ([]CommandEntry, error) {
+func (c *Conversations) chatCommands(ctx context.Context, principal *Principal, workspace *model.Workspace, manifest model.Manifest) ([]CommandEntry, error) {
 	taken := map[string]bool{}
 	for _, name := range BuiltinCommands {
 		taken[name] = true
@@ -174,7 +185,7 @@ func (c *Conversations) chatCommands(ctx context.Context, workspace *model.Works
 		}
 
 		taken[name] = true
-		entries = append(entries, CommandEntry{Name: name, Description: spec.Description, Hint: spec.ArgumentHint, Source: CommandSourceWorkspace, content: spec.Content})
+		entries = append(entries, CommandEntry{Name: name, Description: spec.Description, Hint: spec.ArgumentHint, Source: CommandSourceWorkspace, Sends: true, content: spec.Content})
 	}
 
 	commands, err := c.Store.ListChatCommands(ctx)
@@ -195,11 +206,107 @@ func (c *Conversations) chatCommands(ctx context.Context, workspace *model.Works
 		taken[command.Key] = true
 		entries = append(entries, CommandEntry{
 			Name: command.Key, Description: command.Description, Hint: command.ArgumentHint,
-			Source: CommandSourceDefinition, content: command.Content,
+			Source: CommandSourceDefinition, Sends: true, content: command.Content,
 		})
 	}
 
-	return entries, nil
+	return append(entries, c.pluginCommands(principal, workspace, taken)...), nil
+}
+
+// pluginCommands lists the commands of the tools of the plugins the role may
+// give the agent. A tool that acts outside the instance needs approved
+// destinations, as for the agent; typing the command is the confirmation.
+func (c *Conversations) pluginCommands(principal *Principal, workspace *model.Workspace, taken map[string]bool) []CommandEntry {
+	if c.Remote == nil {
+		return nil
+	}
+
+	restriction := Restriction(workspace)
+
+	var entries []CommandEntry
+
+	for _, tool := range c.Remote.Tools() {
+		command := tool.Command
+		if command == nil || taken[command.Name] || !CommandName.MatchString(command.Name) {
+			continue
+		}
+
+		if !principal.Policies.Evaluate(model.ResourceServerToolAgent, tool.Name, restriction).Allowed {
+			continue
+		}
+
+		if tool.External() && len(tool.Destinations) == 0 {
+			continue
+		}
+
+		taken[command.Name] = true
+		remote := tool
+		entries = append(entries, CommandEntry{
+			Name: command.Name, Description: command.Description, Hint: command.Hint,
+			Source: CommandSourcePlugin, Owner: tool.Plugin, Sends: command.Prompt, remote: &remote,
+		})
+	}
+
+	return entries
+}
+
+// runPluginCommand calls the tool of a command with what was typed, and
+// returns its text.
+func (c *Conversations) runPluginCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, entry CommandEntry, args string) (string, error) {
+	arguments := map[string]any{}
+	if argument := entry.remote.Command.Argument; argument != "" {
+		arguments[argument] = strings.TrimSpace(args)
+	}
+
+	raw, err := json.Marshal(arguments)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	correlation := uuid.NewString()
+
+	result, err := c.callRemote(ctx, *entry.remote, raw, correlation, principal, workspace)
+	if err != nil {
+		var failure *RemoteFailure
+
+		detail := "le plugin est indisponible."
+
+		if errors.As(err, &failure) && failure.Detail != "" && (failure.Kind == RemoteFailed || failure.Kind == RemoteInvalid) {
+			detail = failure.Detail
+		}
+
+		slog.WarnContext(ctx, "plugin command failed", slog.String("command", entry.Name), slog.String("correlation", correlation), slog.String("error", err.Error()))
+
+		return "", errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " a échoué : " + detail})
+	}
+
+	text := strings.TrimSpace(result.Content)
+	if text == "" {
+		return "", errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " n'a rien répondu."})
+	}
+
+	return text, nil
+}
+
+// RunCommand runs a command of a plugin whose answer is for the user only,
+// and returns that answer.
+func (c *Conversations) RunCommand(ctx context.Context, principal *Principal, workspaceID, name, args string) (string, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return "", err
+	}
+
+	if len(args) > maxUserMessageBytes {
+		return "", errors.Wrap(port.ErrInvalid, "arguments")
+	}
+
+	for _, entry := range c.pluginCommands(principal, workspace, map[string]bool{}) {
+		if entry.Name == name && !entry.Sends {
+			return c.runPluginCommand(ctx, principal, workspace, entry, args)
+		}
+	}
+
+	return "", errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Commande inconnue : /" + name + "."})
 }
 
 // Commands returns the commands of the conversation of a workspace that the
@@ -215,7 +322,7 @@ func (c *Conversations) Commands(ctx context.Context, principal *Principal, work
 		return nil, err
 	}
 
-	return c.chatCommands(ctx, workspace, manifest)
+	return c.chatCommands(ctx, principal, workspace, manifest)
 }
 
 // workspaceCommandName returns the name of the command a manifest path
@@ -235,7 +342,7 @@ func workspaceCommandName(p string) (string, bool) {
 }
 
 // expandCommand turns "/name arguments" into the message of the command.
-func (c *Conversations) expandCommand(ctx context.Context, workspace *model.Workspace, typed string) (string, error) {
+func (c *Conversations) expandCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, typed string) (string, error) {
 	typed = strings.TrimSpace(typed)
 
 	rest, ok := strings.CutPrefix(typed, "/")
@@ -253,13 +360,18 @@ func (c *Conversations) expandCommand(ctx context.Context, workspace *model.Work
 		return "", err
 	}
 
-	entries, err := c.chatCommands(ctx, workspace, manifest)
+	entries, err := c.chatCommands(ctx, principal, workspace, manifest)
 	if err != nil {
 		return "", err
 	}
 
 	for _, entry := range entries {
-		if entry.Name == name {
+		switch {
+		case entry.Name != name || !entry.Sends:
+			continue
+		case entry.remote != nil:
+			return c.runPluginCommand(ctx, principal, workspace, entry, args)
+		default:
 			return ExpandCommand(entry.content, args), nil
 		}
 	}

@@ -246,11 +246,40 @@ Run by hand, outside lightness, the binary prints "This binary is a plugin" and 
 | `MaxInputBytes` | Maximum size of the arguments. Default 1 MiB. |
 | `MaxOutputBytes` | Maximum size of the result and its files. Default 8 MiB. |
 | `Effects` | What the tool does beyond computing. |
+| `Command` | Optional. Makes the tool a command of the conversation too, see below. |
 | `Handler` | The function that answers calls. |
 
 The server caps budgets at 10 minutes and 64 MiB. A tool that declares more gets its whole plugin refused.
 
 A tool name belongs to the first plugin that declares it. A second plugin that declares the same name is refused.
+
+### Declare a command
+
+A tool can also be a command of the conversation, which the user types after `/`. The server calls the tool with what the user typed after the name, in the property `Argument` of the arguments.
+
+```go
+plugin.Tool{
+	Name:  "text.word_count",
+	Input: input, // with a string property "text"
+	Command: &plugin.Command{
+		Name:        "wordcount",
+		Description: "Compte les mots d'un texte.",
+		Hint:        "<texte>",
+		Argument:    "text",
+	},
+	Handler: handler,
+}
+```
+
+| Field | Effect |
+|---|---|
+| `Name` | What the user types after `/`: lower case letters, digits, `-` and `_`, starting with a letter. `help`, `compact` and `reset` belong to the server. |
+| `Description` | What the command does, for the user, 300 characters at most. |
+| `Hint` | What to type after the name, 80 characters at most. |
+| `Argument` | The property of `Input`, of type string, that receives the text typed. Empty when the tool takes no argument. |
+| `Prompt` | `true`: the text the tool returns is sent to the agent as the user's message. `false`: it is shown to the user, and the agent sees nothing. |
+
+The command is offered to the roles whose policy allows its tool in the `server_tools_agent` family. A tool with the `transmit` or `modify_external` effect needs an approved destination, as for the agent. Typing the command is the confirmation. A command of the workspace or of the directory of definitions with the same name comes first. The field is an addition to version 1 of the contract: a plugin built with an earlier SDK still works, without commands. `plugins/examples/wordcount` declares one command of each kind.
 
 ### Declared effects
 

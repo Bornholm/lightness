@@ -44,6 +44,8 @@ const (
 	// UnknownCommand means no command of the conversation has the name
 	// typed.
 	UnknownCommand TurnCode = "unknown_command"
+	// CommandFailed means the tool of a command of a plugin failed.
+	CommandFailed TurnCode = "command_failed"
 )
 
 // TurnError is a refused operation on a turn.
@@ -246,7 +248,7 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	if view.Commands, err = c.chatCommands(ctx, workspace, manifest); err != nil {
+	if view.Commands, err = c.chatCommands(ctx, principal, workspace, manifest); err != nil {
 		return nil, err
 	}
 
@@ -280,7 +282,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 
 		typed = strings.TrimSpace(content)
 
-		if content, err = c.expandCommand(ctx, workspace, typed); err != nil {
+		if content, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
 			return nil, nil, err
 		}
 	}

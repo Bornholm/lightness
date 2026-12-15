@@ -59,6 +59,25 @@ message Tool {
   // Size budget of the content and files of one result, in bytes.
   uint64 max_output_bytes = 7;
   repeated Effect effects = 8;
+  // When set, the tool is also a command of the conversation, which the
+  // user types after "/". A plugin of an earlier version leaves it unset.
+  Command command = 9;
+}
+
+// Command makes a tool a command of the conversation: the user types
+// "/<name> <text>" and the server calls the tool.
+message Command {
+  // Lower case letters, digits, "-" and "_", starting with a letter.
+  string name = 1;
+  string description = 2;
+  // What to type after the name, for the suggestions.
+  string hint = 3;
+  // The property of the input schema, a string, that receives what the
+  // user typed after the name. Empty when the tool takes no argument.
+  string argument = 4;
+  // True: the text the tool returns is sent to the agent as the user's
+  // message. False: it is shown to the user, and the agent sees nothing.
+  bool prompt = 5;
 }
 
 // File is a file attached to a call or produced by it.

@@ -475,7 +475,7 @@ export class Controller {
       this.emit();
       return false;
     }
-    if (command.source === "workspace" || command.source === "definition") {
+    if (command.source === "workspace" || command.source === "definition" || (command.source === "plugin" && command.sends)) {
       // A turn like a message: the server expands it and says so.
       return this.send(`/${invocation.name}${invocation.args ? " " + invocation.args : ""}`, true);
     }
@@ -494,6 +494,10 @@ export class Controller {
     this.emit();
     let prompt = "";
     try {
+      if (command.source === "plugin") {
+        this.notice = { kind: "info", text: await this.api.runCommand(command.name, invocation.args) };
+        return true;
+      }
       if (command.source === "extension") {
         const extension = this.extensions.find((e) => e.id === command.owner);
         if (!extension) return false;

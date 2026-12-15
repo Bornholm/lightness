@@ -12,6 +12,8 @@ export interface ChatCommand {
   source: CommandSource;
   /** The extension or the plugin that runs it, for its own sources. */
   owner?: string;
+  /** For a command of the server: it becomes a message to the agent. */
+  sends?: boolean;
 }
 
 export const BUILTIN: ChatCommand[] = [
