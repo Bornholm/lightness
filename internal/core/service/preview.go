@@ -149,7 +149,13 @@ func (p *Previews) issue(ctx context.Context, principal *Principal, workspace *m
 	}
 
 	p.purge(now)
-	p.evict(grant.userID)
+	// A rendering evicts no preview of its person: only the table bound
+	// applies to it.
+	if grant.capability == model.CapabilityPreview {
+		p.evict(grant.userID)
+	} else {
+		p.evict("")
+	}
 	p.grants[hashToken(token)] = grant
 
 	return &PreviewGrant{Token: token, ExpiresAt: grant.expiresAt}, nil
@@ -172,7 +178,7 @@ func (p *Previews) purge(now time.Time) {
 	}
 }
 
-// evict makes room for a grant of a user: their oldest goes when they hold
+// evict makes room for a grant of a user (none for a rendering): their oldest goes when they hold
 // too many, the oldest of all when the process does. The caller holds the
 // lock.
 func (p *Previews) evict(userID string) {

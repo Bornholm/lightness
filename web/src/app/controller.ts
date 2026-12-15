@@ -197,6 +197,8 @@ export class Controller {
         if (signal?.aborted) throw new DOMException("aborted", "AbortError");
         await this.shell.run({ op: "write_bytes", path: toShell(output), data: encodeBase64(bytes) }, "plugin");
         await this.#knownToAgent(output);
+        // Stopped while writing: the file stays local, unpublished.
+        if (signal?.aborted) throw new DOMException("aborted", "AbortError");
         void this.publisher.publish("agent");
         return { path: output, size: bytes.length };
       },

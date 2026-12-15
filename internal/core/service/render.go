@@ -21,9 +21,9 @@ const (
 	maxRenderSide = 4096
 	// maxRenders bounds the renderings that run at once on the instance.
 	maxRenders = 4
-	// maxRendersPerUser bounds those of one person: the others are refused
+	// MaxRendersPerUser bounds those of one person: the others are refused
 	// at once, so one agent cannot hold every slot.
-	maxRendersPerUser = 2
+	MaxRendersPerUser = 2
 )
 
 // RenderKind is what a rendering makes of a page.
@@ -113,7 +113,7 @@ func (r *Renders) timeout() time.Duration {
 }
 
 // acquire takes a slot of the person, refused at once past
-// maxRendersPerUser, then a slot of the instance, waited for until ctx ends.
+// MaxRendersPerUser, then a slot of the instance, waited for until ctx ends.
 func (r *Renders) acquire(ctx context.Context, userID string) (func(), error) {
 	r.once.Do(func() { r.slots = make(chan struct{}, maxRenders) })
 
@@ -122,7 +122,7 @@ func (r *Renders) acquire(ctx context.Context, userID string) (func(), error) {
 		r.running = map[string]int{}
 	}
 
-	if r.running[userID] >= maxRendersPerUser {
+	if r.running[userID] >= MaxRendersPerUser {
 		r.mu.Unlock()
 
 		return nil, errors.WithStack(ErrRenderBusy)

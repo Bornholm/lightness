@@ -111,7 +111,12 @@ func (c *Client) post(ctx context.Context, route string, fields map[string]strin
 
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		if ctx.Err() != nil {
+			return nil, errors.WithStack(ctx.Err())
+		}
+
+		// Unreachable: a failed rendering, not a fault of lightness.
+		return nil, errors.Wrap(ErrRender, "the rendering service could not be reached")
 	}
 	defer func() { _ = res.Body.Close() }()
 
