@@ -49,6 +49,8 @@ func (s *Server) writeRenderError(w http.ResponseWriter, r *http.Request, err er
 	switch {
 	case errors.Is(err, service.ErrRenderUnavailable):
 		writeAPIError(w, http.StatusServiceUnavailable, apiError{Code: "render_unavailable", Message: "Aucun service de rendu n'est configuré sur cette instance."})
+	case errors.Is(err, service.ErrRenderBusy):
+		writeAPIError(w, http.StatusTooManyRequests, apiError{Code: "render_busy", Message: "Deux rendus sont déjà en cours pour vous. Attendez qu'ils finissent."})
 	case errors.Is(err, service.ErrRenderInvalid):
 		writeAPIError(w, http.StatusBadRequest, apiError{Code: "invalid", Message: err.Error()})
 	case errors.Is(err, service.ErrNotPublished):

@@ -459,7 +459,8 @@ export class Api {
    * PDF. Answers the bytes and their type.
    */
   async render(request: RenderRequest, signal?: AbortSignal): Promise<{ type: string; bytes: Uint8Array }> {
-    const response = await this.#send("POST", `${this.base}/render`, request, signal, true);
+    // Not resent on its own: a rendering costs a page load in a browser.
+    const response = await this.#send("POST", `${this.base}/render`, request, signal);
     return { type: response.headers.get("Content-Type") ?? "", bytes: new Uint8Array(await response.arrayBuffer()) };
   }
 

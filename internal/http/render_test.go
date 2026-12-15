@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/internal/adapter/gotenberg"
 	"github.com/bornholm/lightness/internal/core/service"
@@ -22,6 +23,9 @@ import (
 // Gotenberg, and answers with what it read.
 type fakeGotenberg struct {
 	server *httptest.Server
+	// hold, when set, keeps the renderings of a page named "slow" until
+	// it is closed.
+	hold chan struct{}
 
 	mu    sync.Mutex
 	forms []map[string]string
@@ -48,6 +52,10 @@ func newFakeGotenberg(t *testing.T) *fakeGotenberg {
 		f.mu.Lock()
 		f.forms = append(f.forms, form)
 		f.mu.Unlock()
+
+		if strings.Contains(form["url"], "slow") && f.hold != nil {
+			<-f.hold
+		}
 
 		if strings.Contains(form["url"], "broken") {
 			http.Error(w, "the page failed to load: "+form["url"], http.StatusBadRequest)
@@ -148,7 +156,7 @@ func TestRender(t *testing.T) {
 		t.Errorf("the renderer was asked %+v", form)
 	}
 
-	if a.render(map[string]any{"kind": "pdf", "path": "site/index page.html"}); fake.last()["preferCssPageSize"] != "true" {
+	if a.render(map[string]any{"kind": "pdf", "path": "site/index page.html"}); fake.last()["preferCssPageSize"] != "true" || fake.last()["paperWidth"] != "210mm" {
 		t.Errorf("a PDF without paper does not follow the page: %+v", fake.last())
 	}
 
@@ -220,5 +228,62 @@ func TestRenderFailure(t *testing.T) {
 	status, _, body := a.render(map[string]any{"kind": "screenshot", "path": "broken.html"})
 	if status != http.StatusBadGateway || !strings.Contains(string(body), "render_failed") || strings.Contains(string(body), "/preview/") {
 		t.Errorf("a failed rendering answered %d %s", status, body)
+	}
+}
+
+// A person runs two renderings at once at most: the third is refused at
+// once, and the next one passes once a slot is free.
+func TestRenderPerPerson(t *testing.T) {
+	a, fake := newRenderApp(t, "render")
+	fake.hold = make(chan struct{})
+	publishAs(t, a.client, a.ws, map[string]string{"slow.html": "<h1>Lent</h1>", "index.html": "<h1>Accueil</h1>"})
+
+	var (
+		wg       sync.WaitGroup
+		statuses = make(chan int, 2)
+	)
+
+	for range 2 {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			status, _, _ := a.render(map[string]any{"kind": "screenshot", "path": "slow.html"})
+			statuses <- status
+		}()
+	}
+
+	// Both are held by the renderer.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		fake.mu.Lock()
+		n := len(fake.forms)
+		fake.mu.Unlock()
+
+		if n == 2 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the renderer got %d renderings", n)
+		}
+	}
+
+	if status, _, body := a.render(map[string]any{"kind": "screenshot", "path": "index.html"}); status != http.StatusTooManyRequests || !strings.Contains(string(body), "render_busy") {
+		t.Errorf("a third rendering answered %d %s", status, body)
+	}
+
+	close(fake.hold)
+	wg.Wait()
+	close(statuses)
+
+	for status := range statuses {
+		if status != http.StatusOK {
+			t.Errorf("a held rendering answered %d", status)
+		}
+	}
+
+	if status, _, _ := a.render(map[string]any{"kind": "screenshot", "path": "index.html"}); status != http.StatusOK {
+		t.Errorf("a rendering after the others answered %d", status)
 	}
 }

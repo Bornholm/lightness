@@ -93,7 +93,6 @@ type MCP struct {
 	AllowedHosts []string `env:"ALLOWED_HOSTS" envSeparator:","`
 }
 
-// IdentityProvider configures one way of signing in.
 // Render configures the service that takes screenshots of pages and prints
 // them to PDF, a Gotenberg. Without URL, extensions cannot render.
 type Render struct {
@@ -106,6 +105,7 @@ type Render struct {
 	Timeout time.Duration `env:"TIMEOUT" envDefault:"60s"`
 }
 
+// IdentityProvider configures one way of signing in.
 type IdentityProvider struct {
 	Name string `env:"-"`
 	// Type is "oidc" (Gitea, GitLab, Google, Keycloak...) or "github".

@@ -198,7 +198,10 @@ func (p *Previews) evict(userID string) {
 		return key, count
 	}
 
-	if key, count := oldest(func(g previewGrant) bool { return g.userID == userID }); count >= maxPreviewsPerUser {
+	// The tokens of the renderings running are left alone: their number is
+	// bounded by the slots of the renderings, and evicting one would fail
+	// a rendering in the middle of a load.
+	if key, count := oldest(func(g previewGrant) bool { return g.userID == userID && g.capability == model.CapabilityPreview }); count >= maxPreviewsPerUser {
 		delete(p.grants, key)
 	}
 

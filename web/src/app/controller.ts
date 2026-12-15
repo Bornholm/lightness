@@ -5,7 +5,7 @@ import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
 import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
-import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
+import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, RENDER_TOOL_TIMEOUT_MS, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { loadShellModules } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
@@ -737,7 +737,8 @@ export class Controller {
     }
     const name = call.name.startsWith(`${extension.id}_`) ? call.name.slice(extension.id.length + 1) : call.name;
     try {
-      return toolContent(await this.host.call(extension, "tool", { name, arguments: args }, { signal }));
+      const timeoutMs = extension.capabilities?.includes("render") ? RENDER_TOOL_TIMEOUT_MS : undefined;
+      return toolContent(await this.host.call(extension, "tool", { name, arguments: args }, { signal, timeoutMs }));
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
       return { content: `error: ${err instanceof Error ? err.message : String(err)}`, status: "error" };

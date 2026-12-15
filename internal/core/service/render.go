@@ -14,13 +14,16 @@ import (
 )
 
 const (
-	// renderTTL is how long the token of a rendering stays valid: it is
-	// revoked as soon as the rendering ends anyway.
-	renderTTL = 2 * time.Minute
+	// DefaultRenderTimeout bounds a rendering, the wait for a free slot
+	// included, when Timeout is not set.
+	DefaultRenderTimeout = time.Minute
 	// maxRenderSide bounds the window of a screenshot, in CSS pixels.
 	maxRenderSide = 4096
 	// maxRenders bounds the renderings that run at once on the instance.
 	maxRenders = 4
+	// maxRendersPerUser bounds those of one person: the others are refused
+	// at once, so one agent cannot hold every slot.
+	maxRendersPerUser = 2
 )
 
 // RenderKind is what a rendering makes of a page.
@@ -69,6 +72,9 @@ var ErrRenderInvalid = errors.New("invalid rendering request")
 // ErrNotPublished names a page that is not among the published files.
 var ErrNotPublished = errors.New("is not among the published files: publish it first")
 
+// ErrRenderBusy refuses a rendering while the person has too many running.
+var ErrRenderBusy = errors.New("too many renderings are running for this person")
+
 // ErrRenderUnavailable says the instance has no service to render pages.
 var ErrRenderUnavailable = errors.New("no rendering service is configured on this instance")
 
@@ -88,6 +94,9 @@ type Renders struct {
 
 	once  sync.Once
 	slots chan struct{}
+
+	mu      sync.Mutex
+	running map[string]int
 }
 
 // Available tells whether the instance can render pages.
@@ -95,13 +104,48 @@ func (r *Renders) Available() bool {
 	return r != nil && r.Renderer != nil && r.CallbackURL != ""
 }
 
-func (r *Renders) acquire(ctx context.Context) (func(), error) {
+func (r *Renders) timeout() time.Duration {
+	if r.Timeout > 0 {
+		return r.Timeout
+	}
+
+	return DefaultRenderTimeout
+}
+
+// acquire takes a slot of the person, refused at once past
+// maxRendersPerUser, then a slot of the instance, waited for until ctx ends.
+func (r *Renders) acquire(ctx context.Context, userID string) (func(), error) {
 	r.once.Do(func() { r.slots = make(chan struct{}, maxRenders) })
+
+	r.mu.Lock()
+	if r.running == nil {
+		r.running = map[string]int{}
+	}
+
+	if r.running[userID] >= maxRendersPerUser {
+		r.mu.Unlock()
+
+		return nil, errors.WithStack(ErrRenderBusy)
+	}
+
+	r.running[userID]++
+	r.mu.Unlock()
+
+	leave := func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+
+		if r.running[userID]--; r.running[userID] <= 0 {
+			delete(r.running, userID)
+		}
+	}
 
 	select {
 	case r.slots <- struct{}{}:
-		return func() { <-r.slots }, nil
+		return func() { <-r.slots; leave() }, nil
 	case <-ctx.Done():
+		leave()
+
 		return nil, errors.WithStack(ctx.Err())
 	}
 }
@@ -170,25 +214,36 @@ func (r *Renders) Render(ctx context.Context, principal *Principal, workspaceID 
 		return nil, errors.Wrapf(ErrNotPublished, "%s", path)
 	}
 
-	grant, err := r.Previews.issue(ctx, principal, workspace, model.CapabilityRender, renderTTL)
+	// Refused at once without the capability, before any wait.
+	ok, err := r.Previews.allowed(ctx, principal, workspace, model.CapabilityRender)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Previews.Revoke(grant.Token)
 
-	release, err := r.acquire(ctx)
+	if !ok {
+		return nil, errors.WithStack(&ForbiddenError{
+			Kind: model.ResourceExtension, ID: model.CapabilityRender,
+			Decision: model.Decision{Reason: model.DecisionRoleNotAllowed},
+		})
+	}
+
+	// The timeout bounds the wait for a slot and the rendering together.
+	ctx, cancel := context.WithTimeout(ctx, r.timeout())
+	defer cancel()
+
+	release, err := r.acquire(ctx, principal.User.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	timeout := r.Timeout
-	if timeout <= 0 {
-		timeout = time.Minute
+	// The token is given once the slot is held, and outlives the rendering
+	// a little: it is revoked as soon as the rendering ends anyway.
+	grant, err := r.Previews.issue(ctx, principal, workspace, model.CapabilityRender, r.timeout()+30*time.Second)
+	if err != nil {
+		return nil, err
 	}
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	defer r.Previews.Revoke(grant.Token)
 
 	address := strings.TrimRight(r.CallbackURL, "/") + "/preview/" + grant.Token + "/" + escapePath(path)
 

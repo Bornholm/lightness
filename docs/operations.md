@@ -511,13 +511,18 @@ What an instance held before, made in the forms of an earlier version, stays in 
 
 lightness has no browser of its own. To take a screenshot of a page or print it to PDF, the server calls [Gotenberg](https://gotenberg.dev), run as a separate service. Its Chromium loads the page from lightness, by an address of the preview, `<LIGHTNESS_RENDER_CALLBACK_URL>/preview/<token>/<path>`. The server issues the token for this one rendering, bound to the person, the workspace and the `render` capability. It revokes the token when the rendering ends, and the token expires after 2 minutes anyway. The page gets the policy of every preview: its scripts run, but reach no network.
 
-The server renders HTML pages and SVG pictures of the latest published revision. The application publishes the pending changes first. A screenshot is a PNG of a window of 1,280×800 CSS pixels by default, 4,096 pixels a side at most, or of the whole page. A PDF follows the page's CSS `@page` size, or a paper size (A3, A4, A5, Letter, Legal), portrait or landscape. At most 4 renderings run at once on the instance, and Gotenberg answers 32 MiB at most.
+The server renders HTML pages and SVG pictures of the latest published revision. The application publishes the pending changes first. A screenshot is a PNG of a window of 1,280×800 CSS pixels by default, 4,096 pixels a side at most, or of the whole page. A PDF follows the page's CSS `@page` size, A4 when the page has none, or a paper size (A3, A4, A5, Letter, Legal), portrait or landscape. At most 4 renderings run at once on the instance, and 2 per person: a third is refused with 429 `render_busy`. `LIGHTNESS_RENDER_TIMEOUT` bounds the wait for a slot and the rendering together. A rendering gives 16 MiB at most. The tab waits 3 minutes for a tool of an extension that renders: keep the timeout under that.
 
-Run Gotenberg on a network it shares with lightness, and keep it off the public network: it has no authentication. Restrict where its Chromium may go to the callback address, so a page cannot make it reach anything else:
+The token of a rendering serves every published file of the workspace while it lives, because the page loads its stylesheets, pictures and scripts with it. Only Gotenberg gets it: the extension that asked never sees it.
+
+Run Gotenberg on a network it shares with lightness, and keep it off the public network: it has no authentication. Its Chromium must reach the callback address and nothing else. The allow list names the preview of lightness, and Gotenberg refuses every other private address. Every flag of Gotenberg has an environment variable:
 
 ```sh
-docker run -d --name gotenberg --network lightness gotenberg/gotenberg:8 \
-  gotenberg --chromium-allow-list='^http://lightness:3000/preview/.*' --api-timeout=90s
+docker run -d --name gotenberg --network lightness \
+  -e CHROMIUM_ALLOW_LIST='^http://lightness:3000/preview/' \
+  -e CHROMIUM_DENY_PRIVATE_IPS=true -e WEBHOOK_DENY_PRIVATE_IPS=true -e PDF_DENY_PRIVATE_IPS=true \
+  -e API_DISABLE_DOWNLOAD_FROM=true -e API_TIMEOUT=90s \
+  gotenberg/gotenberg:9
 ```
 
 Then set `LIGHTNESS_RENDER_URL=http://gotenberg:3000` and `LIGHTNESS_RENDER_CALLBACK_URL=http://lightness:3000` on lightness. Without `LIGHTNESS_RENDER_URL`, a rendering answers 503 `render_unavailable`, and the tools that need it say so.

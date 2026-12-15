@@ -178,11 +178,21 @@ func viewTokens(view []chat.Message) int {
 // cutPoint returns the index of the first message to keep. The messages of
 // the current turn are always kept, then recent ones while they fit in keep
 // tokens. A tool result is never kept without the message that called it.
-func cutPoint(messages []model.Message, turnID string, keep int) int {
-	cut, used := len(messages), 0
+func cutPoint(messages []model.Message, turnID string, keep int, vision bool) int {
+	cut, used, images := len(messages), 0, 0
 
 	for i := len(messages) - 1; i >= 0; i-- {
-		tokens := chat.MessageTokens(toChat(messages[i]))
+		message := toChat(messages[i])
+		// Only the pictures the model is sent count, as keepImages leaves
+		// them: the latest, for a model that sees them.
+		if !vision || images >= MaxViewImages {
+			message.Images = nil
+		} else if len(message.Images) > MaxViewImages-images {
+			message.Images = message.Images[:MaxViewImages-images]
+		}
+
+		images += len(message.Images)
+		tokens := chat.MessageTokens(message)
 		if messages[i].TurnID != turnID && used+tokens > keep {
 			break
 		}
@@ -209,6 +219,15 @@ type contextPlan struct {
 	// cut is the index of the first message to keep. Zero means the
 	// history fits, or cannot be cut.
 	cut int
+	// vision says the model sees images: the others are counted, and
+	// sent, without them.
+	vision bool
+}
+
+// view is the history as the model gets it, with summary in place of the
+// messages it replaces.
+func (p contextPlan) view(summary string, messages []model.Message) []chat.Message {
+	return keepImages(buildView(p.system, summary, messages), p.vision)
 }
 
 func (p contextPlan) maxSummaryTokens() int { return max(p.budget/4, 256) }
@@ -228,7 +247,7 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		return contextPlan{}, err
 	}
 
-	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens}
+	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens, vision: resolved.Model.Vision}
 	for _, tool := range tools {
 		plan.budget -= 16 + chat.EstimateTokens(tool.Spec.Name) + chat.EstimateTokens(tool.Spec.Description) + chat.EstimateTokens(fmt.Sprint(tool.Spec.Parameters))
 	}
@@ -248,8 +267,8 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		return contextPlan{}, errors.WithStack(err)
 	}
 
-	if viewTokens(buildView(system, plan.previous, plan.messages)) > plan.budget {
-		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2)
+	if viewTokens(plan.view(plan.previous, plan.messages)) > plan.budget {
+		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2, plan.vision)
 	}
 
 	return plan, nil
@@ -264,8 +283,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	vision := resolved != nil && resolved.Model != nil && resolved.Model.Vision
-	view := keepImages(buildView(plan.system, plan.previous, plan.messages), vision)
+	view := plan.view(plan.previous, plan.messages)
 
 	if plan.cut > 0 {
 		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
@@ -274,7 +292,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 			MaxTokens: plan.maxSummaryTokens(), Resolved: resolved,
 		})
 
-		view = keepImages(buildView(plan.system, next.Summary, plan.messages[plan.cut:]), vision)
+		view = plan.view(next.Summary, plan.messages[plan.cut:])
 
 		// The compaction is kept only if it lets the request through: a
 		// turn that is blocked anyway must not cost the next ones the
@@ -480,7 +498,7 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé est vide ou illisible.")
 	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
 		return refuse("Le résumé est trop long.")
-	case viewTokens(buildView(plan.system, summary, plan.messages[plan.cut:])) > plan.budget:
+	case viewTokens(plan.view(summary, plan.messages[plan.cut:])) > plan.budget:
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
 	}
 

@@ -705,9 +705,11 @@ describe("commands of the extensions", () => {
 });
 
 describe("toolContent", () => {
-  it("keeps the images a result names, four at most", () => {
+  it("keeps the images a result names, for the server to check", () => {
     const out = toolContent({ content: "capture", images: ["a.png", 3, "b.png", "c.png", "d.png", "e.png"] });
-    expect(out).toEqual({ content: "capture", status: "ok", images: ["a.png", "b.png", "c.png", "d.png"] });
+    expect(out).toEqual({ content: "capture", status: "ok", images: ["a.png", "b.png", "c.png", "d.png", "e.png"] });
+    const many = toolContent({ content: "capture", images: Array.from({ length: 40 }, (_, i) => `${i}.png`) });
+    expect(many.images).toHaveLength(16);
   });
 
   it("sends no images when there are none", () => {

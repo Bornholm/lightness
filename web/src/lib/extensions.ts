@@ -64,6 +64,12 @@ export const SDK_VERSION = "1";
 
 /** How long a frame has to answer a call of the host. */
 export const CALL_TIMEOUT_MS = 30_000;
+/**
+ * How long a tool of an extension with the capability render may take: a
+ * rendering waits for a slot and loads the page in a browser, a minute by
+ * default on the server.
+ */
+export const RENDER_TOOL_TIMEOUT_MS = 180_000;
 /** How long a shown frame has to say it rendered, before the kernel renders the block. */
 export const READY_TIMEOUT_MS = 5_000;
 /** How long the extension has to write a summary. */
@@ -808,9 +814,10 @@ export function toolContent(result: unknown): { content: string; status: "ok" | 
       content: typeof r.content === "string" ? r.content : JSON.stringify(r.content),
       status: r.status === "error" ? "error" : "ok",
     };
-    // The server checks each path against the published files.
+    // The server checks each path against the published files, and keeps
+    // the first four it accepts.
     if (Array.isArray(r.images)) {
-      const images = r.images.filter((p): p is string => typeof p === "string").slice(0, 4);
+      const images = r.images.filter((p): p is string => typeof p === "string").slice(0, 16);
       if (images.length) out.images = images;
     }
     return out;

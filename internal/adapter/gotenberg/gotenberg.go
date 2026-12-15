@@ -17,8 +17,9 @@ import (
 	"github.com/bornholm/lightness/internal/core/port"
 )
 
-// MaxOutput bounds what one rendering returns.
-const MaxOutput = 32 << 20
+// MaxOutput bounds what one rendering returns, as much as an extension
+// may write in one file.
+const MaxOutput = 16 << 20
 
 // ErrRender is a refusal of Gotenberg: the page did not load, or took too
 // long.
@@ -68,7 +69,11 @@ func (c *Client) Print(ctx context.Context, options port.PrintOptions) ([]byte, 
 		fields["paperWidth"] = options.PaperWidth
 		fields["paperHeight"] = options.PaperHeight
 	} else {
+		// The @page rule of the page decides; without one, A4 rather than
+		// the Letter of Chromium.
 		fields["preferCssPageSize"] = "true"
+		fields["paperWidth"] = "210mm"
+		fields["paperHeight"] = "297mm"
 	}
 
 	if options.Landscape {

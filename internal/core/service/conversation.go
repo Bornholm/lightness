@@ -1023,6 +1023,11 @@ func resultImages(manifest model.Manifest, paths []string) ([]model.ImageRef, []
 		seen  = map[string]bool{}
 	)
 
+	if len(paths) > 4*model.MaxResultImages {
+		notes = append(notes, fmt.Sprintf("only the first %d image paths were looked at", 4*model.MaxResultImages))
+		paths = paths[:4*model.MaxResultImages]
+	}
+
 	for _, raw := range paths {
 		path, err := NormalizePath(raw)
 
