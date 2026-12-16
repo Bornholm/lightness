@@ -98,6 +98,26 @@ type KnowledgeStore interface {
 	// UploadSource returns the source of the files deposited in a base,
 	// creating it when the base has none.
 	UploadSource(ctx context.Context, baseID string, now time.Time) (*model.KnowledgeSource, error)
+	// CreateKnowledgeSource inserts a workspace source. A base following
+	// the same folder of the same workspace already gives ErrConflict.
+	CreateKnowledgeSource(ctx context.Context, source *model.KnowledgeSource) error
+	// SaveKnowledgeSource saves where a source stands: revision, state,
+	// reason.
+	SaveKnowledgeSource(ctx context.Context, source *model.KnowledgeSource) error
+	// DeleteKnowledgeSource deletes a source with its documents, and queues
+	// the purge of what the engine holds of them, in one transaction.
+	DeleteKnowledgeSource(ctx context.Context, id string, purgeSource func(documentID, sha string) string, now time.Time) error
+	// ScheduleWorkspaceSources asks the sources that follow a workspace to
+	// read it again at the given time, unless they are already due sooner.
+	ScheduleWorkspaceSources(ctx context.Context, workspaceID string, at time.Time) error
+	// ScheduleKnowledgeSource asks a source to read its workspace again at
+	// the given time.
+	ScheduleKnowledgeSource(ctx context.Context, id string, at time.Time) error
+	// ClaimDueKnowledgeSource takes the next source due to read its
+	// workspace, clearing its due time, or returns ErrNotFound.
+	ClaimDueKnowledgeSource(ctx context.Context, now time.Time) (*model.KnowledgeSource, error)
+	// ListSourceDocuments returns the documents of a source.
+	ListSourceDocuments(ctx context.Context, sourceID string) ([]model.KnowledgeDocument, error)
 
 	ListKnowledgeDocuments(ctx context.Context, baseID string) ([]model.KnowledgeDocument, error)
 	GetKnowledgeDocument(ctx context.Context, id string) (*model.KnowledgeDocument, error)

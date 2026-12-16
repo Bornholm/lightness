@@ -35,6 +35,9 @@ const (
 	KnowledgeErrorUnsupported = "unsupported"
 	KnowledgeErrorNoText      = "no_text"
 	KnowledgeErrorFailed      = "index_failed"
+	// KnowledgeErrorSourceUnreadable is a file of a workspace its owner can
+	// no longer read.
+	KnowledgeErrorSourceUnreadable = "source_unreadable"
 )
 
 const (
@@ -68,9 +71,13 @@ type Knowledge struct {
 	Engine     port.KnowledgeEngine
 	Locations  port.WorkspaceStore
 	Connectors port.ConnectorFactory
-	// WorkspaceBlob opens a file of the workspace a source follows, by its
-	// digest. Nil until workspaces can feed a base.
-	WorkspaceBlob func(ctx context.Context, source *model.KnowledgeSource, sha string) (io.ReadCloser, error)
+	// Workspaces and Principals read the workspaces that feed a base, with
+	// the rights their owner has at that moment. Without them, a base
+	// takes no workspace.
+	Workspaces *Workspaces
+	Principals func(ctx context.Context, userID string) (*Principal, error)
+	// Audit records the reading of a workspace by a source. Optional.
+	Audit port.AuditStore
 	// Workers is how many tasks run at once, 1 when unset.
 	Workers     int
 	TaskTimeout time.Duration
@@ -547,8 +554,18 @@ func (k *Knowledge) work(ctx context.Context) {
 	}
 }
 
-// RunOnce runs the next due task, if any, and tells whether there was one.
+// RunOnce reads the next workspace due, or runs the next due task, if any,
+// and tells whether there was one.
 func (k *Knowledge) RunOnce(ctx context.Context) (bool, error) {
+	source, err := k.Store.ClaimDueKnowledgeSource(ctx, k.now())
+
+	switch {
+	case err == nil:
+		return true, k.sync(ctx, source)
+	case !errors.Is(err, port.ErrNotFound):
+		return false, errors.WithStack(err)
+	}
+
 	task, err := k.Store.ClaimKnowledgeTask(ctx, k.now())
 	if errors.Is(err, port.ErrNotFound) {
 		return false, nil
@@ -641,6 +658,9 @@ func (k *Knowledge) index(ctx context.Context, task *model.KnowledgeTask) error 
 	}
 
 	reader, err := k.open(ctx, base, source, task.SHA256)
+	if errors.Is(err, errSourceUnreadable) {
+		return k.settle(ctx, task, KnowledgeErrorSourceUnreadable)
+	}
 	if err != nil {
 		return err
 	}
@@ -677,11 +697,7 @@ func (k *Knowledge) open(ctx context.Context, base *model.KnowledgeBase, source 
 
 		return reader, errors.WithStack(err)
 	case model.KnowledgeSourceWorkspace:
-		if k.WorkspaceBlob == nil {
-			return nil, errors.New("workspace sources are not wired")
-		}
-
-		return k.WorkspaceBlob(ctx, source, sha)
+		return k.workspaceBlob(ctx, source, sha)
 	default:
 		return nil, errors.Errorf("unknown knowledge source kind %q", source.Kind)
 	}

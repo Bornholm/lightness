@@ -266,3 +266,76 @@ func TestK02_PersonalBase(t *testing.T) {
 		t.Fatalf("alice cannot delete her base: %s", flashOf(res))
 	}
 }
+
+// K-03 through the pages: a base follows a folder of a workspace of its
+// owner, which nobody else can name.
+func TestK03_FollowAWorkspace(t *testing.T) {
+	a := newKnowledgeApp(t, model.ListRule{Allow: []string{model.PersonalKnowledge}})
+
+	alice := a.Login(testkit.Verified("alice@exemple.fr"))
+	bob := a.Login(testkit.Verified("bob@exemple.fr"))
+
+	ws := createWorkspace(t, alice, a.shared.ID, "Documentation")
+	theirs := createWorkspace(t, bob, a.shared.ID, "Chez bob")
+	publishAs(t, alice, ws, map[string]string{"docs/guide.md": "# Guide\n\nLancez zanzibar.\n", "brouillon.md": "# Brouillon\n\nquetzal\n"})
+
+	if res := alice.Form("/knowledge", url.Values{"name": {"Docs"}}); res.Request.URL.Query().Get("kind") != "ok" {
+		t.Fatalf("creation: %s", flashOf(res))
+	}
+	base := a.baseNamed(t, "alice@exemple.fr", "Docs")
+	target := "/knowledge/" + base.ID
+
+	if _, html := page(t, alice, target); !strings.Contains(html, "Documentation") || strings.Contains(html, "Chez bob") {
+		t.Fatal("the page does not offer exactly the workspaces of alice")
+	}
+
+	if res := alice.Form(target+"/sources", url.Values{"workspace": {theirs}}); res.Request.URL.Query().Get("kind") != "danger" {
+		t.Fatalf("alice follows the workspace of bob: %s", flashOf(res))
+	}
+
+	if res := alice.Form(target+"/sources", url.Values{"workspace": {ws}, "prefix": {"docs"}, "suffixes": {"md"}}); res.Request.URL.Query().Get("kind") != "ok" {
+		t.Fatalf("follow: %s", flashOf(res))
+	}
+	a.drain(t)
+
+	sources, err := a.Store.ListKnowledgeSources(t.Context(), base.ID)
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("sources = %v, %v", sources, err)
+	}
+	source := sources[0]
+
+	_, html := page(t, alice, target)
+	if !strings.Contains(html, "docs/guide.md") || strings.Contains(html, "brouillon.md") || !strings.Contains(html, "Workspace « Documentation »") {
+		t.Fatal("the page does not show the document of the folder")
+	}
+
+	// A publication is read once the delay has passed, or at once on
+	// demand.
+	publishAs(t, alice, ws, map[string]string{"docs/faq.md": "# FAQ\n\ncapybara\n"})
+
+	if res := alice.Form(target+"/sources/sync", url.Values{"source": {source.ID}}); res.Request.URL.Query().Get("kind") != "ok" {
+		t.Fatalf("sync: %s", flashOf(res))
+	}
+	a.drain(t)
+
+	if _, html := page(t, alice, target); !strings.Contains(html, "docs/faq.md") {
+		t.Fatal("the synchronisation did not read the new file")
+	}
+
+	// Bob reaches neither the base nor its sources.
+	for _, path := range []string{"/sources", "/sources/sync", "/sources/delete"} {
+		if res := bob.Form(target+path, url.Values{"source": {source.ID}, "workspace": {theirs}}); res.StatusCode != http.StatusNotFound {
+			t.Fatalf("bob reached %s: %d", path, res.StatusCode)
+		}
+	}
+
+	if res := alice.Form(target+"/sources/delete", url.Values{"source": {source.ID}}); res.Request.URL.Query().Get("kind") != "ok" {
+		t.Fatalf("unfollow: %s", flashOf(res))
+	}
+	a.drain(t)
+
+	documents, err := a.Store.ListKnowledgeDocuments(t.Context(), base.ID)
+	if err != nil || len(documents) != 0 {
+		t.Fatalf("documents left: %v, %v", documents, err)
+	}
+}

@@ -410,8 +410,12 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	// The engine joins in New: tests build their options without one.
 	knowledgeBases := &service.Knowledge{
 		Store: store, Locations: store, Connectors: storages,
+		Workspaces: workspaces, Principals: access.PrincipalFor, Audit: store,
 		Workers: conf.Knowledge.Workers, TaskTimeout: conf.Knowledge.TaskTimeout,
 	}
+
+	// A base that follows a workspace reads it again after a publication.
+	workspaces.OnPublish = knowledgeBases.WorkspacePublished
 
 	return httpserver.Options{
 		Knowledge:         knowledgeBases,

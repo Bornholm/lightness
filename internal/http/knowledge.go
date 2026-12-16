@@ -25,12 +25,18 @@ func (s *Server) mountKnowledge() {
 	s.mux.Handle("GET /knowledge/{id}", s.Authenticated(s.handleKnowledgeBase(false)))
 	s.mux.Handle("POST /knowledge/{id}/delete", s.Authenticated(s.handleKnowledgeDelete(false)))
 	s.mux.Handle("POST /knowledge/{id}/documents/delete", s.Authenticated(s.handleKnowledgeDocumentDelete(false)))
+	s.mux.Handle("POST /knowledge/{id}/sources", s.Authenticated(s.handleKnowledgeSourceAdd(false)))
+	s.mux.Handle("POST /knowledge/{id}/sources/sync", s.Authenticated(s.handleKnowledgeSourceSync(false)))
+	s.mux.Handle("POST /knowledge/{id}/sources/delete", s.Authenticated(s.handleKnowledgeSourceDelete(false)))
 
 	s.mux.Handle("GET /admin/knowledge", s.Admin(s.handleKnowledgeList(true)))
 	s.mux.Handle("POST /admin/knowledge", s.Admin(s.handleKnowledgeSave(true)))
 	s.mux.Handle("GET /admin/knowledge/{id}", s.Admin(s.handleKnowledgeBase(true)))
 	s.mux.Handle("POST /admin/knowledge/{id}/delete", s.Admin(s.handleKnowledgeDelete(true)))
 	s.mux.Handle("POST /admin/knowledge/{id}/documents/delete", s.Admin(s.handleKnowledgeDocumentDelete(true)))
+	s.mux.Handle("POST /admin/knowledge/{id}/sources", s.Admin(s.handleKnowledgeSourceAdd(true)))
+	s.mux.Handle("POST /admin/knowledge/{id}/sources/sync", s.Admin(s.handleKnowledgeSourceSync(true)))
+	s.mux.Handle("POST /admin/knowledge/{id}/sources/delete", s.Admin(s.handleKnowledgeSourceDelete(true)))
 
 	s.mux.Handle("PUT /api/knowledge/bases/{id}/files", s.Authenticated(s.handleKnowledgeUpload))
 }
@@ -281,8 +287,12 @@ func (s *Server) handleKnowledgeBase(managed bool) http.HandlerFunc {
 		}
 
 		kinds := map[string]model.KnowledgeSourceKind{}
+		counts := map[string]int{}
 		for _, source := range sources {
 			kinds[source.ID] = source.Kind
+		}
+		for _, document := range documents {
+			counts[document.SourceID]++
 		}
 
 		data := view.KnowledgeBaseData{
@@ -294,13 +304,46 @@ func (s *Server) handleKnowledgeBase(managed bool) http.HandlerFunc {
 			Extensions:  strings.Join(s.Knowledge.Extensions(), ", "),
 		}
 
+		names := map[string]string{}
+
+		for _, source := range sources {
+			if source.Kind != model.KnowledgeSourceWorkspace {
+				continue
+			}
+
+			row := view.KnowledgeSourceRow{
+				Source: source, Workspace: "Workspace supprimé", Documents: counts[source.ID],
+			}
+			if workspace, err := s.WorkspaceStore.GetWorkspace(r.Context(), source.WorkspaceID); err == nil && workspace.Status != model.WorkspaceDeleted {
+				row.Workspace = workspace.Name
+			}
+
+			names[source.ID] = row.Workspace
+			data.Sources = append(data.Sources, row)
+		}
+
 		for _, document := range documents {
-			row := view.KnowledgeDocumentRow{Document: document, Origin: "Workspace"}
+			row := view.KnowledgeDocumentRow{Document: document, Origin: "Workspace « " + names[document.SourceID] + " »"}
 			if kinds[document.SourceID] == model.KnowledgeSourceUpload {
 				row.Origin, row.Deletable = "Fichier déposé", true
 			}
 
 			data.Documents = append(data.Documents, row)
+		}
+
+		if s.Workspaces != nil {
+			workspaces, err := s.Workspaces.List(r.Context(), principal)
+			if err != nil {
+				s.pageError(w, r, err)
+
+				return
+			}
+
+			for _, workspace := range workspaces {
+				if workspace.OwnerID == principal.User.ID {
+					data.Workspaces = append(data.Workspaces, workspace)
+				}
+			}
 		}
 
 		switch {
@@ -357,6 +400,73 @@ func (s *Server) handleKnowledgeDocumentDelete(managed bool) http.HandlerFunc {
 
 		s.audit(r, "knowledge.document.delete", base.ID, "ok")
 		flashRedirect(w, r, target, "ok", "Document retiré de la base.")
+	}
+}
+
+func (s *Server) handleKnowledgeSourceAdd(managed bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		base, err := s.knowledgeBase(r, managed)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		target := knowledgePrefix(managed) + "/" + base.ID
+
+		source, err := s.Knowledge.AddWorkspaceSource(r.Context(), PrincipalFrom(r.Context()), base,
+			r.PostFormValue("workspace"), r.PostFormValue("prefix"), r.PostFormValue("suffixes"))
+		if err != nil {
+			s.failKnowledge(w, r, target, err)
+
+			return
+		}
+
+		s.audit(r, "knowledge.source.save", base.ID+"/"+source.WorkspaceID, "ok")
+		flashRedirect(w, r, target, "ok", "La base suit le workspace. Son indexation commence.")
+	}
+}
+
+func (s *Server) handleKnowledgeSourceSync(managed bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		base, err := s.knowledgeBase(r, managed)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		target := knowledgePrefix(managed) + "/" + base.ID
+
+		if err := s.Knowledge.SyncNow(r.Context(), base, r.PostFormValue("source")); err != nil {
+			s.failKnowledge(w, r, target, err)
+
+			return
+		}
+
+		flashRedirect(w, r, target, "ok", "Synchronisation lancée.")
+	}
+}
+
+func (s *Server) handleKnowledgeSourceDelete(managed bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		base, err := s.knowledgeBase(r, managed)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		target := knowledgePrefix(managed) + "/" + base.ID
+
+		if err := s.Knowledge.RemoveSource(r.Context(), base, r.PostFormValue("source")); err != nil {
+			s.failKnowledge(w, r, target, err)
+
+			return
+		}
+
+		s.audit(r, "knowledge.source.delete", base.ID, "ok")
+		flashRedirect(w, r, target, "ok", "La base ne suit plus ce workspace. Ses documents en sont retirés.")
 	}
 }
 

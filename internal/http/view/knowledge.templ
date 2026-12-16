@@ -3,6 +3,7 @@ package view
 import (
 	"github.com/bornholm/lightness/internal/core/model"
 	"strconv"
+	"strings"
 )
 
 // ActiveMyKnowledge marks the page of the user's own knowledge bases.
@@ -50,6 +51,14 @@ type KnowledgeDocumentRow struct {
 	Deletable bool
 }
 
+// KnowledgeSourceRow is a workspace a base follows.
+type KnowledgeSourceRow struct {
+	Source model.KnowledgeSource
+	// Workspace names the workspace, or says it is gone.
+	Workspace string
+	Documents int
+}
+
 // KnowledgeBaseData is the page of one base.
 type KnowledgeBaseData struct {
 	Page
@@ -62,7 +71,10 @@ type KnowledgeBaseData struct {
 	// none or the person may not deposit any.
 	UploadURL string
 	// Extensions lists the accepted formats.
-	Extensions  string
+	Extensions string
+	Sources    []KnowledgeSourceRow
+	// Workspaces are those of the person, which the base may follow.
+	Workspaces  []model.Workspace
 	Unavailable string
 	Refused     string
 	FlashKind   string
@@ -80,6 +92,20 @@ func (d KnowledgeBaseData) Pending() bool {
 	return false
 }
 
+// knowledgeSuspension turns the code of a suspended source into a sentence.
+func knowledgeSuspension(code string) string {
+	switch code {
+	case "workspace_gone":
+		return "le workspace est supprimé"
+	case "access_withdrawn":
+		return "son propriétaire n'a plus accès au workspace ou à son emplacement"
+	case "storage_unavailable":
+		return "l'emplacement du workspace ne répond pas"
+	default:
+		return "le workspace ne se lit plus"
+	}
+}
+
 // knowledgeError turns the code of a failed indexing into a sentence.
 func knowledgeError(code string) string {
 	switch code {
@@ -87,6 +113,8 @@ func knowledgeError(code string) string {
 		return "format non pris en charge"
 	case "no_text":
 		return "aucun texte à lire, un scan peut-être"
+	case "source_unreadable":
+		return "le fichier du workspace ne se lit plus"
 	default:
 		return "l'indexation a échoué"
 	}
@@ -222,6 +250,87 @@ templ KnowledgeBase(d KnowledgeBaseData) {
 					<div><button class="btn primary">Déposer</button></div>
 					<p class="muted" data-knowledge-progress role="status" aria-live="polite"></p>
 				</form>
+			}
+		</section>
+		<section class="card">
+			<h2>Workspaces suivis</h2>
+			<p class="muted">La base lit un workspace 30 secondes après chaque enregistrement. Elle indexe les fichiers nouveaux ou modifiés et retire ceux qui ont disparu. Les dossiers cachés, comme <code>.git</code>, sont ignorés.</p>
+			if len(d.Sources) > 0 {
+				<ul class="stack tight">
+					for _, row := range d.Sources {
+						<li class="row between">
+							<div class="stack tight">
+								<strong>
+									{ row.Workspace }
+									if row.Source.Prefix != "" {
+										<span class="mono">/{ row.Source.Prefix }</span>
+									}
+								</strong>
+								<span class="muted">
+									{ strconv.Itoa(row.Documents) } document(s)
+									if len(row.Source.Suffixes) > 0 {
+										· formats { strings.Join(row.Source.Suffixes, ", ") }
+									}
+									if row.Source.Revision > 0 {
+										· révision { strconv.Itoa(row.Source.Revision) } lue
+									}
+									if row.Source.SyncAfter != nil {
+										· lecture prévue
+									}
+								</span>
+								if row.Source.State == model.KnowledgeSourceSuspended {
+									<span class="no">Suspendue : { knowledgeSuspension(row.Source.Reason) }. Les documents déjà indexés restent cherchables.</span>
+								} else if row.Source.Reason == "document_limit" {
+									<span class="no">Limite de documents atteinte : les fichiers au-delà ne sont pas indexés.</span>
+								}
+							</div>
+							<div class="row">
+								<form method="post" action={ templ.SafeURL(d.Prefix + "/" + d.Base.ID + "/sources/sync") }>
+									@csrf(d.Page)
+									<input type="hidden" name="source" value={ row.Source.ID }/>
+									<button class="btn small" aria-label={ "Synchroniser " + row.Workspace }>Synchroniser</button>
+								</form>
+								<form method="post" action={ templ.SafeURL(d.Prefix + "/" + d.Base.ID + "/sources/delete") }>
+									@csrf(d.Page)
+									<input type="hidden" name="source" value={ row.Source.ID }/>
+									<button class="btn small danger" aria-label={ "Ne plus suivre " + row.Workspace }>Ne plus suivre</button>
+								</form>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+			if d.Unavailable == "" && d.Refused == "" {
+				if len(d.Workspaces) == 0 {
+					<p class="muted">Vous n'avez aucun workspace à faire suivre.</p>
+				} else {
+					<details>
+						<summary>Suivre un workspace</summary>
+						<form method="post" action={ templ.SafeURL(d.Prefix + "/" + d.Base.ID + "/sources") } class="stack" style="margin-top: 12px">
+							@csrf(d.Page)
+							<label>
+								Workspace
+								<select name="workspace" required>
+									for _, workspace := range d.Workspaces {
+										<option value={ workspace.ID }>{ workspace.Name }</option>
+									}
+								</select>
+								<span class="hint">Un de vos workspaces. La base le lit avec vos droits.</span>
+							</label>
+							<label>
+								Dossier
+								<input type="text" name="prefix" placeholder="docs/procédures"/>
+								<span class="hint">Vide, tout le workspace.</span>
+							</label>
+							<label>
+								Formats
+								<input type="text" name="suffixes" placeholder="md, pdf"/>
+								<span class="hint">Vide, tous les formats acceptés : { d.Extensions }.</span>
+							</label>
+							<div><button class="btn primary">Suivre le workspace</button></div>
+						</form>
+					</details>
+				}
 			}
 		</section>
 		<section class="card">

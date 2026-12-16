@@ -199,6 +199,9 @@ func (s *Store) PutKnowledgeDocument(ctx context.Context, document *model.Knowle
 			case saved.PendingSHA256 == sha:
 				// On its way already.
 				return nil
+			case saved.SHA256 == sha && saved.PendingSHA256 == "":
+				// Indexed already, nothing on its way.
+				return nil
 			case saved.SHA256 == sha:
 				// Back to the indexed version: what was pending is
 				// dropped, and its task purges what it indexed.
@@ -386,4 +389,132 @@ func (s *Store) ReleaseKnowledgeTasks(ctx context.Context) error {
 		Update("running", false).Error
 
 	return translate(err)
+}
+
+func (s *Store) CreateKnowledgeSource(ctx context.Context, source *model.KnowledgeSource) error {
+	if source.ID == "" {
+		source.ID = uuid.NewString()
+	}
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+
+		if err := tx.Model(&model.KnowledgeSource{}).
+			Where("base_id = ? AND kind = ? AND workspace_id = ? AND prefix = ?", source.BaseID, source.Kind, source.WorkspaceID, source.Prefix).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return port.ErrConflict
+		}
+
+		return tx.Create(source).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) SaveKnowledgeSource(ctx context.Context, source *model.KnowledgeSource) error {
+	err := s.db.WithContext(ctx).Model(&model.KnowledgeSource{}).Where("id = ?", source.ID).
+		Updates(map[string]any{
+			"revision": source.Revision, "state": source.State, "reason": source.Reason, "updated_at": source.UpdatedAt,
+		}).Error
+
+	return translate(err)
+}
+
+func (s *Store) DeleteKnowledgeSource(ctx context.Context, id string, purgeSource func(documentID, sha string) string, now time.Time) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var source model.KnowledgeSource
+		if err := tx.First(&source, "id = ?", id).Error; err != nil {
+			return err
+		}
+
+		var documents []model.KnowledgeDocument
+		if err := tx.Where("source_id = ?", id).Find(&documents).Error; err != nil {
+			return err
+		}
+
+		purge := &model.KnowledgeTask{ID: uuid.NewString(), Kind: model.KnowledgeTaskPurge, BaseID: source.BaseID, RunAfter: now, CreatedAt: now}
+		for _, document := range documents {
+			for _, sha := range []string{document.SHA256, document.PendingSHA256} {
+				if sha != "" {
+					purge.Sources = append(purge.Sources, purgeSource(document.ID, sha))
+				}
+			}
+		}
+
+		if err := tx.Where("source_id = ?", id).Delete(&model.KnowledgeDocument{}).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Where("id = ?", id).Delete(&model.KnowledgeSource{}).Error; err != nil {
+			return err
+		}
+
+		if len(purge.Sources) == 0 {
+			return nil
+		}
+
+		return tx.Create(purge).Error
+	})
+
+	return translate(err)
+}
+
+func (s *Store) ScheduleWorkspaceSources(ctx context.Context, workspaceID string, at time.Time) error {
+	err := s.db.WithContext(ctx).Model(&model.KnowledgeSource{}).
+		Where("workspace_id = ? AND kind = ? AND (sync_after IS NULL OR sync_after > ?)", workspaceID, model.KnowledgeSourceWorkspace, at).
+		Update("sync_after", at).Error
+
+	return translate(err)
+}
+
+func (s *Store) ScheduleKnowledgeSource(ctx context.Context, id string, at time.Time) error {
+	result := s.db.WithContext(ctx).Model(&model.KnowledgeSource{}).Where("id = ?", id).Update("sync_after", at)
+	if result.Error != nil {
+		return translate(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return errors.WithStack(port.ErrNotFound)
+	}
+
+	return nil
+}
+
+func (s *Store) ClaimDueKnowledgeSource(ctx context.Context, now time.Time) (*model.KnowledgeSource, error) {
+	var source model.KnowledgeSource
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("sync_after IS NOT NULL AND sync_after <= ?", now).
+			Order("sync_after").First(&source).Error; err != nil {
+			return err
+		}
+
+		result := tx.Model(&model.KnowledgeSource{}).Where("id = ? AND sync_after = ?", source.ID, source.SyncAfter).
+			Update("sync_after", nil)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+
+		source.SyncAfter = nil
+
+		return nil
+	})
+	if err != nil {
+		return nil, translate(err)
+	}
+
+	return &source, nil
+}
+
+func (s *Store) ListSourceDocuments(ctx context.Context, sourceID string) ([]model.KnowledgeDocument, error) {
+	var documents []model.KnowledgeDocument
+
+	err := s.db.WithContext(ctx).Where("source_id = ?", sourceID).Order("path").Find(&documents).Error
+
+	return documents, translate(err)
 }

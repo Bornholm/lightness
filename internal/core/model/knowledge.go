@@ -81,6 +81,9 @@ type KnowledgeSource struct {
 	// Prefix narrows a workspace source to a folder, without a trailing
 	// slash. Empty, the whole workspace.
 	Prefix string
+	// Suffixes narrows a workspace source to some formats, as lower-case
+	// extensions with their dot. Empty, every format the engine reads.
+	Suffixes []string `gorm:"serializer:json"`
 	// Revision is the last revision of the workspace the source read.
 	Revision int
 	State    KnowledgeSourceState `gorm:"not null"`
