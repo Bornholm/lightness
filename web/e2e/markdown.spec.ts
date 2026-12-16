@@ -8,7 +8,9 @@ const GUIDE = [
   "",
   "# Guide",
   "",
-  "[Haut](#guide) et [la racine](/autre.md).",
+  "[Haut](#guide), [la suite](#cest-parti-), [la racine](/autre.md), [la fin](/autre.md#fin) et [un dossier](img/).",
+  "",
+  "## C'est parti !",
   "",
   "| Page | Contenu |",
   "|---|:-:|",
@@ -38,7 +40,7 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   const command = page.getByRole("textbox", { name: /Commande/ });
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="teal"/></svg>';
   await command.fill(
-    `mkdir -p docs/img && printf '${GUIDE.replace(/'/g, "'\\''").replace(/\n/g, "\\n")}' > docs/guide.md && printf '%s' '${svg}' > docs/img/carre.svg && echo autre > autre.md && echo fait`,
+    `mkdir -p docs/img && printf '${GUIDE.replace(/'/g, "'\\''").replace(/\n/g, "\\n")}' > docs/guide.md && printf '%s' '${svg}' > docs/img/carre.svg && printf '# Autre\\n\\n${"Ligne.\\n\\n".repeat(80)}## Fin\\n\\nLa fin.\\n' > autre.md && echo fait`,
   );
   await command.press("Enter");
   await expect(page.getByRole("log", { name: "Sortie du terminal" })).toContainText("fait");
@@ -96,11 +98,22 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   const heading = preview.getByRole("heading", { name: "Guide" });
   const anchor = await heading.getAttribute("id");
   expect(await preview.getByRole("link", { name: "Haut" }).getAttribute("href")).toBe(`#${anchor}`);
+  const next = await preview.getByRole("heading", { name: "C'est parti !" }).getAttribute("id");
+  expect(await preview.getByRole("link", { name: "la suite" }).getAttribute("href")).toBe(`#${next}`);
   await expect(preview.getByRole("button", { name: "la racine" })).toHaveAttribute("title", "Ouvrir autre.md");
+  // A folder is no file to open.
+  await expect(preview.getByRole("button", { name: "un dossier" })).toHaveCount(0);
+  await expect(preview.getByText("un dossier")).toBeVisible();
+  // Heading and note anchors never meet.
+  const ids = await preview.locator("[id]").evaluateAll((els) => els.map((el) => el.id));
+  expect(new Set(ids).size).toBe(ids.length);
 
-  // A link to a file of the workspace opens it.
-  await preview.getByRole("button", { name: "Autre page" }).click();
-  await expect(page.getByRole("region", { name: "Édition de autre.md" })).toBeVisible();
+  // A link to a file of the workspace opens it, at the heading it names.
+  await preview.getByRole("button", { name: "la fin" }).click();
+  const other = page.getByRole("region", { name: "Édition de autre.md" });
+  await expect(other).toBeVisible();
+  await expect(other.getByRole("heading", { name: "Fin" })).toBeInViewport();
+  await expect(other.locator(".editor-preview")).toBeFocused();
 
   // The same Markdown in an answer of the agent.
   await send(page, "lis docs/guide.md");

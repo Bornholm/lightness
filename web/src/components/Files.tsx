@@ -3,7 +3,8 @@ import { ancestors, isHidden, loadTreeState, saveTreeState, type TreeState, visi
 import type { FileRow } from "../app/controller";
 import { useController } from "../app/hooks";
 import { viewerFor } from "../lib/extensions";
-import { Markdown } from "./Markdown";
+import { headingID, Markdown } from "./Markdown";
+import { slug } from "../lib/markdown";
 import { checkPath } from "../lib/files";
 import { ExtensionFrame } from "./Extensions";
 import { Icon } from "./Icon";
@@ -85,13 +86,21 @@ const MARKDOWN = /\.(md|markdown)$/i;
 /** The characters of Markdown a phone keyboard hides two levels down. */
 const INSERT_KEYS = ["#", "|", "-", "*", "`", "["];
 
-function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boolean; narrow: boolean; onDirty: (path: string, dirty: boolean) => void }) {
+/** A heading of a file a link asked for; n tells one request from the next. */
+export interface Anchor {
+  path: string;
+  fragment: string;
+  n: number;
+}
+
+function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidden: boolean; narrow: boolean; anchor?: Anchor | null; onDirty: (path: string, dirty: boolean) => void }) {
   const c = useController();
   const [content, setContent] = useState<string | null>(null);
   const [binary, setBinary] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const id = `editor-${path.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   // An extension may show this kind of file. A text file opens on its
   // preview, and the user can switch to the source.
@@ -130,8 +139,19 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   // Focus moves to the text with the commit that shows it. A deferred
   // effect could take the focus from wherever the user went meanwhile.
   useLayoutEffect(() => {
-    if (content !== null && !shown) area.current?.focus();
+    if (content === null) return;
+    if (!shown) area.current?.focus();
+    // A Markdown file opens on its preview, which takes the focus.
+    else if (showsMarkdown) previewRef.current?.focus();
   }, [content === null, shown]);
+
+  // The heading a link asked for, once the preview shows.
+  useEffect(() => {
+    if (!anchor || !showsMarkdown) return;
+    const id = `-${headingID(slug(anchor.fragment))}`;
+    const target = Array.from(previewRef.current?.querySelectorAll<HTMLElement>("[id]") ?? []).find((el) => el.id.endsWith(id));
+    target?.scrollIntoView({ block: "start" });
+  }, [anchor?.n, showsMarkdown]);
 
   useEffect(() => onDirty(path, dirty), [dirty]);
 
@@ -218,7 +238,7 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
           // Mounted once, then hidden or shown, like a viewer: its images are
           // not read again at each switch. It shows the text as it was when
           // last shown, so typing in the source does not render it again.
-          <div class="editor-preview" tabIndex={-1} hidden={!showsMarkdown}>
+          <div class="editor-preview" ref={previewRef} tabIndex={-1} hidden={!showsMarkdown}>
             <Markdown source={previewSource.current} path={path} shift={1} breaks={false} />
           </div>
         )}
@@ -260,7 +280,24 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
  * hidden when its tab is not the active one, so that what was typed in it
  * is still there when the tab comes back.
  */
-export function Editors({ open, active, narrow, onActivate, onClose, onBack }: { open: string[]; active: string | null; narrow: boolean; onActivate: (path: string) => void; onClose: (path: string) => void; onBack: () => void }) {
+export function Editors({
+  open,
+  active,
+  anchor,
+  narrow,
+  onActivate,
+  onClose,
+  onBack,
+}: {
+  open: string[];
+  active: string | null;
+  /** A heading to reach in one of the files, asked for by a link. */
+  anchor?: Anchor | null;
+  narrow: boolean;
+  onActivate: (path: string) => void;
+  onClose: (path: string) => void;
+  onBack: () => void;
+}) {
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const mark = (path: string, value: boolean) => setDirty((d) => (!!d[path] === value ? d : { ...d, [path]: value }));
   return (
@@ -285,7 +322,7 @@ export function Editors({ open, active, narrow, onActivate, onClose, onBack }: {
         ))}
       </div>
       {open.map((path) => (
-        <Editor key={path} path={path} hidden={path !== active} narrow={narrow} onDirty={mark} />
+        <Editor key={path} path={path} hidden={path !== active} narrow={narrow} anchor={anchor?.path === path ? anchor : null} onDirty={mark} />
       ))}
     </>
   );

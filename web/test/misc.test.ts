@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { List, Paragraph, Root, Table } from "mdast";
-import { imageType, parseMarkdown, safeHref, slug, workspacePath } from "../src/lib/markdown";
+import { fragmentOf, imageType, parseMarkdown, safeHref, slug, workspacePath } from "../src/lib/markdown";
 import { readSSE } from "../src/lib/sse";
 import { binaryHint, clip, MAX_TOOL_OUTPUT } from "../src/lib/tools";
 import { checkPath } from "../src/lib/files";
@@ -44,6 +44,11 @@ describe("markdown", () => {
     expect(safeHref("data:text/html,x")).toBeNull();
     expect(safeHref("//evil.example")).toBeNull();
     expect(safeHref("https://exemple.fr")).toBe("https://exemple.fr");
+    expect(safeHref("/\\evil.example")).toBeNull();
+    expect(safeHref("\\\\evil.example")).toBeNull();
+    expect(safeHref("#a\\b")).toBe("#a\\b");
+    expect(workspacePath("a\\..\\b.md", "")).toBeNull();
+    expect(fragmentOf("guide.md#mise%20en%20route")).toBe("mise en route");
   });
 
   it("reads code blocks, lists and headings", () => {

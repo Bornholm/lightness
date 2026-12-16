@@ -41,7 +41,8 @@ export function definitions(tree: Root): Map<string, Definition> {
 export function safeHref(href: string): string | null {
   const trimmed = href.trim();
   if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed;
-  if (/^[#/]/.test(trimmed) && !trimmed.startsWith("//")) return trimmed;
+  // A browser reads a backslash as a slash: /\host is another site.
+  if (/^[#/]/.test(trimmed) && !/^[/\\]{2}/.test(trimmed) && !trimmed.split("#")[0].includes("\\")) return trimmed;
   return null;
 }
 
@@ -59,6 +60,7 @@ export function workspacePath(url: string, base: string): string | null {
     base = "";
   }
   let raw = trimmed.replace(/[?#].*$/, "");
+  if (raw.includes("\\")) return null;
   try {
     raw = decodeURIComponent(raw);
   } catch {
@@ -93,6 +95,17 @@ const IMAGE_TYPES: Record<string, string> = {
 export function imageType(path: string): string | null {
   const suffix = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
   return IMAGE_TYPES[suffix] ?? null;
+}
+
+/** The anchor a link names after its #, decoded, or "". */
+export function fragmentOf(url: string): string {
+  const hash = url.indexOf("#");
+  if (hash < 0) return "";
+  try {
+    return decodeURIComponent(url.slice(hash + 1));
+  } catch {
+    return url.slice(hash + 1);
+  }
 }
 
 /** The folder of a file, "" at the root. */

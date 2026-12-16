@@ -4,7 +4,7 @@ import { useController, useMediaQuery } from "../app/hooks";
 import { resolvePanels } from "../lib/extensions";
 import { Composer, Messages } from "./Chat";
 import { BackgroundFrames, ExtensionPanel, ExtensionsView } from "./Extensions";
-import { Editors, Files } from "./Files";
+import { type Anchor, Editors, Files } from "./Files";
 import { Header, StatusBar } from "./Header";
 import { Icon, type IconName } from "./Icon";
 import { MarkdownFilesContext } from "./Markdown";
@@ -222,8 +222,21 @@ export function App() {
   // workspace and opens the files it links to. One value for the life of
   // the page: a new one would read every image again at each change of the
   // controller. open goes through a ref to the latest render.
-  const openFromMarkdown = useRef((_path: string) => {});
-  const markdownFiles = useMemo(() => ({ read: (path: string) => c.readBytes(path), open: (path: string) => openFromMarkdown.current(path) }), [c]);
+  const openFromMarkdown = useRef((_path: string, _fragment?: string) => {});
+  const markdownFiles = useMemo(
+    () => ({
+      read: (path: string) => c.readBytes(path),
+      open: (path: string, fragment?: string) => openFromMarkdown.current(path, fragment),
+      kind: (path: string) => {
+        const row = c.files().find((f) => f.path === path);
+        return row ? (row.dir ? ("dir" as const) : ("file" as const)) : null;
+      },
+    }),
+    [c],
+  );
+  // The heading a link from Markdown asked for, in the file it opened. n
+  // tells a second click on the same link from the first.
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
 
   if (c.phase === "loading") {
     return (
@@ -249,8 +262,9 @@ export function App() {
     setOpen((list) => (list.includes(path) ? list : [...list, path]));
     setActive(path);
   };
-  openFromMarkdown.current = (path: string) => {
+  openFromMarkdown.current = (path: string, fragment?: string) => {
     openFile(path);
+    if (fragment) setAnchor((a) => ({ path, fragment, n: (a?.n ?? 0) + 1 }));
     if (narrow) setView("files");
   };
   const closeFile = (path: string) => {
@@ -363,7 +377,7 @@ export function App() {
         </aside>
         <div class="ws-center" hidden={hide.editor}>
           <div class="ws-editor">
-            <Editors open={open} active={file} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
+            <Editors open={open} active={file} anchor={anchor} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
           </div>
         </div>
         <div class="ws-chat" ref={chatRef} style={sized.chat && layout.chat ? { flex: `0 1 ${layout.chat}px` } : undefined} {...panel("chat")} hidden={hide.chat}>
