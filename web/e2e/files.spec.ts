@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { createWorkspace, fileRow, openTerminal, saveStatus, signIn } from "./helpers";
 
@@ -46,6 +47,15 @@ test("folders start folded, hidden files are shown on demand, and the explorer r
   await expect(saveStatus(page)).toHaveText(/Enregistré/);
   await expect(folder(".cache")).toBeVisible();
   await expect(folder("docs")).toHaveAttribute("aria-expanded", "true");
+
+  // A folder downloads as a zip of what it holds.
+  await page.getByRole("button", { name: "Actions sur docs", exact: true }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#menu-docs").getByRole("button", { name: "Télécharger" }).click()]);
+  expect(download.suggestedFilename()).toBe("docs.zip");
+  const archive = readFileSync(await download.path());
+  expect(archive.subarray(0, 2).toString()).toBe("PK");
+  expect(archive.includes(Buffer.from("docs/sub/a.md"))).toBe(true);
+  expect(archive.includes(Buffer.from("LISEZMOI.md"))).toBe(false);
 
   expect(errors).toEqual([]);
 });

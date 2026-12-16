@@ -331,6 +331,17 @@ function Row({
 
   const save = async () => {
     close();
+    if (row.dir) {
+      // A folder comes as a zip of its last saved revision, made by the
+      // server.
+      const link = document.createElement("a");
+      link.href = `${c.api.base}/export.zip?path=${encodeURIComponent(row.path)}`;
+      link.download = `${row.name}.zip`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      return;
+    }
     try {
       download(row.name, await c.readBytes(row.path));
     } catch (err) {
@@ -383,11 +394,9 @@ function Row({
           <Icon name="more" size={16} />
         </button>
         <div class="row-menu-list" id={menuID} hidden={!menuOpen}>
-          {!row.dir && (
-            <button type="button" onClick={save}>
-              Télécharger
-            </button>
-          )}
+          <button type="button" onClick={save} title={row.dir ? "Un zip du dossier, tel que la dernière révision enregistrée le contient" : undefined}>
+            Télécharger
+          </button>
           <button
             type="button"
             disabled={!c.writer}

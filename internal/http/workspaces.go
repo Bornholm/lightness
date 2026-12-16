@@ -4,11 +4,14 @@ import (
 	"archive/zip"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/pkg/errors"
 )
@@ -422,19 +425,48 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ?path= exports one folder, under its own name, rather than the whole
+	// workspace.
+	name, folder := "workspace-"+workspace.ID[:8], ""
+
+	if raw := r.URL.Query().Get("path"); raw != "" {
+		folder, err = service.NormalizePath(raw)
+		if err == nil && !hasFolder(manifest, folder) {
+			err = errors.WithStack(port.ErrNotFound)
+		}
+		if err != nil {
+			s.WriteError(w, r, err)
+
+			return
+		}
+
+		name = path.Base(folder)
+	}
+
 	h := w.Header()
 	h.Set("Content-Type", "application/zip")
-	h.Set("Content-Disposition", `attachment; filename="workspace-`+workspace.ID[:8]+`.zip"`)
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
 	h.Set("Cache-Control", "private, no-store")
 
 	archive := zip.NewWriter(w)
 	defer func() { _ = archive.Close() }()
 
 	for _, p := range service.SortedPaths(manifest) {
+		name := p
+
+		if folder != "" {
+			if p != folder && !strings.HasPrefix(p, folder+"/") {
+				continue
+			}
+
+			// The folder is the root of the archive.
+			name = path.Base(folder) + strings.TrimPrefix(p, folder)
+		}
+
 		entry := manifest[p]
 
 		if entry.Dir {
-			if _, err := archive.Create(p + "/"); err != nil {
+			if _, err := archive.Create(name + "/"); err != nil {
 				return
 			}
 
@@ -449,7 +481,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)
 		}
 
-		file, err := archive.Create(p)
+		file, err := archive.Create(name)
 		if err == nil {
 			_, err = io.Copy(file, reader)
 		}
@@ -459,4 +491,20 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)
 		}
 	}
+}
+
+// hasFolder tells whether a folder is in a manifest: recorded, or implied by
+// what it holds.
+func hasFolder(manifest model.Manifest, folder string) bool {
+	if entry, ok := manifest[folder]; ok {
+		return entry.Dir
+	}
+
+	for p := range manifest {
+		if strings.HasPrefix(p, folder+"/") {
+			return true
+		}
+	}
+
+	return false
 }
