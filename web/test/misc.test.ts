@@ -32,6 +32,8 @@ describe("markdown", () => {
   const types = (tree: Root) => tree.children.map((n) => n.type);
 
   it("keeps HTML as text", () => {
+    // A single line break stays in the text: .md-breaks shows it.
+    expect(JSON.stringify(parseMarkdown("a\nb"))).toContain('"value":"a\\nb"');
     const tree = parseMarkdown("<img src=x onerror=alert(1)> **gras**");
     const paragraph = tree.children[0] as Paragraph;
     expect(paragraph.type).toBe("paragraph");

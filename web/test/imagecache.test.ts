@@ -37,13 +37,13 @@ describe("ImageCache", () => {
     expect(reads).toHaveLength(2);
   });
 
-  it("gives the newer version to who asked for an older one still being read", async () => {
+  it("gives each caller its version, and keeps the newest", async () => {
     const { images, revoked } = cache();
     const old = images.get("a.png", "v1");
     const fresh = images.get("a.png", "v2");
     const [a, b] = await Promise.all([old, fresh]);
-    expect(a).toBe(b);
-    expect(revoked).not.toContain(b);
+    expect(a).not.toBe(b);
+    expect(revoked).toEqual([a]);
     expect(images.cached("a.png", "v2")).toBe(b);
   });
 
@@ -63,21 +63,43 @@ describe("ImageCache", () => {
     const v2 = images.get("a.png", "v2");
     const v3 = images.get("a.png", "v3");
     const [b, c] = await Promise.all([v2, v3]);
-    expect(b).toBe(c);
-    expect(revoked.filter((url) => url === first)).toHaveLength(1);
-    expect(revoked).not.toContain(c);
+    expect(revoked).toEqual([first, b]);
+    expect(images.cached("a.png", "v3")).toBe(c);
   });
 
-  it("keeps the version read when a newer read fails while an older one is under way", async () => {
+  it("keeps an older read that succeeds while a newer one fails", async () => {
     const fail = new Set<string>();
     const { images, revoked } = cache(fail);
     const first = await images.get("a.png", "v1");
     const v2 = images.get("a.png", "v2");
     fail.add("a.png");
     const v3 = images.get("a.png", "v3");
-    await Promise.allSettled([v2, v3]);
-    expect(images.cached("a.png", "v1")).toBe(first);
-    expect(revoked).not.toContain(first);
+    const [second] = await Promise.allSettled([v2, v3]);
+    expect(second.status).toBe("fulfilled");
+    const url = (second as PromiseFulfilledResult<string>).value;
+    expect(images.cached("a.png", "v2")).toBe(url);
+    expect(revoked).toEqual([first]);
+  });
+
+  it("keeps an older read that ends after a newer one failed", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    const images = new ImageCache(
+      async () => {
+        const n = ++calls;
+        if (n === 1) await gate;
+        if (n === 2) throw new Error("absent");
+        return new Uint8Array([n]);
+      },
+      () => "blob:v2",
+      () => {},
+    );
+    const v2 = images.get("a.png", "v2");
+    await expect(images.get("a.png", "v3")).rejects.toThrow("absent");
+    release();
+    expect(await v2).toBe("blob:v2");
+    expect(images.cached("a.png", "v2")).toBe("blob:v2");
   });
 
   it("tries again after a failed read", async () => {

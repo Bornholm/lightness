@@ -8,14 +8,16 @@ import { imageType } from "./markdown";
 
 interface Slot {
   /** The last version read, and its URL. A failed read leaves it. */
-  settled?: { version: string; url: string };
+  settled?: { version: string; url: string; seq: number };
   /** The read under way, if any: only the latest one is kept. */
-  pending?: { version: string; promise: Promise<string> };
+  pending?: { version: string; promise: Promise<string>; seq: number };
 }
 
 export class ImageCache {
   readonly #read: (path: string) => Promise<Uint8Array>;
   readonly #slots = new Map<string, Slot>();
+  /** Orders the reads: a later one is of a newer version. */
+  #seq = 0;
   readonly #createURL: (blob: Blob) => string;
   readonly #revokeURL: (url: string) => void;
 
@@ -43,21 +45,21 @@ export class ImageCache {
     if (slot.pending?.version === version) return slot.pending.promise;
 
     const own = slot;
-    const pending = { version, promise: Promise.resolve("") };
+    const pending = { version, promise: Promise.resolve(""), seq: ++this.#seq };
     pending.promise = this.#read(path).then(
       (bytes) => {
         const url = this.#createURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
-        if (own.pending !== pending) {
-          // A newer version was asked for meanwhile: its caller gets that.
+        // A newer version read already: this one comes too late.
+        if (own.settled && own.settled.seq > pending.seq) {
           this.#revokeURL(url);
-          if (own.pending) return own.pending.promise;
-          if (own.settled) return own.settled.url;
-          throw new Error(`${path}: no longer read`);
+          return own.settled.url;
         }
-        // Released only now: images showed it until this one was ready.
+        // Kept, whatever becomes of a newer read under way: it replaces
+        // this one only if it succeeds. The URL shown before is released
+        // only now that this one is ready.
         if (own.settled) this.#revokeURL(own.settled.url);
-        own.settled = { version, url };
-        own.pending = undefined;
+        own.settled = { version, url, seq: pending.seq };
+        if (own.pending === pending) own.pending = undefined;
         return url;
       },
       (err: unknown) => {
