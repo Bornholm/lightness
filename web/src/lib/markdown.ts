@@ -10,7 +10,6 @@ import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { frontmatter } from "micromark-extension-frontmatter";
 import { gfm } from "micromark-extension-gfm";
-import { checkPath } from "./files";
 
 export type { Nodes, Root };
 
@@ -76,7 +75,10 @@ export function workspacePath(url: string, base: string): string | null {
     }
     segments.push(segment);
   }
-  return checkPath(segments.join("/"));
+  // As checkPath, but a name may start or end with a space: it is the
+  // name of a file, not a path someone typed.
+  if (segments.length === 0 || segments.some((segment) => /[\u0000-\u001f\u007f\\]/.test(segment))) return null;
+  return segments.join("/");
 }
 
 const IMAGE_TYPES: Record<string, string> = {

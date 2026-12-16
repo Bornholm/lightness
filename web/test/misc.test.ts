@@ -48,6 +48,7 @@ describe("markdown", () => {
     expect(safeHref("\\\\evil.example")).toBeNull();
     expect(safeHref("#a\\b")).toBe("#a\\b");
     expect(workspacePath("a\\..\\b.md", "")).toBeNull();
+    expect(workspacePath("%20doc.md", "a")).toBe("a/ doc.md");
     expect(fragmentOf("guide.md#mise%20en%20route")).toBe("mise en route");
   });
 

@@ -5,7 +5,12 @@ import { definitions, folderOf, fragmentOf, imageType, parseMarkdown, safeHref, 
 
 /** What Markdown may reach of the workspace: its files, read and opened. */
 export interface MarkdownFiles {
-  read: (path: string) => Promise<Uint8Array>;
+  /** The version of a file: an image is read again when it changes. */
+  version: (path: string) => string;
+  /** The URL of a version of an image, read once and shared. */
+  image: (path: string, version: string) => Promise<string>;
+  /** The same, when that version was read already. */
+  cachedImage: (path: string, version: string) => string | undefined;
   /** Opens a file, at the heading a fragment names if any. */
   open: (path: string, fragment?: string) => void;
   /** Whether a path of the workspace is a file, a folder, or nothing. */
@@ -36,34 +41,38 @@ interface Scope {
   anchors: Map<string, number>;
   /** How many times each image of the workspace was met: its key. */
   images: Map<string, number>;
+  /** Every anchor given to a heading, suffixed ones included. */
+  taken: Set<string>;
   /** Makes the anchors of the footnotes unique in the page. */
   prefix: string;
   files: MarkdownFiles | null;
 }
 
-/** An image of the workspace, read as a blob. Nothing leaves the page. */
-function WorkspaceImage({ path, alt, title, files }: { path: string; alt: string; title?: string | null; files: MarkdownFiles }) {
-  const [url, setUrl] = useState<string | null>(null);
+/**
+ * An image of the workspace, read as a blob. Nothing leaves the page. The
+ * URL comes from a cache the page shares: mounted again, or cited twice,
+ * the image is not read again, unless its file changed.
+ */
+function WorkspaceImage({ path, version, alt, title, files }: { path: string; version: string; alt: string; title?: string | null; files: MarkdownFiles }) {
+  const [url, setUrl] = useState<string | null>(() => files.cachedImage(path, version) ?? null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    let objectURL: string | null = null;
-    setUrl(null);
+    const cached = files.cachedImage(path, version);
     setFailed(false);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
     files
-      .read(path)
-      .then((bytes) => {
-        if (!alive) return;
-        objectURL = URL.createObjectURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
-        setUrl(objectURL);
-      })
+      .image(path, version)
+      .then((next) => alive && setUrl(next))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
-      if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [path, files]);
+  }, [path, version, files]);
 
   if (failed) return <span class="md-missing">{alt || path}</span>;
   if (!url) return <span class="md-missing">{alt || path}</span>;
@@ -77,7 +86,7 @@ function image(url: string, alt: string, title: string | null | undefined, scope
     // it again.
     const n = (scope.images.get(path) ?? 0) + 1;
     scope.images.set(path, n);
-    return <WorkspaceImage key={`img:${path}:${n}`} path={path} alt={alt} title={title} files={scope.files} />;
+    return <WorkspaceImage key={`img:${path}:${n}`} path={path} version={scope.files.version(path)} alt={alt} title={title} files={scope.files} />;
   }
   // An image from elsewhere is not loaded: it would tell a server the page
   // was read. Its link stays.
@@ -174,10 +183,13 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
       return <p key={key}>{nodes(node.children, scope)}</p>;
     case "heading": {
       const Tag = `h${Math.min(6, node.depth + scope.shift)}` as "h3";
+      // foo, foo-1, foo-2, skipping a suffix another heading took already.
       const base = slug(text(node));
-      const seen = scope.anchors.get(base) ?? 0;
+      let seen = scope.anchors.get(base) ?? 0;
+      let anchor = seen === 0 ? base : `${base}-${seen}`;
+      while (scope.taken.has(anchor)) anchor = `${base}-${++seen}`;
       scope.anchors.set(base, seen + 1);
-      const anchor = seen === 0 ? base : `${base}-${seen}`;
+      scope.taken.add(anchor);
       return (
         <Tag key={key} class="md-h" id={anchor ? `${scope.prefix}${headingID(anchor)}` : undefined}>
           {nodes(node.children, scope)}
@@ -319,7 +331,7 @@ export function Markdown({ source, path, shift = 2, breaks = true }: { source: s
   const prefix = `md${useId().replace(/[^A-Za-z0-9_-]/g, "")}-`;
   // A front matter belongs to a file, not to a message.
   const tree = useMemo(() => parseMarkdown(source, { frontmatter: path !== undefined }), [source, path]);
-  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], references: new Map(), anchors: new Map(), images: new Map(), prefix, files };
+  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], references: new Map(), anchors: new Map(), images: new Map(), taken: new Set(), prefix, files };
   const body = render(tree, scope, 0);
   return (
     // A message keeps its line breaks; a file reads as Markdown does.

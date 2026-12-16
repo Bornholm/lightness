@@ -145,13 +145,28 @@ function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidde
     else if (showsMarkdown) previewRef.current?.focus();
   }, [content === null, shown]);
 
-  // The heading a link asked for, once the preview shows.
+  // A link opened this file: a Markdown file comes back to its preview.
   useEffect(() => {
-    if (!anchor || !showsMarkdown) return;
+    if (anchor && markdown) setPreview(true);
+  }, [anchor?.n, markdown]);
+
+  // Then the focus, and the heading the link names, once the file shows:
+  // once per request, not at each later switch of the view.
+  const applied = useRef(0);
+  useLayoutEffect(() => {
+    if (!anchor || anchor.n === applied.current || content === null || hidden) return;
+    if (markdown && !showsMarkdown) return;
+    applied.current = anchor.n;
+    if (!showsMarkdown) {
+      if (!shown) area.current?.focus();
+      return;
+    }
+    previewRef.current?.focus();
+    if (!anchor.fragment) return;
     const id = `-${headingID(slug(anchor.fragment))}`;
     const target = Array.from(previewRef.current?.querySelectorAll<HTMLElement>("[id]") ?? []).find((el) => el.id.endsWith(id));
     target?.scrollIntoView({ block: "start" });
-  }, [anchor?.n, showsMarkdown]);
+  }, [anchor?.n, showsMarkdown, content === null, hidden]);
 
   useEffect(() => onDirty(path, dirty), [dirty]);
 

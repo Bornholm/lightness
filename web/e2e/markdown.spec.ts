@@ -12,6 +12,12 @@ const GUIDE = [
   "",
   "## C'est parti !",
   "",
+  "### Foo",
+  "",
+  "### Foo",
+  "",
+  "### Foo 1",
+  "",
   "| Page | Contenu |",
   "|---|:-:|",
   "| 1 | Couverture |",
@@ -115,6 +121,19 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(other.getByRole("heading", { name: "Fin" })).toBeInViewport();
   await expect(other.locator(".editor-preview")).toBeFocused();
 
+  // The request of the link is for the link only: reopened from the
+  // explorer, the file starts at its top.
+  await page.getByRole("button", { name: "Fermer autre.md" }).click();
+  await fileRow(page, "autre.md").click();
+  await expect(other.getByRole("heading", { name: "Autre" })).toBeInViewport();
+
+  // Shown as source, the file comes back to its preview for a link.
+  await other.getByRole("button", { name: "Source" }).click();
+  await fileRow(page, "docs/guide.md").click();
+  await preview.getByRole("button", { name: "la fin" }).click();
+  await expect(other.getByRole("button", { name: "Aperçu" })).toHaveAttribute("aria-pressed", "true");
+  await expect(other.getByRole("heading", { name: "Fin" })).toBeInViewport();
+
   // The same Markdown in an answer of the agent.
   await send(page, "lis docs/guide.md");
   const answer = page.locator(".msg-assistant").last();
@@ -122,6 +141,12 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(answer.getByRole("img", { name: "Carré" })).toHaveCount(0);
   await fileRow(page, "docs/guide.md").click();
   expect(await image.getAttribute("src")).toBe(src);
+
+  // A changed image file shows its new version.
+  await command.fill(`printf '%s' '${svg.replace('width="40"', 'width="60"')}' > docs/img/carre.svg && echo refait`);
+  await command.press("Enter");
+  await expect(page.getByRole("log", { name: "Sortie du terminal" })).toContainText("refait");
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(60);
 
   expect(errors).toEqual([]);
 });

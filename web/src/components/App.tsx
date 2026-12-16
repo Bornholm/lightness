@@ -8,6 +8,7 @@ import { type Anchor, Editors, Files } from "./Files";
 import { Header, StatusBar } from "./Header";
 import { Icon, type IconName } from "./Icon";
 import { MarkdownFilesContext } from "./Markdown";
+import { ImageCache } from "../lib/imagecache";
 import { Splitter } from "./Splitter";
 import { Terminal } from "./Terminal";
 
@@ -223,16 +224,19 @@ export function App() {
   // the page: a new one would read every image again at each change of the
   // controller. open goes through a ref to the latest render.
   const openFromMarkdown = useRef((_path: string, _fragment?: string) => {});
+  const images = useMemo(() => new ImageCache((path) => c.readBytes(path)), [c]);
   const markdownFiles = useMemo(
     () => ({
-      read: (path: string) => c.readBytes(path),
+      version: (path: string) => c.fileVersion(path).data,
+      image: (path: string, version: string) => images.get(path, version),
+      cachedImage: (path: string, version: string) => images.cached(path, version),
       open: (path: string, fragment?: string) => openFromMarkdown.current(path, fragment),
       kind: (path: string) => {
         const row = c.files().find((f) => f.path === path);
         return row ? (row.dir ? ("dir" as const) : ("file" as const)) : null;
       },
     }),
-    [c],
+    [c, images],
   );
   // The heading a link from Markdown asked for, in the file it opened. n
   // tells a second click on the same link from the first.
@@ -261,13 +265,17 @@ export function App() {
   const openFile = (path: string) => {
     setOpen((list) => (list.includes(path) ? list : [...list, path]));
     setActive(path);
+    // A request of a link is for the link only.
+    setAnchor(null);
   };
   openFromMarkdown.current = (path: string, fragment?: string) => {
     openFile(path);
-    if (fragment) setAnchor((a) => ({ path, fragment, n: (a?.n ?? 0) + 1 }));
+    // Shown on its preview, with the focus, at the heading if one is named.
+    setAnchor((a) => ({ path, fragment: fragment ?? "", n: (a?.n ?? 0) + 1 }));
     if (narrow) setView("files");
   };
   const closeFile = (path: string) => {
+    setAnchor((a) => (a?.path === path ? null : a));
     const rest = open.filter((p) => p !== path);
     setOpen(rest);
     if (active === path) setActive(narrow ? null : (rest[rest.length - 1] ?? null));
