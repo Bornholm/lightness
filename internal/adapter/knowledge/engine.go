@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -23,16 +24,16 @@ import (
 	bleveIndex "github.com/bornholm/amoxtli/index/bleve"
 	gormStore "github.com/bornholm/amoxtli/ingest/gorm"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/pkg/errors"
 )
 
+var _ port.KnowledgeEngine = &Engine{}
+
+// The errors of the engine are those of the port.
 var (
-	// ErrInvalidCursor reports a search cursor the engine cannot resume from.
-	ErrInvalidCursor = errors.New("knowledge: invalid cursor")
-	// ErrNotFound reports an unknown collection or source.
-	ErrNotFound = errors.New("knowledge: not found")
-	// ErrUnsupported reports a format the engine cannot index.
-	ErrUnsupported = errors.New("knowledge: unsupported format")
+	ErrInvalidCursor = port.ErrKnowledgeCursor
+	ErrUnsupported   = port.ErrKnowledgeUnsupported
 )
 
 // excerptRunes bounds the excerpt of a section a search returns.
@@ -43,30 +44,6 @@ type Config struct {
 	// Dir holds the document store and the full-text index. It is derived
 	// data: it can be deleted and rebuilt from the sources.
 	Dir string
-}
-
-// Hit is a document a search found, with its matching sections, best first.
-type Hit struct {
-	Source   string
-	Score    float64
-	Sections []HitSection
-}
-
-// HitSection is a matching section: its title, when it starts with a
-// heading, and the beginning of its text.
-type HitSection struct {
-	ID      string
-	Title   string
-	Excerpt string
-}
-
-// Section is the full text of a section, subsections included, with the
-// source of its document, so that a caller can check the right to read it
-// before handing it out.
-type Section struct {
-	ID      string
-	Source  string
-	Content string
 }
 
 // Engine indexes and searches the knowledge bases.
@@ -143,8 +120,8 @@ func (e *Engine) Close() error {
 		first = e.codex.Close()
 	}
 
-	for i := len(e.closers) - 1; i >= 0; i-- {
-		if err := e.closers[i].Close(); err != nil && first == nil {
+	for _, closer := range slices.Backward(e.closers) {
+		if err := closer.Close(); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -177,9 +154,44 @@ func (e *Engine) CreateCollection(ctx context.Context, label string) (string, er
 	return string(id), nil
 }
 
-// DeleteCollection removes a collection and its documents. An unknown
-// collection is not an error.
+// DeleteCollection removes a collection with the documents indexed in it.
+// Amoxtli keeps the documents of a deleted collection: they are removed
+// first. An unknown collection is not an error.
 func (e *Engine) DeleteCollection(ctx context.Context, id string) error {
+	seen := map[model.DocumentID]bool{}
+
+	for {
+		documents, _, err := e.codex.ListDocuments(ctx, model.CollectionID(id), amoxtli.ListDocumentsOptions{Limit: 200})
+		if errors.Is(err, amoxtli.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		if len(documents) == 0 {
+			break
+		}
+
+		for _, document := range documents {
+			// A document that comes back was not deleted: stop rather
+			// than loop.
+			if seen[document.ID()] {
+				return errors.Errorf("knowledge: document %s of collection %s cannot be deleted", document.ID(), id)
+			}
+			seen[document.ID()] = true
+
+			if source := document.Source(); source != nil {
+				err = e.codex.DeleteBySource(ctx, source)
+			} else {
+				err = e.codex.DeleteDocument(ctx, document.ID())
+			}
+			if err != nil && !errors.Is(err, amoxtli.ErrNotFound) {
+				return errors.WithStack(err)
+			}
+		}
+	}
+
 	err := e.codex.DeleteCollection(ctx, model.CollectionID(id))
 	if errors.Is(err, amoxtli.ErrNotFound) {
 		return nil
@@ -230,14 +242,29 @@ func (e *Engine) Delete(ctx context.Context, source string) error {
 // Search runs a full-text search restricted, before ranking, to the given
 // collections. collections must not be empty: the engine would read an empty
 // list as every collection.
-func (e *Engine) Search(ctx context.Context, query string, collections []string, limit int, cursor string) ([]Hit, string, error) {
+func (e *Engine) Search(ctx context.Context, query string, collections []string, limit int, cursor string) ([]port.KnowledgeHit, string, error) {
 	if len(collections) == 0 {
 		return nil, "", errors.New("knowledge: search without collections")
 	}
 
-	ids := make([]model.CollectionID, len(collections))
-	for i, id := range collections {
-		ids[i] = model.CollectionID(id)
+	// Amoxtli refuses a search that names a collection it does not know. A
+	// base deleted in the meantime has nothing left to find: it is left
+	// out.
+	ids := make([]model.CollectionID, 0, len(collections))
+	for _, id := range collections {
+		_, err := e.codex.GetCollection(ctx, model.CollectionID(id))
+		if errors.Is(err, amoxtli.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, "", errors.WithStack(err)
+		}
+
+		ids = append(ids, model.CollectionID(id))
+	}
+
+	if len(ids) == 0 {
+		return []port.KnowledgeHit{}, "", nil
 	}
 
 	opts := []amoxtli.SearchOption{
@@ -266,7 +293,7 @@ func (e *Engine) Search(ctx context.Context, query string, collections []string,
 		return nil, "", errors.WithStack(err)
 	}
 
-	hits := make([]Hit, 0, len(page.Results))
+	hits := make([]port.KnowledgeHit, 0, len(page.Results))
 	for _, result := range page.Results {
 		if result.Source == nil {
 			continue
@@ -280,7 +307,7 @@ func (e *Engine) Search(ctx context.Context, query string, collections []string,
 			sortByScore(ordered, result.SectionScores)
 		}
 
-		hit := Hit{Source: source.String(), Score: result.Score}
+		hit := port.KnowledgeHit{Source: source.String(), Score: result.Score}
 		for _, id := range ordered {
 			section, ok := sections[id]
 			if !ok {
@@ -293,7 +320,7 @@ func (e *Engine) Search(ctx context.Context, query string, collections []string,
 			}
 
 			title, excerpt := summarize(string(content))
-			hit.Sections = append(hit.Sections, HitSection{ID: string(id), Title: title, Excerpt: excerpt})
+			hit.Sections = append(hit.Sections, port.KnowledgeHitSection{ID: string(id), Title: title, Excerpt: excerpt})
 		}
 
 		hits = append(hits, hit)
@@ -305,7 +332,7 @@ func (e *Engine) Search(ctx context.Context, query string, collections []string,
 // Sections returns the full text of the given sections, subsections
 // included, with the source of their document. Unknown identifiers are left
 // out.
-func (e *Engine) Sections(ctx context.Context, ids []string) ([]Section, error) {
+func (e *Engine) Sections(ctx context.Context, ids []string) ([]port.KnowledgeSection, error) {
 	sectionIDs := make([]model.SectionID, len(ids))
 	for i, id := range ids {
 		sectionIDs[i] = model.SectionID(id)
@@ -316,7 +343,7 @@ func (e *Engine) Sections(ctx context.Context, ids []string) ([]Section, error) 
 		return nil, errors.WithStack(err)
 	}
 
-	out := make([]Section, 0, len(found))
+	out := make([]port.KnowledgeSection, 0, len(found))
 	for _, id := range sectionIDs {
 		section, ok := found[id]
 		if !ok {
@@ -336,7 +363,7 @@ func (e *Engine) Sections(ctx context.Context, ids []string) ([]Section, error) 
 			return nil, errors.WithStack(err)
 		}
 
-		out = append(out, Section{ID: string(id), Source: source.String(), Content: string(content)})
+		out = append(out, port.KnowledgeSection{ID: string(id), Source: source.String(), Content: string(content)})
 	}
 
 	return out, nil

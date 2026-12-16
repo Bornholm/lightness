@@ -129,6 +129,28 @@ func TestEvaluate_PersonalStoragesNeedTheirName(t *testing.T) {
 	}
 }
 
+func TestEvaluate_PersonalKnowledgeNeedsItsName(t *testing.T) {
+	wildcard := set(model.PolicyDocument{}, model.PolicyDocument{Knowledge: model.ListRule{Allow: []string{model.Wildcard}}})
+
+	if got := wildcard.Evaluate(model.ResourceKnowledge, model.PersonalKnowledge, nil); got.Allowed || got.Reason != model.DecisionRoleNotAllowed {
+		t.Errorf("the wildcard granted personal bases: %+v", got)
+	}
+
+	if got := wildcard.Evaluate(model.ResourceKnowledge, "some-base", nil); !got.Allowed {
+		t.Errorf("the wildcard does not grant a base: %+v", got)
+	}
+
+	named := set(model.PolicyDocument{}, model.PolicyDocument{Knowledge: model.ListRule{Allow: []string{model.PersonalKnowledge}}})
+	if got := named.Evaluate(model.ResourceKnowledge, model.PersonalKnowledge, nil); !got.Allowed {
+		t.Errorf("the named right is refused: %+v", got)
+	}
+
+	// The reserved name of a family is no right in another one.
+	if got := named.Evaluate(model.ResourceStorage, model.PersonalStorages, nil); got.Allowed {
+		t.Errorf("personal bases granted personal locations: %+v", got)
+	}
+}
+
 // In the models family a policy names every model a provider discovers with
 // "<provider>/*". The pattern means nothing in the other families.
 func TestEvaluate_DiscoveredModels(t *testing.T) {

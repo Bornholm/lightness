@@ -10,11 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/pkg/errors"
 )
 
 // ErrNoTextLayer reports a PDF without any text to extract, such as a scan.
-var ErrNoTextLayer = errors.New("knowledge: the PDF has no text layer")
+var ErrNoTextLayer = errors.Wrap(port.ErrKnowledgeNoText, "the PDF has no text layer")
 
 // maxPlainText bounds what a converter reads of a text file.
 const maxPlainText = 64 << 20
@@ -116,7 +117,7 @@ func title(filename string) string {
 // writeProse writes extracted text, escaping a line that Markdown would read
 // as a heading.
 func writeProse(out *strings.Builder, text string) {
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if trimmed := strings.TrimLeft(line, " \t"); strings.HasPrefix(trimmed, "#") {
 			line = "\\" + trimmed
 		}

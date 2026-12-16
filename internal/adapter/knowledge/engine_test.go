@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/pkg/errors"
 )
 
 func openEngine(t *testing.T) *Engine {
@@ -92,6 +95,50 @@ func TestEngine_SearchIsBoundToTheCollections(t *testing.T) {
 	}
 }
 
+func TestEngine_DeleteCollection(t *testing.T) {
+	ctx := context.Background()
+	engine := openEngine(t)
+
+	collection, err := engine.CreateCollection(ctx, "gone")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other, err := engine.CreateCollection(ctx, "kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, name := range []string{"a.md", "b.md", "c.md"} {
+		source := "kb://gone/" + name
+		if err := engine.Index(ctx, collection, source, name, strings.NewReader("# T\n\nmot pélican "+name)); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+
+	if err := engine.Index(ctx, other, "kb://kept/k", "k.md", strings.NewReader("# K\n\npélican aussi")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := engine.DeleteCollection(ctx, collection); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := engine.DeleteCollection(ctx, collection); err != nil {
+		t.Fatalf("deleting twice: %v", err)
+	}
+
+	// Nothing of the deleted collection is left, even searched from the
+	// other one's side.
+	hits, _, err := engine.Search(ctx, "pélican", []string{collection, other}, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].Source != "kb://kept/k" {
+		t.Fatalf("hits = %+v", hits)
+	}
+}
+
 func TestEngine_PlainText(t *testing.T) {
 	ctx := context.Background()
 	engine := openEngine(t)
@@ -130,7 +177,7 @@ func TestEngine_Unsupported(t *testing.T) {
 	}
 
 	err = engine.Index(ctx, collection, "kb://c/x", "photo.png", strings.NewReader("x"))
-	if err == nil || !strings.Contains(err.Error(), ErrUnsupported.Error()) {
+	if !errors.Is(err, port.ErrKnowledgeUnsupported) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -187,7 +234,7 @@ func TestEngine_PDFWithoutText(t *testing.T) {
 	defer file.Close()
 
 	err = engine.Index(ctx, collection, "kb://pdf/b", "blank.pdf", file)
-	if err == nil || !strings.Contains(err.Error(), ErrNoTextLayer.Error()) {
+	if !errors.Is(err, port.ErrKnowledgeNoText) {
 		t.Fatalf("err = %v", err)
 	}
 }

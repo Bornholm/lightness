@@ -514,6 +514,25 @@ func (s *Server) knownStorages(r *http.Request) ([]view.KnownResource, error) {
 	return known, nil
 }
 
+func (s *Server) knownKnowledge(r *http.Request) ([]view.KnownResource, error) {
+	known := []view.KnownResource{}
+
+	if s.Knowledge != nil {
+		bases, err := s.Knowledge.ListAdmin(r.Context())
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		for _, base := range bases {
+			known = append(known, view.KnownResource{ID: base.ID, Label: base.Name})
+		}
+	}
+
+	known = append(known, view.KnownResource{ID: model.PersonalKnowledge, Label: "Bases personnelles"})
+
+	return known, nil
+}
+
 func (s *Server) knownTemplates(r *http.Request) ([]view.KnownResource, error) {
 	templates, err := s.WorkspaceStore.ListTemplates(r.Context())
 	if err != nil {
