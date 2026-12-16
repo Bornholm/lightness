@@ -11,6 +11,9 @@ export interface MarkdownFiles {
   image: (path: string, version: string) => Promise<string>;
   /** The same, when that version was read already. */
   cachedImage: (path: string, version: string) => string | undefined;
+  /** An image shows a URL, then no longer does: kept valid meanwhile. */
+  holdImage: (url: string) => void;
+  releaseImage: (url: string) => void;
   /** Opens a file, at the heading a fragment names if any. */
   open: (path: string, fragment?: string) => void;
   /** The files and folders of the workspace, by path. */
@@ -75,6 +78,14 @@ function WorkspaceImage({ path, version, alt, title, files }: { path: string; ve
       alive = false;
     };
   }, [path, version, files]);
+
+  // The URL shown stays valid while it is: a newer version read by
+  // another view does not break it.
+  useEffect(() => {
+    if (!url) return;
+    files.holdImage(url);
+    return () => files.releaseImage(url);
+  }, [url, files]);
 
   // A newer version that could not be read leaves the one shown.
   if (failed && !url) return <span class="md-missing">{alt || path}</span>;

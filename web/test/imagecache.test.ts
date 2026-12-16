@@ -102,6 +102,21 @@ describe("ImageCache", () => {
     expect(images.cached("a.png", "v2")).toBe("blob:v2");
   });
 
+  it("never releases a URL an image shows", async () => {
+    const { images, revoked } = cache();
+    const a = await images.get("a.png", "v1");
+    images.hold(a);
+    const b = await images.get("a.png", "v2");
+    expect(revoked).toEqual([]);
+    images.release(a);
+    expect(revoked).toEqual([a]);
+    // The newest stays for the next image, held or not.
+    images.hold(b);
+    images.release(b);
+    expect(revoked).toEqual([a]);
+    expect(images.cached("a.png", "v2")).toBe(b);
+  });
+
   it("tries again after a failed read", async () => {
     const fail = new Set(["a.png"]);
     const { images, reads } = cache(fail);

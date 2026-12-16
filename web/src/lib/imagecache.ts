@@ -1,8 +1,8 @@
 // The images of the workspace that Markdown shows, read once per version of
 // their file and kept as object URLs for the life of the page. A message or
 // a preview mounted again, or an image cited twice, reuses the same URL; a
-// file that changed is read again and its old URL released once the new
-// one is ready.
+// file that changed is read again. A URL is released once no image holds
+// it and a newer version replaced it.
 
 import { imageType } from "./markdown";
 
@@ -18,6 +18,8 @@ export class ImageCache {
   readonly #slots = new Map<string, Slot>();
   /** Orders the reads: a later one is of a newer version. */
   #seq = 0;
+  /** How many images show each URL. */
+  readonly #holds = new Map<string, number>();
   readonly #createURL: (blob: Blob) => string;
   readonly #revokeURL: (url: string) => void;
 
@@ -29,6 +31,28 @@ export class ImageCache {
     this.#read = read;
     this.#createURL = createURL;
     this.#revokeURL = revokeURL;
+  }
+
+  /** An image shows a URL: it stays valid until released. */
+  hold(url: string): void {
+    this.#holds.set(url, (this.#holds.get(url) ?? 0) + 1);
+  }
+
+  /** An image no longer shows a URL. */
+  release(url: string): void {
+    const n = (this.#holds.get(url) ?? 0) - 1;
+    if (n > 0) {
+      this.#holds.set(url, n);
+      return;
+    }
+    this.#holds.delete(url);
+    for (const slot of this.#slots.values()) if (slot.settled?.url === url) return;
+    this.#revokeURL(url);
+  }
+
+  /** Releases a URL the cache no longer keeps, unless an image shows it. */
+  #drop(url: string): void {
+    if (!this.#holds.has(url)) this.#revokeURL(url);
   }
 
   /** The URL of a version already read, if any. */
@@ -49,15 +73,16 @@ export class ImageCache {
     pending.promise = this.#read(path).then(
       (bytes) => {
         const url = this.#createURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
-        // A newer version read already: this one comes too late.
-        if (own.settled && own.settled.seq > pending.seq) {
+        // A newer version read already, or this same version read by
+        // another call: the URL given out stays, this one goes.
+        if (own.settled && (own.settled.seq > pending.seq || own.settled.version === version)) {
           this.#revokeURL(url);
           return own.settled.url;
         }
         // Kept, whatever becomes of a newer read under way: it replaces
         // this one only if it succeeds. The URL shown before is released
         // only now that this one is ready.
-        if (own.settled) this.#revokeURL(own.settled.url);
+        if (own.settled) this.#drop(own.settled.url);
         own.settled = { version, url, seq: pending.seq };
         if (own.pending === pending) own.pending = undefined;
         return url;

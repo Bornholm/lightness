@@ -230,6 +230,8 @@ export function App() {
       version: (path: string) => c.fileVersion(path).data,
       image: (path: string, version: string) => images.get(path, version),
       cachedImage: (path: string, version: string) => images.cached(path, version),
+      holdImage: (url: string) => images.hold(url),
+      releaseImage: (url: string) => images.release(url),
       open: (path: string, fragment?: string) => openFromMarkdown.current(path, fragment),
       kinds: () => new Map(c.files().map((f) => [f.path, f.dir ? ("dir" as const) : ("file" as const)])),
     }),
