@@ -449,6 +449,15 @@ func (s *Store) CreateKnowledgeSource(ctx context.Context, source *model.Knowled
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var count int64
 
+		// A base being deleted takes no source.
+		if err := tx.Model(&model.KnowledgeBase{}).Where("id = ? AND status = ?", source.BaseID, model.KnowledgeBaseActive).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return gorm.ErrRecordNotFound
+		}
+
 		if err := tx.Model(&model.KnowledgeSource{}).
 			Where("base_id = ? AND kind = ? AND workspace_id = ? AND prefix = ?", source.BaseID, source.Kind, source.WorkspaceID, source.Prefix).
 			Count(&count).Error; err != nil {

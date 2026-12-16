@@ -214,7 +214,7 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 		data.Files = append(data.Files, view.FileRow{Path: p, SHA256: entry.SHA256, Size: entry.Size, Dir: entry.Dir})
 	}
 
-	if s.Knowledge != nil {
+	if s.Knowledge != nil && s.Knowledge.Available() {
 		principal := PrincipalFrom(r.Context())
 
 		attachable, err := s.Knowledge.Attachable(r.Context(), principal, workspace)
@@ -246,6 +246,12 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleWorkspaceKnowledgeForm(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	target := "/w/" + id + "/settings"
+
+	if s.Knowledge == nil {
+		http.NotFound(w, r)
+
+		return
+	}
 
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)

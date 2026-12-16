@@ -102,7 +102,8 @@ func (k *Knowledge) WorkspaceBases(ctx context.Context, principal *Principal, wo
 // Attach sets the bases the agent of a workspace searches. Each must be one
 // the principal may attach now.
 func (k *Knowledge) Attach(ctx context.Context, principal *Principal, workspaceID string, ids []string) (*model.Workspace, error) {
-	if k.Workspaces == nil {
+	// Without an engine no base is offered: saving would detach them all.
+	if k.Workspaces == nil || !k.Available() {
 		return nil, errors.WithStack(ErrKnowledgeUnavailable)
 	}
 

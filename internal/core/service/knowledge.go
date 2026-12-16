@@ -417,6 +417,18 @@ func (k *Knowledge) Upload(ctx context.Context, base *model.KnowledgeBase, filen
 	lock.Lock()
 	defer lock.Unlock()
 
+	// The base may have gone while the file came: its purge holds the same
+	// lock.
+	current, err := k.Store.GetKnowledgeBase(ctx, base.ID)
+	if err == nil && current.Status != model.KnowledgeBaseActive {
+		err = port.ErrNotFound
+	}
+	if err != nil {
+		_ = connector.Delete(ctx, staging)
+
+		return nil, errors.WithStack(err)
+	}
+
 	if err := connector.Commit(ctx, staging, knowledgeObjectKey(base.ID, sha)); err != nil {
 		_ = connector.Delete(ctx, staging)
 
@@ -432,7 +444,14 @@ func (k *Knowledge) Upload(ctx context.Context, base *model.KnowledgeBase, filen
 
 		// Refused, the file stays only if another document has the
 		// same content.
-		if used, err := k.Store.KnowledgeObjectUsed(context.WithoutCancel(ctx), base.ID, sha); err == nil && !used {
+		used, err := k.Store.KnowledgeObjectUsed(context.WithoutCancel(ctx), base.ID, sha)
+		if err != nil {
+			slog.ErrorContext(ctx, "knowledge deposit cleanup", slog.String("base", base.ID), slog.Any("error", err))
+
+			return
+		}
+
+		if !used {
 			_ = connector.Delete(context.WithoutCancel(ctx), knowledgeObjectKey(base.ID, sha))
 		}
 	}()
@@ -779,6 +798,12 @@ func (k *Knowledge) purge(ctx context.Context, task *model.KnowledgeTask) error 
 		return errors.WithStack(err)
 	}
 
+	// A deposit under way finishes before the files go, or sees the base
+	// gone.
+	lock := k.objectLock(task.BaseID)
+	lock.Lock()
+	defer lock.Unlock()
+
 	if task.ObjectsStorageID != "" {
 		base, err := k.Store.GetKnowledgeBase(ctx, task.BaseID)
 		if err != nil && !errors.Is(err, port.ErrNotFound) {
@@ -796,12 +821,7 @@ func (k *Knowledge) purge(ctx context.Context, task *model.KnowledgeTask) error 
 			case err != nil:
 				return err
 			default:
-				lock := k.objectLock(base.ID)
-				lock.Lock()
-				err := connector.DeletePrefix(ctx, task.ObjectsPrefix)
-				lock.Unlock()
-
-				if err != nil {
+				if err := connector.DeletePrefix(ctx, task.ObjectsPrefix); err != nil {
 					return errors.WithStack(err)
 				}
 			}

@@ -328,6 +328,45 @@ func TestKnowledge_NoFileLeftBehind(t *testing.T) {
 	}
 }
 
+// A deposit that arrives once the base is being deleted is refused, and
+// leaves nothing in its location.
+func TestKnowledge_DepositIntoDeletedBase(t *testing.T) {
+	f := newKnowledge(t)
+	ctx := context.Background()
+
+	base, err := f.knowledge.SaveAdminBase(ctx, f.admin(), service.KnowledgeBaseInput{Name: "Partante", StorageID: f.shared.ID})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	stale := *base
+
+	if err := f.knowledge.DeleteBase(ctx, base); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := f.knowledge.Upload(ctx, &stale, "tard.md", strings.NewReader("trop tard")); !errors.Is(err, port.ErrNotFound) {
+		t.Fatalf("deposit into a deleted base: %v", err)
+	}
+
+	f.drain()
+
+	var files []string
+
+	if err := filepath.WalkDir(f.root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			files = append(files, path)
+		}
+
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("the location keeps %v", files)
+	}
+}
+
 func TestKnowledge_RefusedFiles(t *testing.T) {
 	f := newKnowledge(t)
 	ctx := context.Background()
