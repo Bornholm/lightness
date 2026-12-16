@@ -1,0 +1,290 @@
+package view
+
+import (
+	"github.com/bornholm/lightness/internal/core/model"
+	"strconv"
+)
+
+// ActiveMyKnowledge marks the page of the user's own knowledge bases.
+const ActiveMyKnowledge = "my-knowledge"
+
+// KnowledgeBaseRow is a base in a list, with what it holds.
+type KnowledgeBaseRow struct {
+	Base        model.KnowledgeBase
+	Documents   int
+	StorageName string
+}
+
+// KnowledgeListData is the list of the bases of a person, or of the
+// administered bases.
+type KnowledgeListData struct {
+	Page
+	// Managed is true for the administered bases.
+	Managed bool
+	// Prefix is where the pages of the bases are: /knowledge or
+	// /admin/knowledge.
+	Prefix string
+	Bases  []KnowledgeBaseRow
+	// Locations are where the files of a new base can go.
+	Locations []model.StorageLocation
+	// Max is how many bases one may keep, 0 for no limit.
+	Max int
+	// Unavailable says why the instance cannot offer knowledge bases.
+	Unavailable string
+	// Refused says why the role of the user does not grant them.
+	Refused   string
+	FlashKind string
+	Flash     string
+}
+
+func (d KnowledgeListData) usable() bool {
+	return d.Unavailable == "" && d.Refused == ""
+}
+
+// KnowledgeDocumentRow is a document of a base, as the page shows it.
+type KnowledgeDocumentRow struct {
+	Document model.KnowledgeDocument
+	// Origin names where the document comes from.
+	Origin string
+	// Deletable is true for a deposited file.
+	Deletable bool
+}
+
+// KnowledgeBaseData is the page of one base.
+type KnowledgeBaseData struct {
+	Page
+	Managed     bool
+	Prefix      string
+	Base        model.KnowledgeBase
+	StorageName string
+	Documents   []KnowledgeDocumentRow
+	// UploadURL receives the deposited files, empty when the base takes
+	// none or the person may not deposit any.
+	UploadURL string
+	// Extensions lists the accepted formats.
+	Extensions  string
+	Unavailable string
+	Refused     string
+	FlashKind   string
+	Flash       string
+}
+
+// Pending tells whether a document waits for its indexing.
+func (d KnowledgeBaseData) Pending() bool {
+	for _, row := range d.Documents {
+		if row.Document.PendingSHA256 != "" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// knowledgeError turns the code of a failed indexing into a sentence.
+func knowledgeError(code string) string {
+	switch code {
+	case "unsupported":
+		return "format non pris en charge"
+	case "no_text":
+		return "aucun texte à lire, un scan peut-être"
+	default:
+		return "l'indexation a échoué"
+	}
+}
+
+templ knowledgeStatus(document model.KnowledgeDocument) {
+	switch {
+		case document.PendingSHA256 != "" && document.SHA256 != "":
+			<span class="muted">Nouvelle version en cours d'indexation</span>
+		case document.PendingSHA256 != "":
+			<span class="muted">En attente d'indexation</span>
+		case document.Status == model.KnowledgeDocumentFailed:
+			<span class="no">Échec : { knowledgeError(document.Error) }</span>
+		case document.Error != "":
+			<span class="yes">Indexé</span>
+			<span class="muted">, la dernière version a échoué : { knowledgeError(document.Error) }</span>
+		default:
+			<span class="yes">Indexé</span>
+	}
+}
+
+// knowledgeFrame draws a page of the bases in the frame of the
+// administration or of the application.
+templ knowledgeFrame(p Page, managed bool) {
+	if managed {
+		@Admin(p) {
+			{ children... }
+		}
+	} else {
+		@Main(p) {
+			{ children... }
+		}
+	}
+}
+
+templ knowledgeFields(name, description string) {
+	<label>Nom<input type="text" name="name" value={ name } maxlength="120" required/></label>
+	<label>
+		Description
+		<textarea name="description" rows="3" maxlength="1000">{ description }</textarea>
+		<span class="hint">L'agent lit la description pour savoir quand chercher dans la base.</span>
+	</label>
+}
+
+templ KnowledgeList(d KnowledgeListData) {
+	@knowledgeFrame(d.Page, d.Managed) {
+		if d.Managed {
+			<h1>Bases de connaissances</h1>
+			<p class="lead">Une base administrée sert les rôles dont la politique la nomme dans la famille « Bases de connaissances ».</p>
+		} else {
+			<h1>Mes bases de connaissances</h1>
+			<p class="lead">Votre agent cherche dans les bases que vous rattachez à un workspace. Personne d'autre ne les voit.</p>
+		}
+		@Flash(d.FlashKind, d.Flash)
+		if d.Unavailable != "" {
+			<div class="notice warn" role="status">{ d.Unavailable }</div>
+		} else if d.Refused != "" {
+			<div class="notice warn" role="status">{ d.Refused }</div>
+		}
+		for _, row := range d.Bases {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2><a href={ templ.SafeURL(d.Prefix + "/" + row.Base.ID) }>{ row.Base.Name }</a></h2>
+						if row.Base.Description != "" {
+							<span class="muted">{ row.Base.Description }</span>
+						}
+					</div>
+					<span class="muted nowrap">{ strconv.Itoa(row.Documents) } document(s)</span>
+				</div>
+				if row.StorageName != "" {
+					<span class="muted">Fichiers gardés sur « { row.StorageName } »</span>
+				} else {
+					<span class="muted">Alimentée par des workspaces seulement</span>
+				}
+			</section>
+		}
+		if len(d.Bases) == 0 {
+			<p class="lead">Aucune base de connaissances.</p>
+		}
+		if d.usable() {
+			if d.Max > 0 && len(d.Bases) >= d.Max {
+				<div class="notice" role="status">Limite de { strconv.Itoa(d.Max) } bases atteinte.</div>
+			} else {
+				<details class="card">
+					<summary>Nouvelle base</summary>
+					<form method="post" action={ templ.SafeURL(d.Prefix) } class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						@knowledgeFields("", "")
+						<label>
+							Emplacement des fichiers déposés
+							<select name="storage">
+								<option value="">Aucun : la base suit seulement des workspaces</option>
+								for _, location := range d.Locations {
+									<option value={ location.ID }>{ location.Name }</option>
+								}
+							</select>
+							if d.Managed {
+								<span class="hint">L'emplacement ne change plus après la création.</span>
+							} else {
+								<span class="hint">Un de vos emplacements personnels. Il ne change plus après la création.</span>
+							}
+						</label>
+						<div><button class="btn primary">Créer la base</button></div>
+					</form>
+				</details>
+			}
+		}
+	}
+}
+
+templ KnowledgeBase(d KnowledgeBaseData) {
+	@knowledgeFrame(d.Page, d.Managed) {
+		<p><a href={ templ.SafeURL(d.Prefix) }>← Toutes les bases</a></p>
+		<h1>{ d.Base.Name }</h1>
+		@Flash(d.FlashKind, d.Flash)
+		if d.Unavailable != "" {
+			<div class="notice warn" role="status">{ d.Unavailable }</div>
+		} else if d.Refused != "" {
+			<div class="notice warn" role="status">{ d.Refused }</div>
+		}
+		<section class="card">
+			<h2>Fichiers déposés</h2>
+			if d.Base.StorageID == "" {
+				<p class="muted">Cette base ne garde pas de fichiers : elle suit seulement des workspaces.</p>
+			} else if d.UploadURL != "" {
+				<p class="muted">Fichiers gardés sur « { d.StorageName } ». Formats acceptés : { d.Extensions }, 50 Mio au plus par fichier. Un fichier du même nom remplace le précédent.</p>
+				<form class="stack" data-knowledge-upload data-url={ d.UploadURL } data-csrf={ d.CSRFToken }>
+					<label>
+						Fichiers
+						<input type="file" name="files" multiple required/>
+					</label>
+					<div><button class="btn primary">Déposer</button></div>
+					<p class="muted" data-knowledge-progress role="status" aria-live="polite"></p>
+				</form>
+			}
+		</section>
+		<section class="card">
+			<h2>Documents</h2>
+			if d.Pending() {
+				<p class="muted" role="status">Indexation en cours. <a href={ templ.SafeURL(d.Prefix + "/" + d.Base.ID) }>Actualiser</a></p>
+			}
+			if len(d.Documents) == 0 {
+				<p class="muted">Aucun document.</p>
+			} else {
+				<div class="table-wrap">
+					<table>
+						<thead>
+							<tr><th>Chemin</th><th>Origine</th><th>Taille</th><th>État</th><th><span class="sr-only">Actions</span></th></tr>
+						</thead>
+						<tbody>
+							for _, row := range d.Documents {
+								<tr>
+									<td class="mono">{ row.Document.Path }</td>
+									<td>{ row.Origin }</td>
+									<td class="nowrap">
+										if row.Document.SHA256 != "" {
+											{ Bytes(row.Document.Size) }
+										} else {
+											{ Bytes(row.Document.PendingSize) }
+										}
+									</td>
+									<td>
+										@knowledgeStatus(row.Document)
+									</td>
+									<td>
+										if row.Deletable {
+											<form method="post" action={ templ.SafeURL(d.Prefix + "/" + d.Base.ID + "/documents/delete") }>
+												@csrf(d.Page)
+												<input type="hidden" name="document" value={ row.Document.ID }/>
+												<button class="btn small danger" aria-label={ "Retirer " + row.Document.Path }>Retirer</button>
+											</form>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</section>
+		<details class="card">
+			<summary>Modifier</summary>
+			<form method="post" action={ templ.SafeURL(d.Prefix) } class="stack" style="margin-top: 12px">
+				@csrf(d.Page)
+				<input type="hidden" name="id" value={ d.Base.ID }/>
+				@knowledgeFields(d.Base.Name, d.Base.Description)
+				<div><button class="btn primary">Enregistrer</button></div>
+			</form>
+		</details>
+		<section class="card danger">
+			<h2>Supprimer la base</h2>
+			<p class="muted">L'agent n'y cherche plus dès la suppression. L'index et les fichiers déposés sont effacés ensuite. Les workspaces qui l'alimentent ne changent pas.</p>
+			<form method="post" action={ templ.SafeURL(d.Prefix + "/" + d.Base.ID + "/delete") }>
+				@csrf(d.Page)
+				<button class="btn danger">Supprimer la base</button>
+			</form>
+		</section>
+		<script src="/assets/knowledge.js" defer></script>
+	}
+}

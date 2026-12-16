@@ -27,7 +27,7 @@ const ActiveMyConnections = "my-connections"
 
 // inAdmin tells whether the page belongs to the administration.
 func inAdmin(active string) bool {
-	return active != "" && active != ActiveMyStorages && active != ActiveMyConnections
+	return active != "" && active != ActiveMyStorages && active != ActiveMyConnections && active != ActiveMyKnowledge
 }
 
 var adminNav = []navItem{
@@ -38,6 +38,7 @@ var adminNav = []navItem{
 	{"storages", "Emplacements de stockage", "/admin/storages"},
 	{"definitions", "Définitions", "/admin/definitions"},
 	{"collections", "Collections", "/admin/collections"},
+	{"knowledge", "Bases de connaissances", "/admin/knowledge"},
 	{"templates", "Modèles de workspace", "/admin/templates"},
 	{"skills", "Skills administrés", "/admin/skills"},
 	{"commands", "Commandes", "/admin/commands"},
@@ -56,6 +57,7 @@ var iconPaths = map[string]string{
 	"sliders": `<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>`,
 	"sun":   `<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/>`,
 	"moon":  `<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>`,
+	"book":  `<path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 1h13v-3M8 7h7M8 11h5"/>`,
 	"link":  `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
 }
 
@@ -118,6 +120,7 @@ templ activity(p Page) {
 			@activityItem("Mes workspaces", "/", "home", p.Active == "")
 			@activityItem("Mes emplacements", "/storages", "disk", p.Active == ActiveMyStorages)
 			@activityItem("Mes connexions", "/connections", "link", p.Active == ActiveMyConnections)
+			@activityItem("Mes bases de connaissances", "/knowledge", "book", p.Active == ActiveMyKnowledge)
 			if p.Admin {
 				@activityItem("Administration", "/admin/affiliations", "sliders", inAdmin(p.Active))
 			}

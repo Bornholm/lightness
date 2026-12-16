@@ -126,6 +126,7 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
 	s.mountPersonalStorages()
+	s.mountKnowledge()
 	s.mountShellModules()
 	s.mountConversation()
 	s.mountExtensions()
