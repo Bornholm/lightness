@@ -58,15 +58,19 @@ export function workspacePath(url: string, base: string): string | null {
     trimmed = trimmed.slice(1);
     base = "";
   }
-  let raw = trimmed.replace(/[?#].*$/, "");
+  const raw = trimmed.replace(/[?#].*$/, "");
   if (raw.includes("\\")) return null;
-  try {
-    raw = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
+  // Each name decoded apart: one that is no escape, as 100%.md, is kept as
+  // written. A decoded slash still separates names.
+  const names = raw.split("/").flatMap((name) => {
+    try {
+      return decodeURIComponent(name).split("/");
+    } catch {
+      return [name];
+    }
+  });
   const segments = base ? base.split("/") : [];
-  for (const segment of raw.split("/")) {
+  for (const segment of names) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (segments.length === 0) return null;

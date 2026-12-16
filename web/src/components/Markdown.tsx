@@ -62,13 +62,17 @@ interface Scope {
  */
 function WorkspaceImage({ path, version, alt, title, files }: { path: string; version: string; alt: string; title?: string | null; files: MarkdownFiles }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
   // The URL this image holds: taken the moment it is handed over, so a
   // newer version read by another view cannot release it before it shows.
   const held = useRef<string | null>(null);
-  const show = (next: string) => {
-    if (next === held.current) return;
-    files.holdImage(next);
+  // A URL from the cache's read comes held already; one taken from the
+  // cache directly is held here.
+  const show = (next: string, alreadyHeld: boolean) => {
+    if (next === held.current) {
+      if (alreadyHeld) files.releaseImage(next);
+      return;
+    }
+    if (!alreadyHeld) files.holdImage(next);
     if (held.current) files.releaseImage(held.current);
     held.current = next;
     setUrl(next);
@@ -78,15 +82,19 @@ function WorkspaceImage({ path, version, alt, title, files }: { path: string; ve
   useLayoutEffect(() => {
     let alive = true;
     const cached = files.cachedImage(path, version);
-    setFailed(false);
     if (cached) {
-      show(cached);
+      show(cached, false);
       return;
     }
     files
       .image(path, version)
-      .then((next) => alive && show(next))
-      .catch(() => alive && setFailed(true));
+      .then((next) => (alive ? show(next, true) : files.releaseImage(next)))
+      .catch(() => {
+        if (!alive) return;
+        // Another view may have read it meanwhile.
+        const again = files.cachedImage(path, version);
+        if (again) show(again, false);
+      });
     return () => {
       alive = false;
     };
@@ -100,8 +108,8 @@ function WorkspaceImage({ path, version, alt, title, files }: { path: string; ve
     [files],
   );
 
-  // A newer version that could not be read leaves the one shown.
-  if (failed && !url) return <span class="md-missing">{alt || path}</span>;
+  // Not read yet, or not readable. A newer version that could not be read
+  // leaves the one shown.
   if (!url) return <span class="md-missing">{alt || path}</span>;
   return <img class="md-img" src={url} alt={alt} title={title ?? undefined} />;
 }

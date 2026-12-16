@@ -9,8 +9,15 @@ import { imageType } from "./markdown";
 interface Slot {
   /** The last version read, and its URL. A failed read leaves it. */
   settled?: { version: string; url: string; seq: number };
-  /** The read under way, if any: only the latest one is kept. */
-  pending?: { version: string; promise: Promise<string>; seq: number };
+  /** The reads under way, by version: a second caller joins the first. */
+  pending: Map<string, Pending>;
+}
+
+interface Pending {
+  promise: Promise<string>;
+  seq: number;
+  /** How many callers wait: each gets the URL already held for it. */
+  waiters: number;
 }
 
 export class ImageCache {
@@ -61,39 +68,54 @@ export class ImageCache {
     return settled?.version === version ? settled.url : undefined;
   }
 
-  /** The URL of a version of an image, read the first time it is asked for. */
+  /**
+   * The URL of a version of an image, read the first time it is asked for.
+   * The URL comes held for the caller, who releases it: nothing can revoke
+   * it between its reading and its showing.
+   */
   get(path: string, version: string): Promise<string> {
     let slot = this.#slots.get(path);
-    if (!slot) this.#slots.set(path, (slot = {}));
-    if (slot.settled?.version === version) return Promise.resolve(slot.settled.url);
-    if (slot.pending?.version === version) return slot.pending.promise;
+    if (!slot) this.#slots.set(path, (slot = { pending: new Map() }));
+    if (slot.settled?.version === version) {
+      this.hold(slot.settled.url);
+      return Promise.resolve(slot.settled.url);
+    }
+    const joined = slot.pending.get(version);
+    if (joined) {
+      joined.waiters++;
+      return joined.promise;
+    }
 
     const own = slot;
-    const pending = { version, promise: Promise.resolve(""), seq: ++this.#seq };
+    const pending: Pending = { promise: Promise.resolve(""), seq: ++this.#seq, waiters: 1 };
+    const handOver = (url: string) => {
+      for (let i = 0; i < pending.waiters; i++) this.hold(url);
+      return url;
+    };
     pending.promise = this.#read(path).then(
       (bytes) => {
+        own.pending.delete(version);
         const url = this.#createURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
-        // A newer version read already, or this same version read by
-        // another call: the URL given out stays, this one goes.
+        // A newer version read already, or this same version: the URL
+        // given out stays, this one goes.
         if (own.settled && (own.settled.seq > pending.seq || own.settled.version === version)) {
           this.#revokeURL(url);
-          return own.settled.url;
+          return handOver(own.settled.url);
         }
         // Kept, whatever becomes of a newer read under way: it replaces
         // this one only if it succeeds. The URL shown before is released
         // only now that this one is ready.
         if (own.settled) this.#drop(own.settled.url);
         own.settled = { version, url, seq: pending.seq };
-        if (own.pending === pending) own.pending = undefined;
-        return url;
+        return handOver(url);
       },
       (err: unknown) => {
         // The version read before stays; this one is read again next time.
-        if (own.pending === pending) own.pending = undefined;
+        own.pending.delete(version);
         throw err;
       },
     );
-    slot.pending = pending;
+    slot.pending.set(version, pending);
     return pending.promise;
   }
 }

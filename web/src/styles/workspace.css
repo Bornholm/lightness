@@ -161,7 +161,9 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .msg-draft { opacity: .92; }
 .md { display: flex; flex-direction: column; gap: 8px; }
 .md p { margin: 0; }
-.md-breaks p { white-space: pre-wrap; }
+/* A tight list item holds its text without a paragraph. */
+.md-breaks p,
+.md-breaks li { white-space: pre-wrap; }
 .md ul, .md ol { margin: 0; padding-left: 24px; }
 .md li + li { margin-top: 2px; }
 .md li > p + p, .md li > ul, .md li > ol, .md li > pre, .md li > blockquote { margin-top: 6px; }
