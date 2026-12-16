@@ -34,6 +34,9 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_RENDER_URL` | empty | Address of a Gotenberg service. Extensions with the `render` capability then take screenshots of published pages and print them to PDF. See [Rendering pages](#rendering-pages). |
 | `LIGHTNESS_RENDER_CALLBACK_URL` | `LIGHTNESS_HTTP_BASE_URL` | Address where Gotenberg reaches lightness, on the network they share. |
 | `LIGHTNESS_RENDER_TIMEOUT` | `60s` | Longest a rendering may take. |
+| `LIGHTNESS_KNOWLEDGE_DIR` | `data/knowledge`, `/data/knowledge` in the image | Index of the knowledge bases. It is derived data: `lightness knowledge rebuild` recreates it from the sources. PDF files need `pdftotext` (poppler), which the image ships. |
+| `LIGHTNESS_KNOWLEDGE_WORKERS` | `1` | Documents indexed at the same time. |
+| `LIGHTNESS_KNOWLEDGE_TASK_TIMEOUT` | `10m` | Longest the indexing of one document may take. |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
 | `LIGHTNESS_IDPS` | empty | Comma-separated names of the identity providers. |
 | `LIGHTNESS_IDP_<NAME>_TYPE` | `oidc` | `oidc` or `github`. |

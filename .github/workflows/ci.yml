@@ -27,6 +27,8 @@ jobs:
       - name: Generated files are committed
         run: git diff --exit-code
       - run: go vet ./...
+      # pdftotext, which the knowledge bases use for PDF files.
+      - run: sudo apt-get install -y --no-install-recommends poppler-utils
       - run: make test
       - run: make test-web
 
