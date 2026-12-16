@@ -235,7 +235,7 @@ test("theme: dark and light, kept from page to page, followed by the frames of t
   await expect(conversation(page).locator(".tool-status").first()).toHaveText("ok");
   await expect.poll(async () => (await session(page, id)).turn.status).toBe("done");
   await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
-  await expect(page.getByRole("textbox", { name: "Contenu de notes.md" })).toBeVisible();
+  await expect(page.locator(".editor-preview")).toHaveText("bonjour");
   await send(page, "un qcm");
   await expect(block(page, "ask")).toContainText("En attente de votre réponse");
   const qcm = page.frameLocator('iframe[title="QCM : ask"]');

@@ -1,85 +1,268 @@
-import { parseMarkdown, type Block, type Inline } from "../lib/markdown";
+import { createContext, Fragment, type ComponentChildren } from "preact";
+import { useContext, useEffect, useId, useMemo, useState } from "preact/hooks";
+import type { Definition, FootnoteDefinition, Nodes, Root, RootContent, TableRow } from "mdast";
+import { definitions, folderOf, imageType, parseMarkdown, safeHref, workspacePath } from "../lib/markdown";
 
-function InlineNodes({ nodes }: { nodes: Inline[] }) {
-  return (
-    <>
-      {nodes.map((node, i) => {
-        switch (node.type) {
-          case "text":
-            return node.text;
-          case "code":
-            return <code key={i}>{node.text}</code>;
-          case "strong":
-            return (
-              <strong key={i}>
-                <InlineNodes nodes={node.children} />
-              </strong>
-            );
-          case "em":
-            return (
-              <em key={i}>
-                <InlineNodes nodes={node.children} />
-              </em>
-            );
-          case "link":
-            return (
-              <a key={i} href={node.href} target="_blank" rel="noopener noreferrer">
-                <InlineNodes nodes={node.children} />
-              </a>
-            );
-        }
-      })}
-    </>
+/** What Markdown may reach of the workspace: its files, read and opened. */
+export interface MarkdownFiles {
+  read: (path: string) => Promise<Uint8Array>;
+  open: (path: string) => void;
+}
+
+export const MarkdownFilesContext = createContext<MarkdownFiles | null>(null);
+
+interface Scope {
+  /** The folder relative links and images start from. */
+  base: string;
+  /** Added to the level of the headings, to sit below those of the page. */
+  shift: number;
+  definitions: Map<string, Definition>;
+  footnotes: string[];
+  /** Makes the anchors of the footnotes unique in the page. */
+  prefix: string;
+  files: MarkdownFiles | null;
+}
+
+/** An image of the workspace, read as a blob. Nothing leaves the page. */
+function WorkspaceImage({ path, alt, title, files }: { path: string; alt: string; title?: string | null; files: MarkdownFiles }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let objectURL: string | null = null;
+    files
+      .read(path)
+      .then((bytes) => {
+        if (!alive) return;
+        objectURL = URL.createObjectURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
+        setUrl(objectURL);
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [path]);
+
+  if (failed) return <span class="md-missing">{alt || path}</span>;
+  if (!url) return <span class="md-missing">{alt || path}</span>;
+  return <img class="md-img" src={url} alt={alt} title={title ?? undefined} />;
+}
+
+function image(url: string, alt: string, title: string | null | undefined, scope: Scope, key: number) {
+  const path = workspacePath(url, scope.base);
+  if (path && imageType(path) && scope.files) return <WorkspaceImage key={key} path={path} alt={alt} title={title} files={scope.files} />;
+  // An image from elsewhere is not loaded: it would tell a server the page
+  // was read. Its link stays.
+  const href = safeHref(url);
+  const label = alt || url;
+  return href ? (
+    <a key={key} class="md-missing" href={href} target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
+  ) : (
+    <span key={key} class="md-missing">
+      {label}
+    </span>
   );
 }
 
-function BlockNode({ block }: { block: Block }) {
-  switch (block.type) {
-    case "p":
+function link(url: string, title: string | null | undefined, children: ComponentChildren, scope: Scope, key: number) {
+  const href = safeHref(url);
+  if (href) {
+    return (
+      <a key={key} href={href} title={title ?? undefined} target={href.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  }
+  const path = workspacePath(url, scope.base);
+  if (path && scope.files) {
+    const files = scope.files;
+    return (
+      <button key={key} type="button" class="md-link" title={`Ouvrir ${path}`} onClick={() => files.open(path)}>
+        {children}
+      </button>
+    );
+  }
+  return <span key={key}>{children}</span>;
+}
+
+function nodes(list: Nodes[], scope: Scope): ComponentChildren {
+  return list.map((node, i) => render(node, scope, i));
+}
+
+function row(tableRow: TableRow, cell: "th" | "td", align: (string | null | undefined)[], scope: Scope, key: number) {
+  return (
+    <tr key={key}>
+      {tableRow.children.map((c, i) => {
+        const Cell = cell;
+        const a = align[i];
+        return (
+          <Cell key={i} style={a ? { textAlign: a } : undefined}>
+            {nodes(c.children, scope)}
+          </Cell>
+        );
+      })}
+    </tr>
+  );
+}
+
+function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
+  switch (node.type) {
+    case "root":
+      return nodes(node.children, scope);
+    case "text":
+      return node.value;
+    case "html":
+      // HTML is text here: it never becomes markup.
+      return node.value;
+    case "paragraph":
+      return <p key={key}>{nodes(node.children, scope)}</p>;
+    case "heading": {
+      const Tag = `h${Math.min(6, node.depth + scope.shift)}` as "h3";
       return (
-        <p>
-          <InlineNodes nodes={block.children} />
-        </p>
-      );
-    case "h": {
-      // Headings of a message sit below the headings of the page.
-      const Tag = (`h${Math.min(6, block.level + 2)}`) as "h3";
-      return (
-        <Tag class="md-h">
-          <InlineNodes nodes={block.children} />
+        <Tag key={key} class="md-h">
+          {nodes(node.children, scope)}
         </Tag>
       );
     }
-    case "code":
-      return (
-        <pre class="md-code">
-          <code>{block.text}</code>
-        </pre>
-      );
+    case "thematicBreak":
+      return <hr key={key} />;
+    case "blockquote":
+      return <blockquote key={key}>{nodes(node.children, scope)}</blockquote>;
     case "list": {
-      const items = block.items.map((item, i) => (
-        <li key={i}>
-          <InlineNodes nodes={item} />
+      const items = node.children.map((item, i) => (
+        <li key={i} class={item.checked === null || item.checked === undefined ? undefined : "md-task"}>
+          {item.checked === null || item.checked === undefined ? null : <input type="checkbox" checked={item.checked} disabled aria-label={item.checked ? "Fait" : "À faire"} />}
+          {/* A tight list keeps its items on one line, without paragraphs. */}
+          {item.spread ? nodes(item.children, scope) : item.children.map((child, j) => (child.type === "paragraph" ? <Fragment key={j}>{nodes(child.children, scope)}</Fragment> : render(child, scope, j)))}
         </li>
       ));
-      return block.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;
-    }
-    case "quote":
-      return (
-        <blockquote>
-          <InlineNodes nodes={block.children} />
-        </blockquote>
+      return node.ordered ? (
+        <ol key={key} start={node.start ?? undefined}>
+          {items}
+        </ol>
+      ) : (
+        <ul key={key}>{items}</ul>
       );
+    }
+    case "listItem":
+      return <li key={key}>{nodes(node.children, scope)}</li>;
+    case "code":
+      return (
+        <pre key={key} class="md-code" data-lang={node.lang || undefined}>
+          <code>{node.value}</code>
+        </pre>
+      );
+    case "yaml":
+      return (
+        <pre key={key} class="md-code md-frontmatter" aria-label="En-tête du document">
+          <code>{node.value}</code>
+        </pre>
+      );
+    case "inlineCode":
+      return <code key={key}>{node.value}</code>;
+    case "emphasis":
+      return <em key={key}>{nodes(node.children, scope)}</em>;
+    case "strong":
+      return <strong key={key}>{nodes(node.children, scope)}</strong>;
+    case "delete":
+      return <del key={key}>{nodes(node.children, scope)}</del>;
+    case "break":
+      return <br key={key} />;
+    case "link":
+      return link(node.url, node.title, nodes(node.children, scope), scope, key);
+    case "image":
+      return image(node.url, node.alt ?? "", node.title, scope, key);
+    case "linkReference": {
+      const definition = scope.definitions.get(node.identifier);
+      if (!definition) return <span key={key}>{nodes(node.children, scope)}</span>;
+      return link(definition.url, definition.title, nodes(node.children, scope), scope, key);
+    }
+    case "imageReference": {
+      const definition = scope.definitions.get(node.identifier);
+      if (!definition) return node.alt ?? "";
+      return image(definition.url, node.alt ?? "", definition.title, scope, key);
+    }
+    case "definition":
+      return null;
+    case "footnoteReference": {
+      if (!scope.footnotes.includes(node.identifier)) scope.footnotes.push(node.identifier);
+      const n = scope.footnotes.indexOf(node.identifier) + 1;
+      return (
+        <sup key={key} class="md-fnref">
+          <a href={`#${scope.prefix}fn-${n}`} id={`${scope.prefix}fnref-${n}`} aria-label={`Note ${n}`}>
+            {n}
+          </a>
+        </sup>
+      );
+    }
+    case "footnoteDefinition":
+      // Listed at the end, in the order of the references.
+      return null;
+    case "table": {
+      const [head, ...body] = node.children;
+      const align = node.align ?? [];
+      return (
+        <div key={key} class="md-table">
+          <table>
+            {head && <thead>{row(head, "th", align, scope, 0)}</thead>}
+            {body.length > 0 && <tbody>{body.map((r, i) => row(r, "td", align, scope, i))}</tbody>}
+          </table>
+        </div>
+      );
+    }
+    case "tableRow":
+      return row(node, "td", [], scope, key);
+    case "tableCell":
+      return <td key={key}>{nodes(node.children, scope)}</td>;
+    default:
+      return null;
   }
 }
 
-/** Markdown as elements: text is never parsed as HTML. */
-export function Markdown({ source }: { source: string }) {
+function Footnotes({ tree, scope }: { tree: Root; scope: Scope }) {
+  if (scope.footnotes.length === 0) return null;
+  const byID = new Map<string, FootnoteDefinition>();
+  for (const child of tree.children as RootContent[]) if (child.type === "footnoteDefinition") byID.set(child.identifier, child);
   return (
-    <div class="md">
-      {parseMarkdown(source).map((block, i) => (
-        <BlockNode key={i} block={block} />
-      ))}
+    <section class="md-footnotes" aria-label="Notes">
+      <ol>
+        {scope.footnotes.map((id, i) => {
+          const definition = byID.get(id);
+          return (
+            <li key={id} id={`${scope.prefix}fn-${i + 1}`}>
+              {definition ? nodes(definition.children, scope) : null}{" "}
+              <a href={`#${scope.prefix}fnref-${i + 1}`} aria-label="Retour au texte">
+                ↩
+              </a>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+/**
+ * Markdown as elements: text is never parsed as HTML. path is the file the
+ * source comes from, if any: its relative links and images start from its
+ * folder, else from the root of the workspace. breaks keeps the line
+ * breaks inside a paragraph, as a message is written.
+ */
+export function Markdown({ source, path, shift = 2, breaks = true }: { source: string; path?: string; shift?: number; breaks?: boolean }) {
+  const files = useContext(MarkdownFilesContext);
+  const prefix = `md${useId().replace(/[^A-Za-z0-9_-]/g, "")}-`;
+  const tree = useMemo(() => parseMarkdown(source), [source]);
+  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], prefix, files };
+  const body = render(tree, scope, 0);
+  return (
+    // A message keeps its line breaks; a file reads as Markdown does.
+    <div class={breaks ? "md md-breaks" : "md"}>
+      {body}
+      <Footnotes tree={tree} scope={scope} />
     </div>
   );
 }

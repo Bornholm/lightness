@@ -1,0 +1,81 @@
+import { expect, test } from "@playwright/test";
+import { createWorkspace, fileRow, openTerminal, saveStatus, send, signIn } from "./helpers";
+
+const GUIDE = [
+  "---",
+  "name: Guide",
+  "---",
+  "",
+  "# Guide",
+  "",
+  "| Page | Contenu |",
+  "|---|:-:|",
+  "| 1 | Couverture |",
+  "| 2 | Colophon |",
+  "",
+  "- [x] fait",
+  "- [ ] à faire",
+  "",
+  "~~ancien~~ et <b>pas du HTML</b>, une note[^1].",
+  "",
+  "![Carré](img/carre.svg) [Autre page](../autre.md)",
+  "",
+  "[^1]: La note.",
+].join("\n");
+
+// Markdown, in the explorer and in the chat: the tables and the rest of
+// GitHub's syntax, the images of the workspace, the links to its files.
+test("markdown: tables, task lists, workspace images and links, in a file and in the chat", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  await signIn(page);
+  await createWorkspace(page, { name: `Markdown ${Date.now()}` });
+
+  await openTerminal(page);
+  const command = page.getByRole("textbox", { name: /Commande/ });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="teal"/></svg>';
+  await command.fill(
+    `mkdir -p docs/img && printf '${GUIDE.replace(/'/g, "'\\''").replace(/\n/g, "\\n")}' > docs/guide.md && printf '%s' '${svg}' > docs/img/carre.svg && echo autre > autre.md && echo fait`,
+  );
+  await command.press("Enter");
+  await expect(page.getByRole("log", { name: "Sortie du terminal" })).toContainText("fait");
+  await expect(saveStatus(page)).toHaveText(/Enregistré/);
+
+  await page.getByRole("button", { name: "Dossier docs", exact: true }).click();
+  await fileRow(page, "docs/guide.md").click();
+
+  const editor = page.getByRole("region", { name: "Édition de docs/guide.md" });
+  const preview = editor.locator(".editor-preview");
+  await expect(editor.getByRole("button", { name: "Aperçu" })).toHaveAttribute("aria-pressed", "true");
+
+  const table = preview.getByRole("table");
+  await expect(table.getByRole("columnheader", { name: "Contenu" })).toBeVisible();
+  await expect(table.getByRole("cell", { name: "Couverture" })).toHaveCSS("text-align", "center");
+  await expect(preview.getByRole("checkbox", { name: "Fait" })).toBeChecked();
+  await expect(preview.locator("del")).toHaveText("ancien");
+  await expect(preview).toContainText("<b>pas du HTML</b>");
+  await expect(preview.locator("b")).toHaveCount(0);
+  await expect(preview.getByRole("region", { name: "Notes" })).toContainText("La note.");
+  await expect(preview.locator(".md-frontmatter")).toContainText("name: Guide");
+
+  const image = preview.getByRole("img", { name: "Carré" });
+  await expect(image).toBeVisible();
+  expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(40);
+
+  // The source is one click away, and comes back as it was.
+  await editor.getByRole("button", { name: "Source" }).click();
+  await expect(editor.getByRole("textbox", { name: "Contenu de docs/guide.md" })).toHaveValue(GUIDE);
+  await editor.getByRole("button", { name: "Aperçu" }).click();
+
+  // A link to a file of the workspace opens it.
+  await preview.getByRole("button", { name: "Autre page" }).click();
+  await expect(page.getByRole("region", { name: "Édition de autre.md" })).toBeVisible();
+
+  // The same Markdown in an answer of the agent.
+  await send(page, "lis docs/guide.md");
+  const answer = page.locator(".msg-assistant").last();
+  await expect(answer.getByRole("table").getByRole("cell", { name: "Colophon" })).toBeVisible();
+  await expect(answer.getByRole("img", { name: "Carré" })).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});

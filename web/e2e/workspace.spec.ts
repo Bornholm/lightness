@@ -70,8 +70,11 @@ test("chat, files and terminal of a workspace", async ({ page }) => {
   await expect(fileRow(page, "notes.md")).toBeVisible();
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 2/);
 
-  // The user changes the file by hand.
+  // The user changes the file by hand: Markdown opens on its preview.
   await fileRow(page, "notes.md").click();
+  const notes = page.getByRole("region", { name: "Édition de notes.md" });
+  await expect(notes.locator(".editor-preview")).toHaveText("bonjour");
+  await notes.getByRole("button", { name: "Source" }).click();
   const editor = page.getByRole("textbox", { name: "Contenu de notes.md" });
   await expect(editor).toHaveValue("bonjour\n");
   await editor.fill("version humaine\n");
@@ -93,7 +96,7 @@ test("chat, files and terminal of a workspace", async ({ page }) => {
   expect(await published(page, id, "notes.md")).toBe("version humaine\n");
   await page.getByRole("button", { name: "Fermer notes.md" }).click();
   await fileRow(page, "notes.md").click();
-  await expect(page.getByRole("textbox", { name: "Contenu de notes.md" })).toHaveValue("version humaine\n");
+  await expect(page.locator(".editor-preview")).toHaveText("version humaine");
 
   // The terminal runs in the same shell, as the user.
   const command = page.getByRole("textbox", { name: /Commande/ });

@@ -3,6 +3,7 @@ import { ancestors, isHidden, loadTreeState, saveTreeState, type TreeState, visi
 import type { FileRow } from "../app/controller";
 import { useController } from "../app/hooks";
 import { viewerFor } from "../lib/extensions";
+import { Markdown } from "./Markdown";
 import { checkPath } from "../lib/files";
 import { ExtensionFrame } from "./Extensions";
 import { Icon } from "./Icon";
@@ -79,6 +80,8 @@ function PathForm({ mode, onDone }: { mode: FormMode; onDone: () => void }) {
   );
 }
 
+const MARKDOWN = /\.(md|markdown)$/i;
+
 /** The characters of Markdown a phone keyboard hides two levels down. */
 const INSERT_KEYS = ["#", "|", "-", "*", "`", "["];
 
@@ -99,6 +102,10 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   const loaded = binary || content !== null;
   const withViewer = !!viewer && !viewerFailed && loaded;
   const showsViewer = withViewer && (binary || preview);
+  // Markdown no extension shows is rendered here.
+  const markdown = !viewer && MARKDOWN.test(path) && content !== null;
+  const showsMarkdown = markdown && preview;
+  const shown = showsViewer || showsMarkdown;
   const version = c.fileVersion(path);
 
   useEffect(() => {
@@ -121,7 +128,7 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   // Focus moves to the text with the commit that shows it. A deferred
   // effect could take the focus from wherever the user went meanwhile.
   useLayoutEffect(() => {
-    if (content !== null && !showsViewer) area.current?.focus();
+    if (content !== null && !shown) area.current?.focus();
   }, [content === null]);
 
   useEffect(() => onDirty(path, dirty), [dirty]);
@@ -169,7 +176,7 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
           <span class="muted editor-state" role="status">
             {message || (dirty ? "Modifications non appliquées." : "")}
           </span>
-          {withViewer && content !== null && (
+          {(withViewer || markdown) && content !== null && (
             <span class="view-switch" role="group" aria-label={`Affichage de ${path}`}>
               <button type="button" class="btn quiet small" aria-pressed={preview} onClick={() => setPreview(true)}>
                 Aperçu
@@ -179,7 +186,7 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
               </button>
             </span>
           )}
-          {content !== null && !showsViewer && (
+          {content !== null && !shown && (
             <button class="btn primary small" type="submit" disabled={!dirty || !c.writer}>
               Enregistrer
             </button>
@@ -197,6 +204,11 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
             onTimeout={() => setViewerFailed(true)}
           />
         )}
+        {showsMarkdown && (
+          <div class="editor-preview">
+            <Markdown source={content} path={path} shift={1} breaks={false} />
+          </div>
+        )}
         {binary && !withViewer && <p class="notice editor-note">Ce fichier n'est pas du texte. Téléchargez-le pour l'ouvrir.</p>}
         {content !== null && (
           <>
@@ -209,13 +221,13 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
               value={content}
               spellcheck={false}
               readOnly={!c.writer}
-              hidden={showsViewer}
+              hidden={shown}
               onInput={(e) => change((e.target as HTMLTextAreaElement).value)}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "s") void save(e);
               }}
             />
-            {narrow && c.writer && !showsViewer && (
+            {narrow && c.writer && !shown && (
               <div class="key-row" role="group" aria-label="Insérer un caractère">
                 {INSERT_KEYS.map((key) => (
                   <button key={key} type="button" class="btn quiet mono" aria-label={`Insérer ${key}`} onClick={() => insert(key)}>

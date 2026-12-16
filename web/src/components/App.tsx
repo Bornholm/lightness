@@ -7,6 +7,7 @@ import { BackgroundFrames, ExtensionPanel, ExtensionsView } from "./Extensions";
 import { Editors, Files } from "./Files";
 import { Header, StatusBar } from "./Header";
 import { Icon, type IconName } from "./Icon";
+import { MarkdownFilesContext } from "./Markdown";
 import { Splitter } from "./Splitter";
 import { Terminal } from "./Terminal";
 
@@ -300,7 +301,18 @@ export function App() {
   };
   const panel = (id: View) => (narrow ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}` } : { id: `panel-${id}` });
 
+  // Markdown, in the messages and the files, shows the images of the
+  // workspace and opens the files it links to.
+  const markdownFiles = {
+    read: (path: string) => c.readBytes(path),
+    open: (path: string) => {
+      openFile(path);
+      if (narrow) setView("files");
+    },
+  };
+
   return (
+    <MarkdownFilesContext.Provider value={markdownFiles}>
     <div class="ws" data-narrow={narrow ? "true" : undefined}>
       <a class="skip" href="#composer">
         Aller au message
@@ -373,5 +385,6 @@ export function App() {
       <StatusBar file={file} />
       <BackgroundFrames />
     </div>
+    </MarkdownFilesContext.Provider>
   );
 }

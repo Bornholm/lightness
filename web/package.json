@@ -10,12 +10,18 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-frontmatter": "^2.0.1",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-frontmatter": "^2.0.0",
+    "micromark-extension-gfm": "^3.0.0",
     "preact": "^11.3.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
     "@preact/preset-vite": "^2.10.6",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.12",
     "js-yaml": "^5.6.0",
     "pdfjs-dist": "^6.5.438",

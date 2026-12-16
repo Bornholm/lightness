@@ -1,20 +1,38 @@
-// A small Markdown reader for the messages. It builds a tree that the page
-// renders as elements: no HTML of the model, a file or a tool ever reaches
-// the DOM as markup. What it does not know stays text.
+// Markdown of the messages and of the files: CommonMark and GitHub's
+// extensions (tables, task lists, strikethrough, footnotes, autolinks). The
+// parser builds a tree that the page renders as elements: no HTML of the
+// model, a file or a tool ever reaches the DOM as markup. HTML in the source
+// shows as text.
 
-export type Inline =
-  | { type: "text"; text: string }
-  | { type: "code"; text: string }
-  | { type: "strong"; children: Inline[] }
-  | { type: "em"; children: Inline[] }
-  | { type: "link"; href: string; children: Inline[] };
+import type { Definition, Nodes, Root } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { frontmatter } from "micromark-extension-frontmatter";
+import { gfm } from "micromark-extension-gfm";
+import { checkPath } from "./files";
 
-export type Block =
-  | { type: "p"; children: Inline[] }
-  | { type: "h"; level: number; children: Inline[] }
-  | { type: "code"; lang: string; text: string }
-  | { type: "list"; ordered: boolean; items: Inline[][] }
-  | { type: "quote"; children: Inline[] };
+export type { Nodes, Root };
+
+export function parseMarkdown(source: string): Root {
+  // The front matter of a file (--- yaml ---) shows as such, not as a
+  // rule and a heading.
+  return fromMarkdown(source, {
+    extensions: [gfm(), frontmatter(["yaml"])],
+    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(["yaml"])],
+  });
+}
+
+/** The definitions of the references, [label]: url, by their identifier. */
+export function definitions(tree: Root): Map<string, Definition> {
+  const out = new Map<string, Definition>();
+  const visit = (node: Nodes) => {
+    if (node.type === "definition" && !out.has(node.identifier)) out.set(node.identifier, node);
+    if ("children" in node) for (const child of node.children) visit(child as Nodes);
+  };
+  visit(tree);
+  return out;
+}
 
 /** Only links that leave nothing to run: web pages, mail, local anchors. */
 export function safeHref(href: string): string | null {
@@ -24,121 +42,51 @@ export function safeHref(href: string): string | null {
   return null;
 }
 
-export function parseInline(text: string): Inline[] {
-  const out: Inline[] = [];
-  let plain = "";
-  const flush = () => {
-    if (plain) out.push({ type: "text", text: plain });
-    plain = "";
-  };
-
-  let i = 0;
-  while (i < text.length) {
-    const rest = text.slice(i);
-
-    if (rest[0] === "`") {
-      const end = text.indexOf("`", i + 1);
-      if (end > i + 1) {
-        flush();
-        out.push({ type: "code", text: text.slice(i + 1, end) });
-        i = end + 1;
-        continue;
-      }
-    }
-
-    const strong = /^(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\1/.exec(rest);
-    if (strong) {
-      flush();
-      out.push({ type: "strong", children: parseInline(strong[2]) });
-      i += strong[0].length;
-      continue;
-    }
-
-    const em = /^(\*|_)(?=\S)([\s\S]+?)(?<=\S)\1(?![*_\w])/.exec(rest);
-    if (em && (em[1] === "*" || i === 0 || !/\w/.test(text[i - 1]))) {
-      flush();
-      out.push({ type: "em", children: parseInline(em[2]) });
-      i += em[0].length;
-      continue;
-    }
-
-    const link = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(rest);
-    if (link) {
-      const href = safeHref(link[2]);
-      flush();
-      if (href) out.push({ type: "link", href, children: parseInline(link[1]) });
-      else out.push({ type: "text", text: link[0] });
-      i += link[0].length;
-      continue;
-    }
-
-    plain += text[i];
-    i++;
+/**
+ * The file of the workspace a relative link or image names, read from the
+ * folder base ("" for the root), or null when it names none: a scheme, an
+ * absolute path, or a way out of the workspace.
+ */
+export function workspacePath(url: string, base: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#")) return null;
+  let raw = trimmed.replace(/[?#].*$/, "");
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    return null;
   }
-  flush();
-  return out;
+  const segments = base ? base.split("/") : [];
+  for (const segment of raw.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return checkPath(segments.join("/"));
 }
 
-export function parseMarkdown(source: string): Block[] {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
-  const blocks: Block[] = [];
-  let paragraph: string[] = [];
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+};
 
-  const flush = () => {
-    if (paragraph.length > 0) blocks.push({ type: "p", children: parseInline(paragraph.join("\n")) });
-    paragraph = [];
-  };
+/** The type of an image file of the workspace, by its suffix, or null. */
+export function imageType(path: string): string | null {
+  const suffix = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
+  return IMAGE_TYPES[suffix] ?? null;
+}
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-
-    const fence = /^\s*(```|~~~)\s*([\w+-]*)\s*$/.exec(line);
-    if (fence) {
-      flush();
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
-      blocks.push({ type: "code", lang: fence[2], text: body.join("\n") });
-      continue;
-    }
-
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) {
-      flush();
-      blocks.push({ type: "h", level: heading[1].length, children: parseInline(heading[2].trim()) });
-      continue;
-    }
-
-    const item = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (item) {
-      flush();
-      const ordered = /\d/.test(item[1]);
-      const items: Inline[][] = [parseInline(item[2])];
-      while (i + 1 < lines.length) {
-        const next = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i + 1]);
-        if (!next || /\d/.test(next[1]) !== ordered) break;
-        items.push(parseInline(next[2]));
-        i++;
-      }
-      blocks.push({ type: "list", ordered, items });
-      continue;
-    }
-
-    const quote = /^>\s?(.*)$/.exec(line);
-    if (quote) {
-      flush();
-      const body = [quote[1]];
-      while (i + 1 < lines.length && /^>\s?/.test(lines[i + 1])) body.push(lines[++i].replace(/^>\s?/, ""));
-      blocks.push({ type: "quote", children: parseInline(body.join("\n")) });
-      continue;
-    }
-
-    if (line.trim() === "") {
-      flush();
-      continue;
-    }
-    paragraph.push(line);
-  }
-  flush();
-  return blocks;
+/** The folder of a file, "" at the root. */
+export function folderOf(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseInline, parseMarkdown, safeHref } from "../src/lib/markdown";
+import type { List, Paragraph, Root, Table } from "mdast";
+import { imageType, parseMarkdown, safeHref, workspacePath } from "../src/lib/markdown";
 import { readSSE } from "../src/lib/sse";
 import { binaryHint, clip, MAX_TOOL_OUTPUT } from "../src/lib/tools";
 import { checkPath } from "../src/lib/files";
@@ -28,17 +29,14 @@ describe("readSSE", () => {
 });
 
 describe("markdown", () => {
+  const types = (tree: Root) => tree.children.map((n) => n.type);
+
   it("keeps HTML as text", () => {
-    const blocks = parseMarkdown("<img src=x onerror=alert(1)> **gras**");
-    expect(blocks).toEqual([
-      {
-        type: "p",
-        children: [
-          { type: "text", text: "<img src=x onerror=alert(1)> " },
-          { type: "strong", children: [{ type: "text", text: "gras" }] },
-        ],
-      },
-    ]);
+    const tree = parseMarkdown("<img src=x onerror=alert(1)> **gras**");
+    const paragraph = tree.children[0] as Paragraph;
+    expect(paragraph.type).toBe("paragraph");
+    expect(paragraph.children[0]).toMatchObject({ type: "html", value: "<img src=x onerror=alert(1)>" });
+    expect(paragraph.children.at(-1)).toMatchObject({ type: "strong" });
   });
 
   it("drops links that would run something", () => {
@@ -46,13 +44,39 @@ describe("markdown", () => {
     expect(safeHref("data:text/html,x")).toBeNull();
     expect(safeHref("//evil.example")).toBeNull();
     expect(safeHref("https://exemple.fr")).toBe("https://exemple.fr");
-    expect(parseInline("[x](javascript:alert(1))")).toEqual([{ type: "text", text: "[x](javascript:alert(1)" }, { type: "text", text: ")" }]);
   });
 
   it("reads code blocks, lists and headings", () => {
-    const blocks = parseMarkdown("# Titre\n\n- a\n- `b`\n\n```sh\nls -l\n```");
-    expect(blocks.map((b) => b.type)).toEqual(["h", "list", "code"]);
-    expect(blocks[2]).toEqual({ type: "code", lang: "sh", text: "ls -l" });
+    const tree = parseMarkdown("# Titre\n\n- a\n- `b`\n\n```sh\nls -l\n```");
+    expect(types(tree)).toEqual(["heading", "list", "code"]);
+    expect(tree.children[2]).toMatchObject({ type: "code", lang: "sh", value: "ls -l" });
+  });
+
+  it("reads the tables, task lists and strikethrough of GitHub", () => {
+    const tree = parseMarkdown("| Page | Contenu |\n|---|:-:|\n| 1 | Couverture |\n\n- [x] fait\n- [ ] à faire\n\n~~barré~~");
+    expect(types(tree)).toEqual(["table", "list", "paragraph"]);
+    const table = tree.children[0] as Table;
+    expect(table.align).toEqual([null, "center"]);
+    expect(table.children).toHaveLength(2);
+    expect((tree.children[1] as List).children.map((item) => item.checked)).toEqual([true, false]);
+    expect((tree.children[2] as Paragraph).children[0].type).toBe("delete");
+  });
+
+  it("keeps the front matter of a file apart", () => {
+    const tree = parseMarkdown("---\nname: Charte\n---\n\n# Titre");
+    expect(types(tree)).toEqual(["yaml", "heading"]);
+  });
+
+  it("resolves the files of the workspace a link or an image names", () => {
+    expect(workspacePath("logo.png", "design-systems/cadoles")).toBe("design-systems/cadoles/logo.png");
+    expect(workspacePath("../memory/a.md", "design-systems")).toBe("memory/a.md");
+    expect(workspacePath("./a%20b.md", "")).toBe("a b.md");
+    expect(workspacePath("../../etc/passwd", "docs")).toBeNull();
+    expect(workspacePath("/etc/passwd", "")).toBeNull();
+    expect(workspacePath("https://exemple.fr/x.png", "")).toBeNull();
+    expect(workspacePath("javascript:alert(1)", "")).toBeNull();
+    expect(imageType("a/B.PNG")).toBe("image/png");
+    expect(imageType("a/b.html")).toBeNull();
   });
 });
 
