@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { List, Paragraph, Root, Table } from "mdast";
-import { imageType, parseMarkdown, safeHref, workspacePath } from "../src/lib/markdown";
+import { imageType, parseMarkdown, safeHref, slug, workspacePath } from "../src/lib/markdown";
 import { readSSE } from "../src/lib/sse";
 import { binaryHint, clip, MAX_TOOL_OUTPUT } from "../src/lib/tools";
 import { checkPath } from "../src/lib/files";
@@ -74,11 +74,16 @@ describe("markdown", () => {
     expect(workspacePath("../memory/a.md", "design-systems")).toBe("memory/a.md");
     expect(workspacePath("./a%20b.md", "")).toBe("a b.md");
     expect(workspacePath("../../etc/passwd", "docs")).toBeNull();
-    expect(workspacePath("/etc/passwd", "")).toBeNull();
+    // An absolute path starts from the root of the workspace, never above.
+    expect(workspacePath("/memory/a.md", "design-systems")).toBe("memory/a.md");
+    expect(workspacePath("/../x", "")).toBeNull();
+    expect(workspacePath("//evil.example/x.png", "")).toBeNull();
+    expect(workspacePath("#titre", "")).toBeNull();
     expect(workspacePath("https://exemple.fr/x.png", "")).toBeNull();
     expect(workspacePath("javascript:alert(1)", "")).toBeNull();
     expect(imageType("a/B.PNG")).toBe("image/png");
     expect(imageType("a/b.html")).toBeNull();
+    expect(slug("Les  Échéances, 2027 !")).toBe("les--échéances-2027-");
   });
 });
 

@@ -106,6 +106,8 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   const markdown = !viewer && MARKDOWN.test(path) && content !== null;
   const showsMarkdown = markdown && preview;
   const shown = showsViewer || showsMarkdown;
+  const previewSource = useRef("");
+  if (showsMarkdown && content !== null) previewSource.current = content;
   const version = c.fileVersion(path);
 
   useEffect(() => {
@@ -212,9 +214,12 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
             onTimeout={() => setViewerFailed(true)}
           />
         )}
-        {showsMarkdown && (
-          <div class="editor-preview">
-            <Markdown source={content} path={path} shift={1} breaks={false} />
+        {markdown && (
+          // Mounted once, then hidden or shown, like a viewer: its images are
+          // not read again at each switch. It shows the text as it was when
+          // last shown, so typing in the source does not render it again.
+          <div class="editor-preview" tabIndex={-1} hidden={!showsMarkdown}>
+            <Markdown source={previewSource.current} path={path} shift={1} breaks={false} />
           </div>
         )}
         {binary && !withViewer && <p class="notice editor-note">Ce fichier n'est pas du texte. Téléchargez-le pour l'ouvrir.</p>}

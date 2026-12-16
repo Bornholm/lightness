@@ -46,13 +46,18 @@ export function safeHref(href: string): string | null {
 }
 
 /**
- * The file of the workspace a relative link or image names, read from the
- * folder base ("" for the root), or null when it names none: a scheme, an
- * absolute path, or a way out of the workspace.
+ * The file of the workspace a link or image names: relative, from the
+ * folder base ("" for the root), or absolute, from the root of the
+ * workspace. Null when it names none: a scheme, a host, an anchor, or a way
+ * out of the workspace.
  */
 export function workspacePath(url: string, base: string): string | null {
-  const trimmed = url.trim();
-  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#")) return null;
+  let trimmed = url.trim();
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith("//") || trimmed.startsWith("#")) return null;
+  if (trimmed.startsWith("/")) {
+    trimmed = trimmed.slice(1);
+    base = "";
+  }
   let raw = trimmed.replace(/[?#].*$/, "");
   try {
     raw = decodeURIComponent(raw);
@@ -80,6 +85,8 @@ const IMAGE_TYPES: Record<string, string> = {
   webp: "image/webp",
   avif: "image/avif",
   svg: "image/svg+xml",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
 };
 
 /** The type of an image file of the workspace, by its suffix, or null. */
@@ -92,4 +99,16 @@ export function imageType(path: string): string | null {
 export function folderOf(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash < 0 ? "" : path.slice(0, slash);
+}
+
+/**
+ * The anchor of a heading, as GitHub makes it: lower case, punctuation
+ * dropped, spaces as hyphens. A link #anchor reaches it.
+ */
+export function slug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
 }

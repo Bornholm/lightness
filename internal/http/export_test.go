@@ -23,6 +23,7 @@ func TestExport_Folder(t *testing.T) {
 		"design-systems/cadoles/img/logo.svg": "<svg/>",
 		"design-systems/autre.md":             "autre",
 		"MEMORY.md":                           "mémoire",
+		"données/a.csv":                       "a,b",
 	})
 
 	status, archive := alice.Raw(http.MethodGet, "/api/workspaces/"+ws+"/export.zip?path=design-systems/cadoles", nil)
@@ -53,6 +54,14 @@ func TestExport_Folder(t *testing.T) {
 
 	if len(names) != 2 || names[0] != "cadoles/DESIGN.md" || names[1] != "cadoles/img/logo.svg" {
 		t.Fatalf("archive = %v", names)
+	}
+
+	// A name beyond ASCII is kept, encoded as RFC 2231 says.
+	res := alice.Do(http.MethodGet, "/api/workspaces/"+ws+"/export.zip?path=donn%C3%A9es", "", nil)
+	res.Body.Close()
+
+	if got := res.Header.Get("Content-Disposition"); got != "attachment; filename*=utf-8''donn%C3%A9es.zip" {
+		t.Errorf("Content-Disposition = %q", got)
 	}
 
 	// A folder that is not there, a file, or a way out are refused.

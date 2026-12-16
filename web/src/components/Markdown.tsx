@@ -1,7 +1,7 @@
 import { createContext, Fragment, type ComponentChildren } from "preact";
 import { useContext, useEffect, useId, useMemo, useState } from "preact/hooks";
 import type { Definition, FootnoteDefinition, Nodes, Root, RootContent, TableRow } from "mdast";
-import { definitions, folderOf, imageType, parseMarkdown, safeHref, workspacePath } from "../lib/markdown";
+import { definitions, folderOf, imageType, parseMarkdown, safeHref, slug, workspacePath } from "../lib/markdown";
 
 /** What Markdown may reach of the workspace: its files, read and opened. */
 export interface MarkdownFiles {
@@ -11,6 +11,10 @@ export interface MarkdownFiles {
 
 export const MarkdownFilesContext = createContext<MarkdownFiles | null>(null);
 
+/**
+ * What a rendering gathers on its way: the notes referenced and the anchors
+ * of the headings. A new Scope for each rendering of a whole document.
+ */
 interface Scope {
   /** The folder relative links and images start from. */
   base: string;
@@ -20,6 +24,8 @@ interface Scope {
   footnotes: string[];
   /** How many times each note was referenced so far. */
   references: Map<string, number>;
+  /** The anchors of the headings so far, made unique as GitHub does. */
+  anchors: Map<string, number>;
   /** Makes the anchors of the footnotes unique in the page. */
   prefix: string;
   files: MarkdownFiles | null;
@@ -73,15 +79,23 @@ function image(url: string, alt: string, title: string | null | undefined, scope
 }
 
 function link(url: string, title: string | null | undefined, children: ComponentChildren, scope: Scope, key: number) {
-  const href = safeHref(url);
-  if (href) {
+  const trimmed = url.trim();
+  // A heading of the same document: its anchor carries the prefix.
+  if (trimmed.startsWith("#") && trimmed.length > 1) {
+    let fragment = trimmed.slice(1);
+    try {
+      fragment = decodeURIComponent(fragment);
+    } catch {
+      // Kept as written.
+    }
     return (
-      <a key={key} href={href} title={title ?? undefined} target={href.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">
+      <a key={key} href={`#${scope.prefix}${fragment.toLowerCase()}`} title={title ?? undefined}>
         {children}
       </a>
     );
   }
-  const path = workspacePath(url, scope.base);
+  // A file of the workspace opens in the explorer.
+  const path = workspacePath(trimmed, scope.base);
   if (path && scope.files) {
     const files = scope.files;
     return (
@@ -90,7 +104,22 @@ function link(url: string, title: string | null | undefined, children: Component
       </button>
     );
   }
+  const href = safeHref(trimmed);
+  if (href) {
+    return (
+      <a key={key} href={href} title={title ?? undefined} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  }
   return <span key={key}>{children}</span>;
+}
+
+/** The text of a node, without its marks. */
+function text(node: Nodes): string {
+  if ("value" in node && typeof node.value === "string") return node.value;
+  if ("children" in node) return (node.children as Nodes[]).map(text).join("");
+  return "";
 }
 
 function nodes(list: Nodes[], scope: Scope): ComponentChildren {
@@ -126,8 +155,12 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
       return <p key={key}>{nodes(node.children, scope)}</p>;
     case "heading": {
       const Tag = `h${Math.min(6, node.depth + scope.shift)}` as "h3";
+      const base = slug(text(node));
+      const seen = scope.anchors.get(base) ?? 0;
+      scope.anchors.set(base, seen + 1);
+      const anchor = seen === 0 ? base : `${base}-${seen}`;
       return (
-        <Tag key={key} class="md-h">
+        <Tag key={key} class="md-h" id={anchor ? `${scope.prefix}${anchor}` : undefined}>
           {nodes(node.children, scope)}
         </Tag>
       );
@@ -267,7 +300,7 @@ export function Markdown({ source, path, shift = 2, breaks = true }: { source: s
   const prefix = `md${useId().replace(/[^A-Za-z0-9_-]/g, "")}-`;
   // A front matter belongs to a file, not to a message.
   const tree = useMemo(() => parseMarkdown(source, { frontmatter: path !== undefined }), [source, path]);
-  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], references: new Map(), prefix, files };
+  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], references: new Map(), anchors: new Map(), prefix, files };
   const body = render(tree, scope, 0);
   return (
     // A message keeps its line breaks; a file reads as Markdown does.

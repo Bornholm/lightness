@@ -8,6 +8,8 @@ const GUIDE = [
   "",
   "# Guide",
   "",
+  "[Haut](#guide) et [la racine](/autre.md).",
+  "",
   "| Page | Contenu |",
   "|---|:-:|",
   "| 1 | Couverture |",
@@ -73,17 +75,28 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(source).toBeFocused();
 
   // A change made in the source is saved from the preview, Ctrl+S included.
-  await source.press("End");
+  await source.press("Control+End");
   await source.pressSequentially("\n\nAjout.");
   await editor.getByRole("button", { name: "Aperçu" }).click();
-  await expect(preview).toContainText("Ajout.");
+  await expect(preview.getByRole("paragraph").filter({ hasText: "Ajout." })).toBeVisible();
   await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toBeEnabled();
   await page.keyboard.press("Control+s");
   await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toHaveCount(0);
   await expect(saveStatus(page)).toHaveText(/Enregistré/);
 
-  // The image is read once, not at each change of the page.
+  // The image is read once, not at each change of the page nor at each
+  // switch to the source and back.
   const src = await image.getAttribute("src");
+  await editor.getByRole("button", { name: "Source" }).click();
+  await editor.getByRole("button", { name: "Aperçu" }).click();
+  expect(await image.getAttribute("src")).toBe(src);
+
+  // A link to a heading reaches its anchor; an absolute link starts from the
+  // root of the workspace.
+  const heading = preview.getByRole("heading", { name: "Guide" });
+  const anchor = await heading.getAttribute("id");
+  expect(await preview.getByRole("link", { name: "Haut" }).getAttribute("href")).toBe(`#${anchor}`);
+  await expect(preview.getByRole("button", { name: "la racine" })).toHaveAttribute("title", "Ouvrir autre.md");
 
   // A link to a file of the workspace opens it.
   await preview.getByRole("button", { name: "Autre page" }).click();
