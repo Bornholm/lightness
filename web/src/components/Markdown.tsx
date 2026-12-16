@@ -13,8 +13,8 @@ export interface MarkdownFiles {
   cachedImage: (path: string, version: string) => string | undefined;
   /** Opens a file, at the heading a fragment names if any. */
   open: (path: string, fragment?: string) => void;
-  /** Whether a path of the workspace is a file, a folder, or nothing. */
-  kind: (path: string) => "file" | "dir" | null;
+  /** The files and folders of the workspace, by path. */
+  kinds: () => Map<string, "file" | "dir">;
 }
 
 /** The id of a heading, below the prefix of a rendering: apart from the notes. */
@@ -46,6 +46,8 @@ interface Scope {
   /** Makes the anchors of the footnotes unique in the page. */
   prefix: string;
   files: MarkdownFiles | null;
+  /** The kinds of the workspace paths, listed once per rendering. */
+  kinds?: Map<string, "file" | "dir">;
 }
 
 /**
@@ -74,7 +76,8 @@ function WorkspaceImage({ path, version, alt, title, files }: { path: string; ve
     };
   }, [path, version, files]);
 
-  if (failed) return <span class="md-missing">{alt || path}</span>;
+  // A newer version that could not be read leaves the one shown.
+  if (failed && !url) return <span class="md-missing">{alt || path}</span>;
   if (!url) return <span class="md-missing">{alt || path}</span>;
   return <img class="md-img" src={url} alt={alt} title={title ?? undefined} />;
 }
@@ -118,9 +121,11 @@ function link(url: string, title: string | null | undefined, children: Component
   if (path && scope.files) {
     const files = scope.files;
     // Only a file opens: a folder or a missing path stays text.
-    if (files.kind(path) !== "file") {
+    scope.kinds ??= files.kinds();
+    const kind = scope.kinds.get(path) ?? null;
+    if (kind !== "file") {
       return (
-        <span key={key} class="md-missing" title={files.kind(path) === "dir" ? `Dossier ${path}` : `${path} n'existe pas`}>
+        <span key={key} class="md-missing" title={kind === "dir" ? `Dossier ${path}` : `${path} n'existe pas`}>
           {children}
         </span>
       );

@@ -231,10 +231,7 @@ export function App() {
       image: (path: string, version: string) => images.get(path, version),
       cachedImage: (path: string, version: string) => images.cached(path, version),
       open: (path: string, fragment?: string) => openFromMarkdown.current(path, fragment),
-      kind: (path: string) => {
-        const row = c.files().find((f) => f.path === path);
-        return row ? (row.dir ? ("dir" as const) : ("file" as const)) : null;
-      },
+      kinds: () => new Map(c.files().map((f) => [f.path, f.dir ? ("dir" as const) : ("file" as const)])),
     }),
     [c, images],
   );

@@ -68,6 +68,18 @@ describe("ImageCache", () => {
     expect(revoked).not.toContain(c);
   });
 
+  it("keeps the version read when a newer read fails while an older one is under way", async () => {
+    const fail = new Set<string>();
+    const { images, revoked } = cache(fail);
+    const first = await images.get("a.png", "v1");
+    const v2 = images.get("a.png", "v2");
+    fail.add("a.png");
+    const v3 = images.get("a.png", "v3");
+    await Promise.allSettled([v2, v3]);
+    expect(images.cached("a.png", "v1")).toBe(first);
+    expect(revoked).not.toContain(first);
+  });
+
   it("tries again after a failed read", async () => {
     const fail = new Set(["a.png"]);
     const { images, reads } = cache(fail);
