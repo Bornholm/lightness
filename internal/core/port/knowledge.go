@@ -80,6 +80,8 @@ type KnowledgeStore interface {
 	ListKnowledgeBases(ctx context.Context, ownerID string) ([]model.KnowledgeBase, error)
 	// GetKnowledgeBase returns a base whatever its state and owner. The
 	// service decides what the caller may see.
+	// ListAllKnowledgeBases returns every active base, personal or not.
+	ListAllKnowledgeBases(ctx context.Context) ([]model.KnowledgeBase, error)
 	GetKnowledgeBase(ctx context.Context, id string) (*model.KnowledgeBase, error)
 	// CreateKnowledgeBase inserts a base. For a personal base, it returns
 	// ErrLimitReached when the owner already holds limit active bases.
@@ -116,6 +118,11 @@ type KnowledgeStore interface {
 	// ClaimDueKnowledgeSource takes the next source due to read its
 	// workspace, clearing its due time, or returns ErrNotFound.
 	ClaimDueKnowledgeSource(ctx context.Context, now time.Time) (*model.KnowledgeSource, error)
+	// ResetKnowledgeBase points an active base at a new, empty collection
+	// and queues the indexing of every document again, in the version it
+	// had indexed or was waiting to index. Its workspace sources read their
+	// workspace again.
+	ResetKnowledgeBase(ctx context.Context, baseID, collectionID string, now time.Time) error
 	// ListSourceDocuments returns the documents of a source.
 	ListSourceDocuments(ctx context.Context, sourceID string) ([]model.KnowledgeDocument, error)
 

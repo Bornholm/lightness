@@ -318,3 +318,51 @@ func TestK05_SourceSuspended(t *testing.T) {
 		t.Fatalf("a source reached through another base: %v", err)
 	}
 }
+
+// After the loss of the index, or a restore, Rebuild indexes every document
+// again in a new, empty engine.
+func TestKnowledgeRebuild(t *testing.T) {
+	f := newSources(t)
+	ctx := context.Background()
+
+	f.publish(map[string]string{"a.md": "# A\n\nle mot zanzibar\n"})
+
+	if _, err := f.knowledge.AddWorkspaceSource(ctx, f.rights, f.base, f.space.ID, "", ""); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.drain()
+
+	dir := t.TempDir()
+
+	fresh, err := knowledge.Open(ctx, knowledge.Config{Dir: dir})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+
+	f.engine, f.knowledge.Engine = fresh, fresh
+
+	count, err := f.knowledge.Rebuild(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("rebuild: %d, %+v", count, err)
+	}
+
+	base, err := f.store.GetKnowledgeBase(ctx, f.base.ID)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.base = base
+
+	if f.found("zanzibar") != 0 {
+		t.Fatal("the new engine is not empty")
+	}
+
+	f.drain()
+
+	if f.found("zanzibar") != 1 {
+		t.Fatal("the rebuild did not index the document again")
+	}
+	if got := f.paths()["a.md"]; got.Status != model.KnowledgeDocumentReady {
+		t.Fatalf("document = %+v", got)
+	}
+}

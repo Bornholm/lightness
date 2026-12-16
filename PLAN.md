@@ -595,7 +595,27 @@ Un administrateur ou un utilisateur crée des bases de connaissances, à partir 
 | K-07 Sauvegarde | Archive sans index. Restauration puis reconstruction : mêmes résultats de recherche |
 | K-08 Données | Un document qui contient des instructions revient balisé comme donnée. Une lecture trop grande est tronquée avec une note |
 
-#### Décisions à confirmer
+#### Livré
+
+Les étapes 1 à 6 sont livrées, sauf `verify`, qui ne contrôle pas encore les fichiers déposés dans les bases.
+
+- Code : `internal/adapter/knowledge` (moteur amoxtli en plein texte, convertisseurs texte et PDF), `internal/core/model/knowledge.go`, `internal/core/service/knowledge.go`, `knowledge_sources.go` et `knowledge_tools.go`, `internal/adapter/gorm/knowledge.go`, `internal/http/knowledge.go`, `internal/http/view/knowledge.templ`, `internal/http/assets/knowledge.js`, commande `lightness knowledge rebuild`. Documentation : `docs/knowledge.md`.
+- Tables `knowledge_bases`, `knowledge_sources`, `knowledge_documents`, `knowledge_tasks`, colonne `knowledge_bases` des workspaces (version de schéma des sauvegardes 6). L'archive porte les fichiers déposés sous `knowledge/<base>/<empreinte>`.
+- Écarts : une base de l'administrateur peut aussi suivre un workspace de l'administrateur qui l'ajoute ; la source garde ce propriétaire et lit avec ses droits. Le dépôt passe par `PUT /api/knowledge/bases/{id}/files`, envoyé fichier par fichier par un script, car les formulaires des pages sont bornés à 9 Mio. Un outil serveur du noyau qui n'est plus proposé au workspace n'est plus appelable, y compris `load_skill`.
+- Le magasin d'amoxtli importe `ncruces/go-sqlite3/embed`, qui écrit un avertissement sans conséquence au démarrage. L'index vectoriel d'amoxtli (`sqlitevec`) ne compile pas avec la version de `ncruces/go-sqlite3` de lightness : la V1 s'en passe.
+
+| Critère | Test |
+|---|---|
+| K-01 Base de l'administrateur | `TestK01_AdministeredBase`, `TestKnowledge_DepositAndIndex`, `TestEngine_PDF` |
+| K-02 Base personnelle | `TestK02_PersonalBase`, `TestKnowledge_PersonalBases`, `TestEvaluate_PersonalKnowledgeNeedsItsName` ; navigateur : `knowledge.spec.ts` |
+| K-03 Workspace comme source | `TestK03_WorkspaceSource`, `TestK03_FollowAWorkspace` |
+| K-04 Filtre avant classement | `TestK04_AgentSearchesAttachedBases`, `TestEngine_SearchIsBoundToTheCollections` |
+| K-05 Droit retiré | `TestK05_SourceSuspended`, `TestK04_AgentSearchesAttachedBases` (appel refusé après retrait) |
+| K-06 Reprise | `TestKnowledge_InterruptedIndexingRunsAgain` |
+| K-07 Sauvegarde | `TestExportRestore_KnowledgeDeposits`, `TestKnowledgeRebuild` |
+| K-08 Données | `TestK04_AgentSearchesAttachedBases` (balise non refermable, lecture tronquée) |
+
+#### Décisions prises
 
 1. Une base personnelle reste privée en V1, sans partage avec d'autres utilisateurs.
 2. Un workspace ne sert de source qu'à une base de son propriétaire.
@@ -603,6 +623,8 @@ Un administrateur ou un utilisateur crée des bases de connaissances, à partir 
 4. Les originaux d'une base de l'administrateur vont dans un emplacement de l'instance qu'il choisit. Ceux d'une base personnelle vont dans un emplacement personnel de l'utilisateur. Sans emplacement personnel, la base n'accepte que des sources workspace.
 5. Limites : 10 bases par utilisateur, 5 000 documents par base, 50 Mio par fichier déposé.
 6. Les outils de la base ne sont pas dans le shell en V1.
+
+Confirmées le 16 décembre 2026.
 
 ## 5. Couverture des critères d'acceptation
 

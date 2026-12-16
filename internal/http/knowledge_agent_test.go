@@ -159,6 +159,50 @@ func TestK04_AgentSearchesAttachedBases(t *testing.T) {
 		t.Fatalf("turn: %s", last.Raw)
 	}
 
+	// K-08: a reading past 32 KiB is cut, with a note.
+	big := "# Gros\n\n" + strings.Repeat("ornithorynque quetzal ", 3000) + "\n"
+	if status, body := deposit(t, admin, procedures.ID, "gros.md", big); status != http.StatusOK {
+		t.Fatalf("deposit: %d %s", status, body)
+	}
+	drain()
+
+	a.llm.Script(
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("s3", "knowledge_search", `{"query":"ornithorynque"}`)}},
+		testkit.Reply{Content: "Je lis."},
+	)
+
+	turn = a.start("Cherche le gros document.")
+	a.step(turn)
+
+	var found outcomeOut
+	a.client.JSON(http.MethodPost, "/api/workspaces/"+a.ws+"/turns/"+turn+"/tool-calls/s3/invoke", nil, &found)
+
+	_, after, _ = strings.Cut(found.Message.Content, `section="`)
+	bigSection, _, _ := strings.Cut(after, `"`)
+
+	if last := a.step(turn); last.Turn.Status != "done" {
+		t.Fatalf("turn: %s", last.Raw)
+	}
+
+	a.llm.Script(
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("r3", "knowledge_read", `{"sections":["`+bigSection+`"]}`)}},
+		testkit.Reply{Content: "Voilà."},
+	)
+
+	turn = a.start("Lis-le.")
+	a.step(turn)
+
+	var cut outcomeOut
+	a.client.JSON(http.MethodPost, "/api/workspaces/"+a.ws+"/turns/"+turn+"/tool-calls/r3/invoke", nil, &cut)
+
+	if content := cut.Message.Content; len(content) > 33<<10 || !strings.Contains(content, "[truncated]") || !strings.Contains(content, "stopped at 32 KiB") {
+		t.Fatalf("a long reading: %d bytes, %q", len(content), content[len(content)-min(len(content), 300):])
+	}
+
+	if last := a.step(turn); last.Turn.Status != "done" {
+		t.Fatalf("turn: %s", last.Raw)
+	}
+
 	// The base leaves the policy: the tools go away, and a call the model
 	// makes anyway is refused.
 	document.Knowledge = model.ListRule{}

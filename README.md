@@ -57,4 +57,5 @@ The `admin` role also allows only what its policy publishes. To create workspace
 - [Writing a web extension](sdk/extension/README.md).
 - [Server plugins](docs/plugins.md): deploying a plugin and writing one with `sdk/plugin`.
 - [Remote MCP servers](docs/mcp.md): declaring a server, approving its tools, authentication, the network guard, tools in the shell.
+- [Knowledge bases](docs/knowledge.md): administered and personal bases, deposited files, workspaces as sources, the tools of the agent, backups.
 - [Development](docs/development.md): build requirements, the development server, tests, releases.

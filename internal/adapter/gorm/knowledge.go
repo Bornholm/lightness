@@ -23,6 +23,14 @@ func (s *Store) ListKnowledgeBases(ctx context.Context, ownerID string) ([]model
 	return bases, translate(err)
 }
 
+func (s *Store) ListAllKnowledgeBases(ctx context.Context) ([]model.KnowledgeBase, error) {
+	var bases []model.KnowledgeBase
+
+	err := s.db.WithContext(ctx).Where("status = ?", model.KnowledgeBaseActive).Order("id").Find(&bases).Error
+
+	return bases, translate(err)
+}
+
 func (s *Store) GetKnowledgeBase(ctx context.Context, id string) (*model.KnowledgeBase, error) {
 	var base model.KnowledgeBase
 	if err := s.db.WithContext(ctx).First(&base, "id = ?", id).Error; err != nil {
@@ -517,4 +525,58 @@ func (s *Store) ListSourceDocuments(ctx context.Context, sourceID string) ([]mod
 	err := s.db.WithContext(ctx).Where("source_id = ?", sourceID).Order("path").Find(&documents).Error
 
 	return documents, translate(err)
+}
+
+func (s *Store) ResetKnowledgeBase(ctx context.Context, baseID, collectionID string, now time.Time) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.KnowledgeBase{}).Where("id = ? AND status = ?", baseID, model.KnowledgeBaseActive).
+			Updates(map[string]any{"collection_id": collectionID, "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return port.ErrNotFound
+		}
+
+		if err := tx.Where("base_id = ? AND kind = ?", baseID, model.KnowledgeTaskIndex).Delete(&model.KnowledgeTask{}).Error; err != nil {
+			return err
+		}
+
+		var documents []model.KnowledgeDocument
+		if err := tx.Where("base_id = ?", baseID).Find(&documents).Error; err != nil {
+			return err
+		}
+
+		for _, document := range documents {
+			sha, size := document.PendingSHA256, document.PendingSize
+			if sha == "" {
+				sha, size = document.SHA256, document.Size
+			}
+
+			if sha == "" {
+				// A version that failed: it fails again on the next
+				// deposit, not here.
+				continue
+			}
+
+			if err := tx.Model(&model.KnowledgeDocument{}).Where("id = ?", document.ID).Updates(map[string]any{
+				"sha256": "", "size": 0, "pending_sha256": sha, "pending_size": size,
+				"status": model.KnowledgeDocumentPending, "failed_sha256": "", "error": "", "updated_at": now,
+			}).Error; err != nil {
+				return err
+			}
+
+			if err := tx.Create(&model.KnowledgeTask{
+				ID: uuid.NewString(), Kind: model.KnowledgeTaskIndex, BaseID: baseID, DocumentID: document.ID,
+				SHA256: sha, RunAfter: now, CreatedAt: now,
+			}).Error; err != nil {
+				return err
+			}
+		}
+
+		return tx.Model(&model.KnowledgeSource{}).Where("base_id = ? AND kind = ?", baseID, model.KnowledgeSourceWorkspace).
+			Update("sync_after", now).Error
+	})
+
+	return translate(err)
 }

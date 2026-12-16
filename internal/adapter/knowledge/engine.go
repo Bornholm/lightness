@@ -53,6 +53,24 @@ type Engine struct {
 	extensions map[string]bool
 }
 
+// The files of the engine in its directory.
+const (
+	storeFile = "data.sqlite"
+	indexDir  = "index.bleve"
+)
+
+// Reset removes the files of the engine from its directory, and nothing
+// else: the directory may hold other things. The engine must be closed.
+func Reset(dir string) error {
+	for _, name := range []string{storeFile, storeFile + "-wal", storeFile + "-shm", storeFile + "-journal", indexDir} {
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+
+	return nil
+}
+
 // Open opens the engine over cfg.Dir, creating it when needed.
 func Open(ctx context.Context, cfg Config) (_ *Engine, err error) {
 	if cfg.Dir == "" {
@@ -71,13 +89,13 @@ func Open(ctx context.Context, cfg Config) (_ *Engine, err error) {
 		return nil, errors.WithStack(err)
 	}
 
-	store, err := gormStore.NewSQLiteStore(filepath.Join(cfg.Dir, "data.sqlite"))
+	store, err := gormStore.NewSQLiteStore(filepath.Join(cfg.Dir, storeFile))
 	if err != nil {
 		return nil, errors.Wrap(err, "open the document store")
 	}
 	e.closers = append(e.closers, store)
 
-	fulltext, err := bleveIndex.OpenOrCreate(ctx, filepath.Join(cfg.Dir, "index.bleve"))
+	fulltext, err := bleveIndex.OpenOrCreate(ctx, filepath.Join(cfg.Dir, indexDir))
 	if err != nil {
 		return nil, errors.Wrap(err, "open the full-text index")
 	}

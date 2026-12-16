@@ -12,7 +12,13 @@
 //   - objects/<workspace>/<sha256>: each object the current revision of an
 //     active workspace references, once per workspace and digest, and the
 //     pictures the tool results of its conversation show, when their
-//     object is still there.
+//     object is still there;
+//   - knowledge/<base>/<sha256>: each file deposited in an active knowledge
+//     base, in its indexed version and in the one waiting for indexing.
+//
+// The index of the knowledge bases is not in the archive: it follows from
+// the deposited files and the workspaces, and lightness knowledge rebuild
+// writes it again after a restore.
 //
 // Objects of staging areas, of older revisions and of workspaces that are
 // not active are left out: the database keeps their rows, but nothing
@@ -50,6 +56,7 @@ const (
 	headerName   = "header.json"
 	tablesDir    = "tables"
 	objectsDir   = "objects"
+	knowledgeDir = "knowledge"
 	batchSize    = 500
 	modeEntry    = 0o600
 	maxLineBytes = 64 << 20
@@ -74,6 +81,16 @@ func stagingKey(workspaceID, sha string) string {
 	return "ws/" + workspaceID + "/staging/" + sha
 }
 
+// The key layout of the deposited files mirrors the one of
+// service.Knowledge.
+func knowledgeObjectKey(baseID, sha string) string {
+	return "kb/" + baseID + "/objects/" + sha
+}
+
+func knowledgeStagingKey(baseID, sha string) string {
+	return "kb/" + baseID + "/staging/" + sha
+}
+
 func revisionKey(workspaceID string, number int) string {
 	return fmt.Sprintf("ws/%s/revisions/%d.json", workspaceID, number)
 }
@@ -91,6 +108,11 @@ type references struct {
 	// images are the pictures the messages of each workspace show: the
 	// model is sent them by their digest, whatever the current revision.
 	images map[string]map[string]object
+	// bases are the active knowledge bases, uploads the sources of their
+	// deposited files, documents every document of a base.
+	bases     map[string]model.KnowledgeBase
+	uploads   map[string]bool
+	documents []model.KnowledgeDocument
 }
 
 func newReferences() *references {
@@ -101,6 +123,8 @@ func newReferences() *references {
 		seen:       map[string]bool{},
 		pending:    map[string]map[int]model.Manifest{},
 		images:     map[string]map[string]object{},
+		bases:      map[string]model.KnowledgeBase{},
+		uploads:    map[string]bool{},
 	}
 }
 
@@ -129,6 +153,16 @@ func (r *references) add(row any) {
 
 			r.images[row.WorkspaceID][image.SHA256] = object{sha: image.SHA256, size: image.Size, path: image.Path, optional: true}
 		}
+	case *model.KnowledgeBase:
+		if row.Status == model.KnowledgeBaseActive {
+			r.bases[row.ID] = *row
+		}
+	case *model.KnowledgeSource:
+		if row.Kind == model.KnowledgeSourceUpload {
+			r.uploads[row.ID] = true
+		}
+	case *model.KnowledgeDocument:
+		r.documents = append(r.documents, *row)
 	case *model.Revision:
 		if !r.seen[row.WorkspaceID] {
 			if r.pending[row.WorkspaceID] == nil {
@@ -163,10 +197,12 @@ func (r *references) personal(workspace model.Workspace) bool {
 	return ok && location.Personal()
 }
 
-// Skipped is a workspace whose files are not in the archive, because they
-// are on the personal storage location of its owner.
+// Skipped is a workspace, or a knowledge base, whose files are not in the
+// archive, because they are on the personal storage location of its owner.
 type Skipped struct {
 	WorkspaceID string
+	// BaseID is set, and WorkspaceID empty, for a knowledge base.
+	BaseID      string
 	StorageID   string
 	StorageName string
 }
@@ -216,6 +252,57 @@ func (r *references) objects(workspace model.Workspace) ([]object, error) {
 	return objects, nil
 }
 
+// personalBase tells whether the deposited files of a base are on the
+// storage service of its owner, which the archive leaves them on.
+func (r *references) personalBase(base model.KnowledgeBase) bool {
+	location, ok := r.locations[base.StorageID]
+
+	return ok && location.Personal()
+}
+
+// knowledgeObjects returns the distinct deposited files of an active base,
+// sorted by digest: the indexed version of each document and the one
+// waiting for indexing.
+func (r *references) knowledgeObjects(base model.KnowledgeBase) []object {
+	if base.StorageID == "" || r.personalBase(base) {
+		return nil
+	}
+
+	byDigest := map[string]object{}
+
+	for _, document := range r.documents {
+		if document.BaseID != base.ID || !r.uploads[document.SourceID] {
+			continue
+		}
+
+		for _, version := range []object{{sha: document.SHA256, size: document.Size}, {sha: document.PendingSHA256, size: document.PendingSize}} {
+			if _, ok := byDigest[version.sha]; version.sha != "" && !ok {
+				version.path = document.Path
+				byDigest[version.sha] = version
+			}
+		}
+	}
+
+	objects := make([]object, 0, len(byDigest))
+	for _, o := range byDigest {
+		objects = append(objects, o)
+	}
+	sort.Slice(objects, func(i, j int) bool { return objects[i].sha < objects[j].sha })
+
+	return objects
+}
+
+// sortedBases returns the active knowledge bases in a stable order.
+func (r *references) sortedBases() []model.KnowledgeBase {
+	bases := make([]model.KnowledgeBase, 0, len(r.bases))
+	for _, base := range r.bases {
+		bases = append(bases, base)
+	}
+	sort.Slice(bases, func(i, j int) bool { return bases[i].ID < bases[j].ID })
+
+	return bases
+}
+
 // sortedWorkspaces returns the active workspaces in a stable order.
 func (r *references) sortedWorkspaces() []model.Workspace {
 	workspaces := make([]model.Workspace, 0, len(r.workspaces))
@@ -235,26 +322,36 @@ type connectors struct {
 }
 
 func (c *connectors) get(ctx context.Context, workspace model.Workspace) (port.Connector, error) {
-	location, ok := c.refs.locations[workspace.StorageID]
+	return c.location(ctx, "workspace "+workspace.ID, workspace.StorageID, workspace.OwnerID)
+}
+
+func (c *connectors) base(ctx context.Context, base model.KnowledgeBase) (port.Connector, error) {
+	return c.location(ctx, "knowledge base "+base.ID, base.StorageID, base.OwnerID)
+}
+
+// location opens a storage location for what owner keeps there, named by
+// what in the errors.
+func (c *connectors) location(ctx context.Context, what, storageID, owner string) (port.Connector, error) {
+	location, ok := c.refs.locations[storageID]
 	if !ok {
-		return nil, errors.Errorf("workspace %s: storage location %s is missing from the database", workspace.ID, workspace.StorageID)
+		return nil, errors.Errorf("%s: storage location %s is missing from the database", what, storageID)
 	}
 
-	// A personal location serves the workspaces of its owner only.
-	if location.Personal() && location.OwnerID != workspace.OwnerID {
-		return nil, errors.Errorf("workspace %s: storage location %s belongs to another user", workspace.ID, workspace.StorageID)
+	// A personal location serves its owner only.
+	if location.Personal() && location.OwnerID != owner {
+		return nil, errors.Errorf("%s: storage location %s belongs to another user", what, storageID)
 	}
 
-	if connector, ok := c.open[workspace.StorageID]; ok {
+	if connector, ok := c.open[storageID]; ok {
 		return connector, nil
 	}
 
 	connector, err := c.factory.Open(ctx, &location)
 	if err != nil {
-		return nil, errors.Wrapf(err, "workspace %s: open storage location %q", workspace.ID, location.Name)
+		return nil, errors.Wrapf(err, "%s: open storage location %q", what, location.Name)
 	}
 
-	c.open[workspace.StorageID] = connector
+	c.open[storageID] = connector
 
 	return connector, nil
 }
@@ -354,8 +451,32 @@ func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorF
 				}
 			}
 
-			if err := exportObject(ctx, tw, connector, workspace.ID, o, now); err != nil {
+			if err := exportObject(ctx, tw, connector, objectKey(workspace.ID, o.sha), path.Join(objectsDir, workspace.ID, o.sha), o, now); err != nil {
 				return nil, errors.Wrapf(err, "workspace %s: file %q (object %s)", workspace.ID, o.path, o.sha)
+			}
+		}
+	}
+
+	for _, base := range refs.sortedBases() {
+		if base.StorageID != "" && refs.personalBase(base) {
+			skipped = append(skipped, Skipped{BaseID: base.ID, StorageID: base.StorageID, StorageName: refs.locations[base.StorageID].Name})
+
+			continue
+		}
+
+		objects := refs.knowledgeObjects(base)
+		if len(objects) == 0 {
+			continue
+		}
+
+		connector, err := conns.base(ctx, base)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, o := range objects {
+			if err := exportObject(ctx, tw, connector, knowledgeObjectKey(base.ID, o.sha), path.Join(knowledgeDir, base.ID, o.sha), o, now); err != nil {
+				return nil, errors.Wrapf(err, "knowledge base %s: file %q (object %s)", base.ID, o.path, o.sha)
 			}
 		}
 	}
@@ -383,15 +504,15 @@ func writeEntry(tw *tar.Writer, name string, content []byte, at time.Time) error
 // exportObject streams one object into the archive, checking its size and
 // digest on the way. The size comes from the manifest, since the tar header
 // precedes the content.
-func exportObject(ctx context.Context, tw *tar.Writer, connector port.Connector, workspaceID string, o object, at time.Time) error {
-	reader, err := connector.Read(ctx, objectKey(workspaceID, o.sha))
+func exportObject(ctx context.Context, tw *tar.Writer, connector port.Connector, key, name string, o object, at time.Time) error {
+	reader, err := connector.Read(ctx, key)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	defer reader.Close()
 
 	err = tw.WriteHeader(&tar.Header{
-		Typeflag: tar.TypeReg, Name: path.Join(objectsDir, workspaceID, o.sha), Size: o.size, Mode: modeEntry, ModTime: at,
+		Typeflag: tar.TypeReg, Name: name, Size: o.size, Mode: modeEntry, ModTime: at,
 	})
 	if err != nil {
 		return errors.WithStack(err)

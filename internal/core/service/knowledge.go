@@ -746,3 +746,31 @@ func (k *Knowledge) purge(ctx context.Context, task *model.KnowledgeTask) error 
 
 	return errors.WithStack(k.Store.RemoveKnowledgeBase(ctx, task.BaseID))
 }
+
+// Rebuild points every active base at a new collection of the engine and
+// queues the indexing of all their documents again. It is for an empty
+// engine, after a restore or the loss of the index: the workers index the
+// documents once the server runs.
+func (k *Knowledge) Rebuild(ctx context.Context) (int, error) {
+	if !k.Available() {
+		return 0, errors.WithStack(ErrKnowledgeUnavailable)
+	}
+
+	bases, err := k.Store.ListAllKnowledgeBases(ctx)
+	if err != nil {
+		return 0, errors.WithStack(err)
+	}
+
+	for _, base := range bases {
+		collection, err := k.Engine.CreateCollection(ctx, base.Name)
+		if err != nil {
+			return 0, errors.WithStack(err)
+		}
+
+		if err := k.Store.ResetKnowledgeBase(ctx, base.ID, collection, k.now()); err != nil {
+			return 0, errors.WithStack(err)
+		}
+	}
+
+	return len(bases), nil
+}
