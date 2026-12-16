@@ -66,10 +66,24 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(image).toBeVisible();
   expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(40);
 
-  // The source is one click away, and comes back as it was.
+  // The source is one click away, with the focus, and comes back as it was.
   await editor.getByRole("button", { name: "Source" }).click();
-  await expect(editor.getByRole("textbox", { name: "Contenu de docs/guide.md" })).toHaveValue(GUIDE);
+  const source = editor.getByRole("textbox", { name: "Contenu de docs/guide.md" });
+  await expect(source).toHaveValue(GUIDE);
+  await expect(source).toBeFocused();
+
+  // A change made in the source is saved from the preview, Ctrl+S included.
+  await source.press("End");
+  await source.pressSequentially("\n\nAjout.");
   await editor.getByRole("button", { name: "Aperçu" }).click();
+  await expect(preview).toContainText("Ajout.");
+  await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toBeEnabled();
+  await page.keyboard.press("Control+s");
+  await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toHaveCount(0);
+  await expect(saveStatus(page)).toHaveText(/Enregistré/);
+
+  // The image is read once, not at each change of the page.
+  const src = await image.getAttribute("src");
 
   // A link to a file of the workspace opens it.
   await preview.getByRole("button", { name: "Autre page" }).click();
@@ -80,6 +94,8 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   const answer = page.locator(".msg-assistant").last();
   await expect(answer.getByRole("table").getByRole("cell", { name: "Colophon" })).toBeVisible();
   await expect(answer.getByRole("img", { name: "Carré" })).toHaveCount(0);
+  await fileRow(page, "docs/guide.md").click();
+  expect(await image.getAttribute("src")).toBe(src);
 
   expect(errors).toEqual([]);
 });

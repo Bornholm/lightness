@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useController, useMediaQuery } from "../app/hooks";
 import { resolvePanels } from "../lib/extensions";
 import { Composer, Messages } from "./Chat";
@@ -218,6 +218,13 @@ export function App() {
     setActive((path) => (path && !known.has(path) ? null : path));
   }, [paths]);
 
+  // Markdown, in the messages and the files, shows the images of the
+  // workspace and opens the files it links to. One value for the life of
+  // the page: a new one would read every image again at each change of the
+  // controller. open goes through a ref to the latest render.
+  const openFromMarkdown = useRef((_path: string) => {});
+  const markdownFiles = useMemo(() => ({ read: (path: string) => c.readBytes(path), open: (path: string) => openFromMarkdown.current(path) }), [c]);
+
   if (c.phase === "loading") {
     return (
       <div class="ws-loading" role="status" aria-live="polite">
@@ -241,6 +248,10 @@ export function App() {
   const openFile = (path: string) => {
     setOpen((list) => (list.includes(path) ? list : [...list, path]));
     setActive(path);
+  };
+  openFromMarkdown.current = (path: string) => {
+    openFile(path);
+    if (narrow) setView("files");
   };
   const closeFile = (path: string) => {
     const rest = open.filter((p) => p !== path);
@@ -300,16 +311,6 @@ export function App() {
     chat: !narrow && !hide.editor && !hide.chat,
   };
   const panel = (id: View) => (narrow ? { id: `panel-${id}`, role: "tabpanel" as const, "aria-labelledby": `tab-${id}` } : { id: `panel-${id}` });
-
-  // Markdown, in the messages and the files, shows the images of the
-  // workspace and opens the files it links to.
-  const markdownFiles = {
-    read: (path: string) => c.readBytes(path),
-    open: (path: string) => {
-      openFile(path);
-      if (narrow) setView("files");
-    },
-  };
 
   return (
     <MarkdownFilesContext.Provider value={markdownFiles}>

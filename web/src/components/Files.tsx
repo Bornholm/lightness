@@ -129,7 +129,7 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
   // effect could take the focus from wherever the user went meanwhile.
   useLayoutEffect(() => {
     if (content !== null && !shown) area.current?.focus();
-  }, [content === null]);
+  }, [content === null, shown]);
 
   useEffect(() => onDirty(path, dirty), [dirty]);
 
@@ -163,7 +163,14 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
 
   return (
     <section class="editor" aria-label={`Édition de ${path}`} hidden={hidden}>
-      <form class="editor-form" onSubmit={save}>
+      <form
+        class="editor-form"
+        onSubmit={save}
+        onKeyDown={(e) => {
+          // From the text or from the preview.
+          if ((e.ctrlKey || e.metaKey) && e.key === "s") void save(e);
+        }}
+      >
         <div class="editor-bar">
           <span class="crumbs">
             {parts.map((part, i) => (
@@ -186,7 +193,8 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
               </button>
             </span>
           )}
-          {content !== null && !shown && (
+          {/* Changes made in the source can be saved from the preview too. */}
+          {content !== null && (!shown || dirty) && (
             <button class="btn primary small" type="submit" disabled={!dirty || !c.writer}>
               Enregistrer
             </button>
@@ -223,9 +231,6 @@ function Editor({ path, hidden, narrow, onDirty }: { path: string; hidden: boole
               readOnly={!c.writer}
               hidden={shown}
               onInput={(e) => change((e.target as HTMLTextAreaElement).value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === "s") void save(e);
-              }}
             />
             {narrow && c.writer && !shown && (
               <div class="key-row" role="group" aria-label="Insérer un caractère">
