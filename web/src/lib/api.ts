@@ -323,6 +323,12 @@ export class Api {
     return this.#json("POST", `${this.base}/lease`, { holder, takeover });
   }
 
+  /** A zip of a folder, as the last saved revision holds it. */
+  async exportFolder(path: string): Promise<Uint8Array> {
+    const response = await this.#send("GET", `${this.base}/export.zip?path=${encodeURIComponent(path)}`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
   async putBlob(sha: string, bytes: Uint8Array, onProgress?: UploadProgress): Promise<void> {
     // The address is the digest of the content: sending it twice is harmless.
     await this.#send("PUT", `${this.base}/blobs/${sha}`, bytes, undefined, true, undefined, onProgress);

@@ -57,5 +57,16 @@ test("folders start folded, hidden files are shown on demand, and the explorer r
   expect(archive.includes(Buffer.from("docs/sub/a.md"))).toBe(true);
   expect(archive.includes(Buffer.from("LISEZMOI.md"))).toBe(false);
 
+  // A refusal of the server shows, rather than being saved as a zip.
+  await page.route("**/export.zip?path=*", (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "not_found", message: "Dossier introuvable." } }) }),
+  );
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.getByRole("button", { name: "Actions sur docs", exact: true }).click();
+  await page.locator("#menu-docs").getByRole("button", { name: "Télécharger" }).click();
+  await expect(page.locator(".side-note")).toHaveText("Dossier introuvable.");
+  expect(downloads).toBe(0);
+
   expect(errors).toEqual([]);
 });

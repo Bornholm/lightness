@@ -16,11 +16,12 @@ const GUIDE = [
   "- [x] fait",
   "- [ ] à faire",
   "",
-  "~~ancien~~ et <b>pas du HTML</b>, une note[^1].",
+  "~~ancien~~ et <b>pas du HTML</b>, une note[^1], la même[^1].",
   "",
   "![Carré](img/carre.svg) [Autre page](../autre.md)",
   "",
-  "[^1]: La note.",
+  "[^1]: La note, et la suivante[^2].",
+  "[^2]: La note de la note.",
 ].join("\n");
 
 // Markdown, in the explorer and in the chat: the tables and the rest of
@@ -55,7 +56,10 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(preview.locator("del")).toHaveText("ancien");
   await expect(preview).toContainText("<b>pas du HTML</b>");
   await expect(preview.locator("b")).toHaveCount(0);
-  await expect(preview.getByRole("region", { name: "Notes" })).toContainText("La note.");
+  const notes = preview.getByRole("region", { name: "Notes" });
+  await expect(notes.getByRole("listitem")).toHaveText([/La note, et la suivante/, /La note de la note/]);
+  const anchors = await preview.locator("[id]").evaluateAll((els) => els.map((el) => el.id));
+  expect(new Set(anchors).size).toBe(anchors.length);
   await expect(preview.locator(".md-frontmatter")).toContainText("name: Guide");
 
   const image = preview.getByRole("img", { name: "Carré" });

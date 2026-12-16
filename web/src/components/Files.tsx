@@ -331,18 +331,13 @@ function Row({
 
   const save = async () => {
     close();
-    if (row.dir) {
-      // A folder comes as a zip of its last saved revision, made by the
-      // server.
-      const link = document.createElement("a");
-      link.href = `${c.api.base}/export.zip?path=${encodeURIComponent(row.path)}`;
-      link.download = `${row.name}.zip`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      return;
-    }
     try {
+      // A folder comes as a zip of its last saved revision, made by the
+      // server: an error of the server shows, it is not saved as a zip.
+      if (row.dir) {
+        download(`${row.name}.zip`, await c.api.exportFolder(row.path));
+        return;
+      }
       download(row.name, await c.readBytes(row.path));
     } catch (err) {
       onError((err as Error).message);

@@ -63,8 +63,10 @@ describe("markdown", () => {
   });
 
   it("keeps the front matter of a file apart", () => {
-    const tree = parseMarkdown("---\nname: Charte\n---\n\n# Titre");
+    const tree = parseMarkdown("---\nname: Charte\n---\n\n# Titre", { frontmatter: true });
     expect(types(tree)).toEqual(["yaml", "heading"]);
+    // A message has no front matter: its rules stay rules.
+    expect(types(parseMarkdown("---\nentre\n---\n\nfin"))[0]).toBe("thematicBreak");
   });
 
   it("resolves the files of the workspace a link or an image names", () => {

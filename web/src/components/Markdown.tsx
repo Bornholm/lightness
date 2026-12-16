@@ -18,6 +18,8 @@ interface Scope {
   shift: number;
   definitions: Map<string, Definition>;
   footnotes: string[];
+  /** How many times each note was referenced so far. */
+  references: Map<string, number>;
   /** Makes the anchors of the footnotes unique in the page. */
   prefix: string;
   files: MarkdownFiles | null;
@@ -31,6 +33,8 @@ function WorkspaceImage({ path, alt, title, files }: { path: string; alt: string
   useEffect(() => {
     let alive = true;
     let objectURL: string | null = null;
+    setUrl(null);
+    setFailed(false);
     files
       .read(path)
       .then((bytes) => {
@@ -43,7 +47,7 @@ function WorkspaceImage({ path, alt, title, files }: { path: string; alt: string
       alive = false;
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [path]);
+  }, [path, files]);
 
   if (failed) return <span class="md-missing">{alt || path}</span>;
   if (!url) return <span class="md-missing">{alt || path}</span>;
@@ -52,7 +56,7 @@ function WorkspaceImage({ path, alt, title, files }: { path: string; alt: string
 
 function image(url: string, alt: string, title: string | null | undefined, scope: Scope, key: number) {
   const path = workspacePath(url, scope.base);
-  if (path && imageType(path) && scope.files) return <WorkspaceImage key={key} path={path} alt={alt} title={title} files={scope.files} />;
+  if (path && imageType(path) && scope.files) return <WorkspaceImage key={`${key}:${path}`} path={path} alt={alt} title={title} files={scope.files} />;
   // An image from elsewhere is not loaded: it would tell a server the page
   // was read. Its link stays.
   const href = safeHref(url);
@@ -191,9 +195,12 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
     case "footnoteReference": {
       if (!scope.footnotes.includes(node.identifier)) scope.footnotes.push(node.identifier);
       const n = scope.footnotes.indexOf(node.identifier) + 1;
+      // Each reference has its own anchor; the note leads back to the first.
+      const k = (scope.references.get(node.identifier) ?? 0) + 1;
+      scope.references.set(node.identifier, k);
       return (
         <sup key={key} class="md-fnref">
-          <a href={`#${scope.prefix}fn-${n}`} id={`${scope.prefix}fnref-${n}`} aria-label={`Note ${n}`}>
+          <a href={`#${scope.prefix}fn-${n}`} id={`${scope.prefix}fnref-${n}${k > 1 ? `-${k}` : ""}`} aria-label={`Note ${n}`}>
             {n}
           </a>
         </sup>
@@ -227,21 +234,24 @@ function Footnotes({ tree, scope }: { tree: Root; scope: Scope }) {
   if (scope.footnotes.length === 0) return null;
   const byID = new Map<string, FootnoteDefinition>();
   for (const child of tree.children as RootContent[]) if (child.type === "footnoteDefinition") byID.set(child.identifier, child);
+  // A note may reference another one first seen here: the list grows while
+  // it is read.
+  const items = [];
+  for (let i = 0; i < scope.footnotes.length; i++) {
+    const id = scope.footnotes[i];
+    const definition = byID.get(id);
+    items.push(
+      <li key={id} id={`${scope.prefix}fn-${i + 1}`}>
+        {definition ? nodes(definition.children, scope) : null}{" "}
+        <a href={`#${scope.prefix}fnref-${i + 1}`} aria-label="Retour au texte">
+          ↩
+        </a>
+      </li>,
+    );
+  }
   return (
     <section class="md-footnotes" aria-label="Notes">
-      <ol>
-        {scope.footnotes.map((id, i) => {
-          const definition = byID.get(id);
-          return (
-            <li key={id} id={`${scope.prefix}fn-${i + 1}`}>
-              {definition ? nodes(definition.children, scope) : null}{" "}
-              <a href={`#${scope.prefix}fnref-${i + 1}`} aria-label="Retour au texte">
-                ↩
-              </a>
-            </li>
-          );
-        })}
-      </ol>
+      <ol>{items}</ol>
     </section>
   );
 }
@@ -255,8 +265,9 @@ function Footnotes({ tree, scope }: { tree: Root; scope: Scope }) {
 export function Markdown({ source, path, shift = 2, breaks = true }: { source: string; path?: string; shift?: number; breaks?: boolean }) {
   const files = useContext(MarkdownFilesContext);
   const prefix = `md${useId().replace(/[^A-Za-z0-9_-]/g, "")}-`;
-  const tree = useMemo(() => parseMarkdown(source), [source]);
-  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], prefix, files };
+  // A front matter belongs to a file, not to a message.
+  const tree = useMemo(() => parseMarkdown(source, { frontmatter: path !== undefined }), [source, path]);
+  const scope: Scope = { base: path ? folderOf(path) : "", shift, definitions: definitions(tree), footnotes: [], references: new Map(), prefix, files };
   const body = render(tree, scope, 0);
   return (
     // A message keeps its line breaks; a file reads as Markdown does.

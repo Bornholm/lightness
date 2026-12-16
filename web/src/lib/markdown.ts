@@ -14,9 +14,12 @@ import { checkPath } from "./files";
 
 export type { Nodes, Root };
 
-export function parseMarkdown(source: string): Root {
-  // The front matter of a file (--- yaml ---) shows as such, not as a
-  // rule and a heading.
+/**
+ * Reads Markdown. With frontmatter, the header of a file (--- yaml ---)
+ * shows as such, not as a rule and a heading: a message has none.
+ */
+export function parseMarkdown(source: string, options: { frontmatter?: boolean } = {}): Root {
+  if (!options.frontmatter) return fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   return fromMarkdown(source, {
     extensions: [gfm(), frontmatter(["yaml"])],
     mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(["yaml"])],
