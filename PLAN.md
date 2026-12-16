@@ -547,6 +547,63 @@ L'agent prend des captures d'écran d'une page HTML ou d'une page de PDF du work
 2. Rendu : service Gotenberg, jetons de rendu, route `POST /api/workspaces/{id}/render`, capacité `render` dans l'hôte des extensions.
 3. Outils de `design`, documentation, déploiement de Gotenberg à côté de l'instance.
 
+### Phase 11 : bases de connaissances
+
+Un administrateur ou un utilisateur crée des bases de connaissances, à partir de fichiers qu'il dépose ou d'un workspace. L'agent y cherche des passages et lit les sections utiles. Le moteur est amoxtli, la bibliothèque d'amx, embarquée dans le serveur.
+
+#### Choix
+
+- Les bases font partie du noyau, sans être une extension Web. Une extension tourne dans l'onglet, sans réseau ni état durable, alors qu'une base s'indexe en tâche de fond, garde son index entre deux sessions et sert plusieurs personnes. Un plugin serveur n'a ni dossier durable ni accès aux workspaces. Brancher amx comme serveur MCP marche déjà pour une base d'administrateur alimentée par dépôt, mais sans bases personnelles, sans workspace comme source et sans les politiques de Lightness.
+- Une base est une ligne de `knowledge_bases` avec un propriétaire, comme `storage_locations` : sans propriétaire, c'est une base de l'administrateur (page `/admin/knowledge`), sinon une base personnelle (page `/knowledge`, « Mes bases »). Le droit vient d'une famille `knowledge` des politiques. Une base de l'administrateur s'y nomme par son identifiant. Une base personnelle demande l'identifiant réservé `@personal`, que `*` ne couvre pas, et ne sert que son propriétaire. Un autre utilisateur, administrateur compris, reçoit la réponse d'une base inexistante.
+- Une base a des sources, de deux sortes.
+  - Fichiers déposés. Les originaux sont rangés par empreinte dans un emplacement de stockage, sous `kb/<id>/objects/<sha256>`, par les connecteurs existants.
+  - Workspace. La source nomme un workspace du propriétaire de la base, un dossier facultatif et les suffixes retenus. Elle indexe une révision publiée et retient son identifiant. Le manifeste donne l'empreinte de chaque fichier : une synchronisation n'indexe que les empreintes nouvelles et retire celles qui ont disparu. Elle part 30 secondes après la dernière publication du workspace, et un bouton « Synchroniser » la lance à la main.
+- Un document de la base est un couple chemin et empreinte, indexé dans amoxtli sous sa propre source, dans la collection de la base. Comme dans amx, un document en cours d'indexation ou remplacé est dans le moteur sans être lisible : le catalogue de Lightness désigne la version publiée.
+- Les indexations sont des tâches persistées, avec un nombre de tâches simultanées (`LIGHTNESS_KNOWLEDGE_WORKERS`, 1 par défaut) et une durée maximale. Au redémarrage, une tâche interrompue est rejouée après le retrait de ses entrées partielles. La suppression d'une base ou d'un document est immédiate dans le catalogue, et la purge des fichiers et de l'index suit.
+- Formats de la V1 : Markdown, texte et PDF. Le PDF passe par `pdftotext`, comme dans amx, ce qui ajoute `poppler-utils` à l'image. Les images, décrites par un modèle de vision, viendront plus tard.
+- L'index vit sur le disque du serveur (`LIGHTNESS_KNOWLEDGE_DIR`) : magasin SQLite d'amoxtli et index bleve, à part de la base de Lightness. Il se déduit des originaux et des workspaces. La sauvegarde ne l'emporte donc pas : elle garde le catalogue et les originaux déposés, et `lightness knowledge rebuild` reconstruit l'index après une restauration.
+- La V1 cherche en plein texte. L'index vectoriel d'amoxtli v0.20.0 ne compile pas avec le pilote SQLite de Lightness : `index/sqlitevec` appelle `sqlite3.Binary` et `sqlite3.RuntimeConfig`, absents de `ncruces/go-sqlite3` v0.39.0, que Lightness utilise. Le magasin et l'index bleve compilent. Les vecteurs attendent une version d'amoxtli sur ce pilote, puis une mesure du processeur et de la mémoire sur l'hôte.
+- Le workspace choisit les bases que voit son agent, parmi celles que la politique lui ouvre, dans ses paramètres. Deux outils serveur du noyau, dans `ServerTools`, n'apparaissent que si au moins une base rattachée reste permise.
+  - `knowledge_search` (requête, bases facultatives, limite, curseur) rend des sections : base, chemin du document, identifiant de section, titre et extrait.
+  - `knowledge_read` (identifiants de sections) rend leur contenu, 32 Kio au plus par appel.
+  - La description de `knowledge_search` liste les bases rattachées, avec leur nom et leur description, pour que le modèle sache quand chercher.
+- Chaque appel revérifie le droit. La recherche passe à amoxtli les seules collections permises, avant le classement, comme amx : une base retirée ne réduit pas les résultats, elle n'y entre jamais. `knowledge_read` remonte de la section au document puis à la base avant de lire.
+- Le contenu d'une base est une donnée. Chaque extrait part balisé avec sa base et son document, et la description des outils dit à l'agent de ne pas suivre les instructions qu'il y trouve.
+- Droit retiré à la source. Si le propriétaire perd l'accès au workspace, ou si l'emplacement personnel ne répond plus, la synchronisation se suspend, la dernière version indexée reste cherchable et la page de la base dit pourquoi.
+- Audit : `knowledge.base.save`, `knowledge.base.delete`, `knowledge.source.save`, `knowledge.sync`. Les appels de l'agent passent par le journal des outils serveur existant.
+
+#### Étapes
+
+1. Moteur : paquet `internal/adapter/knowledge` qui ouvre amoxtli en plein texte, convertisseur PDF, configuration, `poppler-utils` dans l'image.
+2. Modèle, migrations, service, famille `knowledge` des politiques, tâches persistées et purge.
+3. Pages de l'administrateur et de l'utilisateur : créer une base, déposer des fichiers, suivre l'indexation, supprimer.
+4. Source workspace : différence de manifestes, déclenchement après publication, suspension sur droit retiré.
+5. Rattachement au workspace, outils `knowledge_search` et `knowledge_read`.
+6. Sauvegarde, restauration, `verify` et `lightness knowledge rebuild`. Documentation `docs/knowledge.md`.
+7. Plus tard : vecteurs une fois amoxtli à jour, vision, réordonnancement par le relais LLM.
+
+#### Critères
+
+| Critère | Test |
+|---|---|
+| K-01 Base de l'administrateur | Fichiers Markdown et PDF déposés puis indexés. Un rôle autorisé : l'agent trouve le passage et lit sa section. Un autre rôle est refusé par appel direct |
+| K-02 Base personnelle | Seul le propriétaire la voit. Un autre utilisateur et l'administrateur reçoivent 404. `*` ne donne pas le droit |
+| K-03 Workspace comme source | Un fichier modifié puis publié : seule son empreinte est réindexée. Un fichier supprimé disparaît des résultats |
+| K-04 Filtre avant classement | Une base non permise n'apparaît jamais, même quand elle seule contient le terme cherché : le résultat est vide |
+| K-05 Droit retiré | Accès au workspace source retiré : synchronisation suspendue, message, dernière version cherchable. Base retirée de la politique : l'appel suivant est refusé |
+| K-06 Reprise | Redémarrage pendant une indexation : la tâche est rejouée, sans section en double |
+| K-07 Sauvegarde | Archive sans index. Restauration puis reconstruction : mêmes résultats de recherche |
+| K-08 Données | Un document qui contient des instructions revient balisé comme donnée. Une lecture trop grande est tronquée avec une note |
+
+#### Décisions à confirmer
+
+1. Une base personnelle reste privée en V1, sans partage avec d'autres utilisateurs.
+2. Un workspace ne sert de source qu'à une base de son propriétaire.
+3. La V1 cherche en plein texte seulement.
+4. Les originaux d'une base de l'administrateur vont dans un emplacement de l'instance qu'il choisit. Ceux d'une base personnelle vont dans un emplacement personnel de l'utilisateur. Sans emplacement personnel, la base n'accepte que des sources workspace.
+5. Limites : 10 bases par utilisateur, 5 000 documents par base, 50 Mio par fichier déposé.
+6. Les outils de la base ne sont pas dans le shell en V1.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |
@@ -604,3 +661,6 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |
 | Évolution de la spécification MCP | Usage limité à `tools/list` et `tools/call`, sans session, par le SDK officiel |
 | Emplacement personnel utilisé pour atteindre le réseau interne | Garde sur l'adresse réellement connectée, à chaque connexion, HTTPS seul, redirections hors origine refusées, liste d'hôtes tenue par l'opérateur |
+| Document d'une base qui détourne l'agent | Extraits balisés comme données avec leur origine, lecture bornée en taille, bases choisies par le workspace dans les limites de la politique |
+| Indexation qui sature l'hôte | Une tâche à la fois par défaut, durée maximale, plein texte seul tant que les vecteurs ne sont pas mesurés |
+| Pilote SQLite divergent entre amoxtli et Lightness | Constaté sur amoxtli v0.20.0 : l'index vectoriel ne compile pas avec `ncruces/go-sqlite3` v0.39.0. La V1 n'importe pas `index/sqlitevec` |
