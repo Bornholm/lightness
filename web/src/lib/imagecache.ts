@@ -37,20 +37,31 @@ export class ImageCache {
   get(path: string, version: string): Promise<string> {
     const entry = this.#entries.get(path);
     if (entry?.version === version) return entry.promise;
-    if (entry?.url) this.#revokeURL(entry.url);
 
+    // The URL of the older version stays until the new one is ready: an
+    // image may still be showing it.
+    const previous = entry?.url;
     const next: Entry = { version, promise: Promise.resolve("") };
     next.promise = this.#read(path).then(
       (bytes) => {
         const url = this.#createURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
-        // A newer version may have been asked for meanwhile.
-        if (this.#entries.get(path) === next) next.url = url;
-        else this.#revokeURL(url);
+        const current = this.#entries.get(path);
+        // A newer version was asked for meanwhile: this one is not kept,
+        // and its caller gets the newer one.
+        if (current !== next) {
+          this.#revokeURL(url);
+          if (previous) this.#revokeURL(previous);
+          if (current) return current.promise;
+          throw new Error(`${path}: no longer read`);
+        }
+        next.url = url;
+        if (previous) this.#revokeURL(previous);
         return url;
       },
       (err: unknown) => {
         // Read again next time: the file may come.
         if (this.#entries.get(path) === next) this.#entries.delete(path);
+        if (previous) this.#revokeURL(previous);
         throw err;
       },
     );

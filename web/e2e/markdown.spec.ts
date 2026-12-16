@@ -134,6 +134,13 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(other.getByRole("button", { name: "Aperçu" })).toHaveAttribute("aria-pressed", "true");
   await expect(other.getByRole("heading", { name: "Fin" })).toBeInViewport();
 
+  // Again, the file still open: the second click works as the first.
+  await other.getByRole("button", { name: "Source" }).click();
+  await fileRow(page, "docs/guide.md").click();
+  await preview.getByRole("button", { name: "la fin" }).click();
+  await expect(other.getByRole("button", { name: "Aperçu" })).toHaveAttribute("aria-pressed", "true");
+  await expect(other.getByRole("heading", { name: "Fin" })).toBeInViewport();
+
   // The same Markdown in an answer of the agent.
   await send(page, "lis docs/guide.md");
   const answer = page.locator(".msg-assistant").last();

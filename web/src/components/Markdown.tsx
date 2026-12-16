@@ -335,7 +335,8 @@ export function Markdown({ source, path, shift = 2, breaks = true }: { source: s
   const body = render(tree, scope, 0);
   return (
     // A message keeps its line breaks; a file reads as Markdown does.
-    <div class={breaks ? "md md-breaks" : "md"}>
+    // data-prefix tells a reader of the page the ids of its headings.
+    <div class={breaks ? "md md-breaks" : "md"} data-prefix={prefix}>
       {body}
       <Footnotes tree={tree} scope={scope} />
     </div>

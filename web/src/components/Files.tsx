@@ -163,8 +163,9 @@ function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidde
     }
     previewRef.current?.focus();
     if (!anchor.fragment) return;
-    const id = `-${headingID(slug(anchor.fragment))}`;
-    const target = Array.from(previewRef.current?.querySelectorAll<HTMLElement>("[id]") ?? []).find((el) => el.id.endsWith(id));
+    const root = previewRef.current?.querySelector<HTMLElement>(".md[data-prefix]");
+    const id = `${root?.dataset.prefix ?? ""}${headingID(slug(anchor.fragment))}`;
+    const target = Array.from(root?.querySelectorAll<HTMLElement>("[id]") ?? []).find((el) => el.id === id);
     target?.scrollIntoView({ block: "start" });
   }, [anchor?.n, showsMarkdown, content === null, hidden]);
 

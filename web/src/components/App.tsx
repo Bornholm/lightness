@@ -241,6 +241,8 @@ export function App() {
   // The heading a link from Markdown asked for, in the file it opened. n
   // tells a second click on the same link from the first.
   const [anchor, setAnchor] = useState<Anchor | null>(null);
+  // Counts the requests: openFile resets the anchor, not this.
+  const anchorSeq = useRef(0);
 
   if (c.phase === "loading") {
     return (
@@ -271,7 +273,7 @@ export function App() {
   openFromMarkdown.current = (path: string, fragment?: string) => {
     openFile(path);
     // Shown on its preview, with the focus, at the heading if one is named.
-    setAnchor((a) => ({ path, fragment: fragment ?? "", n: (a?.n ?? 0) + 1 }));
+    setAnchor({ path, fragment: fragment ?? "", n: ++anchorSeq.current });
     if (narrow) setView("files");
   };
   const closeFile = (path: string) => {

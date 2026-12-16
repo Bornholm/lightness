@@ -37,6 +37,16 @@ describe("ImageCache", () => {
     expect(reads).toHaveLength(2);
   });
 
+  it("gives the newer version to who asked for an older one still being read", async () => {
+    const { images, revoked } = cache();
+    const old = images.get("a.png", "v1");
+    const fresh = images.get("a.png", "v2");
+    const [a, b] = await Promise.all([old, fresh]);
+    expect(a).toBe(b);
+    expect(revoked).not.toContain(b);
+    expect(images.cached("a.png", "v2")).toBe(b);
+  });
+
   it("tries again after a failed read", async () => {
     const fail = new Set(["a.png"]);
     const { images, reads } = cache(fail);
