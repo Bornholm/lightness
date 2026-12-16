@@ -205,8 +205,12 @@ function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidde
         class="editor-form"
         onSubmit={save}
         onKeyDown={(e) => {
-          // From the text or from the preview.
-          if ((e.ctrlKey || e.metaKey) && e.key === "s") void save(e);
+          // From the text or from the preview, as the button: a change to
+          // save, and the right to write.
+          if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+            e.preventDefault();
+            if (dirty && c.writer) void save(e);
+          }
         }}
       >
         <div class="editor-bar">

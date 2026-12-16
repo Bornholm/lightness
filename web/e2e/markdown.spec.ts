@@ -18,6 +18,14 @@ const GUIDE = [
   "",
   "### Foo 1",
   "",
+  "## !!!",
+  "",
+  "[Rien que des signes](#!!!)",
+  "",
+  "> Cité[^3].",
+  ">",
+  "> [^3]: Dans la citation.",
+  "",
   "| Page | Contenu |",
   "|---|:-:|",
   "| 1 | Couverture |",
@@ -67,7 +75,7 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   await expect(preview).toContainText("<b>pas du HTML</b>");
   await expect(preview.locator("b")).toHaveCount(0);
   const notes = preview.getByRole("region", { name: "Notes" });
-  await expect(notes.getByRole("listitem")).toHaveText([/La note, et la suivante/, /La note de la note/]);
+  await expect(notes.getByRole("listitem")).toHaveText([/Dans la citation/, /La note, et la suivante/, /La note de la note/]);
   const anchors = await preview.locator("[id]").evaluateAll((els) => els.map((el) => el.id));
   expect(new Set(anchors).size).toBe(anchors.length);
   await expect(preview.locator(".md-frontmatter")).toContainText("name: Guide");
@@ -110,6 +118,9 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   // A folder is no file to open.
   await expect(preview.getByRole("button", { name: "un dossier" })).toHaveCount(0);
   await expect(preview.getByText("un dossier")).toBeVisible();
+  const marks = await preview.getByRole("heading", { name: "!!!" }).getAttribute("id");
+  expect(marks).toBeTruthy();
+  expect(await preview.getByRole("link", { name: "Rien que des signes" }).getAttribute("href")).toBe(`#${marks}`);
   // Heading and note anchors never meet.
   const ids = await preview.locator("[id]").evaluateAll((els) => els.map((el) => el.id));
   expect(new Set(ids).size).toBe(ids.length);

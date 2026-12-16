@@ -7,7 +7,10 @@ import { imageType } from "./markdown";
 
 interface Entry {
   version: string;
+  /** The URL of this version, once read. */
   url?: string;
+  /** The URL images show until this version is read: released then. */
+  shown?: string;
   promise: Promise<string>;
 }
 
@@ -38,10 +41,9 @@ export class ImageCache {
     const entry = this.#entries.get(path);
     if (entry?.version === version) return entry.promise;
 
-    // The URL of the older version stays until the new one is ready: an
-    // image may still be showing it.
-    const previous = entry?.url;
-    const next: Entry = { version, promise: Promise.resolve("") };
+    // The URL images show stays valid until a newer version is ready, and
+    // only then is released: a read that fails or is overtaken leaves it.
+    const next: Entry = { version, shown: entry?.url ?? entry?.shown, promise: Promise.resolve("") };
     next.promise = this.#read(path).then(
       (bytes) => {
         const url = this.#createURL(new Blob([bytes as BlobPart], { type: imageType(path) ?? "" }));
@@ -50,18 +52,21 @@ export class ImageCache {
         // and its caller gets the newer one.
         if (current !== next) {
           this.#revokeURL(url);
-          if (previous) this.#revokeURL(previous);
           if (current) return current.promise;
           throw new Error(`${path}: no longer read`);
         }
         next.url = url;
-        if (previous) this.#revokeURL(previous);
+        if (next.shown) this.#revokeURL(next.shown);
+        next.shown = undefined;
         return url;
       },
       (err: unknown) => {
-        // Read again next time: the file may come.
-        if (this.#entries.get(path) === next) this.#entries.delete(path);
-        if (previous) this.#revokeURL(previous);
+        // The URL shown before stays, under its own version; this version
+        // is read again next time: the file may come.
+        if (this.#entries.get(path) === next) {
+          if (next.shown && entry) this.#entries.set(path, { version: entry.version, url: next.shown, promise: Promise.resolve(next.shown) });
+          else this.#entries.delete(path);
+        }
         throw err;
       },
     );

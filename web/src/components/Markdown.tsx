@@ -1,6 +1,6 @@
 import { createContext, Fragment, type ComponentChildren } from "preact";
 import { useContext, useEffect, useId, useMemo, useState } from "preact/hooks";
-import type { Definition, FootnoteDefinition, Nodes, Root, RootContent, TableRow } from "mdast";
+import type { Definition, FootnoteDefinition, Nodes, Root, TableRow } from "mdast";
 import { definitions, folderOf, fragmentOf, imageType, parseMarkdown, safeHref, slug, workspacePath } from "../lib/markdown";
 
 /** What Markdown may reach of the workspace: its files, read and opened. */
@@ -191,7 +191,7 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
       scope.anchors.set(base, seen + 1);
       scope.taken.add(anchor);
       return (
-        <Tag key={key} class="md-h" id={anchor ? `${scope.prefix}${headingID(anchor)}` : undefined}>
+        <Tag key={key} class="md-h" id={`${scope.prefix}${headingID(anchor)}`}>
           {nodes(node.children, scope)}
         </Tag>
       );
@@ -297,7 +297,12 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
 function Footnotes({ tree, scope }: { tree: Root; scope: Scope }) {
   if (scope.footnotes.length === 0) return null;
   const byID = new Map<string, FootnoteDefinition>();
-  for (const child of tree.children as RootContent[]) if (child.type === "footnoteDefinition") byID.set(child.identifier, child);
+  // A note may be defined inside a quote or a list.
+  const collect = (node: Nodes) => {
+    if (node.type === "footnoteDefinition" && !byID.has(node.identifier)) byID.set(node.identifier, node);
+    if ("children" in node) for (const child of node.children as Nodes[]) collect(child);
+  };
+  collect(tree);
   // A note may reference another one first seen here: the list grows while
   // it is read.
   const items = [];

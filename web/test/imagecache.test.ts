@@ -47,6 +47,27 @@ describe("ImageCache", () => {
     expect(images.cached("a.png", "v2")).toBe(b);
   });
 
+  it("keeps the URL shown when the read of a newer version fails", async () => {
+    const fail = new Set<string>();
+    const { images, revoked } = cache(fail);
+    const first = await images.get("a.png", "v1");
+    fail.add("a.png");
+    await expect(images.get("a.png", "v2")).rejects.toThrow("absent");
+    expect(revoked).toEqual([]);
+    expect(images.cached("a.png", "v1")).toBe(first);
+  });
+
+  it("releases the URL shown once, when the newest of several versions is read", async () => {
+    const { images, revoked } = cache();
+    const first = await images.get("a.png", "v1");
+    const v2 = images.get("a.png", "v2");
+    const v3 = images.get("a.png", "v3");
+    const [b, c] = await Promise.all([v2, v3]);
+    expect(b).toBe(c);
+    expect(revoked.filter((url) => url === first)).toHaveLength(1);
+    expect(revoked).not.toContain(c);
+  });
+
   it("tries again after a failed read", async () => {
     const fail = new Set(["a.png"]);
     const { images, reads } = cache(fail);
