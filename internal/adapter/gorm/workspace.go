@@ -138,14 +138,17 @@ func (s *Store) ListWorkspacesByStatus(ctx context.Context, status model.Workspa
 // lease have their own conditional updates and must not be overwritten by a
 // stale copy of the row.
 func (s *Store) UpdateWorkspace(ctx context.Context, workspace *model.Workspace) error {
+	// A struct, so the list of bases goes through its serializer. Select
+	// writes the zero values too.
 	result := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("id = ?", workspace.ID).
-		Select("name", "model_id", "status", "deleted_at", "updated_at").
-		Updates(map[string]any{
-			"name":       workspace.Name,
-			"model_id":   workspace.ModelID,
-			"status":     workspace.Status,
-			"deleted_at": workspace.DeletedAt,
-			"updated_at": workspace.UpdatedAt,
+		Select("name", "model_id", "knowledge_bases", "status", "deleted_at", "updated_at").
+		Updates(&model.Workspace{
+			Name:           workspace.Name,
+			ModelID:        workspace.ModelID,
+			KnowledgeBases: workspace.KnowledgeBases,
+			Status:         workspace.Status,
+			DeletedAt:      workspace.DeletedAt,
+			UpdatedAt:      workspace.UpdatedAt,
 		})
 	if result.Error != nil {
 		return translate(result.Error)

@@ -417,6 +417,10 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	// A base that follows a workspace reads it again after a publication.
 	workspaces.OnPublish = knowledgeBases.WorkspacePublished
 
+	// The agent searches the bases its workspace attaches.
+	conversations.ServerTools = append(conversations.ServerTools,
+		service.KnowledgeSearchTool{Knowledge: knowledgeBases}, service.KnowledgeReadTool{Knowledge: knowledgeBases})
+
 	return httpserver.Options{
 		Knowledge:         knowledgeBases,
 		Conversations:     conversations,

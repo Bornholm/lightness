@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("GET /w/{id}", s.Authenticated(s.handleWorkspaceApp))
 	s.mux.Handle("GET /w/{id}/settings", s.Authenticated(s.handleWorkspacePage))
 	s.mux.Handle("POST /w/{id}/rename", s.Authenticated(s.handleWorkspaceRenameForm))
+	s.mux.Handle("POST /w/{id}/knowledge", s.Authenticated(s.handleWorkspaceKnowledgeForm))
 	s.mux.Handle("POST /w/{id}/delete", s.Authenticated(s.handleWorkspaceDeleteForm))
 
 	s.mux.Handle("GET /admin/storages", s.Admin(s.handleStorages))
@@ -212,9 +214,60 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 		data.Files = append(data.Files, view.FileRow{Path: p, SHA256: entry.SHA256, Size: entry.Size, Dir: entry.Dir})
 	}
 
+	if s.Knowledge != nil {
+		principal := PrincipalFrom(r.Context())
+
+		attachable, err := s.Knowledge.Attachable(r.Context(), principal, workspace)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		for _, base := range attachable {
+			data.Knowledge = append(data.Knowledge, view.KnowledgeChoice{Base: base, Attached: slices.Contains(workspace.KnowledgeBases, base.ID)})
+		}
+
+		usable, err := s.Knowledge.WorkspaceBases(r.Context(), principal, workspace)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		data.KnowledgeLost = len(workspace.KnowledgeBases) - len(usable)
+	}
+
 	data.FlashKind, data.Flash = flash(r)
 
 	render(w, r, http.StatusOK, view.Workspace(data))
+}
+
+func (s *Server) handleWorkspaceKnowledgeForm(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	target := "/w/" + id + "/settings"
+
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+
+		return
+	}
+
+	workspace, err := s.Knowledge.Attach(r.Context(), PrincipalFrom(r.Context()), id, r.PostForm["base"])
+	if err != nil {
+		if message, ok := knowledgeMessage(err); ok {
+			flashRedirect(w, r, target, "danger", message)
+
+			return
+		}
+
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "knowledge.attach", workspace.ID, "ok")
+	flashRedirect(w, r, target, "ok", "Bases de connaissances enregistrées.")
 }
 
 func (s *Server) handleWorkspaceRenameForm(w http.ResponseWriter, r *http.Request) {

@@ -889,12 +889,14 @@ func (c *Conversations) InvokeServerTool(ctx context.Context, principal *Princip
 		return nil, err
 	}
 
-	if tool, _ := findTool(tools, call.Call.Name); tool.Remote != nil {
-		return c.invokeRemote(ctx, principal, workspace, turn, call, tool, confirmed)
+	offered, found := findTool(tools, call.Call.Name)
+	if offered.Remote != nil {
+		return c.invokeRemote(ctx, principal, workspace, turn, call, offered, confirmed)
 	}
 
+	// A tool the policy, or the workspace, no longer offers is not run.
 	tool, ok := c.serverTool(call.Call.Name)
-	if !ok {
+	if !ok || !found {
 		return nil, errors.WithStack(&TurnError{Code: UnknownToolCall, Message: "Cet outil n'existe plus."})
 	}
 

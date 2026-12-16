@@ -52,6 +52,13 @@ type ServerTool interface {
 	Invoke(ctx context.Context, invocation ToolInvocation) (ToolResult, error)
 }
 
+// WorkspaceTool is a server tool whose description, or presence, depends on
+// the workspace. A tool it hides cannot be called either.
+type WorkspaceTool interface {
+	ServerTool
+	SpecIn(ctx context.Context, principal *Principal, workspace *model.Workspace) (chat.ToolSpec, bool, error)
+}
+
 func object(properties map[string]any, required ...string) map[string]any {
 	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 }
@@ -239,9 +246,25 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 
 	for _, tool := range c.ServerTools {
 		spec := tool.Spec()
-		if principal.Policies.Evaluate(model.ResourceTool, spec.Name, restriction).Allowed {
-			tools = append(tools, Tool{Spec: spec, Side: model.ToolServer})
+		if !principal.Policies.Evaluate(model.ResourceTool, spec.Name, restriction).Allowed {
+			continue
 		}
+
+		if contextual, ok := tool.(WorkspaceTool); ok {
+			var (
+				shown bool
+				err   error
+			)
+
+			if spec, shown, err = contextual.SpecIn(ctx, principal, workspace); err != nil {
+				return nil, err
+			}
+			if !shown {
+				continue
+			}
+		}
+
+		tools = append(tools, Tool{Spec: spec, Side: model.ToolServer})
 	}
 
 	remotes, err := c.remoteTools(ctx, principal)
