@@ -173,6 +173,8 @@ function link(url: string, title: string | null | undefined, children: Component
       );
     }
   }
+  // A bare # goes nowhere: no new tab for it.
+  if (trimmed === "#") return <span key={key}>{children}</span>;
   const href = safeHref(trimmed);
   if (href) {
     return (

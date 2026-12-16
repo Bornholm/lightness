@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useController, useMediaQuery } from "../app/hooks";
 import { resolvePanels } from "../lib/extensions";
 import { Composer, Messages } from "./Chat";
@@ -189,7 +189,9 @@ export function App() {
     terminal: terminalWasOpen(),
     chat: true,
   }));
-  useEffect(() => {
+  // Written with the render, not after the paint: a reload right after the
+  // click finds it.
+  useLayoutEffect(() => {
     try {
       localStorage.setItem(TERMINAL_KEY, shown.terminal ? "open" : "folded");
     } catch {

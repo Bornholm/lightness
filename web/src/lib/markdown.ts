@@ -39,6 +39,8 @@ export function definitions(tree: Root): Map<string, Definition> {
 /** Only links that leave nothing to run: web pages, mail, local anchors. */
 export function safeHref(href: string): string | null {
   const trimmed = href.trim();
+  // A browser drops tabs and line breaks from a URL: /<tab>/host is //host.
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed;
   // A browser reads a backslash as a slash: /\host is another site.
   if (/^[#/]/.test(trimmed) && !/^[/\\]{2}/.test(trimmed) && !trimmed.split("#")[0].includes("\\")) return trimmed;
