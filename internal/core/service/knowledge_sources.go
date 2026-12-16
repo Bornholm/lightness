@@ -296,7 +296,7 @@ func (k *Knowledge) sync(ctx context.Context, source *model.KnowledgeSource) err
 
 		_, err := k.Store.PutKnowledgeDocument(ctx, &model.KnowledgeDocument{
 			BaseID: base.ID, SourceID: source.ID, Path: path, PendingSHA256: entry.SHA256, PendingSize: entry.Size,
-		}, model.MaxKnowledgeDocuments, k.now())
+		}, model.MaxKnowledgeDocuments, KnowledgeSourceURL, k.now())
 
 		switch {
 		case errors.Is(err, port.ErrLimitReached):

@@ -423,6 +423,20 @@ func (k *Knowledge) Upload(ctx context.Context, base *model.KnowledgeBase, filen
 		return nil, errors.WithStack(err)
 	}
 
+	recorded := false
+
+	defer func() {
+		if recorded {
+			return
+		}
+
+		// Refused, the file stays only if another document has the
+		// same content.
+		if used, err := k.Store.KnowledgeObjectUsed(context.WithoutCancel(ctx), base.ID, sha); err == nil && !used {
+			_ = connector.Delete(context.WithoutCancel(ctx), knowledgeObjectKey(base.ID, sha))
+		}
+	}()
+
 	source, err := k.Store.UploadSource(ctx, base.ID, k.now())
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -430,13 +444,15 @@ func (k *Knowledge) Upload(ctx context.Context, base *model.KnowledgeBase, filen
 
 	document, err := k.Store.PutKnowledgeDocument(ctx, &model.KnowledgeDocument{
 		BaseID: base.ID, SourceID: source.ID, Path: name, PendingSHA256: sha, PendingSize: counter.n,
-	}, model.MaxKnowledgeDocuments, k.now())
+	}, model.MaxKnowledgeDocuments, KnowledgeSourceURL, k.now())
 	if errors.Is(err, port.ErrLimitReached) {
 		return nil, errors.WithStack(&KnowledgeInputError{Message: "La base contient déjà le nombre maximal de documents."})
 	}
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+
+	recorded = true
 
 	k.Wake()
 
@@ -780,14 +796,25 @@ func (k *Knowledge) purge(ctx context.Context, task *model.KnowledgeTask) error 
 			case err != nil:
 				return err
 			default:
-				if err := connector.DeletePrefix(ctx, task.ObjectsPrefix); err != nil {
+				lock := k.objectLock(base.ID)
+				lock.Lock()
+				err := connector.DeletePrefix(ctx, task.ObjectsPrefix)
+				lock.Unlock()
+
+				if err != nil {
 					return errors.WithStack(err)
 				}
 			}
 		}
 	}
 
-	return errors.WithStack(k.Store.RemoveKnowledgeBase(ctx, task.BaseID))
+	if err := k.Store.RemoveKnowledgeBase(ctx, task.BaseID); err != nil {
+		return errors.WithStack(err)
+	}
+
+	k.objects.Delete(task.BaseID)
+
+	return nil
 }
 
 // purgeObjects deletes the deposited files of the versions a purge removes

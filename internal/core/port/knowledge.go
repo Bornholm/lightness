@@ -141,8 +141,9 @@ type KnowledgeStore interface {
 	// source as pending, and queues its indexing, in one transaction. A
 	// new path is refused with ErrLimitReached when the base already holds
 	// limit documents. A version already indexed or already pending gives
-	// the document as it is, and no task.
-	PutKnowledgeDocument(ctx context.Context, document *model.KnowledgeDocument, limit int, now time.Time) (*model.KnowledgeDocument, error)
+	// the document as it is, and no task. A version the document no longer
+	// refers to is purged, by the engine source purgeSource names.
+	PutKnowledgeDocument(ctx context.Context, document *model.KnowledgeDocument, limit int, purgeSource func(baseID, documentID, sha string) string, now time.Time) (*model.KnowledgeDocument, error)
 	// RemoveKnowledgeDocument deletes a document and queues the purge of
 	// its engine sources, in one transaction.
 	RemoveKnowledgeDocument(ctx context.Context, id string, purge *model.KnowledgeTask) error

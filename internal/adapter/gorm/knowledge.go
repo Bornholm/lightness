@@ -174,7 +174,7 @@ func (s *Store) CountKnowledgeDocuments(ctx context.Context, baseID string) (int
 	return count, translate(err)
 }
 
-func (s *Store) PutKnowledgeDocument(ctx context.Context, document *model.KnowledgeDocument, limit int, now time.Time) (*model.KnowledgeDocument, error) {
+func (s *Store) PutKnowledgeDocument(ctx context.Context, document *model.KnowledgeDocument, limit int, purgeSource func(baseID, documentID, sha string) string, now time.Time) (*model.KnowledgeDocument, error) {
 	var saved model.KnowledgeDocument
 
 	sha, size := document.PendingSHA256, document.PendingSize
@@ -208,8 +208,28 @@ func (s *Store) PutKnowledgeDocument(ctx context.Context, document *model.Knowle
 				// On its way already.
 				return nil
 			case saved.SHA256 == sha && saved.PendingSHA256 == "":
-				// Indexed already, nothing on its way.
-				return nil
+				// Indexed already, nothing on its way. A version that
+				// failed since is no longer the document's.
+				if saved.FailedSHA256 == "" {
+					return nil
+				}
+
+				failed := saved.FailedSHA256
+				saved.FailedSHA256, saved.Error, saved.UpdatedAt = "", "", now
+
+				if err := tx.Model(&model.KnowledgeDocument{}).Where("id = ?", saved.ID).
+					Updates(map[string]any{"failed_sha256": "", "error": "", "updated_at": now}).Error; err != nil {
+					return err
+				}
+
+				if failed == sha {
+					return nil
+				}
+
+				return tx.Create(&model.KnowledgeTask{
+					ID: uuid.NewString(), Kind: model.KnowledgeTaskPurge, BaseID: saved.BaseID,
+					Sources: []string{purgeSource(saved.BaseID, saved.ID, failed)}, RunAfter: now, CreatedAt: now,
+				}).Error
 			case saved.SHA256 == sha:
 				// Back to the indexed version: what was pending is
 				// dropped, and its task purges what it indexed.
@@ -221,6 +241,18 @@ func (s *Store) PutKnowledgeDocument(ctx context.Context, document *model.Knowle
 				// The same file fails the same way. A file its owner could
 				// not read may be readable again.
 				return nil
+			}
+
+			// A pending version replaced before its indexing is no longer
+			// the document's. A task already indexing it purges it itself.
+			replaced := saved.PendingSHA256
+			if replaced != "" && replaced != saved.SHA256 && replaced != saved.FailedSHA256 {
+				if err := tx.Create(&model.KnowledgeTask{
+					ID: uuid.NewString(), Kind: model.KnowledgeTaskPurge, BaseID: saved.BaseID,
+					Sources: []string{purgeSource(saved.BaseID, saved.ID, replaced)}, RunAfter: now, CreatedAt: now,
+				}).Error; err != nil {
+					return err
+				}
 			}
 
 			saved.PendingSHA256, saved.PendingSize, saved.UpdatedAt = sha, size, now

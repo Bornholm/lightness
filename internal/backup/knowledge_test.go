@@ -9,6 +9,7 @@ import (
 
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
 )
 
 // The files deposited in a knowledge base go with the archive, in each
@@ -51,7 +52,7 @@ func TestExportRestore_KnowledgeDeposits(t *testing.T) {
 
 	document, err := src.store.PutKnowledgeDocument(ctx, &model.KnowledgeDocument{
 		BaseID: base.ID, SourceID: upload.ID, Path: "guide.md", PendingSHA256: digest(indexed), PendingSize: int64(len(indexed)),
-	}, 100, now)
+	}, 100, service.KnowledgeSourceURL, now)
 	if err != nil {
 		t.Fatalf("%+v", err)
 	}
@@ -60,7 +61,7 @@ func TestExportRestore_KnowledgeDeposits(t *testing.T) {
 	}
 	if _, err := src.store.PutKnowledgeDocument(ctx, &model.KnowledgeDocument{
 		BaseID: base.ID, SourceID: upload.ID, Path: "guide.md", PendingSHA256: digest(pending), PendingSize: int64(len(pending)),
-	}, 100, now); err != nil {
+	}, 100, service.KnowledgeSourceURL, now); err != nil {
 		t.Fatalf("%+v", err)
 	}
 

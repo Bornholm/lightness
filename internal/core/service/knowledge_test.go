@@ -2,7 +2,10 @@ package service_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -279,6 +282,52 @@ func TestKnowledge_DepositAndIndex(t *testing.T) {
 	}
 }
 
+// A file the base refuses, or a version replaced before its indexing, does
+// not stay in the location of the base.
+func TestKnowledge_NoFileLeftBehind(t *testing.T) {
+	f := newKnowledge(t)
+	ctx := context.Background()
+
+	base, err := f.knowledge.SaveAdminBase(ctx, f.admin(), service.KnowledgeBaseInput{Name: "Fichiers", StorageID: f.shared.ID})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	digest := func(content string) string {
+		sum := sha256.Sum256([]byte(content))
+
+		return hex.EncodeToString(sum[:])
+	}
+
+	// Two versions before the workers run: the first is never indexed.
+	f.upload(base, "a.md", "# A\n\nversion un\n")
+	document := f.upload(base, "a.md", "# A\n\nversion deux\n")
+	f.drain()
+
+	if f.object(base, digest("# A\n\nversion un\n")) {
+		t.Fatal("the file of a version replaced before its indexing is kept")
+	}
+	if got := f.document(document.ID); got.SHA256 != digest("# A\n\nversion deux\n") {
+		t.Fatalf("document = %+v", got)
+	}
+
+	// A base full refuses a new file, and keeps nothing of it.
+	for i := range model.MaxKnowledgeDocuments - 1 {
+		if _, err := f.store.PutKnowledgeDocument(ctx, &model.KnowledgeDocument{
+			BaseID: base.ID, SourceID: document.SourceID, Path: fmt.Sprintf("f%d.md", i), PendingSHA256: fmt.Sprint(i),
+		}, model.MaxKnowledgeDocuments, service.KnowledgeSourceURL, time.Now()); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
+
+	if _, err := f.knowledge.Upload(ctx, base, "refusé.md", strings.NewReader("refusé")); !inputError(err) {
+		t.Fatalf("upload to a full base: %v", err)
+	}
+	if f.object(base, digest("refusé")) {
+		t.Fatal("the file of a refused deposit is kept")
+	}
+}
+
 func TestKnowledge_RefusedFiles(t *testing.T) {
 	f := newKnowledge(t)
 	ctx := context.Background()
@@ -343,6 +392,11 @@ func TestKnowledge_FileWithoutText(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	text, err := os.ReadFile(filepath.Join("..", "..", "adapter", "knowledge", "testdata", "two-pages.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	document := f.upload(base, "scan.pdf", string(blank))
 	f.drain()
 
@@ -355,6 +409,29 @@ func TestKnowledge_FileWithoutText(t *testing.T) {
 	f.upload(base, "scan.pdf", string(blank))
 	if ran, err := f.knowledge.RunOnce(ctx); err != nil || ran {
 		t.Fatalf("the same failing file ran again: %v %v", ran, err)
+	}
+
+	// A text version is indexed, then the scan fails again, then the text
+	// comes back: the failure goes, with the file of the scan.
+	f.upload(base, "scan.pdf", string(text))
+	f.drain()
+	indexed := f.document(document.ID)
+
+	f.upload(base, "scan.pdf", string(blank))
+	f.drain()
+
+	if got := f.document(document.ID); got.Error != service.KnowledgeErrorNoText || got.SHA256 != indexed.SHA256 {
+		t.Fatalf("document = %+v", got)
+	}
+
+	f.upload(base, "scan.pdf", string(text))
+	f.drain()
+
+	if got := f.document(document.ID); got.Error != "" || got.FailedSHA256 != "" || got.Status != model.KnowledgeDocumentReady {
+		t.Fatalf("document = %+v", got)
+	}
+	if f.object(base, failed.FailedSHA256) {
+		t.Fatal("the file of the failed version is kept")
 	}
 }
 
