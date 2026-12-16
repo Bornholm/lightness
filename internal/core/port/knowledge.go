@@ -115,6 +115,10 @@ type KnowledgeStore interface {
 	// ScheduleKnowledgeSource asks a source to read its workspace again at
 	// the given time.
 	ScheduleKnowledgeSource(ctx context.Context, id string, at time.Time) error
+	// ScheduleFollowingSources asks every source that follows a workspace
+	// and is not suspended to read it at the given time, unless it is
+	// already due.
+	ScheduleFollowingSources(ctx context.Context, at time.Time) error
 	// ClaimDueKnowledgeSource takes the next source due to read its
 	// workspace, clearing its due time, or returns ErrNotFound.
 	ClaimDueKnowledgeSource(ctx context.Context, now time.Time) (*model.KnowledgeSource, error)
@@ -128,6 +132,9 @@ type KnowledgeStore interface {
 
 	ListKnowledgeDocuments(ctx context.Context, baseID string) ([]model.KnowledgeDocument, error)
 	GetKnowledgeDocument(ctx context.Context, id string) (*model.KnowledgeDocument, error)
+	// KnowledgeObjectUsed tells whether a document of a base refers to a
+	// version, indexed, pending or failed.
+	KnowledgeObjectUsed(ctx context.Context, baseID, sha string) (bool, error)
 	// CountKnowledgeDocuments counts the documents of a base.
 	CountKnowledgeDocuments(ctx context.Context, baseID string) (int64, error)
 	// PutKnowledgeDocument records a version of the file at the path of a

@@ -36,7 +36,7 @@ A base the policy no longer names leaves the next call of the agent: its tools s
 
 "Mes bases de connaissances", in the menu, lists your bases, ten at most. Nobody else sees them, the administrators included. Your role must grant `@personal`.
 
-A personal base keeps its deposited files on one of your personal storage locations ("Mes emplacements"). Without one, it only follows workspaces.
+A personal base keeps its deposited files on one of your personal storage locations ("Mes emplacements"). Without one, it only follows workspaces. A file leaves the location once no document of the base uses its content, after you replace or remove it.
 
 ### Following a workspace
 
@@ -44,7 +44,7 @@ On the page of a base, "Suivre un workspace" picks one of your workspaces, a fol
 
 The base skips hidden folders, such as `.git`, and files over 50 MiB.
 
-When you lose access to the workspace or to its storage location, the source is suspended and its page says why. What it indexed stays searchable. It follows the workspace again once the access is back and you click "Synchroniser".
+When you lose access to the workspace or to its storage location, the source is suspended and its page says why. What it indexed stays searchable. It follows the workspace again once the access is back and you click "Synchroniser", which also indexes again the files it could not read.
 
 ### Attaching bases to a workspace
 

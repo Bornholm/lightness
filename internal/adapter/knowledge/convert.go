@@ -74,14 +74,22 @@ func (c *pdfConverter) Convert(ctx context.Context, filename string, r io.Reader
 		return nil, errors.WithStack(err)
 	}
 
-	var stdout, stderr bytes.Buffer
+	var stderr bytes.Buffer
+
+	// A small PDF may hold far more text than its size: the output stops
+	// the command past the bound of a text file.
+	stdout := &boundedBuffer{max: maxPlainText}
 
 	// pdftotext separates the pages with form feeds, which keeps the
 	// pages of the document as sections.
 	cmd := exec.CommandContext(ctx, c.binary, "-enc", "UTF-8", "-q", file.Name(), "-")
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
 
 	if err := cmd.Run(); err != nil {
+		if stdout.full {
+			return nil, errors.Errorf("pdftotext: the text exceeds %d bytes", maxPlainText)
+		}
+
 		return nil, errors.Errorf("pdftotext: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
@@ -125,4 +133,21 @@ func writeProse(out *strings.Builder, text string) {
 		out.WriteString(line)
 		out.WriteByte('\n')
 	}
+}
+
+// boundedBuffer keeps at most max bytes, then fails the writes.
+type boundedBuffer struct {
+	bytes.Buffer
+	max  int
+	full bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.max {
+		b.full = true
+
+		return 0, errors.New("output too large")
+	}
+
+	return b.Buffer.Write(p)
 }

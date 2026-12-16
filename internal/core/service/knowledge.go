@@ -37,7 +37,7 @@ const (
 	KnowledgeErrorFailed      = "index_failed"
 	// KnowledgeErrorSourceUnreadable is a file of a workspace its owner can
 	// no longer read.
-	KnowledgeErrorSourceUnreadable = "source_unreadable"
+	KnowledgeErrorSourceUnreadable = model.KnowledgeErrorSourceUnreadable
 )
 
 const (
@@ -83,8 +83,12 @@ type Knowledge struct {
 	TaskTimeout time.Duration
 	Now         func() time.Time
 
-	wakeOnce sync.Once
-	wake     chan struct{}
+	// wake is closed and replaced to wake every waiting worker at once.
+	wakeMu sync.Mutex
+	wake   chan struct{}
+	// objects serialises, per base, the deposit of an object and the
+	// purge that deletes one no document refers to any more.
+	objects sync.Map
 }
 
 func (k *Knowledge) now() time.Time {
@@ -95,18 +99,35 @@ func (k *Knowledge) now() time.Time {
 	return time.Now()
 }
 
-func (k *Knowledge) signal() chan struct{} {
-	k.wakeOnce.Do(func() { k.wake = make(chan struct{}, 1) })
+// signal returns the channel the next Wake closes.
+func (k *Knowledge) signal() <-chan struct{} {
+	k.wakeMu.Lock()
+	defer k.wakeMu.Unlock()
+
+	if k.wake == nil {
+		k.wake = make(chan struct{})
+	}
 
 	return k.wake
 }
 
-// Wake tells the workers that a task is waiting.
+// Wake tells the waiting workers that a task is waiting.
 func (k *Knowledge) Wake() {
-	select {
-	case k.signal() <- struct{}{}:
-	default:
+	k.wakeMu.Lock()
+	defer k.wakeMu.Unlock()
+
+	if k.wake != nil {
+		close(k.wake)
 	}
+
+	k.wake = make(chan struct{})
+}
+
+// objectLock is the lock of the objects of a base.
+func (k *Knowledge) objectLock(baseID string) *sync.Mutex {
+	lock, _ := k.objects.LoadOrStore(baseID, &sync.Mutex{})
+
+	return lock.(*sync.Mutex)
 }
 
 // Available reports whether the instance indexes knowledge bases.
@@ -390,6 +411,12 @@ func (k *Knowledge) Upload(ctx context.Context, base *model.KnowledgeBase, filen
 
 	sha := hex.EncodeToString(hash.Sum(nil))
 
+	// A purge must not delete the file between its commit and the record
+	// that refers to it.
+	lock := k.objectLock(base.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
 	if err := connector.Commit(ctx, staging, knowledgeObjectKey(base.ID, sha)); err != nil {
 		_ = connector.Delete(ctx, staging)
 
@@ -463,7 +490,7 @@ func (k *Knowledge) DeleteDocument(ctx context.Context, base *model.KnowledgeBas
 func (k *Knowledge) purgeDocument(document *model.KnowledgeDocument) *model.KnowledgeTask {
 	purge := &model.KnowledgeTask{Kind: model.KnowledgeTaskPurge, BaseID: document.BaseID, RunAfter: k.now(), CreatedAt: k.now()}
 
-	for _, sha := range []string{document.SHA256, document.PendingSHA256} {
+	for _, sha := range []string{document.SHA256, document.PendingSHA256, document.FailedSHA256} {
 		if sha != "" {
 			purge.Sources = append(purge.Sources, KnowledgeSourceURL(document.BaseID, document.ID, sha))
 		}
@@ -516,6 +543,12 @@ func (k *Knowledge) Run(ctx context.Context) error {
 		return errors.WithStack(err)
 	}
 
+	// A source read when the server stopped lost its time: every source
+	// that follows a workspace is read once more.
+	if err := k.Store.ScheduleFollowingSources(ctx, k.now()); err != nil {
+		return errors.WithStack(err)
+	}
+
 	workers := max(k.Workers, 1)
 
 	var wg sync.WaitGroup
@@ -531,6 +564,9 @@ func (k *Knowledge) Run(ctx context.Context) error {
 
 func (k *Knowledge) work(ctx context.Context) {
 	for ctx.Err() == nil {
+		// Taken before the run, so a Wake during it is not missed.
+		signal := k.signal()
+
 		ran, err := k.RunOnce(ctx)
 		if err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, "knowledge task", slog.Any("error", err))
@@ -544,9 +580,7 @@ func (k *Knowledge) work(ctx context.Context) {
 
 		select {
 		case <-ctx.Done():
-		case <-k.signal():
-			// Another worker may be waiting too.
-			k.Wake()
+		case <-signal:
 		case <-timer.C:
 		}
 
@@ -561,7 +595,16 @@ func (k *Knowledge) RunOnce(ctx context.Context) (bool, error) {
 
 	switch {
 	case err == nil:
-		return true, k.sync(ctx, source)
+		if err := k.sync(ctx, source); err != nil {
+			// The claim cleared the time of the source: without a new one
+			// it would never be read again. A stop of the server is no
+			// failure of the source either.
+			_ = k.Store.ScheduleKnowledgeSource(context.WithoutCancel(ctx), source.ID, k.now().Add(KnowledgeSyncDelay))
+
+			return true, err
+		}
+
+		return true, nil
 	case !errors.Is(err, port.ErrNotFound):
 		return false, errors.WithStack(err)
 	}
@@ -713,7 +756,7 @@ func (k *Knowledge) purge(ctx context.Context, task *model.KnowledgeTask) error 
 	}
 
 	if task.Collection == "" {
-		return nil
+		return k.purgeObjects(ctx, task)
 	}
 
 	if err := k.Engine.DeleteCollection(ctx, task.Collection); err != nil {
@@ -745,6 +788,67 @@ func (k *Knowledge) purge(ctx context.Context, task *model.KnowledgeTask) error 
 	}
 
 	return errors.WithStack(k.Store.RemoveKnowledgeBase(ctx, task.BaseID))
+}
+
+// purgeObjects deletes the deposited files of the versions a purge removes
+// that no document of the base refers to any more. Documents share a file
+// when they share its content.
+func (k *Knowledge) purgeObjects(ctx context.Context, task *model.KnowledgeTask) error {
+	base, err := k.Store.GetKnowledgeBase(ctx, task.BaseID)
+	if errors.Is(err, port.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	// A base on its way out loses all its files at once.
+	if base.StorageID == "" || base.Status != model.KnowledgeBaseActive {
+		return nil
+	}
+
+	var connector port.Connector
+
+	lock := k.objectLock(base.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	for _, source := range task.Sources {
+		baseID, _, sha, ok := parseKnowledgeSource(source)
+		if !ok || baseID != base.ID {
+			continue
+		}
+
+		used, err := k.Store.KnowledgeObjectUsed(ctx, base.ID, sha)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if used {
+			continue
+		}
+
+		if connector == nil {
+			connector, err = k.connector(ctx, base)
+
+			var unavailable *UnavailableError
+
+			switch {
+			case errors.As(err, &unavailable) && unavailable.Reason == "removed":
+				// The location went away with the files.
+				return nil
+			case err != nil:
+				return err
+			}
+		}
+
+		// A file a workspace brings is not in the location: deleting a
+		// missing object is no error.
+		if err := connector.Delete(ctx, knowledgeObjectKey(base.ID, sha)); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+
+	return nil
 }
 
 // Rebuild points every active base at a new collection of the engine and

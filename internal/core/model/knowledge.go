@@ -59,6 +59,11 @@ const (
 	KnowledgeSourceWorkspace KnowledgeSourceKind = "workspace"
 )
 
+// KnowledgeErrorSourceUnreadable is the error of a document whose file the
+// owner of its workspace could not read. Unlike the other errors, it does
+// not hold for the same file next time.
+const KnowledgeErrorSourceUnreadable = "source_unreadable"
+
 // KnowledgeSourceState says whether a source follows its origin.
 type KnowledgeSourceState string
 

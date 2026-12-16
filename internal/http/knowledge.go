@@ -182,16 +182,24 @@ func (s *Server) handleKnowledgeList(managed bool) http.HandlerFunc {
 			data.Max = model.MaxPersonalKnowledgeBases
 		}
 
+		names := map[string]string{}
+
 		for _, base := range bases {
-			documents, err := s.Knowledge.Documents(r.Context(), &base)
+			count, err := s.Knowledge.Store.CountKnowledgeDocuments(r.Context(), base.ID)
 			if err != nil {
 				s.pageError(w, r, err)
 
 				return
 			}
 
+			name, found := names[base.StorageID]
+			if !found {
+				name = s.storageName(r, base.StorageID)
+				names[base.StorageID] = name
+			}
+
 			data.Bases = append(data.Bases, view.KnowledgeBaseRow{
-				Base: base, Documents: len(documents), StorageName: s.storageName(r, base.StorageID),
+				Base: base, Documents: int(count), StorageName: name,
 			})
 		}
 

@@ -262,9 +262,8 @@ func (k *Knowledge) sync(ctx context.Context, source *model.KnowledgeSource) err
 	if err != nil {
 		reason, suspended := suspension(err)
 		if !suspended {
-			// Try again later: the database or the network failed.
-			_ = k.Store.ScheduleKnowledgeSource(ctx, source.ID, k.now().Add(KnowledgeSyncDelay))
-
+			// RunOnce reads it again later: the database or the network
+			// failed.
 			return err
 		}
 

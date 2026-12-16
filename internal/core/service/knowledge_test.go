@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,6 +137,57 @@ func (f *knowledgeFixture) sources(base *model.KnowledgeBase, query string) []st
 	return sources
 }
 
+// object tells whether the location of a base keeps the file of a version.
+func (f *knowledgeFixture) object(base *model.KnowledgeBase, sha string) bool {
+	f.t.Helper()
+
+	_, err := os.Stat(filepath.Join(f.root, "kb", base.ID, "objects", sha))
+	if err != nil && !os.IsNotExist(err) {
+		f.t.Fatalf("%+v", err)
+	}
+
+	return err == nil
+}
+
+// countingStore counts the claims of tasks.
+type countingStore struct {
+	port.KnowledgeStore
+	claims atomic.Int64
+}
+
+func (s *countingStore) ClaimKnowledgeTask(ctx context.Context, now time.Time) (*model.KnowledgeTask, error) {
+	s.claims.Add(1)
+
+	return s.KnowledgeStore.ClaimKnowledgeTask(ctx, now)
+}
+
+// A wake with nothing to do does not keep the workers turning.
+func TestKnowledge_IdleWorkersWait(t *testing.T) {
+	f := newKnowledge(t)
+	store := &countingStore{KnowledgeStore: f.store}
+	f.knowledge.Store, f.knowledge.Workers = store, 2
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+
+	go func() { done <- f.knowledge.Run(ctx) }()
+
+	time.Sleep(100 * time.Millisecond)
+	f.knowledge.Wake()
+	time.Sleep(300 * time.Millisecond)
+
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// Each worker claims once at start and once per wake.
+	if claims := store.claims.Load(); claims > 6 {
+		t.Fatalf("%d claims for one wake", claims)
+	}
+}
+
 func inputError(err error) bool {
 	var input *service.KnowledgeInputError
 
@@ -201,6 +253,14 @@ func TestKnowledge_DepositAndIndex(t *testing.T) {
 	if got := f.sources(base, "zanzibar"); len(got) != 0 {
 		t.Fatalf("the old version is still found: %v", got)
 	}
+
+	// The file of the old version goes with it.
+	if f.object(base, indexed.SHA256) {
+		t.Fatal("the file of the replaced version is kept")
+	}
+	if !f.object(base, replaced.SHA256) {
+		t.Fatal("the file of the indexed version is gone")
+	}
 	if got := f.sources(base, "quetzal"); len(got) != 1 {
 		t.Fatalf("the new version is not found: %v", got)
 	}
@@ -213,6 +273,9 @@ func TestKnowledge_DepositAndIndex(t *testing.T) {
 
 	if got := f.sources(base, "quetzal"); len(got) != 0 {
 		t.Fatalf("a removed document is still found: %v", got)
+	}
+	if f.object(base, replaced.SHA256) {
+		t.Fatal("the file of a removed document is kept")
 	}
 }
 

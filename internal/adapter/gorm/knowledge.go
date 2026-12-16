@@ -217,8 +217,9 @@ func (s *Store) PutKnowledgeDocument(ctx context.Context, document *model.Knowle
 
 				return tx.Model(&model.KnowledgeDocument{}).Where("id = ?", saved.ID).
 					Updates(map[string]any{"pending_sha256": "", "pending_size": 0, "updated_at": now}).Error
-			case saved.PendingSHA256 == "" && saved.FailedSHA256 == sha:
-				// The same file fails the same way.
+			case saved.PendingSHA256 == "" && saved.FailedSHA256 == sha && saved.Error != model.KnowledgeErrorSourceUnreadable:
+				// The same file fails the same way. A file its owner could
+				// not read may be readable again.
 				return nil
 			}
 
@@ -315,7 +316,12 @@ func (s *Store) SettleKnowledgeDocument(ctx context.Context, baseID, documentID,
 
 		updates := map[string]any{"pending_sha256": "", "pending_size": 0, "updated_at": now}
 
-		var stale string
+		// The versions the document no longer refers to.
+		var stale []string
+
+		if document.FailedSHA256 != "" && document.FailedSHA256 != sha {
+			stale = append(stale, document.FailedSHA256)
+		}
 
 		if errorCode != "" {
 			updates["failed_sha256"], updates["error"] = sha, errorCode
@@ -323,7 +329,9 @@ func (s *Store) SettleKnowledgeDocument(ctx context.Context, baseID, documentID,
 				updates["status"] = model.KnowledgeDocumentFailed
 			}
 		} else {
-			stale = document.SHA256
+			if document.SHA256 != "" && document.SHA256 != sha {
+				stale = append(stale, document.SHA256)
+			}
 			updates["sha256"], updates["size"] = sha, document.PendingSize
 			updates["status"] = model.KnowledgeDocumentReady
 			updates["failed_sha256"], updates["error"] = "", ""
@@ -333,14 +341,16 @@ func (s *Store) SettleKnowledgeDocument(ctx context.Context, baseID, documentID,
 			return err
 		}
 
-		if stale == "" || stale == sha {
+		if len(stale) == 0 {
 			return nil
 		}
 
-		return tx.Create(&model.KnowledgeTask{
-			ID: uuid.NewString(), Kind: model.KnowledgeTaskPurge, BaseID: document.BaseID,
-			Sources: []string{purgeSource(stale)}, RunAfter: now, CreatedAt: now,
-		}).Error
+		purge := &model.KnowledgeTask{ID: uuid.NewString(), Kind: model.KnowledgeTaskPurge, BaseID: document.BaseID, RunAfter: now, CreatedAt: now}
+		for _, version := range stale {
+			purge.Sources = append(purge.Sources, purgeSource(version))
+		}
+
+		return tx.Create(purge).Error
 	})
 
 	return superseded, translate(err)
@@ -445,7 +455,7 @@ func (s *Store) DeleteKnowledgeSource(ctx context.Context, id string, purgeSourc
 
 		purge := &model.KnowledgeTask{ID: uuid.NewString(), Kind: model.KnowledgeTaskPurge, BaseID: source.BaseID, RunAfter: now, CreatedAt: now}
 		for _, document := range documents {
-			for _, sha := range []string{document.SHA256, document.PendingSHA256} {
+			for _, sha := range []string{document.SHA256, document.PendingSHA256, document.FailedSHA256} {
 				if sha != "" {
 					purge.Sources = append(purge.Sources, purgeSource(document.ID, sha))
 				}
@@ -488,6 +498,24 @@ func (s *Store) ScheduleKnowledgeSource(ctx context.Context, id string, at time.
 	}
 
 	return nil
+}
+
+func (s *Store) ScheduleFollowingSources(ctx context.Context, at time.Time) error {
+	err := s.db.WithContext(ctx).Model(&model.KnowledgeSource{}).
+		Where("kind = ? AND state <> ? AND sync_after IS NULL", model.KnowledgeSourceWorkspace, model.KnowledgeSourceSuspended).
+		Update("sync_after", at).Error
+
+	return translate(err)
+}
+
+func (s *Store) KnowledgeObjectUsed(ctx context.Context, baseID, sha string) (bool, error) {
+	var count int64
+
+	err := s.db.WithContext(ctx).Model(&model.KnowledgeDocument{}).
+		Where("base_id = ? AND (sha256 = ? OR pending_sha256 = ? OR failed_sha256 = ?)", baseID, sha, sha, sha).
+		Count(&count).Error
+
+	return count > 0, translate(err)
 }
 
 func (s *Store) ClaimDueKnowledgeSource(ctx context.Context, now time.Time) (*model.KnowledgeSource, error) {

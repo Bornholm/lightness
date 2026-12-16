@@ -366,3 +366,87 @@ func TestKnowledgeRebuild(t *testing.T) {
 		t.Fatalf("document = %+v", got)
 	}
 }
+
+// A file its owner could not read while indexing is read again once the
+// access comes back, though its content did not change.
+func TestKnowledge_UnreadableFileRetried(t *testing.T) {
+	f := newSources(t)
+	ctx := context.Background()
+
+	f.publish(map[string]string{"a.md": "# A\n\nle mot zanzibar\n"})
+
+	source, err := f.knowledge.AddWorkspaceSource(ctx, f.rights, f.base, f.space.ID, "", "")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// The source is read, then the access goes before the indexing.
+	if ran, err := f.knowledge.RunOnce(ctx); !ran || err != nil {
+		t.Fatalf("sync: %v %+v", ran, err)
+	}
+
+	granted := f.rights
+	withdrawn := *f.rights
+	withdrawn.Policies = policy.Set{Role: &model.Policy{Scope: model.ScopeRole, Role: "analyst", Version: 2, Document: model.PolicyDocument{
+		Knowledge: model.ListRule{Allow: []string{model.PersonalKnowledge}},
+	}}}
+	f.rights = &withdrawn
+	f.drain()
+
+	if got := f.paths()["a.md"]; got.Error != service.KnowledgeErrorSourceUnreadable {
+		t.Fatalf("document = %+v", got)
+	}
+
+	f.rights = granted
+
+	if err := f.knowledge.SyncNow(ctx, f.base, source.ID); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.drain()
+
+	if got := f.paths()["a.md"]; got.Status != model.KnowledgeDocumentReady || got.Error != "" {
+		t.Fatalf("document = %+v", got)
+	}
+	if f.found("zanzibar") != 1 {
+		t.Fatal("the file read again is not found")
+	}
+}
+
+// A source the server was reading when it stopped is read again when the
+// workers start.
+func TestKnowledge_InterruptedSyncRunsAgain(t *testing.T) {
+	f := newSources(t)
+	ctx := context.Background()
+
+	f.publish(map[string]string{"a.md": "# A\n\nle mot zanzibar\n"})
+
+	if _, err := f.knowledge.AddWorkspaceSource(ctx, f.rights, f.base, f.space.ID, "", ""); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// The claim clears the due time; the server stops before the read.
+	if _, err := f.store.ClaimDueKnowledgeSource(ctx, f.clock); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+
+	go func() { done <- f.knowledge.Run(runCtx) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for f.paths()["a.md"].Status != model.KnowledgeDocumentReady {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("the interrupted source is never read again")
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Fatalf("%+v", err)
+	}
+}
