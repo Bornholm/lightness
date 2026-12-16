@@ -22,6 +22,8 @@ const GUIDE = [
   "",
   "[Rien que des signes](#!!!)",
   "",
+  "[![badge](https://example.com/b.png)](/autre.md) et [l'aide](/aide).",
+  "",
   "> Cité[^3].",
   ">",
   "> [^3]: Dans la citation.",
@@ -121,6 +123,10 @@ test("markdown: tables, task lists, workspace images and links, in a file and in
   const marks = await preview.getByRole("heading", { name: "!!!" }).getAttribute("id");
   expect(marks).toBeTruthy();
   expect(await preview.getByRole("link", { name: "Rien que des signes" }).getAttribute("href")).toBe(`#${marks}`);
+  // An image from elsewhere in a link to a file is no link of its own; a
+  // root path that is no file stays a link of the site.
+  await expect(preview.getByRole("button", { name: "badge" }).getByRole("link")).toHaveCount(0);
+  await expect(preview.getByRole("link", { name: "l'aide" })).toHaveAttribute("href", "/aide");
   // Heading and note anchors never meet.
   const ids = await preview.locator("[id]").evaluateAll((els) => els.map((el) => el.id));
   expect(new Set(ids).size).toBe(ids.length);

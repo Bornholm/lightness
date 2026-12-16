@@ -1,5 +1,5 @@
 import { createContext, Fragment, type ComponentChildren } from "preact";
-import { useContext, useEffect, useId, useMemo, useState } from "preact/hooks";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Definition, FootnoteDefinition, Nodes, Root, TableRow } from "mdast";
 import { definitions, folderOf, fragmentOf, imageType, parseMarkdown, safeHref, slug, workspacePath } from "../lib/markdown";
 
@@ -49,6 +49,8 @@ interface Scope {
   /** Makes the anchors of the footnotes unique in the page. */
   prefix: string;
   files: MarkdownFiles | null;
+  /** Inside a link: no link may be nested in it. */
+  inLink?: boolean;
   /** The kinds of the workspace paths, listed once per rendering. */
   kinds?: Map<string, "file" | "dir">;
 }
@@ -59,33 +61,44 @@ interface Scope {
  * the image is not read again, unless its file changed.
  */
 function WorkspaceImage({ path, version, alt, title, files }: { path: string; version: string; alt: string; title?: string | null; files: MarkdownFiles }) {
-  const [url, setUrl] = useState<string | null>(() => files.cachedImage(path, version) ?? null);
+  const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // The URL this image holds: taken the moment it is handed over, so a
+  // newer version read by another view cannot release it before it shows.
+  const held = useRef<string | null>(null);
+  const show = (next: string) => {
+    if (next === held.current) return;
+    files.holdImage(next);
+    if (held.current) files.releaseImage(held.current);
+    held.current = next;
+    setUrl(next);
+  };
 
-  useEffect(() => {
+  // Before the first paint when the cache has it: no flash of the text.
+  useLayoutEffect(() => {
     let alive = true;
     const cached = files.cachedImage(path, version);
     setFailed(false);
     if (cached) {
-      setUrl(cached);
+      show(cached);
       return;
     }
     files
       .image(path, version)
-      .then((next) => alive && setUrl(next))
+      .then((next) => alive && show(next))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
   }, [path, version, files]);
 
-  // The URL shown stays valid while it is: a newer version read by
-  // another view does not break it.
-  useEffect(() => {
-    if (!url) return;
-    files.holdImage(url);
-    return () => files.releaseImage(url);
-  }, [url, files]);
+  useEffect(
+    () => () => {
+      if (held.current) files.releaseImage(held.current);
+      held.current = null;
+    },
+    [files],
+  );
 
   // A newer version that could not be read leaves the one shown.
   if (failed && !url) return <span class="md-missing">{alt || path}</span>;
@@ -106,7 +119,7 @@ function image(url: string, alt: string, title: string | null | undefined, scope
   // was read. Its link stays.
   const href = safeHref(url);
   const label = alt || url;
-  return href ? (
+  return href && !scope.inLink ? (
     <a key={key} class="md-missing" href={href} target="_blank" rel="noopener noreferrer">
       {label}
     </a>
@@ -134,19 +147,23 @@ function link(url: string, title: string | null | undefined, children: Component
     // Only a file opens: a folder or a missing path stays text.
     scope.kinds ??= files.kinds();
     const kind = scope.kinds.get(path) ?? null;
-    if (kind !== "file") {
+    // A root path that is no file of the workspace may be a page of the
+    // site: it stays a link.
+    if (kind !== "file" && !(kind === null && trimmed.startsWith("/") && safeHref(trimmed))) {
       return (
         <span key={key} class="md-missing" title={kind === "dir" ? `Dossier ${path}` : `${path} n'existe pas`}>
           {children}
         </span>
       );
     }
-    const fragment = fragmentOf(trimmed);
-    return (
-      <button key={key} type="button" class="md-link" title={`Ouvrir ${path}`} onClick={() => files.open(path, fragment || undefined)}>
-        {children}
-      </button>
-    );
+    if (kind === "file") {
+      const fragment = fragmentOf(trimmed);
+      return (
+        <button key={key} type="button" class="md-link" title={`Ouvrir ${path}`} onClick={() => files.open(path, fragment || undefined)}>
+          {children}
+        </button>
+      );
+    }
   }
   const href = safeHref(trimmed);
   if (href) {
@@ -157,6 +174,17 @@ function link(url: string, title: string | null | undefined, children: Component
     );
   }
   return <span key={key}>{children}</span>;
+}
+
+/** The content of a link: an image from elsewhere in it is no link of its own. */
+function inLink(children: Nodes[], scope: Scope): ComponentChildren {
+  const outer = scope.inLink;
+  scope.inLink = true;
+  try {
+    return nodes(children, scope);
+  } finally {
+    scope.inLink = outer;
+  }
 }
 
 /** The text of a node, without its marks. */
@@ -257,13 +285,13 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
     case "break":
       return <br key={key} />;
     case "link":
-      return link(node.url, node.title, nodes(node.children, scope), scope, key);
+      return link(node.url, node.title, inLink(node.children, scope), scope, key);
     case "image":
       return image(node.url, node.alt ?? "", node.title, scope, key);
     case "linkReference": {
       const definition = scope.definitions.get(node.identifier);
       if (!definition) return <span key={key}>{nodes(node.children, scope)}</span>;
-      return link(definition.url, definition.title, nodes(node.children, scope), scope, key);
+      return link(definition.url, definition.title, inLink(node.children, scope), scope, key);
     }
     case "imageReference": {
       const definition = scope.definitions.get(node.identifier);

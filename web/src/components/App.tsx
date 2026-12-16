@@ -220,9 +220,9 @@ export function App() {
   }, [paths]);
 
   // Markdown, in the messages and the files, shows the images of the
-  // workspace and opens the files it links to. One value for the life of
-  // the page: a new one would read every image again at each change of the
-  // controller. open goes through a ref to the latest render.
+  // workspace and opens the files it links to. The controller is made once
+  // for the page (main.tsx), so these values are too: a new one would read
+  // every image again. open goes through a ref to the latest render.
   const openFromMarkdown = useRef((_path: string, _fragment?: string) => {});
   const images = useMemo(() => new ImageCache((path) => c.readBytes(path)), [c]);
   const markdownFiles = useMemo(
