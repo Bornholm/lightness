@@ -116,9 +116,9 @@ body.shell {
   body.shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "title" "side" "main" "status" "activity"; }
   .activity { flex-direction: row; justify-content: stretch; border-right: 0; border-top: 1px solid var(--line); position: sticky; bottom: 0; }
   .activity-group { flex: 1 1 0; flex-direction: row; }
-  .activity-item { flex: 1 1 0; min-height: 56px; border-left: 0; border-right: 0; border-top: 2px solid transparent; }
+  .activity-item { flex: 1 1 0; min-width: 0; min-height: 56px; padding: 4px 2px; border-left: 0; border-right: 0; border-top: 2px solid transparent; }
   .activity-item[aria-current="page"], .activity-item[aria-pressed="true"], .activity-item[aria-selected="true"] { color: var(--accent); border-top-color: var(--accent); font-weight: 600; }
-  .activity-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .activity-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; text-align: center; overflow-wrap: anywhere; line-height: 1.2; }
   .sidenav { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidenav .side-title { display: none; }
   .sidenav a { flex: none; padding: 0 16px; white-space: nowrap; border-bottom: 2px solid transparent; }
