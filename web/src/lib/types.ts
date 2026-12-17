@@ -25,6 +25,29 @@ export interface Workspace {
   template_version?: number;
   used_bytes: number;
   updated_at: string;
+  /** Where the workspace lives in its location. */
+  folder?: string;
+  /** The files of the folder come back with a synchronisation. */
+  synced?: boolean;
+}
+
+/** A change of the folder, for the tab to apply and publish. */
+export interface SyncChange {
+  path: string;
+  sha256?: string;
+  size?: number;
+  removed?: boolean;
+  /** The path changed on both sides: the version of the folder is at path. */
+  conflict_of?: string;
+}
+
+export interface SyncResult {
+  enabled: boolean;
+  changes: SyncChange[];
+  skipped?: { path: string; reason: string }[];
+  /** Set when the folder lost too many files at once: nothing is handed until confirmed. */
+  removals?: number;
+  files?: number;
 }
 
 export type TurnStatus = "running" | "waiting_interaction" | "interrupted" | "failed" | "done";

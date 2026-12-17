@@ -11,6 +11,7 @@ import { loadShellModules } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
 import { Publisher, type SaveState, uploadPercent } from "../lib/publisher";
 import { Shell } from "../lib/shell";
+import { syncNotice } from "../lib/sync";
 import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
 import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
 import type { CatalogEntry, ExtensionInfo, Interaction, Mark, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
@@ -24,6 +25,8 @@ export interface Notice {
   pickModel?: boolean;
   /** The commands /help lists. */
   commands?: ChatCommand[];
+  /** Files removed from the folder, waiting for the user to confirm. */
+  confirmRemovals?: number;
 }
 
 export interface FileRow {
@@ -126,6 +129,8 @@ export class Controller {
   sending = false;
   stopping = false;
   notice: Notice | null = null;
+  /** A synchronisation with the folder runs. */
+  syncing = false;
   terminal: TerminalLine[] = [];
   terminalBusy = false;
 
@@ -401,6 +406,9 @@ export class Controller {
       this.#renewal = setInterval(() => void this.#renewLease(), LEASE_RENEWAL_MS);
       window.addEventListener("beforeunload", this.#beforeUnload);
       this.phase = "ready";
+      // What changed in the folder while the workspace was closed comes
+      // back first.
+      if (lease.writer && this.workspace.synced) void this.syncFolder();
     } catch (err) {
       console.error(err);
       this.phase = "failed";
@@ -955,6 +963,55 @@ export class Controller {
 
   retrySave() {
     void this.publisher.publish("human");
+  }
+
+  // ---- Folder ----------------------------------------------------------
+
+  /**
+   * Brings back what changed in the folder of the workspace, on its
+   * location, and publishes it. The changes of the tab are published
+   * first, so the server compares the folder with them. confirmRemovals
+   * lets a mass removal through.
+   */
+  async syncFolder(confirmRemovals = false) {
+    if (!this.workspace?.synced || !this.writer || this.syncing) return;
+    if (this.busy || this.turn?.status === "running") {
+      this.notice = { kind: "warn", text: "La synchronisation attendra la fin de la réponse en cours." };
+      this.emit();
+      return;
+    }
+    this.syncing = true;
+    this.emit();
+    try {
+      if (!(await this.publisher.publish("human"))) return;
+      const result = await this.api.syncFolder(confirmRemovals);
+      if (result.removals) {
+        this.notice = {
+          kind: "warn",
+          text: `${result.removals} des ${result.files} fichiers ont disparu du dossier « ${this.workspace.folder} ». Rien n'a été supprimé ici pour l'instant.`,
+          confirmRemovals: result.removals,
+        };
+        return;
+      }
+      for (const change of result.changes) {
+        const path = toShell(change.path);
+        if (change.removed) {
+          await this.shell.run({ op: "remove", path, recursive: false }, "sync").catch(() => {});
+          continue;
+        }
+        const bytes = await this.api.getBlob(change.sha256!);
+        await this.shell.run({ op: "write_bytes", path, data: encodeBase64(bytes) }, "sync");
+      }
+      if (result.changes.length && !(await this.publisher.publish("human"))) return;
+      const notice = syncNotice(result, this.workspace.folder ?? "");
+      if (notice) this.notice = notice;
+      else if (this.notice?.confirmRemovals) this.notice = null;
+    } catch (err) {
+      this.#show(err);
+    } finally {
+      this.syncing = false;
+      this.emit();
+    }
   }
 
   // ---- Files -----------------------------------------------------------

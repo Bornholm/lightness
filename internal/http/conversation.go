@@ -87,7 +87,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, map[string]any{
-		"workspace": toWorkspaceJSON(view.Workspace),
+		"workspace": s.describeWorkspace(r.Context(), view.Workspace),
 		"manifest":  view.Manifest,
 		"messages":  messages,
 		"turn":      toTurnJSON(view.Turn),

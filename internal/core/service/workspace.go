@@ -331,13 +331,27 @@ func (w *Workspaces) OpenBlob(ctx context.Context, principal *Principal, workspa
 			break
 		}
 	}
+	pending := false
 	if size < 0 {
-		return nil, 0, errors.WithStack(port.ErrNotFound)
+		// A content a synchronisation handed to the browser, which it
+		// publishes next.
+		if pending, err = w.handedBySync(ctx, workspace.ID, sha); err != nil {
+			return nil, 0, err
+		}
+		if !pending {
+			return nil, 0, errors.WithStack(port.ErrNotFound)
+		}
 	}
 
 	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err != nil {
 		return nil, 0, err
+	}
+
+	if pending {
+		if size, err = connector.Stat(ctx, workspace.ObjectKey(sha)); err != nil {
+			return nil, 0, errors.WithStack(err)
+		}
 	}
 
 	reader, err := connector.Read(ctx, workspace.ObjectKey(sha))
@@ -785,7 +799,7 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 
 	subFolder, err := model.SubFolder(req.Folder)
 	if err != nil {
-		return nil, errors.Wrap(port.ErrInvalid, "workspace folder")
+		return nil, errors.WithStack(&FolderError{})
 	}
 
 	now := w.now()
@@ -860,7 +874,17 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 		folder := model.WorkspaceFolder(subFolder, name)
 		workspace.Folder = &folder
 
-		err := w.Store.CreateWorkspace(ctx, workspace)
+		// The folder of another workspace holds its files, and its own
+		// folder of lightness: a workspace never goes inside one.
+		overlaps, err := w.Store.FolderOverlaps(ctx, workspace.StorageID, folder, model.FolderAncestors(folder))
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if overlaps {
+			return nil, errors.WithStack(&FolderError{Inside: true})
+		}
+
+		err = w.Store.CreateWorkspace(ctx, workspace)
 		if err == nil {
 			break
 		}

@@ -13,6 +13,7 @@ import type {
   Message,
   ProducedFile,
   Session,
+  SyncResult,
   ToolStatus,
   Turn,
   Workspace,
@@ -337,6 +338,11 @@ export class Api {
   async getBlob(sha: string): Promise<Uint8Array> {
     const response = await this.#send("GET", `${this.base}/blobs/${sha}`);
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** What changed in the folder of the workspace on its location. */
+  syncFolder(confirmRemovals = false): Promise<SyncResult> {
+    return this.#json("POST", `${this.base}/sync`, { confirm_removals: confirmRemovals });
   }
 
   commit(batch: Batch): Promise<{ revision: number; replayed: boolean }> {

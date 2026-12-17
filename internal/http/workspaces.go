@@ -2,6 +2,7 @@ package http
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"log/slog"
 	"mime"
@@ -254,14 +255,20 @@ func (s *Server) handleWorkspaceGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	WriteJSON(w, http.StatusOK, map[string]any{"workspace": s.describeWorkspace(r.Context(), workspace), "manifest": manifest})
+}
+
+// describeWorkspace is the JSON of a workspace, with whether its folder is
+// synchronised.
+func (s *Server) describeWorkspace(ctx context.Context, workspace *model.Workspace) workspaceJSON {
 	described := toWorkspaceJSON(workspace)
 	if described.Folder != "" {
-		if location, err := s.WorkspaceStore.GetStorage(r.Context(), workspace.StorageID); err == nil {
+		if location, err := s.WorkspaceStore.GetStorage(ctx, workspace.StorageID); err == nil {
 			described.Synced = location.ReadableFiles
 		}
 	}
 
-	WriteJSON(w, http.StatusOK, map[string]any{"workspace": described, "manifest": manifest})
+	return described
 }
 
 // handleSync reads what changed in the folder of a workspace, for the

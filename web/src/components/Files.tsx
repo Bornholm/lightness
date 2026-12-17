@@ -539,6 +539,19 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
             <Icon name="upload" />
           </button>
           <input ref={picker} type="file" multiple hidden onChange={upload} aria-hidden="true" tabIndex={-1} />
+          {c.workspace.synced && (
+            <button
+              type="button"
+              class="btn ghost icon"
+              disabled={!c.writer || c.syncing}
+              aria-busy={c.syncing}
+              onClick={() => void c.syncFolder()}
+              aria-label="Synchroniser"
+              title={`Synchroniser avec le dossier « ${c.workspace.folder} »`}
+            >
+              <Icon name="sync" />
+            </button>
+          )}
           <a class="btn ghost icon" href={`${c.api.base}/export.zip`} download aria-label="Exporter en zip" title="Exporter en zip : la dernière révision enregistrée">
             <Icon name="download" />
           </a>

@@ -136,12 +136,33 @@ func TestD01_FolderNamedAfterTheWorkspace(t *testing.T) {
 func TestD09_SubFolderRefused(t *testing.T) {
 	f := newWorkspaces(t)
 
-	for _, folder := range []string{"../x", "/x", "a/!!!"} {
+	for _, folder := range []string{"../x", "/x", "a/!!!", "ws/x", "KB"} {
 		_, err := f.service.Create(context.Background(), f.alice, service.CreateRequest{Name: "W", StorageID: f.storage.ID, Folder: folder})
 		if !errors.Is(err, port.ErrInvalid) {
 			t.Errorf("folder %q: expected ErrInvalid, got %v", folder, err)
 		}
 	}
+}
+
+// A workspace never goes inside the folder of another: its files would
+// come back in the other one, and the removal of the other one would take
+// them.
+func TestD09_NoFolderInsideAnother(t *testing.T) {
+	f := newWorkspaces(t)
+
+	outer := f.createIn(f.alice, "Dehors", "équipe")
+
+	for _, folder := range []string{outer.FolderName(), outer.FolderName() + "/sous/dossier"} {
+		_, err := f.service.Create(context.Background(), f.bob, service.CreateRequest{Name: "Dedans", StorageID: f.storage.ID, Folder: folder})
+
+		var folderErr *service.FolderError
+		if !errors.As(err, &folderErr) || !folderErr.Inside || !errors.Is(err, port.ErrInvalid) {
+			t.Errorf("folder %q: expected a folder inside another, got %v", folder, err)
+		}
+	}
+
+	// The same parent folder is fine.
+	f.createIn(f.bob, "À côté", "équipe")
 }
 
 // D-02.
@@ -493,6 +514,13 @@ func TestSync_HandedNotPublished(t *testing.T) {
 		t.Fatalf("unexpected result %+v, %v", first, err)
 	}
 
+	// The browser reads the content before it publishes it.
+	reader, size, err := f.service.OpenBlob(context.Background(), f.alice, workspace.ID, digest("a2"))
+	if err != nil || size != 2 {
+		t.Fatalf("the handed content cannot be read: %d, %v", size, err)
+	}
+	_ = reader.Close()
+
 	// The tab went away. Another publication must not write a1 back.
 	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "c.md", "c", model.OriginHuman)})
 
@@ -523,5 +551,30 @@ func TestSync_Disabled(t *testing.T) {
 	// Somebody else gets nothing.
 	if _, err := f.service.SyncFolder(context.Background(), f.bob, workspace.ID, false); err == nil {
 		t.Errorf("another user synchronised the workspace")
+	}
+}
+
+// A file of the folder where the workspace has a directory, or under one of
+// its files, stays out and is named.
+func TestSync_KindClash(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "doc/a.md", "a", model.OriginHuman),
+		{Path: "vide", Dir: true, Origin: model.OriginHuman},
+	})
+
+	// An empty directory of the workspace is not written to the folder.
+	f.handWrite(workspace, "vide", "un fichier")
+
+	result, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if len(result.Changes) != 0 || len(result.Skipped) != 1 || result.Skipped[0].Reason != "kind" {
+		t.Fatalf("unexpected result %+v", result)
 	}
 }

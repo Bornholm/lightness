@@ -470,6 +470,12 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			continue
 		}
 
+		if kindClash(manifest, p) {
+			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "kind"})
+
+			continue
+		}
+
 		sha, err := w.importFile(ctx, connector, workspace, object.Key)
 		if err != nil {
 			return nil, err
@@ -486,8 +492,10 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			entry.SHA256, entry.Tag = sha, object.Tag
 			entry.SeenTag, entry.SeenSHA256, entry.Landed = "", "", ""
 		case known && entry.SHA256 == sha:
-			// Only the tag moved; a change of lightness is written next.
+			// Back to the agreed content, or only the tag moved: a change
+			// handed before is moot, and one of lightness is written next.
 			entry.Tag = object.Tag
+			entry.SeenTag, entry.SeenSHA256, entry.Landed = "", "", ""
 		case inManifest && (!known || file.SHA256 != entry.SHA256):
 			// Changed on both sides: the version of the folder lands apart.
 			copyPath := conflictPath(p, location.Name, manifest, taken)
@@ -632,4 +640,64 @@ func conflictPath(p, locationName string, manifest model.Manifest, taken map[str
 			return candidate
 		}
 	}
+}
+
+// handedBySync tells whether a synchronisation handed a content to the
+// browser that the workspace does not publish yet.
+func (w *Workspaces) handedBySync(ctx context.Context, workspaceID, sha string) (bool, error) {
+	entries, err := w.Store.ListSyncEntries(ctx, workspaceID)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+
+	for _, entry := range entries {
+		if entry.SeenSHA256 == sha {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// FolderError refuses the sub-folder asked for a new workspace. It is an
+// invalid input.
+type FolderError struct {
+	// Inside is a sub-folder in the folder of another workspace; otherwise
+	// it cannot be made into a path.
+	Inside bool
+}
+
+func (e *FolderError) Error() string {
+	if e.Inside {
+		return "the folder is inside the folder of another workspace"
+	}
+
+	return "invalid workspace folder"
+}
+
+func (e *FolderError) Unwrap() error {
+	return port.ErrInvalid
+}
+
+// kindClash tells a file of the folder that the workspace holds as a
+// directory, or under a path the workspace holds as a file.
+func kindClash(manifest model.Manifest, p string) bool {
+	if file, ok := manifest[p]; ok && file.Dir {
+		return true
+	}
+
+	for _, ancestor := range model.FolderAncestors(p) {
+		if file, ok := manifest[ancestor]; ok && !file.Dir {
+			return true
+		}
+	}
+
+	prefix := p + "/"
+	for other := range manifest {
+		if strings.HasPrefix(other, prefix) {
+			return true
+		}
+	}
+
+	return false
 }

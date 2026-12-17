@@ -47,6 +47,14 @@ function Notice() {
           <a href={notice.link.href}>{notice.link.label}</a>
         </>
       )}
+      {notice.confirmRemovals && (
+        <>
+          {" "}
+          <button type="button" class="link-button" onClick={() => void c.syncFolder(true)}>
+            Supprimer ces {notice.confirmRemovals} fichiers ici aussi
+          </button>
+        </>
+      )}
       {notice.pickModel && (
         <>
           {" "}

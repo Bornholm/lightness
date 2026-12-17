@@ -66,13 +66,20 @@ export async function session(page: Page, id: string) {
   return await response.json();
 }
 
-/** The bytes of a file in the published revision, or null. */
+/**
+ * The bytes of a file in the published revision, or null. A revision
+ * published between the two requests takes the read digest out of the
+ * workspace: the manifest is read again then.
+ */
 export async function publishedBytes(page: Page, id: string, path: string): Promise<Buffer | null> {
-  const entry = (await session(page, id)).manifest[path];
-  if (!entry) return null;
-  const blob = await page.request.get(`${base()}/api/workspaces/${id}/blobs/${entry.sha256}`);
-  expect(blob.ok()).toBeTruthy();
-  return await blob.body();
+  for (let attempt = 0; ; attempt++) {
+    const entry = (await session(page, id)).manifest[path];
+    if (!entry) return null;
+    const blob = await page.request.get(`${base()}/api/workspaces/${id}/blobs/${entry.sha256}`);
+    if (blob.status() === 404 && attempt < 5) continue;
+    expect(blob.ok()).toBeTruthy();
+    return await blob.body();
+  }
 }
 
 export async function published(page: Page, id: string, path: string): Promise<string | null> {

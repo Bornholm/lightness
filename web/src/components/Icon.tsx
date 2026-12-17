@@ -59,6 +59,7 @@ const PATHS = {
       <circle cx="18" cy="12" r="1" />
     </>
   ),
+  sync: <path d="M20 7h-9a6 6 0 0 0-6 6M16 3l4 4-4 4M4 17h9a6 6 0 0 0 6-6M8 21l-4-4 4-4" />,
   up: <path d="M6 15l6-6 6 6" />,
   down: <path d="M6 9l6 6 6-6" />,
 } as const;
