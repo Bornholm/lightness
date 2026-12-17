@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -212,6 +213,9 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		writes  []string
 		agreed  []model.WorkspaceSyncEntry
 		removed []string
+		// The first file that failed: the others go on, and the next
+		// write tries it again.
+		failed error
 	)
 
 	for p, file := range manifest {
@@ -264,18 +268,28 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 			removed = append(removed, p)
 		case object.Tag == entry.Tag, entry.SeenTag != "" && object.Tag == entry.SeenTag && w.landed(manifest, entry):
 			if err := connector.Delete(ctx, object.Key); err != nil {
-				return errors.WithStack(err)
+				failed = cmp.Or(failed, errors.Wrapf(err, "remove %q", p))
+
+				continue
 			}
 
 			removed = append(removed, p)
 		}
 	}
 
+	written := writes[:0]
+
 	for _, p := range writes {
 		if err := w.writeFile(ctx, connector, workspace, p, manifest[p].SHA256); err != nil {
-			return err
+			failed = cmp.Or(failed, errors.Wrapf(err, "write %q", p))
+
+			continue
 		}
+
+		written = append(written, p)
 	}
+
+	writes = written
 
 	if len(writes) > 0 {
 		// The tags the location gave the files just written. A change made
@@ -297,7 +311,11 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		return errors.WithStack(err)
 	}
 
-	return errors.WithStack(w.Store.DeleteSyncEntries(ctx, workspace.ID, removed))
+	if err := w.Store.DeleteSyncEntries(ctx, workspace.ID, removed); err != nil {
+		return errors.WithStack(err)
+	}
+
+	return failed
 }
 
 // landed tells whether the change of the folder an entry saw is in the

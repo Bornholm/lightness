@@ -241,10 +241,18 @@ func TestD06_WriteCatchesUp(t *testing.T) {
 
 	f.faulty.SetFail(func(op, key string) bool { return op == "commit" && key == workspace.FileKey("a.md") })
 
-	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "contenu", model.OriginHuman)})
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "a.md", "contenu", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "b.md", "autre", model.OriginHuman),
+	})
 
 	if _, ok := f.inFolder(workspace, "a.md"); ok {
 		t.Fatalf("the injected failure did not stop the write")
+	}
+
+	// One file that fails does not hold back the others.
+	if got, ok := f.inFolder(workspace, "b.md"); !ok || got != "autre" {
+		t.Errorf("the other file was not written: %q, %v", got, ok)
 	}
 
 	f.faulty.SetFail(nil)
