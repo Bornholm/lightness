@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/bornholm/lightness/internal/adapter/storage/local"
@@ -51,5 +52,65 @@ func TestScanLeavesLinksOut(t *testing.T) {
 
 	if len(objects) != 1 || objects[0].Key != "dossier/vrai.md" {
 		t.Errorf("unexpected objects %+v", objects)
+	}
+}
+
+// A linked directory that leads out of the root is followed by nothing:
+// no read, no write, no removal reaches what it points to.
+func TestLinkedDirectoryStaysOutside(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	connector, err := local.New(root)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(outside, "a.md"), []byte("dehors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "notes")); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	if _, err := connector.Read(ctx, "notes/a.md"); err == nil {
+		t.Errorf("a read went through the link")
+	}
+	if err := connector.WriteProvisional(ctx, "notes/b.md", strings.NewReader("x")); err == nil {
+		t.Errorf("a write went through the link")
+	}
+	if err := connector.Delete(ctx, "notes/a.md"); err == nil {
+		t.Errorf("a removal went through the link")
+	}
+	if objects, err := connector.Scan(ctx, "notes/"); err == nil && len(objects) != 0 {
+		t.Errorf("a scan went through the link: %+v", objects)
+	}
+
+	if got, err := os.ReadFile(filepath.Join(outside, "a.md")); err != nil || string(got) != "dehors" {
+		t.Errorf("the file outside changed: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "b.md")); err == nil {
+		t.Errorf("a file was written outside")
+	}
+}
+
+// A file named like a prefix is not under it.
+func TestScanOfAFileNamedLikeThePrefix(t *testing.T) {
+	root := t.TempDir()
+
+	connector, err := local.New(root)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "notes"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	objects, err := connector.Scan(context.Background(), "notes/")
+	if err != nil || len(objects) != 0 {
+		t.Errorf("unexpected objects %+v, %v", objects, err)
 	}
 }

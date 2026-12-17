@@ -169,6 +169,12 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 	var refused []string
 
 	for _, object := range objects {
+		// A connector answers for the prefix only; anything else is not a
+		// file of the folder.
+		if !strings.HasPrefix(object.Key, workspace.StoragePrefix()) {
+			continue
+		}
+
 		p := strings.TrimPrefix(object.Key, workspace.StoragePrefix())
 		if workspace.Reserved(p) {
 			continue
@@ -488,10 +494,10 @@ const (
 
 // SyncFolder reads the changes made in the folder of a workspace since both
 // sides last agreed, stores their contents, and returns them for the
-// browser to apply. Only the tab that holds the write lease, at
+// browser to apply. Only the tab that holds the write lease, holder at
 // leaseEpoch, asks: it is the one that publishes them. With
 // confirmRemovals, a mass removal goes through.
-func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, workspaceID string, leaseEpoch int64, confirmRemovals bool) (*SyncResult, error) {
+func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, workspaceID, holder string, leaseEpoch int64, confirmRemovals bool) (*SyncResult, error) {
 	workspace, err := w.Get(ctx, principal, workspaceID)
 	if err != nil {
 		return nil, err
@@ -507,7 +513,7 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		return nil, errors.WithStack(err)
 	}
 
-	if leaseEpoch != workspace.LeaseEpoch {
+	if holder == "" || holder != workspace.LeaseHolder || leaseEpoch != workspace.LeaseEpoch {
 		return nil, errors.WithStack(&CommitError{Code: CommitLeaseLost})
 	}
 
@@ -872,14 +878,14 @@ func (w *Workspaces) handedBySync(ctx context.Context, workspaceID, sha string) 
 // FolderError refuses the sub-folder asked for a new workspace. It is an
 // invalid input.
 type FolderError struct {
-	// Inside is a sub-folder in the folder of another workspace; otherwise
-	// it cannot be made into a path.
+	// Inside is a folder inside the folder of another workspace, or one
+	// that holds it; otherwise it cannot be made into a path.
 	Inside bool
 }
 
 func (e *FolderError) Error() string {
 	if e.Inside {
-		return "the folder is inside the folder of another workspace"
+		return "the folder overlaps the folder of another workspace"
 	}
 
 	return "invalid workspace folder"

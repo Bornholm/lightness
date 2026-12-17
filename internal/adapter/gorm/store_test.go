@@ -137,3 +137,37 @@ func TestPolicy_VersionsArePerScopeAndRole(t *testing.T) {
 		t.Errorf("unexpected instance draft: %+v", instance)
 	}
 }
+
+// The two directions of an overlap count only within one location: the
+// condition on the location holds for both.
+func TestFolderOverlaps_StaysInItsLocation(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	folder := "equipe/notes-abc123"
+	if err := store.CreateWorkspace(ctx, &model.Workspace{ID: "w1", OwnerID: "u1", Name: "Notes", StorageID: "s1", Status: model.WorkspaceActive, Folder: &folder}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	cases := []struct {
+		storage, folder string
+		ancestors       []string
+		want            bool
+	}{
+		{"s1", "equipe/notes-abc123/sous-def456", []string{"equipe", "equipe/notes-abc123"}, true},
+		{"s1", "equipe", nil, true},
+		{"s1", "autre/notes-def456", []string{"autre"}, false},
+		{"s2", "equipe/notes-abc123/sous-def456", []string{"equipe", "equipe/notes-abc123"}, false},
+		{"s2", "equipe", nil, false},
+	}
+
+	for _, c := range cases {
+		got, err := store.FolderOverlaps(ctx, c.storage, c.folder, c.ancestors)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		if got != c.want {
+			t.Errorf("%s %s: got %v, want %v", c.storage, c.folder, got, c.want)
+		}
+	}
+}

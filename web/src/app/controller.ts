@@ -991,7 +991,7 @@ export class Controller {
     this.emit();
     try {
       if (!(await this.publisher.publish("human"))) return;
-      const result = await this.api.syncFolder(this.publisher.epoch, confirmRemovals);
+      const result = await this.api.syncFolder(this.holder, this.publisher.epoch, confirmRemovals);
       if (result.removals) {
         this.notice = {
           kind: "warn",

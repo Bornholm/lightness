@@ -326,7 +326,7 @@ func (f *wsFixture) syncOnly(p *service.Principal, workspaceID string, confirm b
 
 	lease := f.lease(p, workspaceID, "tab", true)
 
-	result, err := f.service.SyncFolder(context.Background(), p, workspaceID, lease.Epoch, confirm)
+	result, err := f.service.SyncFolder(context.Background(), p, workspaceID, "tab", lease.Epoch, confirm)
 	if err != nil {
 		f.t.Fatalf("%+v", err)
 	}
@@ -575,7 +575,7 @@ func TestSync_Disabled(t *testing.T) {
 	}
 
 	// Somebody else gets nothing.
-	if _, err := f.service.SyncFolder(context.Background(), f.bob, workspace.ID, 0, false); err == nil {
+	if _, err := f.service.SyncFolder(context.Background(), f.bob, workspace.ID, "tab", 0, false); err == nil {
 		t.Errorf("another user synchronised the workspace")
 	}
 }
@@ -590,9 +590,20 @@ func TestSync_NeedsTheLease(t *testing.T) {
 	old := f.lease(f.alice, workspace.ID, "tab", false)
 	f.lease(f.alice, workspace.ID, "autre", true)
 
-	_, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, old.Epoch, false)
+	_, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, "tab", old.Epoch, false)
 	if commitCode(err) != service.CommitLeaseLost {
 		t.Fatalf("expected a lost lease, got %v", err)
+	}
+
+	// A tab that only reads gets the current epoch, not the lease.
+	reader := f.lease(f.alice, workspace.ID, "lecteur", false)
+	if reader.Writer {
+		t.Fatalf("the reader took the lease")
+	}
+
+	_, err = f.service.SyncFolder(context.Background(), f.alice, workspace.ID, "lecteur", reader.Epoch, false)
+	if commitCode(err) != service.CommitLeaseLost {
+		t.Fatalf("expected a lost lease for a reader, got %v", err)
 	}
 }
 

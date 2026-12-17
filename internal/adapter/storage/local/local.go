@@ -3,6 +3,8 @@ package local
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/http"
@@ -43,12 +45,21 @@ func New(root string) (*Connector, error) {
 	return &Connector{root: abs}, nil
 }
 
-func (c *Connector) path(key string) (string, error) {
+// open confines what follows to the root: a link that leads out of it, at
+// any depth, fails instead of being followed.
+func (c *Connector) open() (*os.Root, error) {
+	root, err := os.OpenRoot(c.root)
+
+	return root, errors.WithStack(err)
+}
+
+// name is the path of a key under the root.
+func name(key string) (string, error) {
 	if err := storage.CheckKey(key); err != nil {
 		return "", err
 	}
 
-	return filepath.Join(c.root, filepath.FromSlash(key)), nil
+	return filepath.FromSlash(key), nil
 }
 
 func notFound(err error) error {
@@ -60,12 +71,19 @@ func notFound(err error) error {
 }
 
 func (c *Connector) Read(_ context.Context, key string) (io.ReadCloser, error) {
-	path, err := c.path(key)
+	path, err := name(key)
 	if err != nil {
 		return nil, err
 	}
 
-	file, err := os.Open(path)
+	root, err := c.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	// The file stays open once the root is closed.
+	file, err := root.Open(path)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -74,12 +92,18 @@ func (c *Connector) Read(_ context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (c *Connector) Stat(_ context.Context, key string) (int64, error) {
-	path, err := c.path(key)
+	path, err := name(key)
 	if err != nil {
 		return 0, err
 	}
 
-	info, err := os.Stat(path)
+	root, err := c.open()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+
+	info, err := root.Stat(path)
 	if err != nil {
 		return 0, notFound(err)
 	}
@@ -90,23 +114,35 @@ func (c *Connector) Stat(_ context.Context, key string) (int64, error) {
 	return info.Size(), nil
 }
 
+// tempPrefix starts the name of a file being written. It holds a backslash,
+// which no key holds: no file of a workspace bears it, and Scan leaves it
+// out.
+const tempPrefix = ".lightness\\tmp-"
+
 // WriteProvisional writes to a temporary file, syncs it, then renames it: a
 // crash leaves either the previous object or the new one, never half of it.
 func (c *Connector) WriteProvisional(_ context.Context, key string, content io.Reader) error {
-	path, err := c.path(key)
+	path, err := name(key)
 	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	root, err := c.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	dir := filepath.Dir(path)
+	if err := root.MkdirAll(dir, 0o750); err != nil {
 		return errors.WithStack(err)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), tempPrefix+"*")
+	tmp, tmpName, err := createTemp(root, dir)
 	if err != nil {
-		return errors.WithStack(err)
+		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = root.Remove(tmpName) }()
 
 	if _, err := io.Copy(tmp, content); err != nil {
 		tmp.Close()
@@ -124,25 +160,55 @@ func (c *Connector) WriteProvisional(_ context.Context, key string, content io.R
 		return errors.WithStack(err)
 	}
 
-	return errors.WithStack(os.Rename(tmp.Name(), path))
+	return errors.WithStack(root.Rename(tmpName, path))
+}
+
+// createTemp creates a new file of a free name in dir, under the root.
+func createTemp(root *os.Root, dir string) (*os.File, string, error) {
+	for range 100 {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return nil, "", errors.WithStack(err)
+		}
+
+		tmpName := filepath.Join(dir, tempPrefix+hex.EncodeToString(random[:]))
+
+		file, err := root.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, "", errors.WithStack(err)
+		}
+
+		return file, tmpName, nil
+	}
+
+	return nil, "", errors.New("no free name for a temporary file")
 }
 
 func (c *Connector) Commit(ctx context.Context, provisionalKey, key string) error {
-	source, err := c.path(provisionalKey)
+	source, err := name(provisionalKey)
 	if err != nil {
 		return err
 	}
 
-	target, err := c.path(key)
+	target, err := name(key)
 	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+	root, err := c.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := root.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return errors.WithStack(err)
 	}
 
-	err = os.Rename(source, target)
+	err = root.Rename(source, target)
 	if errors.Is(err, fs.ErrNotExist) {
 		// Already committed by an earlier, interrupted attempt?
 		if _, statErr := c.Stat(ctx, key); statErr == nil {
@@ -156,38 +222,45 @@ func (c *Connector) Commit(ctx context.Context, provisionalKey, key string) erro
 }
 
 func (c *Connector) Delete(_ context.Context, key string) error {
-	path, err := c.path(key)
+	path, err := name(key)
 	if err != nil {
 		return err
 	}
 
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	root, err := c.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := root.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.WithStack(err)
 	}
 
 	return nil
 }
 
-// tempPrefix starts the name of a file being written. It is not a name a
-// person gives a file, and Scan leaves it out.
-const tempPrefix = ".lightness-tmp-"
-
 func (c *Connector) DeletePrefix(_ context.Context, prefix string) error {
 	if err := storage.CheckPrefix(prefix); err != nil {
 		return err
 	}
 
-	dir := filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))
+	dir := filepath.FromSlash(strings.TrimSuffix(prefix, "/"))
+
+	root, err := c.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 
 	// The prefix names what is under a directory: a file of that name is
-	// not under it. Nor is a link, followed nowhere: the removal stays in
-	// the root.
-	info, err := os.Lstat(dir)
+	// not under it, nor is a link.
+	info, err := root.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
 		return nil
 	}
 
-	return errors.WithStack(os.RemoveAll(dir))
+	return errors.WithStack(root.RemoveAll(dir))
 }
 
 func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
@@ -209,11 +282,17 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 		return nil, err
 	}
 
-	base := filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))
+	base := strings.TrimSuffix(prefix, "/")
+
+	root, err := c.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
 
 	var objects []port.ObjectInfo
 
-	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -222,15 +301,10 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 			return err
 		}
 
-		// A link or a device is not an object: following one would read
-		// outside the root.
-		if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), tempPrefix) {
+		// What the prefix names is a directory: a file of that name is not
+		// under it. A link or a device is not an object.
+		if path == base || !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), tempPrefix) {
 			return nil
-		}
-
-		rel, err := filepath.Rel(c.root, path)
-		if err != nil {
-			return err
 		}
 
 		info, err := entry.Info()
@@ -243,7 +317,7 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 		}
 
 		objects = append(objects, port.ObjectInfo{
-			Key:  filepath.ToSlash(rel),
+			Key:  path,
 			Size: info.Size(),
 			Tag:  strconv.FormatInt(info.ModTime().UnixNano(), 36) + "-" + strconv.FormatInt(info.Size(), 36),
 		})
