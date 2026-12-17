@@ -868,33 +868,8 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 		workspace.ModelID = ""
 	}
 
-	w.folders.creating.Lock()
-	defer w.folders.creating.Unlock()
-
-	// The short identifier makes a collision rare; one more draw settles
-	// the one that happens.
-	for attempt := 0; ; attempt++ {
-		folder := model.WorkspaceFolder(subFolder, name)
-		workspace.Folder = &folder
-
-		// The folder of another workspace holds its files, and its own
-		// folder of lightness: a workspace never goes inside one.
-		overlaps, err := w.Store.FolderOverlaps(ctx, workspace.StorageID, folder, model.FolderAncestors(folder))
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		if overlaps {
-			return nil, errors.WithStack(&FolderError{Inside: true})
-		}
-
-		err = w.Store.CreateWorkspace(ctx, workspace)
-		if err == nil {
-			break
-		}
-
-		if !errors.Is(err, port.ErrConflict) || attempt == 4 {
-			return nil, errors.WithStack(err)
-		}
+	if err := w.insertWithFolder(ctx, workspace, subFolder, name); err != nil {
+		return nil, err
 	}
 
 	if err := w.publishInitial(ctx, principal, workspace, files); err != nil {
@@ -908,6 +883,40 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 	workspace.Revision = 1
 
 	return created, nil
+}
+
+// insertWithFolder gives a new workspace its folder and inserts it. The
+// choice and the insertion go together, alone on the instance: two
+// workspaces never nest by a race. The upload of its files is left out.
+func (w *Workspaces) insertWithFolder(ctx context.Context, workspace *model.Workspace, subFolder, name string) error {
+	w.folders.creating.Lock()
+	defer w.folders.creating.Unlock()
+
+	// The short identifier makes a collision rare; one more draw settles
+	// the one that happens.
+	for attempt := 0; ; attempt++ {
+		folder := model.WorkspaceFolder(subFolder, name)
+		workspace.Folder = &folder
+
+		// The folder of another workspace holds its files, and its own
+		// folder of lightness: a workspace never goes inside one.
+		overlaps, err := w.Store.FolderOverlaps(ctx, workspace.StorageID, folder, model.FolderAncestors(folder))
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if overlaps {
+			return errors.WithStack(&FolderError{Inside: true})
+		}
+
+		err = w.Store.CreateWorkspace(ctx, workspace)
+		if err == nil {
+			return nil
+		}
+
+		if !errors.Is(err, port.ErrConflict) || attempt == 4 {
+			return errors.WithStack(err)
+		}
+	}
 }
 
 func (w *Workspaces) publishInitial(ctx context.Context, principal *Principal, workspace *model.Workspace, files []model.TemplateFile) error {

@@ -703,3 +703,31 @@ func TestSync_UnreadableFile(t *testing.T) {
 		t.Errorf("the file did not come back: %+v", again)
 	}
 }
+
+// A copy of a conflict removed in lightness goes from the folder too, and
+// does not come back.
+func TestSync_ConflictCopyRemoved(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "a.md", "dossier")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "lightness", model.OriginHuman)})
+	f.sync(f.alice, workspace.ID, false)
+
+	if got, _ := f.inFolder(workspace, "a (Partagé).md"); got != "dossier" {
+		t.Fatalf("the copy is not in the folder: %q", got)
+	}
+
+	f.publish(f.alice, workspace.ID, nil, "a (Partagé).md")
+
+	if _, ok := f.inFolder(workspace, "a (Partagé).md"); ok {
+		t.Errorf("the copy stayed in the folder")
+	}
+
+	if result := f.sync(f.alice, workspace.ID, false); len(result.Changes) != 0 {
+		t.Errorf("the copy came back: %+v", result.Changes)
+	}
+}

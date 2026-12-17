@@ -150,7 +150,7 @@ func (w *Workspaces) ResumeFolders(ctx context.Context) error {
 // folderFiles scans the folder of a workspace: the files under their real
 // names, by workspace path, without the folder of lightness. A name the
 // workspace could not hold is left out, and listed apart.
-func folderFiles(ctx context.Context, connector port.Connector, workspace *model.Workspace) (map[string]port.ObjectInfo, []string, error) {
+func folderFiles(ctx context.Context, connector port.Connector, workspace *model.Workspace, manifest model.Manifest) (map[string]port.ObjectInfo, []string, error) {
 	objects, err := connector.Scan(ctx, workspace.StoragePrefix())
 	if err != nil {
 		return nil, nil, errors.WithStack(err)
@@ -166,9 +166,11 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 			continue
 		}
 
-		// A name written by a Mac comes decomposed: the workspace knows it
-		// composed.
-		p = norm.NFC.String(p)
+		// A name written by a Mac comes decomposed: the workspace takes it
+		// composed, unless it holds that very name already.
+		if _, held := manifest[p]; !held {
+			p = norm.NFC.String(p)
+		}
 
 		if _, err := NormalizePath(p); err != nil {
 			refused = append(refused, p)
@@ -226,7 +228,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		return err
 	}
 
-	remote, _, err := folderFiles(ctx, connector, workspace)
+	remote, _, err := folderFiles(ctx, connector, workspace, manifest)
 	if err != nil {
 		return err
 	}
@@ -343,7 +345,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		// The tags the location gave the files just written. A change made
 		// in the folder in between would pass for this write: the window
 		// is the time of one scan.
-		after, _, err := folderFiles(ctx, connector, workspace)
+		after, _, err := folderFiles(ctx, connector, workspace, manifest)
 		if err != nil {
 			return err
 		}
@@ -496,7 +498,7 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	remote, refused, err := folderFiles(ctx, connector, workspace)
+	remote, refused, err := folderFiles(ctx, connector, workspace, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -555,12 +557,18 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 
 	maxBytes := principal.Policies.Limits().MaxFileBytes
 	taken := map[string]bool{}
-	// A copy never takes the name of a file of either side.
+	// A copy never takes the name of a file or a directory of either side,
+	// and the workspace must be able to hold it.
 	free := func(candidate string) bool {
 		_, inManifest := manifest[candidate]
 		_, inFolder := remote[candidate]
+		if inManifest || inFolder || taken[candidate] || kindClash(manifest, candidate) || holdsFiles(remote, candidate) {
+			return false
+		}
 
-		return !inManifest && !inFolder && !taken[candidate]
+		_, err := NormalizePath(candidate)
+
+		return err == nil
 	}
 
 	var updates []model.WorkspaceSyncEntry
@@ -579,25 +587,6 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			continue
 		}
 
-		// Handed already, not published yet: handed again, apart when
-		// lightness changed the path since.
-		if known && entry.SeenTag != "" && object.Tag == entry.SeenTag {
-			if w.landed(manifest, entry) {
-				continue
-			}
-
-			if file, ok := manifest[p]; entry.Landed == "" && ok && !file.Dir && file.SHA256 != entry.SHA256 {
-				entry.Landed = conflictPath(p, location.Name, free)
-				entry.UpdatedAt = w.now()
-				updates = append(updates, entry)
-			}
-
-			result.Changes = append(result.Changes, handed(entry, object.Size))
-			taken[landing(entry)] = true
-
-			continue
-		}
-
 		if maxBytes > 0 && object.Size > maxBytes {
 			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "too_large"})
 
@@ -609,6 +598,33 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 
 			continue
 		}
+
+		// Handed already, not published yet: handed again, apart when
+		// lightness changed the path since.
+		if known && entry.SeenTag != "" && object.Tag == entry.SeenTag {
+			if w.landed(manifest, entry) {
+				continue
+			}
+
+			if file, ok := manifest[p]; entry.Landed == "" && ok && !file.Dir && file.SHA256 != entry.SHA256 {
+				copyPath, ok := conflictPath(p, location.Name, free)
+				if !ok {
+					result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
+
+					continue
+				}
+
+				entry.Landed = copyPath
+				entry.UpdatedAt = w.now()
+				updates = append(updates, entry)
+			}
+
+			result.Changes = append(result.Changes, handed(entry, object.Size))
+			taken[landing(entry)] = true
+
+			continue
+		}
+
 
 		sha, err := w.importFile(ctx, connector, workspace, object.Key)
 		if err != nil {
@@ -636,7 +652,13 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			entry.SeenTag, entry.SeenSHA256, entry.Landed = "", "", ""
 		case inManifest && (!known || file.SHA256 != entry.SHA256):
 			// Changed on both sides: the version of the folder lands apart.
-			copyPath := conflictPath(p, location.Name, free)
+			copyPath, ok := conflictPath(p, location.Name, free)
+			if !ok {
+				result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
+
+				continue
+			}
+
 			taken[copyPath] = true
 			entry.SeenTag, entry.SeenSHA256, entry.Landed = object.Tag, sha, copyPath
 			result.Changes = append(result.Changes, SyncChange{Path: copyPath, SHA256: sha, Size: object.Size, ConflictOf: p})
@@ -718,8 +740,8 @@ func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, w
 
 // conflictPath is where the version of the folder of a file changed on both
 // sides lands: "notes/a (Nextcloud).md", numbered when free says the name
-// is taken.
-func conflictPath(p, locationName string, free func(string) bool) string {
+// is taken. It gives up, with false, when no name is free.
+func conflictPath(p, locationName string, free func(string) bool) (string, bool) {
 	label := strings.Map(func(r rune) rune {
 		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
 			return -1
@@ -729,6 +751,13 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 	}, strings.TrimSpace(locationName))
 	if label == "" {
 		label = "dossier"
+	}
+
+	// The label holds 64 bytes: with an extension of 32 at most, the base
+	// keeps room.
+	for len(label) > 64 {
+		_, size := utf8.DecodeLastRuneInString(label)
+		label = label[:len(label)-max(size, 1)]
 	}
 
 	dir, name := path.Split(p)
@@ -741,7 +770,7 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 		base, ext = name, ""
 	}
 
-	for n := 1; ; n++ {
+	for n := 1; n <= 100; n++ {
 		suffix := " (" + label + ")"
 		if n > 1 {
 			suffix = " (" + label + " " + strconv.Itoa(n) + ")"
@@ -759,9 +788,11 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 
 		candidate := dir + trimmed + suffix + ext
 		if free(candidate) {
-			return candidate
+			return candidate, true
 		}
 	}
+
+	return "", false
 }
 
 // handedBySync tells whether a synchronisation handed a content to the

@@ -34,7 +34,7 @@ func TestFolderFiles(t *testing.T) {
 		{Key: workspace.FileKey(long), Tag: "2"},
 		{Key: workspace.FileKey(decomposed), Tag: "3"},
 		{Key: workspace.StoragePrefix() + model.DataFolder + "/objects/x", Tag: "4"},
-	}}, workspace)
+	}}, workspace, model.Manifest{})
 	if err != nil {
 		t.Fatalf("%+v", err)
 	}
@@ -51,7 +51,7 @@ func TestFolderFiles(t *testing.T) {
 // A copy of a conflict keeps a name the location can hold.
 func TestConflictPathLength(t *testing.T) {
 	long := strings.Repeat("é", 126) + ".md"
-	got := conflictPath("dossier/"+long, "Nextcloud", func(string) bool { return true })
+	got, _ := conflictPath("dossier/"+long, "Nextcloud", func(string) bool { return true })
 
 	name := strings.TrimPrefix(got, "dossier/")
 	if len(name) > 255 || !strings.HasSuffix(name, " (Nextcloud).md") || !utf8.ValidString(name) {
@@ -63,9 +63,35 @@ func TestConflictPathLength(t *testing.T) {
 // 255 bytes.
 func TestConflictPathLongExtension(t *testing.T) {
 	name := "a." + strings.Repeat("x", 250)
-	got := conflictPath(name, strings.Repeat("N", 60), func(string) bool { return true })
+	got, _ := conflictPath(name, strings.Repeat("N", 300), func(string) bool { return true })
 
 	if len(got) > 255 || !strings.HasSuffix(got, ")") {
 		t.Errorf("unexpected name %q (%d bytes)", got, len(got))
+	}
+}
+
+// A name the workspace holds decomposed stays as it is: composing it would
+// make it another path.
+func TestFolderFilesKeepsAHeldName(t *testing.T) {
+	folder := "notes-abc123"
+	workspace := &model.Workspace{ID: "w", Folder: &folder}
+	decomposed := "cafe\u0301.md"
+
+	files, _, err := folderFiles(context.Background(), scanned{objects: []port.ObjectInfo{
+		{Key: workspace.FileKey(decomposed), Tag: "1"},
+	}}, workspace, model.Manifest{decomposed: {SHA256: "x"}})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, ok := files[decomposed]; !ok || len(files) != 1 {
+		t.Errorf("unexpected files %+v", files)
+	}
+}
+
+// No free name: conflictPath gives up instead of looping.
+func TestConflictPathGivesUp(t *testing.T) {
+	if _, ok := conflictPath("a.md", "Nextcloud", func(string) bool { return false }); ok {
+		t.Errorf("a name was given")
 	}
 }

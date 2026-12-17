@@ -47,7 +47,7 @@ function Notice() {
           <a href={notice.link.href}>{notice.link.label}</a>
         </>
       )}
-      {notice.confirmRemovals && (
+      {notice.confirmRemovals && c.writer && (
         <>
           {" "}
           <button type="button" class="link-button" onClick={() => void c.syncFolder(true)}>

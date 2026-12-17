@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/adapter/gotenberg"
@@ -45,12 +46,31 @@ type App struct {
 	Knowledge *knowledge.Engine
 
 	stopKnowledge func()
+	// waitFolders waits for the writes to the folders under way.
+	waitFolders func()
 }
+
+// foldersGrace bounds the wait for the writes to the folders at shutdown:
+// what is left catches up at the next start.
+const foldersGrace = 30 * time.Second
 
 // Close releases what the application holds.
 func (a *App) Close() error {
 	if a.stopKnowledge != nil {
 		a.stopKnowledge()
+	}
+
+	if a.waitFolders != nil {
+		done := make(chan struct{})
+		go func() {
+			a.waitFolders()
+			close(done)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(foldersGrace):
+		}
 	}
 
 	if a.Knowledge != nil {
@@ -204,7 +224,7 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 		opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
 	}
 
-	app := &App{Store: store, Plugins: plugins}
+	app := &App{Store: store, Plugins: plugins, waitFolders: opts.Workspaces.WaitFolders}
 
 	// A write to the folder of a workspace that a restart cut short, or
 	// that met an unreachable location, catches up.
