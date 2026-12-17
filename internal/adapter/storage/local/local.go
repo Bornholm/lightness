@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bornholm/lightness/internal/adapter/storage"
@@ -175,14 +176,28 @@ func (c *Connector) DeletePrefix(_ context.Context, prefix string) error {
 	return errors.WithStack(os.RemoveAll(filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))))
 }
 
-func (c *Connector) List(_ context.Context, prefix string) ([]string, error) {
+func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
+	objects, err := c.Scan(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+
+	keys := make([]string, 0, len(objects))
+	for _, object := range objects {
+		keys = append(keys, object.Key)
+	}
+
+	return keys, nil
+}
+
+func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, error) {
 	if err := storage.CheckPrefix(prefix); err != nil {
 		return nil, err
 	}
 
 	base := filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))
 
-	var keys []string
+	var objects []port.ObjectInfo
 
 	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -202,7 +217,20 @@ func (c *Connector) List(_ context.Context, prefix string) ([]string, error) {
 			return err
 		}
 
-		keys = append(keys, filepath.ToSlash(rel))
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			// Removed during the walk.
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		objects = append(objects, port.ObjectInfo{
+			Key:  filepath.ToSlash(rel),
+			Size: info.Size(),
+			Tag:  strconv.FormatInt(info.ModTime().UnixNano(), 36) + "-" + strconv.FormatInt(info.Size(), 36),
+		})
 
 		return nil
 	})
@@ -210,9 +238,9 @@ func (c *Connector) List(_ context.Context, prefix string) ([]string, error) {
 		return nil, errors.WithStack(err)
 	}
 
-	sort.Strings(keys)
+	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
 
-	return keys, nil
+	return objects, nil
 }
 
 var _ port.Connector = &Connector{}

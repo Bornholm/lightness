@@ -626,6 +626,63 @@ Les étapes 1 à 6 sont livrées, sauf `verify`, qui ne contrôle pas encore les
 
 Confirmées le 16 décembre 2026.
 
+### Phase 12 : dossiers lisibles et synchronisés
+
+Dans un emplacement de stockage, un workspace occupe aujourd'hui `ws/<uuid>/`. On y trouve les contenus rangés par empreinte (`objects/<sha256>`) et une copie JSON de chaque révision. Ouvert dans Nextcloud, ce dossier ne dit rien. Cette phase donne à chaque nouveau workspace un dossier nommé d'après lui, dans un sous-dossier que l'utilisateur choisit, où ses fichiers apparaissent sous leur vrai nom et peuvent être modifiés des deux côtés.
+
+#### Choix
+
+- Un workspace retient son dossier, `Folder`, fixé à la création et jamais déplacé. Le dossier vaut `<sous-dossier>/<slug>-<id court>`, par exemple `clients/acme/rapport-annuel-k3f9x2`.
+  - Le slug vient du nom : minuscules ASCII, accents retirés, tirets à la place des espaces et des signes, 48 caractères au plus. Un nom sans lettre ni chiffre donne `workspace`.
+  - L'identifiant court a 6 caractères tirés au hasard (minuscules et chiffres). Un index unique sur l'emplacement et le dossier écarte les doublons : une collision fait tirer un autre identifiant.
+  - Renommer le workspace ne renomme pas son dossier.
+- Le sous-dossier est un champ facultatif du formulaire de création, relatif à la racine de l'emplacement. Chaque segment passe en slug ASCII, comme le dossier : « Clients/Été 2026 » donne `clients/ete-2026`. `..`, un chemin absolu et un segment vide après conversion sont refusés. L'API de création l'accepte aussi.
+- Seuls les dossiers passent en ASCII. Les fichiers gardent leur vrai nom des deux côtés.
+- Les données de lightness passent dans `<dossier>/.lightness/` : `objects/`, `staging/` et `revisions/`. Le chemin `.lightness` à la racine d'un workspace de ce format est réservé, et un dépôt qui l'utilise est refusé.
+- Les fichiers du workspace vivent à la racine du dossier, sous leur vrai nom. lightness y reste l'autorité : chaque changement venu de l'emplacement devient une révision, et l'historique garde les versions précédentes.
+- Sens lightness vers l'emplacement. Après chaque publication, une tâche par workspace écrit et efface ce qui a changé depuis le dernier état connu. Elle n'écrase ni n'efface jamais un fichier modifié dans l'emplacement depuis qu'elle l'a vu : elle le laisse à la prochaine synchronisation, qui le traite en conflit. Elle n'efface que des chemins qu'elle connaît, jamais un fichier ajouté à la main.
+- Sens emplacement vers lightness. La synchronisation se lance à l'ouverture du workspace et par un bouton « Synchroniser », sans interrogation périodique. Le serveur parcourt le dossier, compare chaque fichier à son dernier état connu (empreinte et marque de version de l'emplacement : ETag WebDAV ou S3, date et taille sur disque), range les contenus nouveaux par empreinte et rend la liste des changements. L'onglet les applique comme une modification, d'origine `sync`, puis les publie avec le bail qu'il détient déjà.
+- Le dernier état connu se garde par chemin, dans une table `workspace_sync_entries` : empreinte et marque de version. Un changement importé ne devient l'état connu qu'une fois publié.
+- Conflit. Un fichier modifié des deux côtés depuis le dernier état connu garde la version de lightness à son chemin. Celle de l'emplacement arrive à côté, sous `nom (Nextcloud).ext`, le nom de l'emplacement remplaçant « Nextcloud ». Un fichier modifié dans lightness et effacé dans l'emplacement est réécrit. Un fichier effacé dans lightness et modifié dans l'emplacement revient dans lightness.
+- Suppression dans l'emplacement. Le fichier est retiré dans une nouvelle révision, que l'historique permet de retrouver. Garde-fou : si la moitié des fichiers au moins disparaît d'un coup, et au moins 5, la synchronisation s'arrête et demande une confirmation dans la page.
+- La place occupée double, car les contenus sont rangés une fois par empreinte et une fois sous leur nom. La synchronisation se règle par emplacement, avec une case « Fichiers lisibles et synchronisés », cochée par défaut pour un emplacement personnel et décochée pour un emplacement administré. Sans elle, le dossier ne contient que `.lightness/`.
+- Les clés des connecteurs acceptent les vrais noms : tout caractère sauf `/`, `\` et les caractères de contrôle, sans segment vide, `.` ni `..`, 1 024 octets au plus. WebDAV encode déjà chaque segment. Le parcours d'un dossier rend aussi la taille et la marque de version de chaque fichier. La suite `storagetest` couvre les trois connecteurs, avec des espaces, des accents et des emoji.
+- La suppression d'un workspace efface tout son dossier, fichiers ajoutés à la main compris. La confirmation le dit et nomme le dossier.
+- Les workspaces existants gardent `ws/<uuid>/`, sans fichiers lisibles. Aucune migration en V1.
+- La sauvegarde garde le format interne. La restauration réécrit les fichiers lisibles avec la tâche d'écriture. `lightness verify` contrôle `.lightness/`.
+
+#### Étapes
+
+1. Contrat des clés élargi, parcours avec taille et marque de version, suite `storagetest` étendue, trois connecteurs.
+2. Modèle : `Folder`, table `workspace_sync_entries`, option de l'emplacement, migration, index unique. Clés construites depuis le dossier, avec l'ancien format pour `Folder` vide. Chemin `.lightness` réservé.
+3. Création : slug, identifiant court, sous-dossier dans le formulaire et l'API.
+4. Écriture vers l'emplacement après publication, sans écraser un fichier changé à côté, reprise au démarrage.
+5. Synchronisation depuis l'emplacement : parcours, différence, conflits, garde-fou, point d'API, application dans l'onglet à l'ouverture et sur le bouton.
+6. Suppression, sauvegarde, restauration, `verify`. Documentation dans `docs/operations.md`.
+
+#### Critères
+
+| Critère | Test |
+|---|---|
+| D-01 Nom lisible | « Rapport annuel 2026 » dans « Clients/Été » : dossier `clients/ete/rapport-annuel-2026-xxxxxx`. Deux workspaces de même nom : deux dossiers |
+| D-02 Vers l'emplacement | Un fichier `notes/réunion du 3.md` publié apparaît sous ce nom dans le dossier, avec le même contenu. Renommé ou supprimé, le dossier suit |
+| D-03 Depuis l'emplacement | Un fichier ajouté, modifié ou effacé dans le dossier apparaît dans le workspace après « Synchroniser », dans une révision d'origine `sync` |
+| D-04 Conflit | Modifié des deux côtés : la version de lightness reste, l'autre arrive sous `nom (Nextcloud).ext`. Rien n'est écrasé dans le dossier |
+| D-05 Garde-fou | 6 fichiers sur 10 effacés dans le dossier : synchronisation suspendue, confirmation demandée, rien de retiré avant |
+| D-06 Reprise | Écriture interrompue par un emplacement injoignable : elle rattrape la dernière révision au retour |
+| D-07 Chemin réservé | Un dépôt sous `.lightness/` est refusé. Le parcours ignore `.lightness/` |
+| D-08 Ancien format | Un workspace existant continue de lire et d'écrire sous `ws/<uuid>/` |
+| D-09 Sous-dossier refusé | `../x`, `/x` et un segment vide après conversion sont refusés à la création |
+
+#### Décisions prises
+
+1. Synchronisation dans les deux sens, lancée à l'ouverture et par un bouton.
+2. Seuls les dossiers passent en ASCII.
+3. Conflit : les deux versions sont gardées.
+4. Une suppression dans l'emplacement est reportée, avec un garde-fou sur les suppressions massives.
+
+Confirmées le 17 décembre 2026.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |

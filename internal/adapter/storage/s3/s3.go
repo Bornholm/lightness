@@ -209,13 +209,13 @@ func (c *Connector) Delete(ctx context.Context, key string) error {
 }
 
 func (c *Connector) DeletePrefix(ctx context.Context, prefix string) error {
-	names, err := c.list(ctx, prefix)
+	found, err := c.list(ctx, prefix)
 	if err != nil {
 		return err
 	}
 
-	for _, name := range names {
-		if err := c.client.RemoveObject(ctx, c.bucket, name, minio.RemoveObjectOptions{}); err != nil && !isNotFound(err) {
+	for _, object := range found {
+		if err := c.client.RemoveObject(ctx, c.bucket, object.Key, minio.RemoveObjectOptions{}); err != nil && !isNotFound(err) {
 			return errors.WithStack(err)
 		}
 	}
@@ -224,23 +224,38 @@ func (c *Connector) DeletePrefix(ctx context.Context, prefix string) error {
 }
 
 func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
-	names, err := c.list(ctx, prefix)
+	objects, err := c.Scan(ctx, prefix)
 	if err != nil {
 		return nil, err
 	}
 
-	keys := make([]string, 0, len(names))
-	for _, name := range names {
-		keys = append(keys, strings.TrimPrefix(name, c.prefix))
+	keys := make([]string, 0, len(objects))
+	for _, object := range objects {
+		keys = append(keys, object.Key)
 	}
-
-	sort.Strings(keys)
 
 	return keys, nil
 }
 
-// list returns the object names under a prefix, with the configured prefix.
-func (c *Connector) list(ctx context.Context, prefix string) ([]string, error) {
+func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, error) {
+	found, err := c.list(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+
+	objects := make([]port.ObjectInfo, 0, len(found))
+	for _, object := range found {
+		objects = append(objects, port.ObjectInfo{Key: strings.TrimPrefix(object.Key, c.prefix), Size: object.Size, Tag: object.ETag})
+	}
+
+	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
+
+	return objects, nil
+}
+
+// list returns the objects under a prefix, named with the configured
+// prefix.
+func (c *Connector) list(ctx context.Context, prefix string) ([]minio.ObjectInfo, error) {
 	if err := storage.CheckPrefix(prefix); err != nil {
 		return nil, err
 	}
@@ -249,7 +264,7 @@ func (c *Connector) list(ctx context.Context, prefix string) ([]string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var names []string
+	var found []minio.ObjectInfo
 
 	objects := c.client.ListObjects(ctx, c.bucket, minio.ListObjectsOptions{Prefix: c.prefix + prefix, Recursive: true})
 	for object := range objects {
@@ -257,10 +272,10 @@ func (c *Connector) list(ctx context.Context, prefix string) ([]string, error) {
 			return nil, errors.WithStack(object.Err)
 		}
 
-		names = append(names, object.Key)
+		found = append(found, object)
 	}
 
-	return names, nil
+	return found, nil
 }
 
 var _ port.Connector = &Connector{}

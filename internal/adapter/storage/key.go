@@ -3,17 +3,19 @@ package storage
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/pkg/errors"
 )
 
 // CheckKey refuses a key a connector must not map to its backend: empty,
-// absolute, or with a segment that is empty, ".", ".." or holds a character
-// outside [A-Za-z0-9._-]. The core only builds keys from identifiers and
-// hashes; this is the second lock.
+// absolute, longer than 1024 bytes, not UTF-8, or with a segment that is
+// empty, ".", ".." or holds a backslash or a control character. A key
+// carries the real names of the files of a workspace, spaces and accents
+// included; this is the lock that keeps it under the root.
 func CheckKey(key string) error {
-	if key == "" || len(key) > 512 {
+	if key == "" || len(key) > 1024 || !utf8.ValidString(key) {
 		return errors.Wrap(port.ErrInvalid, "invalid storage key")
 	}
 
@@ -23,8 +25,7 @@ func CheckKey(key string) error {
 		}
 
 		for _, c := range segment {
-			ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
-			if !ok {
+			if c == '\\' || c < 0x20 || c == 0x7f {
 				return errors.Wrap(port.ErrInvalid, "invalid storage key")
 			}
 		}

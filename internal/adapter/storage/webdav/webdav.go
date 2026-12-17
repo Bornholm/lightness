@@ -357,11 +357,25 @@ func (c *Connector) delete(ctx context.Context, target string) error {
 // List walks the collections one level at a time: servers commonly refuse
 // "Depth: infinity", and some truncate its answer without saying so.
 func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
+	objects, err := c.Scan(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+
+	keys := make([]string, 0, len(objects))
+	for _, object := range objects {
+		keys = append(keys, object.Key)
+	}
+
+	return keys, nil
+}
+
+func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, error) {
 	if err := storage.CheckPrefix(prefix); err != nil {
 		return nil, err
 	}
 
-	keys := []string{}
+	objects := []port.ObjectInfo{}
 	pending := []string{strings.TrimSuffix(prefix, "/")}
 
 	for len(pending) > 0 {
@@ -383,14 +397,21 @@ func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
 			if resource.collection {
 				pending = append(pending, resource.key)
 			} else {
-				keys = append(keys, resource.key)
+				tag := resource.tag
+				if tag == "" {
+					// Without an ETag nor a date, the size is all that tells
+					// a change.
+					tag = "size:" + strconv.FormatInt(resource.size, 10)
+				}
+
+				objects = append(objects, port.ObjectInfo{Key: resource.key, Size: resource.size, Tag: tag})
 			}
 		}
 	}
 
-	sort.Strings(keys)
+	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
 
-	return keys, nil
+	return objects, nil
 }
 
 // mkcol creates a collection and, when the server reports them missing, its
@@ -437,6 +458,9 @@ type resource struct {
 	collection bool
 	// size is -1 when the server did not give it.
 	size int64
+	// tag is the ETag, or the date of the last change, as the server gave
+	// it.
+	tag string
 }
 
 type multistatus struct {
@@ -448,13 +472,15 @@ type multistatus struct {
 					Collection *struct{} `xml:"DAV: collection"`
 				} `xml:"DAV: resourcetype"`
 				ContentLength string `xml:"DAV: getcontentlength"`
+				ETag          string `xml:"DAV: getetag"`
+				LastModified  string `xml:"DAV: getlastmodified"`
 			} `xml:"DAV: prop"`
 		} `xml:"DAV: propstat"`
 	} `xml:"DAV: response"`
 }
 
 const propfindBody = `<?xml version="1.0" encoding="utf-8"?>` +
-	`<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/></D:prop></D:propfind>`
+	`<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getetag/><D:getlastmodified/></D:prop></D:propfind>`
 
 // propfind returns the resources a server describes under the root of the
 // connector, and none when the target does not exist.
@@ -510,6 +536,12 @@ func (c *Connector) propfind(ctx context.Context, target, depth string) ([]resou
 
 			if size, err := strconv.ParseInt(strings.TrimSpace(propstat.Prop.ContentLength), 10, 64); err == nil && size >= 0 {
 				found.size = size
+			}
+
+			if etag := strings.TrimSpace(propstat.Prop.ETag); etag != "" {
+				found.tag = etag
+			} else if modified := strings.TrimSpace(propstat.Prop.LastModified); modified != "" && found.tag == "" {
+				found.tag = modified
 			}
 		}
 

@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/internal/core/port"
 )
@@ -149,6 +151,74 @@ func Run(t *testing.T, connector port.Connector) {
 		}
 	})
 
+	t.Run("real file names round-trip", func(t *testing.T) {
+		names := []string{"ws/n/notes/réunion du 3.md", "ws/n/Été 2026/€ & co (1).txt", "ws/n/emoji 🎉.md", "ws/n/.lightness/objects/abc", "ws/n/100%.md", "ws/n/a+b=c?#.md"}
+
+		for i, key := range names {
+			write(t, "ws/n/.lightness/staging/"+string(rune('a'+i)), key)
+
+			if err := connector.Commit(ctx, "ws/n/.lightness/staging/"+string(rune('a'+i)), key); err != nil {
+				t.Fatalf("commit %q: %+v", key, err)
+			}
+
+			if got := read(t, key); got != key {
+				t.Errorf("read %q: unexpected content %q", key, got)
+			}
+		}
+
+		keys, err := connector.List(ctx, "ws/n/")
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		want := append([]string{}, names...)
+		sort.Strings(want)
+		if strings.Join(keys, "|") != strings.Join(want, "|") {
+			t.Errorf("unexpected keys\n got %q\nwant %q", keys, want)
+		}
+
+		if err := connector.DeletePrefix(ctx, "ws/n/"); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	})
+
+	t.Run("Scan gives sizes and a tag that follows the content", func(t *testing.T) {
+		write(t, "ws/s/staging/x", "one")
+		if err := connector.Commit(ctx, "ws/s/staging/x", "ws/s/doc à lire.md"); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		first, err := connector.Scan(ctx, "ws/s/")
+		if err != nil || len(first) != 1 {
+			t.Fatalf("unexpected scan %v, %+v", first, err)
+		}
+		if first[0].Key != "ws/s/doc à lire.md" || first[0].Size != 3 || first[0].Tag == "" {
+			t.Errorf("unexpected object %+v", first[0])
+		}
+
+		again, err := connector.Scan(ctx, "ws/s/")
+		if err != nil || len(again) != 1 || again[0].Tag != first[0].Tag {
+			t.Errorf("the tag moved without a change: %+v then %+v", first, again)
+		}
+
+		// A new content, even of the same size, changes the tag. The local
+		// disk dates to the nanosecond, so a short pause is enough.
+		time.Sleep(20 * time.Millisecond)
+		write(t, "ws/s/staging/x", "two")
+		if err := connector.Commit(ctx, "ws/s/staging/x", "ws/s/doc à lire.md"); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		changed, err := connector.Scan(ctx, "ws/s/")
+		if err != nil || len(changed) != 1 || changed[0].Tag == first[0].Tag {
+			t.Errorf("the tag did not follow the content: %+v then %+v", first, changed)
+		}
+
+		if err := connector.DeletePrefix(ctx, "ws/s/"); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	})
+
 	t.Run("Delete and DeletePrefix", func(t *testing.T) {
 		if err := connector.Delete(ctx, "ws/a/staging/two"); err != nil {
 			t.Fatalf("%+v", err)
@@ -173,7 +243,7 @@ func Run(t *testing.T, connector port.Connector) {
 	})
 
 	t.Run("keys that leave the root are refused", func(t *testing.T) {
-		for _, key := range []string{"", "/abs", "../escape", "ws/../../escape", "ws//double", "ws/a b", "ws/./x"} {
+		for _, key := range []string{"", "/abs", "../escape", "ws/../../escape", "ws//double", "ws/./x", "ws/a\\b", "ws/a\x00b", "ws/a\nb", "ws/\xff"} {
 			if err := connector.WriteProvisional(ctx, key, strings.NewReader("x")); !errors.Is(err, port.ErrInvalid) {
 				t.Errorf("WriteProvisional(%q): expected ErrInvalid, got %v", key, err)
 			}

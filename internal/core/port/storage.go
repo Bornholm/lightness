@@ -11,9 +11,11 @@ import (
 
 // Connector keeps objects for lightness in one administered location.
 //
-// Keys are slash-separated relative paths chosen by the core, made of
-// [A-Za-z0-9._-] segments. A connector never interprets them: it maps them
-// under its configured root and refuses anything that would leave it.
+// Keys are slash-separated relative paths chosen by the core. A segment may
+// hold any character but a backslash or a control character, spaces and
+// accents included, and is never empty, "." or "..". A connector never
+// interprets them: it maps them under its configured root and refuses
+// anything that would leave it.
 //
 // The contract is what a published revision relies on. A write is
 // provisional until Commit moves it to its final key, and Commit either
@@ -38,6 +40,18 @@ type Connector interface {
 	DeletePrefix(ctx context.Context, prefix string) error
 	// List returns the keys starting with prefix, sorted.
 	List(ctx context.Context, prefix string) ([]string, error)
+	// Scan returns the objects starting with prefix, sorted by key, with
+	// their size and a tag that changes whenever their content does.
+	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
+}
+
+// ObjectInfo describes an object a Scan found.
+type ObjectInfo struct {
+	Key  string
+	Size int64
+	// Tag is the version of the object the backend reports: an ETag, or a
+	// modification time and size. Opaque: only compared for equality.
+	Tag string
 }
 
 // ConnectorFactory opens the connector of a storage location from its kind
