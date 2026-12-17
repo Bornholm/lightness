@@ -58,3 +58,14 @@ func TestConflictPathLength(t *testing.T) {
 		t.Errorf("unexpected name %q (%d bytes)", name, len(name))
 	}
 }
+
+// An "extension" too long for the suffix ends neither in a loop nor past
+// 255 bytes.
+func TestConflictPathLongExtension(t *testing.T) {
+	name := "a." + strings.Repeat("x", 250)
+	got := conflictPath(name, strings.Repeat("N", 60), func(string) bool { return true })
+
+	if len(got) > 255 || !strings.HasSuffix(got, ")") {
+		t.Errorf("unexpected name %q (%d bytes)", got, len(got))
+	}
+}

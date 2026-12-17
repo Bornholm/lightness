@@ -868,6 +868,9 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 		workspace.ModelID = ""
 	}
 
+	w.folders.creating.Lock()
+	defer w.folders.creating.Unlock()
+
 	// The short identifier makes a collision rare; one more draw settles
 	// the one that happens.
 	for attempt := 0; ; attempt++ {

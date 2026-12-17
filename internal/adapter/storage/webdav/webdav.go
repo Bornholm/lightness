@@ -401,6 +401,17 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 				// ETag stays put, or whose date counts in seconds, is still
 				// caught when another of the three moves. Without an ETag
 				// nor a date, a change of the same size goes unseen.
+				if resource.size < 0 {
+					// A server that keeps getcontentlength to itself still
+					// answers a HEAD.
+					size, err := c.Stat(ctx, resource.key)
+					if err != nil {
+						return nil, err
+					}
+
+					resource.size = size
+				}
+
 				tag := resource.etag + "|" + resource.modified + "|" + strconv.FormatInt(resource.size, 10)
 
 				objects = append(objects, port.ObjectInfo{Key: resource.key, Size: resource.size, Tag: tag})

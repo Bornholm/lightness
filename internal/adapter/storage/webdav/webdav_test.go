@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -164,5 +165,57 @@ func TestNewRefusesBadURLs(t *testing.T) {
 		if strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("New(%q): the error holds the credentials: %v", raw, err)
 		}
+	}
+}
+
+// A server that keeps getcontentlength to itself: the size comes from a
+// HEAD, never -1.
+func TestScanWithoutContentLength(t *testing.T) {
+	length := regexp.MustCompile(`<D:getcontentlength>[^<]*</D:getcontentlength>`)
+	stripped := 0
+	serverURL, _ := newServer(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "PROPFIND" {
+				next.ServeHTTP(w, r)
+
+				return
+			}
+
+			recorder := httptest.NewRecorder()
+			next.ServeHTTP(recorder, r)
+
+			for key, values := range recorder.Header() {
+				if key != "Content-Length" {
+					w.Header()[key] = values
+				}
+			}
+			stripped += len(length.FindAll(recorder.Body.Bytes(), -1))
+			w.WriteHeader(recorder.Code)
+			_, _ = w.Write(length.ReplaceAll(recorder.Body.Bytes(), nil))
+		})
+	})
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	ctx := context.Background()
+
+	if err := connector.WriteProvisional(ctx, "dossier/a.md", strings.NewReader("cinq.")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	objects, err := connector.Scan(ctx, "dossier/")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if stripped == 0 {
+		t.Fatalf("the server still gave getcontentlength: the test proves nothing")
+	}
+
+	if len(objects) != 1 || objects[0].Size != 5 {
+		t.Fatalf("unexpected objects %+v", objects)
 	}
 }

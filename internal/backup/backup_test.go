@@ -313,7 +313,10 @@ func TestExportRestore_RoundTrip(t *testing.T) {
 	if err != nil || len(deleted) != 1 {
 		t.Fatalf("deleted workspaces: %v, %v", deleted, err)
 	}
-	if keys, _ := dst.connector.List(ctx, "ws/"+deleted[0].ID+"/"); len(keys) != 0 {
+	if deleted[0].FolderName() == "" {
+		t.Fatalf("the deleted workspace has no folder: the check below would prove nothing")
+	}
+	if keys, _ := dst.connector.List(ctx, deleted[0].StoragePrefix()); len(keys) != 0 {
 		t.Errorf("objects of a deleted workspace were restored: %v", keys)
 	}
 
@@ -477,7 +480,7 @@ func TestRestore_RefusesObjectNotMatchingItsDigest(t *testing.T) {
 	if _, err := dst.connector.Stat(ctx, target); !errors.Is(err, port.ErrNotFound) {
 		t.Errorf("a corrupt object was committed: %v", err)
 	}
-	if _, err := dst.connector.Stat(ctx, "ws/"+src.second.ID+"/staging/"+digest("# Achats\n")); !errors.Is(err, port.ErrNotFound) {
+	if _, err := dst.connector.Stat(ctx, src.second.StagingKey(digest("# Achats\n"))); !errors.Is(err, port.ErrNotFound) {
 		t.Errorf("a corrupt object stayed in staging: %v", err)
 	}
 }

@@ -39,6 +39,12 @@ type folderRunner struct {
 	again   map[string]bool
 	locks   map[string]*sync.Mutex
 	wg      sync.WaitGroup
+	// slots bounds the writes under way at once, all workspaces together:
+	// a start resumes every folder.
+	slots chan struct{}
+	// creating serialises the choice of a new folder with its insertion:
+	// two workspaces never nest by a race.
+	creating sync.Mutex
 }
 
 func (r *folderRunner) lock(workspaceID string) *sync.Mutex {
@@ -66,6 +72,7 @@ func (w *Workspaces) schedulePush(workspaceID string) {
 	r.mu.Lock()
 	if r.running == nil {
 		r.running, r.again = map[string]bool{}, map[string]bool{}
+		r.slots = make(chan struct{}, maxConcurrentPushes)
 	}
 
 	if r.running[workspaceID] {
@@ -81,6 +88,9 @@ func (w *Workspaces) schedulePush(workspaceID string) {
 
 	go func() {
 		defer r.wg.Done()
+
+		r.slots <- struct{}{}
+		defer func() { <-r.slots }()
 
 		for {
 			// A location that does not answer does not hold the workspace
@@ -107,6 +117,9 @@ func (w *Workspaces) schedulePush(workspaceID string) {
 		}
 	}()
 }
+
+// maxConcurrentPushes bounds the folders written at once.
+const maxConcurrentPushes = 4
 
 // pushTimeout bounds one write to the folder of a workspace.
 const pushTimeout = 10 * time.Minute
@@ -177,16 +190,19 @@ func (w *Workspaces) syncTarget(ctx context.Context, workspace *model.Workspace)
 		return nil, nil
 	}
 
-	connector, location, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
-	if err != nil {
-		return nil, err
+	// The location first: one without readable files needs no connector,
+	// nor the secrets it unseals.
+	location, err := w.Store.GetStorage(ctx, workspace.StorageID)
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
+		return nil, errors.WithStack(err)
 	}
-
-	if !location.ReadableFiles {
+	if err == nil && !location.ReadableFiles {
 		return nil, nil
 	}
 
-	return connector, nil
+	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
+
+	return connector, err
 }
 
 // PushFolder writes the published revision of a workspace to its folder.
@@ -303,7 +319,16 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 			target = object.Key
 		}
 
-		if err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256); err != nil {
+		err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256)
+		if err != nil && !holdsFiles(remote, p) {
+			// A directory the workspace replaced with a file, left empty
+			// in the folder: it goes, and the file takes its place.
+			if dropErr := connector.DeletePrefix(ctx, target+"/"); dropErr == nil {
+				err = w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256)
+			}
+		}
+
+		if err != nil {
 			failed = cmp.Or(failed, errors.Wrapf(err, "write %q", p))
 
 			continue
@@ -710,8 +735,9 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 	ext := path.Ext(name)
 	base := strings.TrimSuffix(name, ext)
 
-	if base == "" {
-		// A name like ".env": the suffix follows it.
+	if base == "" || len(ext) > 32 {
+		// A name like ".env", or one whose "extension" is no extension:
+		// the suffix follows it.
 		base, ext = name, ""
 	}
 
@@ -722,11 +748,13 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 		}
 
 		// A name holds 255 bytes: the base gives way to the suffix.
-		room := 255 - len(suffix) - len(ext)
+		// The extension holds 32 bytes at most and the label 255: room
+		// may still run out, and the base is then left empty.
+		room := max(255-len(suffix)-len(ext), 0)
 		trimmed := base
 		for len(trimmed) > room {
 			_, size := utf8.DecodeLastRuneInString(trimmed)
-			trimmed = trimmed[:len(trimmed)-size]
+			trimmed = trimmed[:len(trimmed)-max(size, 1)]
 		}
 
 		candidate := dir + trimmed + suffix + ext
@@ -779,6 +807,18 @@ func kindClash(manifest model.Manifest, p string) bool {
 
 	prefix := p + "/"
 	for other := range manifest {
+		if strings.HasPrefix(other, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// holdsFiles tells whether the folder has a file under the directory p.
+func holdsFiles(remote map[string]port.ObjectInfo, p string) bool {
+	prefix := p + "/"
+	for other := range remote {
 		if strings.HasPrefix(other, prefix) {
 			return true
 		}

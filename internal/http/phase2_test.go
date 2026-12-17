@@ -379,6 +379,16 @@ func TestWorkspace_DeletionNeedsTheName(t *testing.T) {
 		t.Fatalf("a wrong confirmation answered %d", status)
 	}
 
+	created, err := app.Store.GetWorkspace(t.Context(), id)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// Something to clean up, or the check at the end proves nothing.
+	if keys, _ := app.faulty.List(t.Context(), created.StoragePrefix()); len(keys) == 0 {
+		t.Fatalf("the workspace has no object under %s", created.StoragePrefix())
+	}
+
 	// The cleanup fails: the answer says so, and the workspace is gone.
 	app.faulty.SetFail(func(op, _ string) bool { return op == "delete_prefix" })
 
@@ -402,7 +412,7 @@ func TestWorkspace_DeletionNeedsTheName(t *testing.T) {
 
 	admin.Form("/admin/storages/cleanup", url.Values{"id": {id}})
 
-	if keys, _ := app.faulty.List(t.Context(), "ws/"+id+"/"); len(keys) != 0 {
+	if keys, _ := app.faulty.List(t.Context(), created.StoragePrefix()); len(keys) != 0 {
 		t.Errorf("objects remain after the retry: %v", keys)
 	}
 }
