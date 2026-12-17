@@ -341,8 +341,8 @@ export class Api {
   }
 
   /** What changed in the folder of the workspace on its location. */
-  syncFolder(confirmRemovals = false): Promise<SyncResult> {
-    return this.#json("POST", `${this.base}/sync`, { confirm_removals: confirmRemovals });
+  syncFolder(leaseEpoch: number, confirmRemovals = false): Promise<SyncResult> {
+    return this.#json("POST", `${this.base}/sync`, { lease_epoch: leaseEpoch, confirm_removals: confirmRemovals });
   }
 
   commit(batch: Batch): Promise<{ revision: number; replayed: boolean }> {

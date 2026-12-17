@@ -319,15 +319,27 @@ func TestD08_WorkspaceWithoutAFolder(t *testing.T) {
 	}
 }
 
+// syncOnly asks for the changes of the folder, as the tab that holds the
+// lease, and applies nothing.
+func (f *wsFixture) syncOnly(p *service.Principal, workspaceID string, confirm bool) *service.SyncResult {
+	f.t.Helper()
+
+	lease := f.lease(p, workspaceID, "tab", true)
+
+	result, err := f.service.SyncFolder(context.Background(), p, workspaceID, lease.Epoch, confirm)
+	if err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+
+	return result
+}
+
 // sync plays the browser: it asks for the changes of the folder, applies
 // them and publishes them with the origin sync.
 func (f *wsFixture) sync(p *service.Principal, workspaceID string, confirm bool) *service.SyncResult {
 	f.t.Helper()
 
-	result, err := f.service.SyncFolder(context.Background(), p, workspaceID, confirm)
-	if err != nil {
-		f.t.Fatalf("%+v", err)
-	}
+	result := f.syncOnly(p, workspaceID, confirm)
 
 	if result.Suspended() || len(result.Changes) == 0 {
 		return result
@@ -524,9 +536,9 @@ func TestSync_HandedNotPublished(t *testing.T) {
 
 	f.handWrite(workspace, "a.md", "a2")
 
-	first, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false)
-	if err != nil || len(first.Changes) != 1 {
-		t.Fatalf("unexpected result %+v, %v", first, err)
+	first := f.syncOnly(f.alice, workspace.ID, false)
+	if len(first.Changes) != 1 {
+		t.Fatalf("unexpected result %+v", first)
 	}
 
 	// The browser reads the content before it publishes it.
@@ -558,14 +570,29 @@ func TestSync_Disabled(t *testing.T) {
 	f := newWorkspaces(t)
 	workspace := f.createIn(f.alice, "Notes", "")
 
-	result, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false)
-	if err != nil || result.Enabled {
-		t.Fatalf("unexpected result %+v, %v", result, err)
+	if result := f.syncOnly(f.alice, workspace.ID, false); result.Enabled {
+		t.Fatalf("unexpected result %+v", result)
 	}
 
 	// Somebody else gets nothing.
-	if _, err := f.service.SyncFolder(context.Background(), f.bob, workspace.ID, false); err == nil {
+	if _, err := f.service.SyncFolder(context.Background(), f.bob, workspace.ID, 0, false); err == nil {
 		t.Errorf("another user synchronised the workspace")
+	}
+}
+
+// Only the tab that holds the write lease synchronises: it publishes what
+// comes back.
+func TestSync_NeedsTheLease(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+	workspace := f.createIn(f.alice, "Notes", "")
+
+	old := f.lease(f.alice, workspace.ID, "tab", false)
+	f.lease(f.alice, workspace.ID, "autre", true)
+
+	_, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, old.Epoch, false)
+	if commitCode(err) != service.CommitLeaseLost {
+		t.Fatalf("expected a lost lease, got %v", err)
 	}
 }
 
@@ -584,10 +611,7 @@ func TestSync_KindClash(t *testing.T) {
 	// An empty directory of the workspace is not written to the folder.
 	f.handWrite(workspace, "vide", "un fichier")
 
-	result, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false)
-	if err != nil {
-		t.Fatalf("%+v", err)
-	}
+	result := f.syncOnly(f.alice, workspace.ID, false)
 
 	if len(result.Changes) != 0 || len(result.Skipped) != 1 || result.Skipped[0].Reason != "kind" {
 		t.Fatalf("unexpected result %+v", result)
@@ -638,9 +662,7 @@ func TestSync_HandedThenChangedInLightness(t *testing.T) {
 	f.handWrite(workspace, "a.md", "dossier")
 
 	// Handed, never applied: the tab went away.
-	if _, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false); err != nil {
-		t.Fatalf("%+v", err)
-	}
+	f.syncOnly(f.alice, workspace.ID, false)
 
 	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "plus récent", model.OriginHuman)})
 
@@ -805,9 +827,7 @@ func TestSync_HandedContentUnderANewTag(t *testing.T) {
 	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
 
 	f.handWrite(workspace, "a.md", "dossier")
-	if _, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false); err != nil {
-		t.Fatalf("%+v", err)
-	}
+	f.syncOnly(f.alice, workspace.ID, false)
 
 	// Written again, the same bytes: another tag.
 	f.handWrite(workspace, "a.md", "dossier")

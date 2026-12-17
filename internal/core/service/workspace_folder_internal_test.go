@@ -150,3 +150,23 @@ func TestFolderFilesUnicodeCollision(t *testing.T) {
 		t.Errorf("unexpected files %+v, refused %q", files, refused)
 	}
 }
+
+// A path of the folder too long for a key once in the workspace stays out
+// and is named: no publication could hold it.
+func TestFolderFilesKeyTooLong(t *testing.T) {
+	folder := strings.Repeat("a", 100) + "/notes-abc123"
+	workspace := &model.Workspace{ID: "w", Folder: &folder}
+	long := strings.Repeat("b", 240) + "/" + strings.Repeat("c", 240) + "/" + strings.Repeat("d", 240) + "/" + strings.Repeat("e", 240) + ".md"
+
+	files, refused, err := folderFiles(context.Background(), scanned{objects: []port.ObjectInfo{
+		{Key: workspace.FileKey(long), Tag: "1"},
+		{Key: workspace.FileKey("court.md"), Tag: "2"},
+	}}, workspace, model.Manifest{})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if len(files) != 1 || len(refused) != 1 || refused[0] != long {
+		t.Errorf("unexpected files %+v, refused %q", files, refused)
+	}
+}

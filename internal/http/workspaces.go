@@ -288,7 +288,8 @@ func (s *Server) describeWorkspace(ctx context.Context, workspace *model.Workspa
 // browser to apply and publish.
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ConfirmRemovals bool `json:"confirm_removals"`
+		LeaseEpoch      int64 `json:"lease_epoch"`
+		ConfirmRemovals bool  `json:"confirm_removals"`
 	}
 	if err := DecodeJSON(w, r, 4<<10, &req); err != nil {
 		s.WriteError(w, r, err)
@@ -296,7 +297,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.Workspaces.SyncFolder(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.ConfirmRemovals)
+	result, err := s.Workspaces.SyncFolder(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.LeaseEpoch, req.ConfirmRemovals)
 	if err != nil {
 		s.WriteError(w, r, err)
 

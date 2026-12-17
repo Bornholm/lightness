@@ -180,7 +180,7 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 			p = norm.NFC.String(p)
 		}
 
-		if _, err := NormalizePath(p); err != nil {
+		if _, err := NormalizePath(p); err != nil || len(workspace.FileKey(p)) > maxKeyBytes {
 			refused = append(refused, p)
 
 			continue
@@ -488,8 +488,10 @@ const (
 
 // SyncFolder reads the changes made in the folder of a workspace since both
 // sides last agreed, stores their contents, and returns them for the
-// browser to apply. With confirmRemovals, a mass removal goes through.
-func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, workspaceID string, confirmRemovals bool) (*SyncResult, error) {
+// browser to apply. Only the tab that holds the write lease, at
+// leaseEpoch, asks: it is the one that publishes them. With
+// confirmRemovals, a mass removal goes through.
+func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, workspaceID string, leaseEpoch int64, confirmRemovals bool) (*SyncResult, error) {
 	workspace, err := w.Get(ctx, principal, workspaceID)
 	if err != nil {
 		return nil, err
@@ -503,6 +505,10 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 	// again under it.
 	if workspace, err = w.Store.GetWorkspace(ctx, workspace.ID); err != nil {
 		return nil, errors.WithStack(err)
+	}
+
+	if leaseEpoch != workspace.LeaseEpoch {
+		return nil, errors.WithStack(&CommitError{Code: CommitLeaseLost})
 	}
 
 	connector, err := w.syncTarget(ctx, workspace)
@@ -599,7 +605,7 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 
 		_, err := NormalizePath(candidate)
 
-		return err == nil
+		return err == nil && len(workspace.FileKey(candidate)) <= maxKeyBytes
 	}
 
 	var updates []model.WorkspaceSyncEntry
