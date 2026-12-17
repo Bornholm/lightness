@@ -2,7 +2,13 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"log/slog"
+	"path"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -332,4 +338,298 @@ func (w *Workspaces) writeFile(ctx context.Context, connector port.Connector, wo
 	}
 
 	return nil
+}
+
+// SyncChange is a change of the folder for the browser to apply to the
+// workspace, then publish with the origin sync.
+type SyncChange struct {
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Removed bool   `json:"removed,omitempty"`
+	// ConflictOf is the path changed on both sides: the version of the
+	// folder arrives at Path, the one of lightness stays there.
+	ConflictOf string `json:"conflict_of,omitempty"`
+}
+
+// SyncSkipped is a file of the folder that the workspace cannot take.
+type SyncSkipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// SyncResult is what a synchronisation found in the folder.
+type SyncResult struct {
+	// Enabled is false for a workspace whose files are not synchronised.
+	Enabled bool          `json:"enabled"`
+	Changes []SyncChange  `json:"changes"`
+	Skipped []SyncSkipped `json:"skipped,omitempty"`
+	// Removals is set when the folder lost too many files at once: nothing
+	// is handed until the person confirms.
+	Removals int `json:"removals,omitempty"`
+	Files    int `json:"files,omitempty"`
+}
+
+// Suspended tells a synchronisation that waits for a confirmation.
+func (r *SyncResult) Suspended() bool {
+	return r.Removals > 0
+}
+
+// The guard on removals: at least this many files, and at least half of
+// them, gone from the folder at once.
+const (
+	massRemovalCount = 5
+	massRemovalShare = 2
+)
+
+// SyncFolder reads the changes made in the folder of a workspace since both
+// sides last agreed, stores their contents, and returns them for the
+// browser to apply. With confirmRemovals, a mass removal goes through.
+func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, workspaceID string, confirmRemovals bool) (*SyncResult, error) {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	lock := w.folders.lock(workspace.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	connector, err := w.syncTarget(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &SyncResult{Changes: []SyncChange{}}
+	if connector == nil {
+		return result, nil
+	}
+
+	result.Enabled = true
+
+	location, err := w.Store.GetStorage(ctx, workspace.StorageID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	manifest, err := w.Manifest(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	remote, err := folderFiles(ctx, connector, workspace)
+	if err != nil {
+		return nil, err
+	}
+
+	list, err := w.Store.ListSyncEntries(ctx, workspace.ID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	entries := make(map[string]model.WorkspaceSyncEntry, len(list))
+	for _, entry := range list {
+		entries[entry.Path] = entry
+	}
+
+	maxBytes := principal.Policies.Limits().MaxFileBytes
+	taken := map[string]bool{}
+
+	var (
+		updates []model.WorkspaceSyncEntry
+		dropped []string
+	)
+
+	paths := make([]string, 0, len(remote))
+	for p := range remote {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	for _, p := range paths {
+		object := remote[p]
+		entry, known := entries[p]
+
+		if known && object.Tag == entry.Tag {
+			continue
+		}
+
+		// Handed already, not published yet: handed again.
+		if known && entry.SeenTag != "" && object.Tag == entry.SeenTag {
+			if !w.landed(manifest, entry) {
+				result.Changes = append(result.Changes, handed(entry, object.Size))
+				taken[landing(entry)] = true
+			}
+
+			continue
+		}
+
+		if maxBytes > 0 && object.Size > maxBytes {
+			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "too_large"})
+
+			continue
+		}
+
+		sha, err := w.importFile(ctx, connector, workspace, object.Key)
+		if err != nil {
+			return nil, err
+		}
+
+		file, inManifest := manifest[p]
+		inManifest = inManifest && !file.Dir
+
+		entry.WorkspaceID, entry.Path, entry.UpdatedAt = workspace.ID, p, w.now()
+
+		switch {
+		case inManifest && file.SHA256 == sha:
+			// The same content on both sides.
+			entry.SHA256, entry.Tag = sha, object.Tag
+			entry.SeenTag, entry.SeenSHA256, entry.Landed = "", "", ""
+		case known && entry.SHA256 == sha:
+			// Only the tag moved; a change of lightness is written next.
+			entry.Tag = object.Tag
+		case inManifest && (!known || file.SHA256 != entry.SHA256):
+			// Changed on both sides: the version of the folder lands apart.
+			copyPath := conflictPath(p, location.Name, manifest, taken)
+			taken[copyPath] = true
+			entry.SeenTag, entry.SeenSHA256, entry.Landed = object.Tag, sha, copyPath
+			result.Changes = append(result.Changes, SyncChange{Path: copyPath, SHA256: sha, Size: object.Size, ConflictOf: p})
+		default:
+			// New in the folder, changed there only, or changed there
+			// after a removal in lightness, which it undoes.
+			entry.SeenTag, entry.SeenSHA256, entry.Landed = object.Tag, sha, ""
+			taken[p] = true
+			result.Changes = append(result.Changes, SyncChange{Path: p, SHA256: sha, Size: object.Size})
+		}
+
+		updates = append(updates, entry)
+	}
+
+	removals := 0
+
+	for p, entry := range entries {
+		if _, present := remote[p]; present {
+			continue
+		}
+
+		file, inManifest := manifest[p]
+
+		switch {
+		case !inManifest || file.Dir:
+			dropped = append(dropped, p)
+		case file.SHA256 == entry.SHA256:
+			removals++
+
+			result.Changes = append(result.Changes, SyncChange{Path: p, Removed: true})
+		}
+		// Changed in lightness since: it goes back to the folder.
+	}
+
+	files := 0
+	for _, file := range manifest {
+		if !file.Dir {
+			files++
+		}
+	}
+
+	if !confirmRemovals && removals >= massRemovalCount && removals*massRemovalShare >= files {
+		// Nothing is handed, nor recorded: the next synchronisation finds
+		// the same.
+		return &SyncResult{Enabled: true, Changes: []SyncChange{}, Removals: removals, Files: files}, nil
+	}
+
+	sort.Slice(result.Changes, func(i, j int) bool { return result.Changes[i].Path < result.Changes[j].Path })
+
+	if err := w.Store.SaveSyncEntries(ctx, updates); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if err := w.Store.DeleteSyncEntries(ctx, workspace.ID, dropped); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return result, nil
+}
+
+func landing(entry model.WorkspaceSyncEntry) string {
+	if entry.Landed != "" {
+		return entry.Landed
+	}
+
+	return entry.Path
+}
+
+// handed is the change an entry saw and handed before.
+func handed(entry model.WorkspaceSyncEntry, size int64) SyncChange {
+	change := SyncChange{Path: landing(entry), SHA256: entry.SeenSHA256, Size: size}
+	if entry.Landed != "" {
+		change.ConflictOf = entry.Path
+	}
+
+	return change
+}
+
+// importFile stores the content of a file of the folder by its digest, so
+// the browser reads it as any other content of the workspace.
+func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, key string) (string, error) {
+	reader, err := connector.Read(ctx, key)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	defer reader.Close()
+
+	hash := sha256.New()
+	staging := workspace.StagingKey("sync-" + uuid.NewString())
+
+	if err := connector.WriteProvisional(ctx, staging, io.TeeReader(reader, hash)); err != nil {
+		_ = connector.Delete(context.WithoutCancel(ctx), staging)
+
+		return "", errors.WithStack(err)
+	}
+
+	sha := hex.EncodeToString(hash.Sum(nil))
+
+	if err := connector.Commit(ctx, staging, workspace.ObjectKey(sha)); err != nil {
+		_ = connector.Delete(context.WithoutCancel(ctx), staging)
+
+		return "", errors.WithStack(err)
+	}
+
+	return sha, nil
+}
+
+// conflictPath is where the version of the folder of a file changed on both
+// sides lands: "notes/a (Nextcloud).md", numbered when taken.
+func conflictPath(p, locationName string, manifest model.Manifest, taken map[string]bool) string {
+	label := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return -1
+		}
+
+		return r
+	}, strings.TrimSpace(locationName))
+	if label == "" {
+		label = "dossier"
+	}
+
+	dir, name := path.Split(p)
+	ext := path.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+
+	if base == "" {
+		// A name like ".env": the suffix follows it.
+		base, ext = name, ""
+	}
+
+	for n := 1; ; n++ {
+		suffix := " (" + label + ")"
+		if n > 1 {
+			suffix = " (" + label + " " + strconv.Itoa(n) + ")"
+		}
+
+		candidate := dir + base + suffix + ext
+		if _, exists := manifest[candidate]; !exists && !taken[candidate] {
+			return candidate
+		}
+	}
 }

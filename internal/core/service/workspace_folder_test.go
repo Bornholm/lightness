@@ -282,3 +282,246 @@ func TestD08_WorkspaceWithoutAFolder(t *testing.T) {
 		}
 	}
 }
+
+// sync plays the browser: it asks for the changes of the folder, applies
+// them and publishes them with the origin sync.
+func (f *wsFixture) sync(p *service.Principal, workspaceID string, confirm bool) *service.SyncResult {
+	f.t.Helper()
+
+	result, err := f.service.SyncFolder(context.Background(), p, workspaceID, confirm)
+	if err != nil {
+		f.t.Fatalf("%+v", err)
+	}
+
+	if result.Suspended() || len(result.Changes) == 0 {
+		return result
+	}
+
+	var (
+		upserts []model.Upsert
+		removed []string
+	)
+
+	for _, change := range result.Changes {
+		if change.Removed {
+			removed = append(removed, change.Path)
+
+			continue
+		}
+
+		upserts = append(upserts, model.Upsert{Path: change.Path, SHA256: change.SHA256, Size: change.Size, Origin: model.OriginSync})
+	}
+
+	f.publish(p, workspaceID, upserts, removed...)
+
+	return result
+}
+
+// D-03, from the folder.
+func TestD03_ChangesComeBack(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "a.md", "a1", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "b.md", "b1", model.OriginHuman),
+	})
+
+	// Nothing changed: nothing to apply.
+	if result := f.sync(f.alice, workspace.ID, false); !result.Enabled || len(result.Changes) != 0 {
+		t.Fatalf("unexpected changes %+v", result)
+	}
+
+	f.handWrite(workspace, "a.md", "a2 de Nextcloud")
+	f.handWrite(workspace, "dossier/nouveau é.md", "nouveau")
+	if err := f.faulty.Delete(context.Background(), workspace.FileKey("b.md")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 3 {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files["a.md"].SHA256 != digest("a2 de Nextcloud") || files["dossier/nouveau é.md"].SHA256 != digest("nouveau") {
+		t.Errorf("the changes of the folder did not come back: %+v", files)
+	}
+	if _, ok := files["b.md"]; ok {
+		t.Errorf("the file removed from the folder stayed")
+	}
+
+	// Both sides agree now: the next synchronisation finds nothing, and the
+	// write that followed the publication changed nothing in the folder.
+	if result := f.sync(f.alice, workspace.ID, false); len(result.Changes) != 0 {
+		t.Errorf("a second synchronisation found %+v", result.Changes)
+	}
+	if got, _ := f.inFolder(workspace, "a.md"); got != "a2 de Nextcloud" {
+		t.Errorf("the folder changed: %q", got)
+	}
+
+	// A change of lightness afterwards reaches the folder again.
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "a3", model.OriginHuman)})
+	if got, _ := f.inFolder(workspace, "a.md"); got != "a3" {
+		t.Errorf("a change of lightness did not reach the folder: %q", got)
+	}
+}
+
+// D-04.
+func TestD04_Conflict(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+	f.storage.Name = "Nextcloud"
+	if err := f.store.SaveStorage(context.Background(), f.storage); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "notes/a.md", "base", model.OriginHuman)})
+
+	// Changed on both sides.
+	f.handWrite(workspace, "notes/a.md", "version Nextcloud")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "notes/a.md", "version lightness", model.OriginHuman)})
+
+	if got, _ := f.inFolder(workspace, "notes/a.md"); got != "version Nextcloud" {
+		t.Fatalf("the folder was written over before the synchronisation: %q", got)
+	}
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].Path != "notes/a (Nextcloud).md" || result.Changes[0].ConflictOf != "notes/a.md" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files["notes/a.md"].SHA256 != digest("version lightness") || files["notes/a (Nextcloud).md"].SHA256 != digest("version Nextcloud") {
+		t.Errorf("unexpected files %+v", files)
+	}
+
+	// Both versions are in the folder, nothing lost.
+	if got, _ := f.inFolder(workspace, "notes/a.md"); got != "version lightness" {
+		t.Errorf("the path did not take the version of lightness: %q", got)
+	}
+	if got, _ := f.inFolder(workspace, "notes/a (Nextcloud).md"); got != "version Nextcloud" {
+		t.Errorf("the copy is not in the folder: %q", got)
+	}
+
+	if result := f.sync(f.alice, workspace.ID, false); len(result.Changes) != 0 {
+		t.Errorf("the conflict came back: %+v", result.Changes)
+	}
+
+	// A new file with the same name on both sides is a conflict too.
+	f.handWrite(workspace, "b.md", "b Nextcloud")
+	lease := f.lease(f.alice, workspace.ID, "tab", true)
+	current, _ := f.service.Get(context.Background(), f.alice, workspace.ID)
+	// Published while the write to the folder is held back.
+	f.faulty.SetFail(func(op, key string) bool { return op == "commit" && key == workspace.FileKey("b.md") })
+	if _, err := f.service.Commit(context.Background(), f.alice, workspace.ID, model.Batch{OperationID: "b", BaseRevision: current.Revision, LeaseEpoch: lease.Epoch,
+		Upserts: []model.Upsert{f.upload(f.alice, workspace.ID, "b.md", "b lightness", model.OriginHuman)}}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.service.WaitFolders()
+	f.faulty.SetFail(nil)
+
+	result = f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].Path != "b (Nextcloud).md" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+	if got, _ := f.inFolder(workspace, "b.md"); got != "b lightness" {
+		t.Errorf("unexpected folder content %q", got)
+	}
+}
+
+// D-05.
+func TestD05_MassRemoval(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	// The fixture allows 5 files: 5 published, 3 removed by hand is under
+	// the count, 5 is over it and over the half.
+	workspace := f.createIn(f.alice, "Notes", "")
+
+	var upserts []model.Upsert
+	for _, name := range []string{"1", "2", "3", "4", "5"} {
+		upserts = append(upserts, f.upload(f.alice, workspace.ID, name+".md", name, model.OriginHuman))
+	}
+	f.publish(f.alice, workspace.ID, upserts)
+
+	for _, name := range []string{"1", "2", "3", "4", "5"} {
+		if err := f.faulty.Delete(context.Background(), workspace.FileKey(name+".md")); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if !result.Suspended() || result.Removals != 5 || result.Files != 5 || len(result.Changes) != 0 {
+		t.Fatalf("expected a suspended synchronisation, got %+v", result)
+	}
+
+	if files := f.files(f.alice, workspace.ID); len(files) != 5 {
+		t.Errorf("files were removed before the confirmation: %+v", files)
+	}
+
+	// Still suspended until confirmed.
+	if again := f.sync(f.alice, workspace.ID, false); !again.Suspended() {
+		t.Errorf("the suspension did not hold: %+v", again)
+	}
+
+	result = f.sync(f.alice, workspace.ID, true)
+	if result.Suspended() || len(result.Changes) != 5 {
+		t.Fatalf("unexpected confirmed result %+v", result)
+	}
+
+	if files := f.files(f.alice, workspace.ID); len(files) != 0 {
+		t.Errorf("the confirmed removals did not apply: %+v", files)
+	}
+}
+
+// A change handed to a browser that never published it is handed again,
+// and nothing writes over it meanwhile.
+func TestSync_HandedNotPublished(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "a1", model.OriginHuman)})
+
+	f.handWrite(workspace, "a.md", "a2")
+
+	first, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false)
+	if err != nil || len(first.Changes) != 1 {
+		t.Fatalf("unexpected result %+v, %v", first, err)
+	}
+
+	// The tab went away. Another publication must not write a1 back.
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "c.md", "c", model.OriginHuman)})
+
+	if got, _ := f.inFolder(workspace, "a.md"); got != "a2" {
+		t.Fatalf("the change of the folder was written over: %q", got)
+	}
+
+	again := f.sync(f.alice, workspace.ID, false)
+	if len(again.Changes) != 1 || again.Changes[0].SHA256 != digest("a2") {
+		t.Fatalf("the change was not handed again: %+v", again.Changes)
+	}
+
+	if files := f.files(f.alice, workspace.ID); files["a.md"].SHA256 != digest("a2") {
+		t.Errorf("unexpected files %+v", files)
+	}
+}
+
+// A workspace whose location does not synchronise answers so.
+func TestSync_Disabled(t *testing.T) {
+	f := newWorkspaces(t)
+	workspace := f.createIn(f.alice, "Notes", "")
+
+	result, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false)
+	if err != nil || result.Enabled {
+		t.Fatalf("unexpected result %+v, %v", result, err)
+	}
+
+	// Somebody else gets nothing.
+	if _, err := f.service.SyncFolder(context.Background(), f.bob, workspace.ID, false); err == nil {
+		t.Errorf("another user synchronised the workspace")
+	}
+}

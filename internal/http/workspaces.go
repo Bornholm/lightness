@@ -29,6 +29,7 @@ func (s *Server) mountWorkspaces() {
 	s.mux.Handle("PUT /api/workspaces/{id}/blobs/{sha}", s.Authenticated(s.handleBlobPut))
 	s.mux.Handle("GET /api/workspaces/{id}/blobs/{sha}", s.Authenticated(s.handleBlobGet))
 	s.mux.Handle("POST /api/workspaces/{id}/commits", s.Authenticated(s.handleCommit))
+	s.mux.Handle("POST /api/workspaces/{id}/sync", s.Authenticated(s.handleSync))
 	s.mux.Handle("GET /api/workspaces/{id}/export.zip", s.Authenticated(s.handleExport))
 }
 
@@ -42,13 +43,18 @@ type workspaceJSON struct {
 	TemplateVersion int    `json:"template_version,omitempty"`
 	UsedBytes       int64  `json:"used_bytes"`
 	UpdatedAt       string `json:"updated_at"`
+	// Folder is where the workspace lives in its location.
+	Folder string `json:"folder,omitempty"`
+	// Synced tells that the files of the folder come back with a
+	// synchronisation.
+	Synced bool `json:"synced,omitempty"`
 }
 
 func toWorkspaceJSON(w *model.Workspace) workspaceJSON {
 	return workspaceJSON{
 		ID: w.ID, Name: w.Name, StorageID: w.StorageID, Revision: w.Revision, ModelID: w.ModelID,
 		TemplateKey: w.TemplateKey, TemplateVersion: w.TemplateVersion, UsedBytes: w.UsedBytes,
-		UpdatedAt: w.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		UpdatedAt: w.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"), Folder: w.FolderName(),
 	}
 }
 
@@ -248,7 +254,36 @@ func (s *Server) handleWorkspaceGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	WriteJSON(w, http.StatusOK, map[string]any{"workspace": toWorkspaceJSON(workspace), "manifest": manifest})
+	described := toWorkspaceJSON(workspace)
+	if described.Folder != "" {
+		if location, err := s.WorkspaceStore.GetStorage(r.Context(), workspace.StorageID); err == nil {
+			described.Synced = location.ReadableFiles
+		}
+	}
+
+	WriteJSON(w, http.StatusOK, map[string]any{"workspace": described, "manifest": manifest})
+}
+
+// handleSync reads what changed in the folder of a workspace, for the
+// browser to apply and publish.
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ConfirmRemovals bool `json:"confirm_removals"`
+	}
+	if err := DecodeJSON(w, r, 4<<10, &req); err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	result, err := s.Workspaces.SyncFolder(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), req.ConfirmRemovals)
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
+	WriteJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleWorkspacePatch(w http.ResponseWriter, r *http.Request) {

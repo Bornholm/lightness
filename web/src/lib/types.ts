@@ -3,7 +3,7 @@ import type { ChatCommand } from "./commands";
 
 import type { ShellModule } from "./modules";
 
-export type Origin = "agent" | "human" | "plugin";
+export type Origin = "agent" | "human" | "plugin" | "sync";
 
 export interface FileEntry {
   sha256?: string;

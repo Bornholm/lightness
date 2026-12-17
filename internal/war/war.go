@@ -32,13 +32,16 @@ const (
 	Plugin Actor = "plugin"
 	// System is the application itself, loading or restoring files.
 	System Actor = "system"
+	// Sync is a change made in the folder of the workspace, on its
+	// location, that a synchronisation brought back.
+	Sync Actor = "sync"
 )
 
 // ParseActor reads an actor name. Anything unknown is the agent: the
 // strictest actor is the safe reading of a request that does not say.
 func ParseActor(name string) Actor {
 	switch Actor(name) {
-	case Human, Plugin, System:
+	case Human, Plugin, System, Sync:
 		return Actor(name)
 	default:
 		return Agent
