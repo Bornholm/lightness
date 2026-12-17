@@ -327,13 +327,15 @@ func (r *restorer) restoreObject(ctx context.Context, workspaceID, sha string, s
 		return errors.Wrapf(ErrInvalidArchive, "workspace %s: object %s has %d bytes, its manifest says %d", workspaceID, sha, size, expectedSize)
 	}
 
-	connector, err := r.conns.get(ctx, r.refs.workspaces[workspaceID])
+	workspace := r.refs.workspaces[workspaceID]
+
+	connector, err := r.conns.get(ctx, workspace)
 	if err != nil {
 		return err
 	}
 
 	hash := sha256.New()
-	staging := stagingKey(workspaceID, sha)
+	staging := workspace.StagingKey(sha)
 
 	if err := connector.WriteProvisional(ctx, staging, io.TeeReader(content, hash)); err != nil {
 		return errors.Wrapf(err, "workspace %s: write object %s", workspaceID, sha)
@@ -347,7 +349,7 @@ func (r *restorer) restoreObject(ctx context.Context, workspaceID, sha string, s
 		return errors.Wrapf(ErrInvalidArchive, "workspace %s: object %s does not match its digest", workspaceID, sha)
 	}
 
-	if err := connector.Commit(ctx, staging, objectKey(workspaceID, sha)); err != nil {
+	if err := connector.Commit(ctx, staging, workspace.ObjectKey(sha)); err != nil {
 		return errors.Wrapf(err, "workspace %s: commit object %s", workspaceID, sha)
 	}
 
@@ -405,7 +407,7 @@ func (r *restorer) writeManifest(ctx context.Context, workspace model.Workspace)
 		return errors.WithStack(err)
 	}
 
-	key := revisionKey(workspace.ID, workspace.Revision)
+	key := workspace.RevisionKey(workspace.Revision)
 	if err := connector.WriteProvisional(ctx, key+".tmp", bytes.NewReader(encoded)); err != nil {
 		return errors.WithStack(err)
 	}

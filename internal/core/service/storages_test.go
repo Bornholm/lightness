@@ -155,7 +155,7 @@ func TestPersonalStorages_OwnerUsesTheirLocation(t *testing.T) {
 		t.Fatalf("read %q", got)
 	}
 
-	matches, _ := filepath.Glob(filepath.Join(f.dav.Dir, "lightness", "ws", created.Workspace.ID, "objects", "*"))
+	matches, _ := filepath.Glob(filepath.Join(f.dav.Dir, "lightness", filepath.FromSlash(created.Workspace.FolderName()), model.DataFolder, "objects", "*"))
 	if len(matches) != 1 {
 		t.Fatalf("want the object on the WebDAV server, found %v", matches)
 	}

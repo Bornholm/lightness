@@ -314,7 +314,7 @@ func TestCommit_ManifestCopyDoesNotDecide(t *testing.T) {
 		t.Errorf("expected revision 2, got %d", current.Revision)
 	}
 
-	if keys, _ := f.faulty.List(ctx, "ws/"+workspace.ID+"/revisions/"); len(keys) != 1 {
+	if keys, _ := f.faulty.List(ctx, workspace.StoragePrefix()+model.DataFolder+"/revisions/"); len(keys) != 1 {
 		t.Errorf("only the copy of the first revision should exist: %v", keys)
 	}
 
@@ -329,7 +329,7 @@ func TestCommit_ManifestCopyDoesNotDecide(t *testing.T) {
 		t.Fatalf("expected revision_conflict, got %v", err)
 	}
 
-	if keys, _ := f.faulty.List(ctx, "ws/"+workspace.ID+"/revisions/"); len(keys) != 1 {
+	if keys, _ := f.faulty.List(ctx, workspace.StoragePrefix()+model.DataFolder+"/revisions/"); len(keys) != 1 {
 		t.Errorf("a refused batch left a manifest copy: %v", keys)
 	}
 }
@@ -591,7 +591,7 @@ func TestCreate_IsAllOrNothing(t *testing.T) {
 
 	f.faulty.SetFail(func(op, key string) bool { return op == "write" && strings.HasSuffix(key, digest("b")) })
 
-	if _, err := f.service.Create(ctx, f.alice, service.CreateRequest{Name: "W", StorageID: f.storage.ID, TemplateKey: "t"}); err == nil {
+	if _, err := f.service.Create(ctx, f.alice, service.CreateRequest{Name: "W", StorageID: f.storage.ID, TemplateKey: "t", Folder: "essai"}); err == nil {
 		t.Fatalf("expected the creation to fail")
 	}
 
@@ -601,7 +601,7 @@ func TestCreate_IsAllOrNothing(t *testing.T) {
 
 	f.faulty.SetFail(nil)
 
-	if keys, _ := f.faulty.List(ctx, "ws/"); len(keys) != 0 {
+	if keys, _ := f.faulty.List(ctx, "essai/"); len(keys) != 0 {
 		t.Errorf("the failed creation left objects: %v", keys)
 	}
 }
@@ -642,7 +642,7 @@ func TestDelete(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
-	if keys, _ := f.faulty.List(ctx, "ws/"+workspace.ID+"/"); len(keys) != 0 {
+	if keys, _ := f.faulty.List(ctx, workspace.StoragePrefix()); len(keys) != 0 {
 		t.Errorf("objects remain after the cleanup: %v", keys)
 	}
 }
@@ -668,7 +668,7 @@ func TestStorage_WithdrawnOrDisabled(t *testing.T) {
 		t.Errorf("expected the storage to be unavailable, got %v", err)
 	}
 
-	if keys, _ := f.faulty.List(ctx, "ws/"+workspace.ID+"/"); len(keys) == 0 {
+	if keys, _ := f.faulty.List(ctx, workspace.StoragePrefix()); len(keys) == 0 {
 		t.Errorf("disabling a location removed its content")
 	}
 

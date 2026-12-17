@@ -1,6 +1,10 @@
 package model
 
-import "time"
+import (
+	"strconv"
+	"strings"
+	"time"
+)
 
 // StorageLocation is a place where workspaces keep their files. It is
 // shared as a location, not as a folder: each workspace gets its own
@@ -27,9 +31,13 @@ type StorageLocation struct {
 	// QuotaBytes caps one workspace on this location, 0 for no cap beyond
 	// the policy.
 	QuotaBytes int64
-	Enabled    bool
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// ReadableFiles puts the files of each new workspace under their real
+	// names in its folder, and takes back what is changed there. The
+	// contents then take twice their size on the location.
+	ReadableFiles bool
+	Enabled       bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // Personal reports whether a user, not an administrator, owns the location.
@@ -61,11 +69,17 @@ const (
 type Workspace struct {
 	// ID is opaque and random. It names the workspace namespace in the
 	// storage location, so two workspaces with the same name never meet.
-	ID        string          `gorm:"primaryKey"`
-	OwnerID   string          `gorm:"index;not null"`
-	Name      string          `gorm:"not null"`
-	StorageID string          `gorm:"index;not null"`
-	Status    WorkspaceStatus `gorm:"index;not null"`
+	ID        string `gorm:"primaryKey"`
+	OwnerID   string `gorm:"index;not null"`
+	Name      string `gorm:"not null"`
+	StorageID string `gorm:"index;not null;uniqueIndex:idx_workspace_folder,priority:1"`
+	// Folder is where the workspace lives in its location, named after it:
+	// "<sub-folder>/<slug>-<short id>". Fixed at creation. Empty for a
+	// workspace made before readable folders, which lives under ws/<id>/.
+	// The unique index ignores the empty folders of those: SQLite counts
+	// every NULL apart, and an empty folder is stored as NULL.
+	Folder *string         `gorm:"uniqueIndex:idx_workspace_folder,priority:2"`
+	Status WorkspaceStatus `gorm:"index;not null"`
 	// Revision is the number of the published revision, 0 before the
 	// first.
 	Revision int
@@ -92,6 +106,87 @@ type Workspace struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	DeletedAt *time.Time
+}
+
+// DataFolder is the folder, below the folder of a workspace, where
+// lightness keeps its own data. A workspace path may not start with it.
+const DataFolder = ".lightness"
+
+// FolderName is the folder of a workspace, "" for one under ws/<id>/.
+func (w *Workspace) FolderName() string {
+	if w.Folder == nil {
+		return ""
+	}
+
+	return *w.Folder
+}
+
+// StoragePrefix is the prefix of every key of the workspace.
+func (w *Workspace) StoragePrefix() string {
+	if folder := w.FolderName(); folder != "" {
+		return folder + "/"
+	}
+
+	return "ws/" + w.ID + "/"
+}
+
+// dataPrefix is where lightness keeps the contents and the revisions.
+func (w *Workspace) dataPrefix() string {
+	if folder := w.FolderName(); folder != "" {
+		return folder + "/" + DataFolder + "/"
+	}
+
+	return "ws/" + w.ID + "/"
+}
+
+// ObjectKey is the key of a content, by its digest.
+func (w *Workspace) ObjectKey(sha string) string {
+	return w.dataPrefix() + "objects/" + sha
+}
+
+// StagingKey is the key of a content not committed yet.
+func (w *Workspace) StagingKey(sha string) string {
+	return w.dataPrefix() + "staging/" + sha
+}
+
+// RevisionKey is the key of the copy of a revision's manifest.
+func (w *Workspace) RevisionKey(number int) string {
+	return w.dataPrefix() + "revisions/" + strconv.Itoa(number) + ".json"
+}
+
+// FileKey is the key of a file under its real name, "" for a workspace
+// without a folder.
+func (w *Workspace) FileKey(path string) string {
+	if folder := w.FolderName(); folder != "" {
+		return folder + "/" + path
+	}
+
+	return ""
+}
+
+// Reserved tells a workspace path that lightness keeps for itself in a
+// workspace with a folder.
+func (w *Workspace) Reserved(path string) bool {
+	return w.FolderName() != "" && (path == DataFolder || strings.HasPrefix(path, DataFolder+"/"))
+}
+
+// WorkspaceSyncEntry is the last state of a file that lightness and the
+// folder of its workspace agree on: the same content, which the location
+// reported under Tag. A change on one side is told from this state.
+type WorkspaceSyncEntry struct {
+	WorkspaceID string `gorm:"primaryKey"`
+	Path        string `gorm:"primaryKey"`
+	SHA256      string `gorm:"not null"`
+	Tag         string `gorm:"not null"`
+	// SeenTag and SeenSHA256 are a change of the folder that a
+	// synchronisation handed to the browser, not published yet. Landed
+	// is the path it lands at in the workspace: the same path, or the
+	// copy kept apart in a conflict. Until the content of Landed is
+	// SeenSHA256, lightness writes nothing over the change.
+	SeenTag    string
+	SeenSHA256 string
+	Landed     string
+	UpdatedAt  time.Time
 }
 
 // FileEntry is one path of a manifest.
@@ -130,6 +225,9 @@ const (
 	OriginPlugin Origin = "plugin"
 	// OriginSystem is the server itself: template instantiation.
 	OriginSystem Origin = "system"
+	// OriginSync is a change made in the folder of the workspace, on its
+	// location, that a synchronisation brought back.
+	OriginSync Origin = "sync"
 )
 
 // NeedsRead reports whether a mutation of an existing file by this origin

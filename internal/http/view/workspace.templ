@@ -89,6 +89,11 @@ templ Home(d HomeData) {
 						}
 					</label>
 					<label>
+						Dossier
+						<input type="text" name="folder" maxlength="200" placeholder="clients/acme" spellcheck="false"/>
+						<span class="hint">Facultatif. Sous-dossier de l'emplacement où ranger le workspace, écrit en minuscules sans accents.</span>
+					</label>
+					<label>
 						Modèle de workspace
 						<select name="template_key">
 							<option value="">Workspace vide</option>
@@ -314,6 +319,7 @@ templ storageFields(kind StorageKind, location model.StorageLocation) {
 		}
 		<label>Quota par workspace (octets)<input type="number" min="0" name="quota_bytes" value={ strconv.FormatInt(location.QuotaBytes, 10) }/><span class="hint">0 : seule la politique du rôle limite.</span></label>
 	</div>
+	@readableFiles(location.ReadableFiles)
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
 }
 

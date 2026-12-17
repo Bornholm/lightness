@@ -43,6 +43,9 @@ type PersonalStorageInput struct {
 	Kind    string
 	Name    string
 	Enabled bool
+	// ReadableFiles puts the files of each new workspace under their real
+	// names in its folder, synchronised both ways.
+	ReadableFiles bool
 	// Values holds the settings that are not secret.
 	Values map[string]string
 	// Secrets holds the secrets typed in the form. An empty value keeps
@@ -204,6 +207,7 @@ func (p *PersonalStorages) Save(ctx context.Context, principal *Principal, input
 	candidate := *location
 	candidate.Name = name
 	candidate.Enabled = input.Enabled
+	candidate.ReadableFiles = input.ReadableFiles
 	candidate.Config = config
 	candidate.SealedSecrets = sealed
 	candidate.UpdatedAt = now

@@ -11,7 +11,6 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -216,10 +215,6 @@ func (s *source) export() []byte {
 	return archive.Bytes()
 }
 
-func objectKey(workspaceID, sha string) string {
-	return "ws/" + workspaceID + "/objects/" + sha
-}
-
 func readObject(t *testing.T, connector port.Connector, key string) []byte {
 	t.Helper()
 
@@ -281,14 +276,14 @@ func TestExportRestore_RoundTrip(t *testing.T) {
 		}
 
 		for path, entry := range want {
-			key := objectKey(workspace.ID, entry.SHA256)
+			key := workspace.ObjectKey(entry.SHA256)
 			if !bytes.Equal(readObject(t, src.connector, key), readObject(t, dst.connector, key)) {
 				t.Errorf("workspace %s: %s differs after restore", workspace.ID, path)
 			}
 		}
 
 		// The copy of the manifest is back next to the objects.
-		if _, err := dst.connector.Stat(ctx, "ws/"+workspace.ID+"/revisions/"+strconv.Itoa(workspace.Revision)+".json"); err != nil {
+		if _, err := dst.connector.Stat(ctx, workspace.RevisionKey(workspace.Revision)); err != nil {
 			t.Errorf("workspace %s: manifest copy: %v", workspace.ID, err)
 		}
 	}
@@ -298,7 +293,7 @@ func TestExportRestore_RoundTrip(t *testing.T) {
 	if _, err := dst.store.GetRevision(ctx, src.first.ID, 2); err != nil {
 		t.Errorf("an older revision was lost: %v", err)
 	}
-	if _, err := dst.connector.Stat(ctx, objectKey(src.first.ID, digest(src.replaced))); !errors.Is(err, port.ErrNotFound) {
+	if _, err := dst.connector.Stat(ctx, src.first.ObjectKey(digest(src.replaced))); !errors.Is(err, port.ErrNotFound) {
 		t.Errorf("an unreferenced object was restored: %v", err)
 	}
 
@@ -446,7 +441,7 @@ func TestRestore_RefusesObjectNotMatchingItsDigest(t *testing.T) {
 	ctx := context.Background()
 	src := newSource(t)
 
-	target := objectKey(src.second.ID, digest("# Achats\n"))
+	target := src.second.ObjectKey(digest("# Achats\n"))
 	tampered := rewrite(t, src.export(), func(name string, content []byte) ([]byte, bool) {
 		if name == "objects/"+src.second.ID+"/"+digest("# Achats\n") {
 			// Same size, different bytes.
@@ -509,11 +504,11 @@ func TestVerify_DetectsMissingAndCorruptObjects(t *testing.T) {
 
 	// One object disappears, another one is altered without changing its
 	// size.
-	if err := src.connector.Delete(ctx, objectKey(src.second.ID, digest("# Achats\n"))); err != nil {
+	if err := src.connector.Delete(ctx, src.second.ObjectKey(digest("# Achats\n"))); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
-	altered := objectKey(src.first.ID, digest("seconde version"))
+	altered := src.first.ObjectKey(digest("seconde version"))
 	if err := src.connector.WriteProvisional(ctx, altered+".tmp", strings.NewReader("seconde versioN")); err != nil {
 		t.Fatalf("%+v", err)
 	}
@@ -592,7 +587,7 @@ func TestVerify_ReportsUnreachableLocations(t *testing.T) {
 func TestExport_FailsOnMissingReferencedObject(t *testing.T) {
 	src := newSource(t)
 
-	if err := src.connector.Delete(context.Background(), objectKey(src.first.ID, digest("seconde version"))); err != nil {
+	if err := src.connector.Delete(context.Background(), src.first.ObjectKey(digest("seconde version"))); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
@@ -634,7 +629,7 @@ func TestExportRestore_ImagesOfTheConversation(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
-	key := objectKey(src.first.ID, digest(src.replaced))
+	key := src.first.ObjectKey(digest(src.replaced))
 	if !bytes.Equal(readObject(t, dst.connector, key), []byte(src.replaced)) {
 		t.Errorf("the picture of an earlier version was not restored")
 	}

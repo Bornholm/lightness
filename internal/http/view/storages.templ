@@ -71,7 +71,18 @@ templ personalFields(kind StorageKind, location model.StorageLocation) {
 			}
 		}
 	</div>
+	@readableFiles(location.ID == "" || location.ReadableFiles)
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
+}
+
+// readableFiles is the option of a location that puts the files of its new
+// workspaces under their real names, synchronised both ways.
+templ readableFiles(checked bool) {
+	<label class="inline">
+		<input type="checkbox" name="readable_files" value="true" checked?={ checked }/>
+		Fichiers lisibles et synchronisés
+	</label>
+	<p class="hint">Les fichiers de chaque nouveau workspace apparaissent sous leur vrai nom dans son dossier, et ce qu'on y change revient dans lightness à l'ouverture du workspace ou avec « Synchroniser ». Les contenus occupent alors deux fois leur taille sur l'emplacement.</p>
 }
 
 templ MyStorages(d MyStoragesData) {

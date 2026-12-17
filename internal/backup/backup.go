@@ -71,16 +71,6 @@ type Header struct {
 	Tables        []string  `json:"tables"`
 }
 
-// The key layout mirrors the one of service.Workspaces, which owns it: an
-// object is addressed by its digest under the namespace of its workspace.
-func objectKey(workspaceID, sha string) string {
-	return "ws/" + workspaceID + "/objects/" + sha
-}
-
-func stagingKey(workspaceID, sha string) string {
-	return "ws/" + workspaceID + "/staging/" + sha
-}
-
 // The key layout of the deposited files mirrors the one of
 // service.Knowledge.
 func knowledgeObjectKey(baseID, sha string) string {
@@ -89,10 +79,6 @@ func knowledgeObjectKey(baseID, sha string) string {
 
 func knowledgeStagingKey(baseID, sha string) string {
 	return "kb/" + baseID + "/staging/" + sha
-}
-
-func revisionKey(workspaceID string, number int) string {
-	return fmt.Sprintf("ws/%s/revisions/%d.json", workspaceID, number)
 }
 
 // references gathers, from the rows of a dump, what the objects of an
@@ -446,12 +432,12 @@ func Export(ctx context.Context, store port.BackupStore, factory port.ConnectorF
 			if o.optional {
 				// Checked first: a picture whose object is gone is left out
 				// before anything of it is written.
-				if size, err := connector.Stat(ctx, objectKey(workspace.ID, o.sha)); err != nil || size != o.size {
+				if size, err := connector.Stat(ctx, workspace.ObjectKey(o.sha)); err != nil || size != o.size {
 					continue
 				}
 			}
 
-			if err := exportObject(ctx, tw, connector, objectKey(workspace.ID, o.sha), path.Join(objectsDir, workspace.ID, o.sha), o, now); err != nil {
+			if err := exportObject(ctx, tw, connector, workspace.ObjectKey(o.sha), path.Join(objectsDir, workspace.ID, o.sha), o, now); err != nil {
 				return nil, errors.Wrapf(err, "workspace %s: file %q (object %s)", workspace.ID, o.path, o.sha)
 			}
 		}

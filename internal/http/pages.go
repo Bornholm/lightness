@@ -121,6 +121,7 @@ func (s *Server) handleHomeCreate(w http.ResponseWriter, r *http.Request) {
 		StorageID:   r.PostFormValue("storage_id"),
 		TemplateKey: r.PostFormValue("template_key"),
 		ModelID:     r.PostFormValue("model_id"),
+		Folder:      r.PostFormValue("folder"),
 	})
 	if err != nil {
 		message, ok := userMessage(err)
@@ -384,6 +385,7 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 	location.Name = strings.TrimSpace(r.PostFormValue("name"))
 	location.QuotaBytes = max(formInt(r, "quota_bytes"), 0)
 	location.Enabled = r.PostFormValue("enabled") == "true"
+	location.ReadableFiles = r.PostFormValue("readable_files") == "true"
 	location.UpdatedAt = now
 	location.Config = map[string]string{}
 

@@ -117,8 +117,10 @@ func (s *Server) handleMyStorageSave(w http.ResponseWriter, r *http.Request) {
 		Kind:    r.PostFormValue("kind"),
 		Name:    r.PostFormValue("name"),
 		Enabled: r.PostFormValue("enabled") == "true",
-		Values:  map[string]string{},
-		Secrets: map[string]string{},
+		// Checked by default in the form of a new personal location.
+		ReadableFiles: r.PostFormValue("readable_files") == "true",
+		Values:        map[string]string{},
+		Secrets:       map[string]string{},
 	}
 
 	// The kind of an existing location is read by the service from what

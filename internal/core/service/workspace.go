@@ -108,22 +108,6 @@ func (w *Workspaces) leaseTTL() time.Duration {
 	return DefaultLeaseTTL
 }
 
-func objectKey(workspaceID, sha string) string {
-	return "ws/" + workspaceID + "/objects/" + sha
-}
-
-func stagingKey(workspaceID, sha string) string {
-	return "ws/" + workspaceID + "/staging/" + sha
-}
-
-func revisionKey(workspaceID string, number int) string {
-	return fmt.Sprintf("ws/%s/revisions/%d.json", workspaceID, number)
-}
-
-func workspacePrefix(workspaceID string) string {
-	return "ws/" + workspaceID + "/"
-}
-
 // NormalizePath validates a workspace path. Paths are relative to the
 // workspace root, slash-separated and already clean: anything that would
 // need cleaning, or that leaves the root, is refused instead of fixed.
@@ -303,7 +287,7 @@ func (w *Workspaces) putBlob(ctx context.Context, workspace *model.Workspace, sh
 	hash := sha256.New()
 	limited := &io.LimitedReader{R: content, N: maxBytes + 1}
 
-	key := stagingKey(workspace.ID, sha)
+	key := workspace.StagingKey(sha)
 
 	if err := connector.WriteProvisional(ctx, key, io.TeeReader(limited, hash)); err != nil {
 		return errors.WithStack(err)
@@ -354,7 +338,7 @@ func (w *Workspaces) OpenBlob(ctx context.Context, principal *Principal, workspa
 		return nil, 0, err
 	}
 
-	reader, err := connector.Read(ctx, objectKey(workspace.ID, sha))
+	reader, err := connector.Read(ctx, workspace.ObjectKey(sha))
 	if err != nil {
 		return nil, 0, errors.WithStack(err)
 	}
@@ -379,7 +363,7 @@ func (w *Workspaces) OpenRecordedBlob(ctx context.Context, principal *Principal,
 		return nil, err
 	}
 
-	reader, err := connector.Read(ctx, objectKey(workspace.ID, sha))
+	reader, err := connector.Read(ctx, workspace.ObjectKey(sha))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -437,7 +421,7 @@ func (w *Workspaces) Commit(ctx context.Context, principal *Principal, workspace
 }
 
 func clientOrigin(origin model.Origin) bool {
-	return origin == model.OriginHuman || origin == model.OriginAgent || origin == model.OriginPlugin
+	return origin == model.OriginHuman || origin == model.OriginAgent || origin == model.OriginPlugin || origin == model.OriginSync
 }
 
 func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, batch model.Batch, limits model.Limits, activate bool) (*Committed, error) {
@@ -462,6 +446,14 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 
 	if batch.BaseRevision != workspace.Revision {
 		return nil, errors.WithStack(&CommitError{Code: CommitRevisionConflict})
+	}
+
+	// The folder of lightness inside the folder of the workspace is not a
+	// path of the workspace.
+	for _, upsert := range batch.Upserts {
+		if workspace.Reserved(upsert.Path) {
+			return nil, errors.WithStack(&CommitError{Code: CommitInvalidPath, Path: upsert.Path})
+		}
 	}
 
 	base, err := w.Manifest(ctx, workspace)
@@ -501,7 +493,7 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	// Make the new contents final. They stay invisible: only a manifest
 	// gives a content a path, and the manifest is not published yet.
 	for sha, upsert := range fresh {
-		err := connector.Commit(ctx, stagingKey(workspace.ID, sha), objectKey(workspace.ID, sha))
+		err := connector.Commit(ctx, workspace.StagingKey(sha), workspace.ObjectKey(sha))
 		if errors.Is(err, port.ErrNotFound) {
 			return nil, errors.WithStack(&CommitError{Code: CommitMissingBlob, Path: upsert.Path})
 		}
@@ -509,7 +501,7 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 			return nil, errors.WithStack(err)
 		}
 
-		size, err := connector.Stat(ctx, objectKey(workspace.ID, sha))
+		size, err := connector.Stat(ctx, workspace.ObjectKey(sha))
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
@@ -548,7 +540,7 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	// copy of a revision that never existed. The database is the
 	// authority, so a copy that cannot be written does not undo the
 	// publication; lightness verify and a restore write it again.
-	w.writeManifestCopy(context.WithoutCancel(ctx), connector, revision)
+	w.writeManifestCopy(context.WithoutCancel(ctx), connector, workspace, revision)
 
 	if workspace.LeaseHolder != "" {
 		_ = w.Store.TouchLease(ctx, workspace.ID, workspace.LeaseHolder, w.now())
@@ -561,13 +553,13 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	return &Committed{Revision: revision}, nil
 }
 
-func (w *Workspaces) writeManifestCopy(ctx context.Context, connector port.Connector, revision *model.Revision) {
+func (w *Workspaces) writeManifestCopy(ctx context.Context, connector port.Connector, workspace *model.Workspace, revision *model.Revision) {
 	encoded, err := json.Marshal(revision.Manifest)
 	if err != nil {
 		return
 	}
 
-	key := revisionKey(revision.WorkspaceID, revision.Number)
+	key := workspace.RevisionKey(revision.Number)
 
 	err = connector.WriteProvisional(ctx, key+".tmp", bytes.NewReader(encoded))
 	if err == nil {
@@ -718,6 +710,9 @@ func (w *Workspaces) AcquireLease(ctx context.Context, principal *Principal, wor
 type CreateRequest struct {
 	Name      string
 	StorageID string
+	// Folder is the sub-folder of the location, as typed, that receives
+	// the folder of the workspace. Empty for the root of the location.
+	Folder string
 	// TemplateKey is empty for an empty workspace.
 	TemplateKey string
 	ModelID     string
@@ -780,6 +775,11 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 
 	if _, _, err := w.connector(ctx, req.StorageID, principal.User.ID); err != nil {
 		return nil, err
+	}
+
+	subFolder, err := model.SubFolder(req.Folder)
+	if err != nil {
+		return nil, errors.Wrap(port.ErrInvalid, "workspace folder")
 	}
 
 	now := w.now()
@@ -848,8 +848,20 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 		workspace.ModelID = ""
 	}
 
-	if err := w.Store.CreateWorkspace(ctx, workspace); err != nil {
-		return nil, errors.WithStack(err)
+	// The short identifier makes a collision rare; one more draw settles
+	// the one that happens.
+	for attempt := 0; ; attempt++ {
+		folder := model.WorkspaceFolder(subFolder, name)
+		workspace.Folder = &folder
+
+		err := w.Store.CreateWorkspace(ctx, workspace)
+		if err == nil {
+			break
+		}
+
+		if !errors.Is(err, port.ErrConflict) || attempt == 4 {
+			return nil, errors.WithStack(err)
+		}
 	}
 
 	if err := w.publishInitial(ctx, principal, workspace, files); err != nil {
@@ -909,7 +921,7 @@ func (w *Workspaces) discard(ctx context.Context, workspace *model.Workspace) {
 func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) error {
 	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err == nil {
-		err = connector.DeletePrefix(ctx, workspacePrefix(workspace.ID))
+		err = connector.DeletePrefix(ctx, workspace.StoragePrefix())
 	}
 
 	status := model.WorkspaceDeleted
@@ -1101,7 +1113,7 @@ func (w *Workspaces) ReadPublished(ctx context.Context, workspace *model.Workspa
 		return "", err
 	}
 
-	reader, err := connector.Read(ctx, objectKey(workspace.ID, entry.SHA256))
+	reader, err := connector.Read(ctx, workspace.ObjectKey(entry.SHA256))
 	if err != nil {
 		return "", errors.WithStack(err)
 	}

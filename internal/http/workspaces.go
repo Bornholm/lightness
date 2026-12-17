@@ -208,6 +208,9 @@ func (s *Server) handleWorkspaceCreate(w http.ResponseWriter, r *http.Request) {
 		StorageID   string `json:"storage_id"`
 		TemplateKey string `json:"template_key"`
 		ModelID     string `json:"model_id"`
+		// Folder is the sub-folder of the location that receives the
+		// folder of the workspace.
+		Folder string `json:"folder"`
 	}
 	if err := DecodeJSON(w, r, 64<<10, &req); err != nil {
 		s.WriteError(w, r, err)
@@ -216,7 +219,7 @@ func (s *Server) handleWorkspaceCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := s.Workspaces.Create(r.Context(), PrincipalFrom(r.Context()), service.CreateRequest{
-		Name: req.Name, StorageID: req.StorageID, TemplateKey: req.TemplateKey, ModelID: req.ModelID,
+		Name: req.Name, StorageID: req.StorageID, TemplateKey: req.TemplateKey, ModelID: req.ModelID, Folder: req.Folder,
 	})
 	if err != nil {
 		s.WriteError(w, r, err)

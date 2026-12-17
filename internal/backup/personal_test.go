@@ -173,7 +173,7 @@ func TestPersonalLocation(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
-	if err := connector.Delete(ctx, objectKey(created.Workspace.ID, digest(content))); err != nil {
+	if err := connector.Delete(ctx, created.Workspace.ObjectKey(digest(content))); err != nil {
 		t.Fatalf("%+v", err)
 	}
 

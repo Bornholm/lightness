@@ -181,7 +181,7 @@ func Verify(ctx context.Context, store port.WorkspaceStore, factory port.Connect
 			revision, err := store.GetRevision(ctx, workspace.ID, workspace.Revision)
 			if err != nil {
 				problems.Error = err.Error()
-			} else if down := checkManifest(ctx, loc, workspace.ID, revision.Manifest, opts.Deep, report, &problems); down {
+			} else if down := checkManifest(ctx, loc, &workspace, revision.Manifest, opts.Deep, report, &problems); down {
 				markDown(loc, workspace.StorageID, workspace.ID)
 			}
 		}
@@ -234,7 +234,7 @@ func openLocation(ctx context.Context, store port.WorkspaceStore, factory port.C
 // checkManifest fills problems for one manifest. It returns true when the
 // location stopped answering, in which case the location is marked down and
 // the remaining files are not checked.
-func checkManifest(ctx context.Context, loc *location, workspaceID string, manifest model.Manifest, deep bool, report *Report, problems *WorkspaceProblems) bool {
+func checkManifest(ctx context.Context, loc *location, workspace *model.Workspace, manifest model.Manifest, deep bool, report *Report, problems *WorkspaceProblems) bool {
 	paths := make([]string, 0, len(manifest))
 	for p, entry := range manifest {
 		if !entry.Dir {
@@ -257,8 +257,8 @@ func checkManifest(ctx context.Context, loc *location, workspaceID string, manif
 		if !ok {
 			report.Objects++
 
-			state, detail := checkObject(ctx, loc.connector, workspaceID, entry, deep)
-			if state == objectUnreadable && !answers(ctx, loc.connector, workspaceID) {
+			state, detail := checkObject(ctx, loc.connector, workspace, entry, deep)
+			if state == objectUnreadable && !answers(ctx, loc.connector, workspace) {
 				loc.reason = detail
 				loc.connector = nil
 
@@ -286,14 +286,14 @@ func checkManifest(ctx context.Context, loc *location, workspaceID string, manif
 
 // answers tells an object that cannot be read from a location that cannot
 // be reached, by listing the namespace of the workspace.
-func answers(ctx context.Context, connector port.Connector, workspaceID string) bool {
-	_, err := connector.List(ctx, "ws/"+workspaceID+"/")
+func answers(ctx context.Context, connector port.Connector, workspace *model.Workspace) bool {
+	_, err := connector.List(ctx, workspace.StoragePrefix())
 
 	return err == nil
 }
 
-func checkObject(ctx context.Context, connector port.Connector, workspaceID string, entry model.FileEntry, deep bool) (objectState, string) {
-	key := objectKey(workspaceID, entry.SHA256)
+func checkObject(ctx context.Context, connector port.Connector, workspace *model.Workspace, entry model.FileEntry, deep bool) (objectState, string) {
+	key := workspace.ObjectKey(entry.SHA256)
 
 	size, err := connector.Stat(ctx, key)
 	if errors.Is(err, port.ErrNotFound) {

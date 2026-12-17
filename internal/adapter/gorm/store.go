@@ -84,6 +84,7 @@ var models = []any{
 	&model.StorageLocation{},
 	&model.Workspace{},
 	&model.Revision{},
+	&model.WorkspaceSyncEntry{},
 	&model.WorkspaceTemplate{},
 	&model.Turn{},
 	&model.Message{},
