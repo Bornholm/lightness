@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -44,5 +45,16 @@ func TestFolderFiles(t *testing.T) {
 
 	if len(refused) != 1 || refused[0] != long {
 		t.Errorf("unexpected refused %q", refused)
+	}
+}
+
+// A copy of a conflict keeps a name the location can hold.
+func TestConflictPathLength(t *testing.T) {
+	long := strings.Repeat("é", 126) + ".md"
+	got := conflictPath("dossier/"+long, "Nextcloud", func(string) bool { return true })
+
+	name := strings.TrimPrefix(got, "dossier/")
+	if len(name) > 255 || !strings.HasSuffix(name, " (Nextcloud).md") || !utf8.ValidString(name) {
+		t.Errorf("unexpected name %q (%d bytes)", name, len(name))
 	}
 }

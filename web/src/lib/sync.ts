@@ -31,6 +31,10 @@ export function syncNotice(result: SyncResult, folder: string): SyncNotice | nul
   if (refused.length === 1) parts.push(`Le nom ${quoted(refused)} ne convient pas à un workspace : le fichier n'est pas revenu.`);
   else if (refused.length) parts.push(`Les noms ${quoted(refused)} ne conviennent pas à un workspace : ces fichiers ne sont pas revenus.`);
 
+  const unreadable = skipped.filter((s) => s.reason === "unreadable").map((s) => s.path);
+  if (unreadable.length === 1) parts.push(`${quoted(unreadable)} n'a pas pu être lu dans le dossier : la prochaine synchronisation réessaiera.`);
+  else if (unreadable.length) parts.push(`${quoted(unreadable)} n'ont pas pu être lus dans le dossier : la prochaine synchronisation réessaiera.`);
+
   const clashing = skipped.filter((s) => s.reason === "kind").map((s) => s.path);
   if (clashing.length === 1) parts.push(`${quoted(clashing)} est un fichier dans le dossier mais un dossier ici, ou l'inverse : il n'est pas revenu.`);
   else if (clashing.length) parts.push(`${quoted(clashing)} sont des fichiers dans le dossier mais des dossiers ici, ou l'inverse : ils ne sont pas revenus.`);

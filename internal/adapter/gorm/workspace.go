@@ -390,6 +390,14 @@ func (s *Store) DeleteSyncEntries(ctx context.Context, workspaceID string, paths
 	return nil
 }
 
+func (s *Store) SyncContentHanded(ctx context.Context, workspaceID, sha string) (bool, error) {
+	var count int64
+
+	err := s.db.WithContext(ctx).Model(&model.WorkspaceSyncEntry{}).Where("workspace_id = ? AND seen_sha256 = ?", workspaceID, sha).Limit(1).Count(&count).Error
+
+	return count > 0, translate(err)
+}
+
 func (s *Store) ClearSyncEntries(ctx context.Context, workspaceID string) error {
 	return translate(s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Delete(&model.WorkspaceSyncEntry{}).Error)
 }

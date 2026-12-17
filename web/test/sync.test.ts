@@ -22,6 +22,7 @@ describe("syncNotice", () => {
           { path: "gros.bin", reason: "too_large" },
           { path: "vide", reason: "kind" },
           { path: "très long.md", reason: "name" },
+          { path: "verrouillé.md", reason: "unreadable" },
         ],
       },
       "notes-abc123",
@@ -31,5 +32,6 @@ describe("syncNotice", () => {
     expect(notice?.text).toContain("« gros.bin » est trop gros");
     expect(notice?.text).toContain("« vide » est un fichier dans le dossier mais un dossier ici");
     expect(notice?.text).toContain("Le nom « très long.md » ne convient pas à un workspace");
+    expect(notice?.text).toContain("« verrouillé.md » n'a pas pu être lu dans le dossier");
   });
 });

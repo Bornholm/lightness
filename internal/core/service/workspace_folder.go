@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -295,7 +296,14 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 	written := writes[:0]
 
 	for _, p := range writes {
-		if err := w.writeFile(ctx, connector, workspace, p, manifest[p].SHA256); err != nil {
+		// A file already there keeps its key, decomposed or not: another
+		// name next to it would make two of one path.
+		target := workspace.FileKey(p)
+		if object, ok := remote[p]; ok {
+			target = object.Key
+		}
+
+		if err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256); err != nil {
 			failed = cmp.Or(failed, errors.Wrapf(err, "write %q", p))
 
 			continue
@@ -346,10 +354,23 @@ func (w *Workspaces) landed(manifest model.Manifest, entry model.WorkspaceSyncEn
 	return ok && !file.Dir && file.SHA256 == entry.SeenSHA256
 }
 
+// cleanupTimeout bounds the removal of a provisional key after a failure,
+// which the location that just failed may not answer.
+const cleanupTimeout = 30 * time.Second
+
+// dropStaging removes a provisional key, on a failure, whatever the context
+// of the work became.
+func dropStaging(ctx context.Context, connector port.Connector, staging string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+
+	_ = connector.Delete(ctx, staging)
+}
+
 // writeFile copies a content of the workspace to its real name, through a
 // provisional key of its own: the staging key of the digest belongs to the
 // batches.
-func (w *Workspaces) writeFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, p, sha string) error {
+func (w *Workspaces) writeFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, target, sha string) error {
 	reader, err := connector.Read(ctx, workspace.ObjectKey(sha))
 	if err != nil {
 		return errors.WithStack(err)
@@ -359,13 +380,13 @@ func (w *Workspaces) writeFile(ctx context.Context, connector port.Connector, wo
 	staging := workspace.StagingKey("file-" + uuid.NewString())
 
 	if err := connector.WriteProvisional(ctx, staging, reader); err != nil {
-		_ = connector.Delete(context.WithoutCancel(ctx), staging)
+		dropStaging(ctx, connector, staging)
 
 		return errors.WithStack(err)
 	}
 
-	if err := connector.Commit(ctx, staging, workspace.FileKey(p)); err != nil {
-		_ = connector.Delete(context.WithoutCancel(ctx), staging)
+	if err := connector.Commit(ctx, staging, target); err != nil {
+		dropStaging(ctx, connector, staging)
 
 		return errors.WithStack(err)
 	}
@@ -566,7 +587,11 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 
 		sha, err := w.importFile(ctx, connector, workspace, object.Key)
 		if err != nil {
-			return nil, err
+			// The others come back; this one is tried again next time.
+			slog.Warn("could not read a file of the folder of a workspace", slog.String("workspace", workspace.ID), slog.String("error", err.Error()))
+			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "unreadable"})
+
+			continue
 		}
 
 		file, inManifest := manifest[p]
@@ -611,6 +636,11 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		return nil, errors.WithStack(err)
 	}
 
+	// The folder catches up with the workspace too: a location whose
+	// readable files were just turned on gets its files without waiting
+	// for a publication.
+	w.schedulePush(workspace.ID)
+
 	return result, nil
 }
 
@@ -645,7 +675,7 @@ func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, w
 	staging := workspace.StagingKey("sync-" + uuid.NewString())
 
 	if err := connector.WriteProvisional(ctx, staging, io.TeeReader(reader, hash)); err != nil {
-		_ = connector.Delete(context.WithoutCancel(ctx), staging)
+		dropStaging(ctx, connector, staging)
 
 		return "", errors.WithStack(err)
 	}
@@ -653,7 +683,7 @@ func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, w
 	sha := hex.EncodeToString(hash.Sum(nil))
 
 	if err := connector.Commit(ctx, staging, workspace.ObjectKey(sha)); err != nil {
-		_ = connector.Delete(context.WithoutCancel(ctx), staging)
+		dropStaging(ctx, connector, staging)
 
 		return "", errors.WithStack(err)
 	}
@@ -691,7 +721,15 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 			suffix = " (" + label + " " + strconv.Itoa(n) + ")"
 		}
 
-		candidate := dir + base + suffix + ext
+		// A name holds 255 bytes: the base gives way to the suffix.
+		room := 255 - len(suffix) - len(ext)
+		trimmed := base
+		for len(trimmed) > room {
+			_, size := utf8.DecodeLastRuneInString(trimmed)
+			trimmed = trimmed[:len(trimmed)-size]
+		}
+
+		candidate := dir + trimmed + suffix + ext
 		if free(candidate) {
 			return candidate
 		}
@@ -701,18 +739,9 @@ func conflictPath(p, locationName string, free func(string) bool) string {
 // handedBySync tells whether a synchronisation handed a content to the
 // browser that the workspace does not publish yet.
 func (w *Workspaces) handedBySync(ctx context.Context, workspaceID, sha string) (bool, error) {
-	entries, err := w.Store.ListSyncEntries(ctx, workspaceID)
-	if err != nil {
-		return false, errors.WithStack(err)
-	}
+	handed, err := w.Store.SyncContentHanded(ctx, workspaceID, sha)
 
-	for _, entry := range entries {
-		if entry.SeenSHA256 == sha {
-			return true, nil
-		}
-	}
-
-	return false, nil
+	return handed, errors.WithStack(err)
 }
 
 // FolderError refuses the sub-folder asked for a new workspace. It is an

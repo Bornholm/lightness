@@ -658,3 +658,48 @@ func TestSync_HandedThenChangedInLightness(t *testing.T) {
 		t.Errorf("the conflict came back: %+v", result.Changes)
 	}
 }
+
+// A location whose readable files are turned on afterwards gets the files
+// of its workspaces at the next synchronisation.
+func TestSync_ReadableFilesTurnedOn(t *testing.T) {
+	f := newWorkspaces(t)
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "a", model.OriginHuman)})
+
+	if _, ok := f.inFolder(workspace, "a.md"); ok {
+		t.Fatalf("a file was written without readable files")
+	}
+
+	f.readable()
+	f.sync(f.alice, workspace.ID, false)
+	f.service.WaitFolders()
+
+	if got, ok := f.inFolder(workspace, "a.md"); !ok || got != "a" {
+		t.Errorf("the file did not reach the folder: %q, %v", got, ok)
+	}
+}
+
+// A file of the folder that cannot be read does not hold back the others.
+func TestSync_UnreadableFile(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.handWrite(workspace, "a.md", "a")
+	f.handWrite(workspace, "b.md", "b")
+
+	f.faulty.SetFail(func(op, key string) bool { return op == "read" && key == workspace.FileKey("a.md") })
+
+	result := f.sync(f.alice, workspace.ID, false)
+	f.faulty.SetFail(nil)
+
+	if len(result.Changes) != 1 || result.Changes[0].Path != "b.md" || len(result.Skipped) != 1 || result.Skipped[0].Reason != "unreadable" {
+		t.Fatalf("unexpected result %+v", result)
+	}
+
+	// Next time, it comes back.
+	if again := f.sync(f.alice, workspace.ID, false); len(again.Changes) != 1 || again.Changes[0].Path != "a.md" {
+		t.Errorf("the file did not come back: %+v", again)
+	}
+}

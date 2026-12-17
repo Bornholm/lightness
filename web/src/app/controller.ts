@@ -131,6 +131,7 @@ export class Controller {
   notice: Notice | null = null;
   /** A synchronisation with the folder runs. */
   syncing = false;
+  #syncAsked = false;
   terminal: TerminalLine[] = [];
   terminalBusy = false;
 
@@ -230,6 +231,11 @@ export class Controller {
     const run = () => {
       this.#frame = 0;
       for (const listener of this.#listeners) listener();
+      // A synchronisation asked during an answer starts once it ends.
+      if (this.#syncAsked && !this.busy && this.turn?.status !== "running") {
+        this.#syncAsked = false;
+        void this.syncFolder();
+      }
     };
     this.#frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : (setTimeout(run, 0) as unknown as number);
   }
@@ -976,7 +982,8 @@ export class Controller {
   async syncFolder(confirmRemovals = false) {
     if (!this.workspace?.synced || !this.writer || this.syncing) return;
     if (this.busy || this.turn?.status === "running") {
-      this.notice = { kind: "warn", text: "La synchronisation attendra la fin de la réponse en cours." };
+      this.#syncAsked = true;
+      this.notice = { kind: "info", text: "La synchronisation partira à la fin de la réponse en cours." };
       this.emit();
       return;
     }

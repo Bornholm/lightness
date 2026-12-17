@@ -124,6 +124,9 @@ type WorkspaceStore interface {
 	SaveSyncEntries(ctx context.Context, entries []model.WorkspaceSyncEntry) error
 	// DeleteSyncEntries removes the entries of paths of a workspace.
 	DeleteSyncEntries(ctx context.Context, workspaceID string, paths []string) error
+	// SyncContentHanded tells whether an entry of a workspace saw a content
+	// of the folder with this digest.
+	SyncContentHanded(ctx context.Context, workspaceID, sha string) (bool, error)
 	// ClearSyncEntries removes every entry of a workspace.
 	ClearSyncEntries(ctx context.Context, workspaceID string) error
 
