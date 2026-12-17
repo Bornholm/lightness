@@ -1000,17 +1000,21 @@ export class Controller {
         };
         return;
       }
+      const failed: string[] = [];
+      const present = new Set(this.files().map((row) => row.path));
       for (const change of result.changes) {
         const path = toShell(change.path);
         if (change.removed) {
-          await this.shell.run({ op: "remove", path, recursive: false }, "sync").catch(() => {});
+          // A file already gone is what was asked; another failure is
+          // named, and the next synchronisation hands it again.
+          if (present.has(change.path)) await this.shell.run({ op: "remove", path, recursive: false }, "sync").catch(() => failed.push(change.path));
           continue;
         }
         const bytes = await this.api.getBlob(change.sha256!);
         await this.shell.run({ op: "write_bytes", path, data: encodeBase64(bytes) }, "sync");
       }
       if (result.changes.length && !(await this.publisher.publish("human"))) return;
-      const notice = syncNotice(result, this.workspace.folder ?? "");
+      const notice = syncNotice(result, this.workspace.folder ?? "", failed);
       if (notice) this.notice = notice;
       else if (this.notice?.confirmRemovals) this.notice = null;
     } catch (err) {

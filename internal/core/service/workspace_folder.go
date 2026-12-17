@@ -64,6 +64,14 @@ func (r *folderRunner) lock(workspaceID string) *sync.Mutex {
 	return lock
 }
 
+// forget drops the lock of a deleted workspace.
+func (r *folderRunner) forget(workspaceID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	delete(r.locks, workspaceID)
+}
+
 // schedulePush writes the folder of a workspace in the background, after a
 // publication.
 func (w *Workspaces) schedulePush(workspaceID string) {
@@ -343,17 +351,32 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 
 	if len(writes) > 0 {
 		// The tags the location gave the files just written. A change made
-		// in the folder in between would pass for this write: the window
-		// is the time of one scan.
+		// in the folder in between, of another size, keeps the entry as it
+		// was: the next synchronisation brings it back. One of the same
+		// size passes for this write: the window is the time of one scan.
 		after, _, err := folderFiles(ctx, connector, workspace, manifest)
 		if err != nil {
-			return err
+			// The writes happened: an entry without a tag says so, and the
+			// next synchronisation compares the contents.
+			failed = cmp.Or(failed, err)
+			after = nil
 		}
 
 		for _, p := range writes {
+			file := manifest[p]
+			entry := model.WorkspaceSyncEntry{WorkspaceID: workspace.ID, Path: p, SHA256: file.SHA256, UpdatedAt: w.now()}
+
 			if object, ok := after[p]; ok {
-				agreed = append(agreed, model.WorkspaceSyncEntry{WorkspaceID: workspace.ID, Path: p, SHA256: manifest[p].SHA256, Tag: object.Tag, UpdatedAt: w.now()})
+				if object.Size != file.Size {
+					continue
+				}
+
+				entry.Tag = object.Tag
+			} else if after != nil {
+				continue
 			}
+
+			agreed = append(agreed, entry)
 		}
 	}
 
@@ -550,7 +573,9 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 	if !confirmRemovals && len(removed) >= massRemovalCount && len(removed)*massRemovalShare >= files {
 		// Nothing is handed, nor recorded: the next synchronisation finds
 		// the same.
-		return &SyncResult{Enabled: true, Changes: []SyncChange{}, Removals: len(removed), Files: files}, nil
+		result.Removals, result.Files = len(removed), files
+
+		return result, nil
 	}
 
 	result.Changes = append(result.Changes, removed...)
@@ -626,7 +651,12 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		}
 
 
-		sha, err := w.importFile(ctx, connector, workspace, object.Key)
+		sha, err := w.importFile(ctx, connector, workspace, object.Key, maxBytes)
+		if errors.Is(err, errTooLarge) {
+			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "too_large"})
+
+			continue
+		}
 		if err != nil {
 			// The others come back; this one is tried again next time.
 			slog.Warn("could not read a file of the folder of a workspace", slog.String("workspace", workspace.ID), slog.String("error", err.Error()))
@@ -711,20 +741,34 @@ func handed(entry model.WorkspaceSyncEntry, size int64) SyncChange {
 
 // importFile stores the content of a file of the folder by its digest, so
 // the browser reads it as any other content of the workspace.
-func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, key string) (string, error) {
+// A content of the folder may be bigger than the size its location gave:
+// it is read up to the limit, never past it.
+func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, key string, limit int64) (string, error) {
 	reader, err := connector.Read(ctx, key)
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
 	defer reader.Close()
 
+	var source io.Reader = reader
+	if limit > 0 {
+		source = io.LimitReader(reader, limit+1)
+	}
+
 	hash := sha256.New()
+	counted := &countingWriter{}
 	staging := workspace.StagingKey("sync-" + uuid.NewString())
 
-	if err := connector.WriteProvisional(ctx, staging, io.TeeReader(reader, hash)); err != nil {
+	if err := connector.WriteProvisional(ctx, staging, io.TeeReader(source, io.MultiWriter(hash, counted))); err != nil {
 		dropStaging(ctx, connector, staging)
 
 		return "", errors.WithStack(err)
+	}
+
+	if limit > 0 && counted.n > limit {
+		dropStaging(ctx, connector, staging)
+
+		return "", errors.WithStack(errTooLarge)
 	}
 
 	sha := hex.EncodeToString(hash.Sum(nil))
@@ -856,4 +900,15 @@ func holdsFiles(remote map[string]port.ObjectInfo, p string) bool {
 	}
 
 	return false
+}
+
+// errTooLarge is a content of the folder past the size limit of a file.
+var errTooLarge = errors.New("file too large")
+
+type countingWriter struct{ n int64 }
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+
+	return len(p), nil
 }

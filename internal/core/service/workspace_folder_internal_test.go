@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/bornholm/lightness/internal/adapter/storage/local"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 )
@@ -93,5 +95,38 @@ func TestFolderFilesKeepsAHeldName(t *testing.T) {
 func TestConflictPathGivesUp(t *testing.T) {
 	if _, ok := conflictPath("a.md", "Nextcloud", func(string) bool { return false }); ok {
 		t.Errorf("a name was given")
+	}
+}
+
+// A content read past the limit is refused, whatever size the location
+// gave.
+func TestImportFileLimit(t *testing.T) {
+	connector, err := local.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	folder := "notes-abc123"
+	workspace := &model.Workspace{ID: "w", Folder: &folder}
+	ctx := context.Background()
+
+	if err := connector.WriteProvisional(ctx, workspace.FileKey("gros.md"), strings.NewReader("0123456789")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	w := &Workspaces{}
+
+	if _, err := w.importFile(ctx, connector, workspace, workspace.FileKey("gros.md"), 5); !errors.Is(err, errTooLarge) {
+		t.Errorf("expected errTooLarge, got %v", err)
+	}
+
+	if _, err := w.importFile(ctx, connector, workspace, workspace.FileKey("gros.md"), 10); err != nil {
+		t.Errorf("a content at the limit was refused: %v", err)
+	}
+
+	// The refused content left no provisional key behind.
+	keys, _ := connector.List(ctx, workspace.StoragePrefix()+model.DataFolder+"/staging/")
+	if len(keys) != 0 {
+		t.Errorf("provisional keys left: %v", keys)
 	}
 }

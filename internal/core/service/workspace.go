@@ -973,6 +973,11 @@ func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) er
 	}
 
 	if err == nil {
+		// Nothing writes to a deleted workspace any more.
+		defer w.folders.forget(workspace.ID)
+	}
+
+	if err == nil {
 		err = w.Store.ClearSyncEntries(ctx, workspace.ID)
 	}
 

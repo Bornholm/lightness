@@ -34,4 +34,10 @@ describe("syncNotice", () => {
     expect(notice?.text).toContain("Le nom « très long.md » ne convient pas à un workspace");
     expect(notice?.text).toContain("« verrouillé.md » n'a pas pu être lu dans le dossier");
   });
+
+  it("names the removals that failed here", () => {
+    const notice = syncNotice({ enabled: true, changes: [{ path: "a.md", removed: true }, { path: "b.md", removed: true }] }, "notes-abc123", ["b.md"]);
+    expect(notice?.kind).toBe("warn");
+    expect(notice?.text).toBe("1 changement est revenu du dossier « notes-abc123 ». « b.md » a disparu du dossier mais n'a pas pu être retiré ici.");
+  });
 });
