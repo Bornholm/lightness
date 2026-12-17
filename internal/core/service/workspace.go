@@ -135,6 +135,9 @@ func NormalizePath(p string) (string, error) {
 	return p, nil
 }
 
+// maxKeyBytes is the longest key a connector takes.
+const maxKeyBytes = 1024
+
 func validSHA(sha string) bool {
 	if len(sha) != sha256.Size*2 {
 		return false
@@ -465,9 +468,10 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	}
 
 	// The folder of lightness inside the folder of the workspace is not a
-	// path of the workspace.
+	// path of the workspace, and a path must fit in a key of the location
+	// once in the folder.
 	for _, upsert := range batch.Upserts {
-		if workspace.Reserved(upsert.Path) {
+		if workspace.Reserved(upsert.Path) || len(workspace.FileKey(upsert.Path)) > maxKeyBytes {
 			return nil, errors.WithStack(&CommitError{Code: CommitInvalidPath, Path: upsert.Path})
 		}
 	}

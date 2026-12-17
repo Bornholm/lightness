@@ -186,6 +186,14 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 			continue
 		}
 
+		// Two names of the folder that differ only by their Unicode form
+		// are one path here: the second is named, not lost from view.
+		if _, taken := files[p]; taken {
+			refused = append(refused, strings.TrimPrefix(object.Key, workspace.StoragePrefix()))
+
+			continue
+		}
+
 		// The key stays the one of the location, decomposed or not.
 		files[p] = object
 	}
@@ -329,17 +337,10 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 			target = object.Key
 		}
 
-		err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256)
-		if _, isFile := remote[p]; err != nil && !isFile && w.emptyDirectory(ctx, connector, target) {
-			// A directory the workspace replaced with a file, empty now in
-			// the folder: it goes, and the file takes its place. A file of
-			// the folder is never removed here.
-			if dropErr := connector.DeletePrefix(ctx, target+"/"); dropErr == nil {
-				err = w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256)
-			}
-		}
-
-		if err != nil {
+		// A directory of the folder where the workspace now has a file is
+		// left alone: the write fails until someone removes it there.
+		// Nothing of the folder is ever removed to make room.
+		if err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256); err != nil {
 			failed = cmp.Or(failed, errors.Wrapf(err, "write %q", p))
 
 			continue
@@ -367,14 +368,12 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 			file := manifest[p]
 			entry := model.WorkspaceSyncEntry{WorkspaceID: workspace.ID, Path: p, SHA256: file.SHA256, UpdatedAt: w.now()}
 
-			if object, ok := after[p]; ok {
-				if object.Size != file.Size {
-					continue
-				}
-
+			// The tag is kept only for the content just written, read back
+			// after the scan: a change made there in between, of any size,
+			// leaves an entry without a tag, and the next synchronisation
+			// compares the contents.
+			if object, ok := after[p]; ok && object.Size == file.Size && w.holds(ctx, connector, object.Key, file.SHA256) {
 				entry.Tag = object.Tag
-			} else if after != nil {
-				continue
 			}
 
 			agreed = append(agreed, entry)
@@ -682,6 +681,16 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			// The same content on both sides.
 			entry.SHA256, entry.Tag = sha, object.Tag
 			entry.SeenTag, entry.SeenSHA256, entry.Landed = "", "", ""
+		case known && entry.SeenSHA256 == sha:
+			// The content handed before, under another tag: handed again
+			// where it was going.
+			entry.SeenTag = object.Tag
+			if w.landed(manifest, entry) {
+				break
+			}
+
+			result.Changes = append(result.Changes, handed(entry, object.Size))
+			taken[landing(entry)] = true
 		case known && entry.SHA256 == sha:
 			// Back to the agreed content, or only the tag moved: a change
 			// handed before is moot, and one of lightness is written next.
@@ -909,15 +918,6 @@ func holdsFiles(remote map[string]port.ObjectInfo, p string) bool {
 	return false
 }
 
-// emptyDirectory tells whether nothing at all is under key in the folder,
-// as the location sees it now: no file, not even one whose name the
-// workspace would refuse.
-func (w *Workspaces) emptyDirectory(ctx context.Context, connector port.Connector, key string) bool {
-	objects, err := connector.Scan(ctx, key+"/")
-
-	return err == nil && len(objects) == 0
-}
-
 // errTooLarge is a content of the folder past the size limit of a file.
 var errTooLarge = errors.New("file too large")
 
@@ -927,4 +927,21 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	c.n += int64(len(p))
 
 	return len(p), nil
+}
+
+// holds tells whether the key of the folder holds the content with this
+// digest.
+func (w *Workspaces) holds(ctx context.Context, connector port.Connector, key, sha string) bool {
+	reader, err := connector.Read(ctx, key)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+
+	hash := sha256.New()
+	if _, err := io.Copy(hash, reader); err != nil {
+		return false
+	}
+
+	return hex.EncodeToString(hash.Sum(nil)) == sha
 }

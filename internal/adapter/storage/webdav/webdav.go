@@ -416,6 +416,10 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 					// A server that keeps getcontentlength to itself still
 					// answers a HEAD.
 					size, err := c.Stat(ctx, resource.key)
+					if errors.Is(err, port.ErrNotFound) {
+						// Removed since the listing.
+						continue
+					}
 					if err != nil {
 						return nil, err
 					}

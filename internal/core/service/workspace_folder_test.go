@@ -749,8 +749,9 @@ func TestPush_FailedWriteKeepsTheFolderFile(t *testing.T) {
 	}
 }
 
-// A directory the workspace replaced with a file gives way in the same
-// write.
+// A directory of the folder where the workspace now has a file is left
+// alone: nothing of the folder is removed to make room, and the other
+// files go through.
 func TestPush_DirectoryReplacedByAFile(t *testing.T) {
 	f := newWorkspaces(t)
 	f.readable()
@@ -758,9 +759,65 @@ func TestPush_DirectoryReplacedByAFile(t *testing.T) {
 	workspace := f.createIn(f.alice, "Notes", "")
 	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "doc/a.md", "a", model.OriginHuman)})
 
-	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "doc", "un fichier", model.OriginHuman)}, "doc")
+	// A file of the folder the workspace does not know, in that directory.
+	f.handWrite(workspace, "doc/à moi.md", "à moi")
 
-	if got, ok := f.inFolder(workspace, "doc"); !ok || got != "un fichier" {
-		t.Errorf("the file did not take the place of the directory: %q, %v", got, ok)
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "doc", "un fichier", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "b.md", "b", model.OriginHuman),
+	}, "doc")
+
+	if got, ok := f.inFolder(workspace, "doc/à moi.md"); !ok || got != "à moi" {
+		t.Errorf("a file of the folder was removed: %q, %v", got, ok)
+	}
+	if _, ok := f.inFolder(workspace, "doc/a.md"); ok {
+		t.Errorf("the file the workspace removed stayed")
+	}
+	if got, _ := f.inFolder(workspace, "b.md"); got != "b" {
+		t.Errorf("the other file did not go through: %q", got)
+	}
+}
+
+// A path too long for a key of the location, once in the folder, is
+// refused at the commit.
+func TestCommit_PathTooLongForTheFolder(t *testing.T) {
+	f := newWorkspaces(t)
+	workspace := f.createIn(f.alice, "Notes", strings.Repeat("a", 40)+"/"+strings.Repeat("b", 40))
+
+	// 986 bytes: a path the workspace takes, but not once in the folder.
+	long := strings.Repeat("c", 245) + "/" + strings.Repeat("d", 245) + "/" + strings.Repeat("e", 245) + "/" + strings.Repeat("f", 245) + ".md"
+	lease := f.lease(f.alice, workspace.ID, "tab", false)
+	upsert := f.upload(f.alice, workspace.ID, long, "x", model.OriginHuman)
+
+	_, err := f.service.Commit(context.Background(), f.alice, workspace.ID, model.Batch{OperationID: "op", BaseRevision: 1, LeaseEpoch: lease.Epoch, Upserts: []model.Upsert{upsert}})
+	if commitCode(err) != service.CommitInvalidPath {
+		t.Fatalf("expected an invalid path, got %v", err)
+	}
+}
+
+// A content handed before whose tag moved, without a change, is handed
+// again where it was going: no copy.
+func TestSync_HandedContentUnderANewTag(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "a.md", "dossier")
+	if _, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// Written again, the same bytes: another tag.
+	f.handWrite(workspace, "a.md", "dossier")
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].Path != "a.md" || result.Changes[0].ConflictOf != "" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	if files := f.files(f.alice, workspace.ID); files["a.md"].SHA256 != digest("dossier") || len(files) != 1 {
+		t.Errorf("unexpected files %+v", files)
 	}
 }

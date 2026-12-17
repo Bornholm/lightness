@@ -130,3 +130,23 @@ func TestImportFileLimit(t *testing.T) {
 		t.Errorf("provisional keys left: %v", keys)
 	}
 }
+
+// Two names of the folder that differ only by their Unicode form: the
+// second is named, not lost from view.
+func TestFolderFilesUnicodeCollision(t *testing.T) {
+	folder := "notes-abc123"
+	workspace := &model.Workspace{ID: "w", Folder: &folder}
+	composed, decomposed := "café.md", "cafe\u0301.md"
+
+	files, refused, err := folderFiles(context.Background(), scanned{objects: []port.ObjectInfo{
+		{Key: workspace.FileKey(composed), Tag: "1"},
+		{Key: workspace.FileKey(decomposed), Tag: "2"},
+	}}, workspace, model.Manifest{})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if len(files) != 1 || files[composed].Tag != "1" || len(refused) != 1 || refused[0] != decomposed {
+		t.Errorf("unexpected files %+v, refused %q", files, refused)
+	}
+}

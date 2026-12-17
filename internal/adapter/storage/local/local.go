@@ -180,7 +180,8 @@ func (c *Connector) DeletePrefix(_ context.Context, prefix string) error {
 	dir := filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))
 
 	// The prefix names what is under a directory: a file of that name is
-	// not under it.
+	// not under it. Nor is a link, followed nowhere: the removal stays in
+	// the root.
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
 		return nil
@@ -221,7 +222,9 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 			return err
 		}
 
-		if entry.IsDir() || strings.HasPrefix(entry.Name(), tempPrefix) {
+		// A link or a device is not an object: following one would read
+		// outside the root.
+		if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), tempPrefix) {
 			return nil
 		}
 
