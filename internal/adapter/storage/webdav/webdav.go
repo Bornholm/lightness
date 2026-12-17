@@ -397,12 +397,11 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 			if resource.collection {
 				pending = append(pending, resource.key)
 			} else {
-				tag := resource.tag
-				if tag == "" {
-					// Without an ETag nor a date, the size is all that tells
-					// a change.
-					tag = "size:" + strconv.FormatInt(resource.size, 10)
-				}
+				// Everything the server says of a version: a server whose
+				// ETag stays put, or whose date counts in seconds, is still
+				// caught when another of the three moves. Without an ETag
+				// nor a date, a change of the same size goes unseen.
+				tag := resource.etag + "|" + resource.modified + "|" + strconv.FormatInt(resource.size, 10)
 
 				objects = append(objects, port.ObjectInfo{Key: resource.key, Size: resource.size, Tag: tag})
 			}
@@ -458,9 +457,10 @@ type resource struct {
 	collection bool
 	// size is -1 when the server did not give it.
 	size int64
-	// tag is the ETag, or the date of the last change, as the server gave
-	// it.
-	tag string
+	// etag and modified are the ETag and the date of the last change, as
+	// the server gave them, or "".
+	etag     string
+	modified string
 }
 
 type multistatus struct {
@@ -539,9 +539,11 @@ func (c *Connector) propfind(ctx context.Context, target, depth string) ([]resou
 			}
 
 			if etag := strings.TrimSpace(propstat.Prop.ETag); etag != "" {
-				found.tag = etag
-			} else if modified := strings.TrimSpace(propstat.Prop.LastModified); modified != "" && found.tag == "" {
-				found.tag = modified
+				found.etag = etag
+			}
+
+			if modified := strings.TrimSpace(propstat.Prop.LastModified); modified != "" {
+				found.modified = modified
 			}
 		}
 

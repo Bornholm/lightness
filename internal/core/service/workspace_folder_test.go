@@ -163,6 +163,13 @@ func TestD09_NoFolderInsideAnother(t *testing.T) {
 
 	// The same parent folder is fine.
 	f.createIn(f.bob, "À côté", "équipe")
+
+	// Once deleted, its folder is free again.
+	if err := f.service.Delete(context.Background(), f.alice, outer.ID, outer.Name); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	f.createIn(f.bob, "Dedans", outer.FolderName())
 }
 
 // D-02.
@@ -584,5 +591,70 @@ func TestSync_KindClash(t *testing.T) {
 
 	if len(result.Changes) != 0 || len(result.Skipped) != 1 || result.Skipped[0].Reason != "kind" {
 		t.Fatalf("unexpected result %+v", result)
+	}
+}
+
+// The copy of a conflict never takes the name of a file already in the
+// folder.
+func TestSync_ConflictCopyAvoidsFolderFiles(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "a (Partagé).md", "à moi")
+	f.handWrite(workspace, "a.md", "dossier")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "lightness", model.OriginHuman)})
+
+	result := f.sync(f.alice, workspace.ID, false)
+
+	paths := map[string]string{}
+	for _, change := range result.Changes {
+		paths[change.Path] = change.ConflictOf
+	}
+
+	if len(result.Changes) != 2 || paths["a (Partagé 2).md"] != "a.md" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	if got, _ := f.inFolder(workspace, "a (Partagé).md"); got != "à moi" {
+		t.Errorf("the file of the folder was written over: %q", got)
+	}
+	if got, _ := f.inFolder(workspace, "a (Partagé 2).md"); got != "dossier" {
+		t.Errorf("the copy is not in the folder: %q", got)
+	}
+}
+
+// A change handed before, that lightness changed since, comes back as a
+// copy and does not replace the newer version.
+func TestSync_HandedThenChangedInLightness(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "a.md", "dossier")
+
+	// Handed, never applied: the tab went away.
+	if _, err := f.service.SyncFolder(context.Background(), f.alice, workspace.ID, false); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "plus récent", model.OriginHuman)})
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].Path != "a (Partagé).md" || result.Changes[0].ConflictOf != "a.md" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files["a.md"].SHA256 != digest("plus récent") || files["a (Partagé).md"].SHA256 != digest("dossier") {
+		t.Errorf("unexpected files %+v", files)
+	}
+
+	if result := f.sync(f.alice, workspace.ID, false); len(result.Changes) != 0 {
+		t.Errorf("the conflict came back: %+v", result.Changes)
 	}
 }

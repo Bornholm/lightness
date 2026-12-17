@@ -21,6 +21,7 @@ describe("syncNotice", () => {
         skipped: [
           { path: "gros.bin", reason: "too_large" },
           { path: "vide", reason: "kind" },
+          { path: "très long.md", reason: "name" },
         ],
       },
       "notes-abc123",
@@ -29,5 +30,6 @@ describe("syncNotice", () => {
     expect(notice?.text).toContain("« a.md » a changé des deux côtés : la version du dossier est dans « a (Nuage).md ».");
     expect(notice?.text).toContain("« gros.bin » est trop gros");
     expect(notice?.text).toContain("« vide » est un fichier dans le dossier mais un dossier ici");
+    expect(notice?.text).toContain("Le nom « très long.md » ne convient pas à un workspace");
   });
 });

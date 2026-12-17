@@ -343,7 +343,9 @@ func (s *Store) DeleteTemplate(ctx context.Context, key string) error {
 }
 
 func (s *Store) FolderOverlaps(ctx context.Context, storageID, folder string, ancestors []string) (bool, error) {
-	query := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("storage_id = ?", storageID)
+	// A deleted workspace left nothing behind; one whose cleanup failed
+	// still has its folder.
+	query := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("storage_id = ? AND status <> ?", storageID, model.WorkspaceDeleted)
 
 	// A folder is made of slugs: no wildcard of LIKE in it.
 	inside := s.db.Where("folder LIKE ?", folder+"/%")

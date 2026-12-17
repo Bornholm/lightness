@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -81,7 +82,14 @@ func (w *Workspaces) schedulePush(workspaceID string) {
 		defer r.wg.Done()
 
 		for {
-			if err := w.PushFolder(context.Background(), workspaceID); err != nil {
+			// A location that does not answer does not hold the workspace
+			// for ever: the next publication, or the next start, tries
+			// again.
+			ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
+			err := w.PushFolder(ctx, workspaceID)
+			cancel()
+
+			if err != nil {
 				slog.Warn("could not write the folder of a workspace", slog.String("workspace", workspaceID), slog.String("error", err.Error()))
 			}
 
@@ -98,6 +106,9 @@ func (w *Workspaces) schedulePush(workspaceID string) {
 		}
 	}()
 }
+
+// pushTimeout bounds one write to the folder of a workspace.
+const pushTimeout = 10 * time.Minute
 
 // WaitFolders waits for the writes to the folders under way.
 func (w *Workspaces) WaitFolders() {
@@ -124,14 +135,16 @@ func (w *Workspaces) ResumeFolders(ctx context.Context) error {
 
 // folderFiles scans the folder of a workspace: the files under their real
 // names, by workspace path, without the folder of lightness. A name the
-// workspace could not hold is left out.
-func folderFiles(ctx context.Context, connector port.Connector, workspace *model.Workspace) (map[string]port.ObjectInfo, error) {
+// workspace could not hold is left out, and listed apart.
+func folderFiles(ctx context.Context, connector port.Connector, workspace *model.Workspace) (map[string]port.ObjectInfo, []string, error) {
 	objects, err := connector.Scan(ctx, workspace.StoragePrefix())
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, nil, errors.WithStack(err)
 	}
 
 	files := make(map[string]port.ObjectInfo, len(objects))
+
+	var refused []string
 
 	for _, object := range objects {
 		p := strings.TrimPrefix(object.Key, workspace.StoragePrefix())
@@ -144,6 +157,8 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		p = norm.NFC.String(p)
 
 		if _, err := NormalizePath(p); err != nil {
+			refused = append(refused, p)
+
 			continue
 		}
 
@@ -151,7 +166,7 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		files[p] = object
 	}
 
-	return files, nil
+	return files, refused, nil
 }
 
 // syncTarget opens the connector of a workspace whose files are synchronised
@@ -194,7 +209,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		return err
 	}
 
-	remote, err := folderFiles(ctx, connector, workspace)
+	remote, _, err := folderFiles(ctx, connector, workspace)
 	if err != nil {
 		return err
 	}
@@ -295,7 +310,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		// The tags the location gave the files just written. A change made
 		// in the folder in between would pass for this write: the window
 		// is the time of one scan.
-		after, err := folderFiles(ctx, connector, workspace)
+		after, _, err := folderFiles(ctx, connector, workspace)
 		if err != nil {
 			return err
 		}
@@ -435,9 +450,13 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	remote, err := folderFiles(ctx, connector, workspace)
+	remote, refused, err := folderFiles(ctx, connector, workspace)
 	if err != nil {
 		return nil, err
+	}
+
+	for _, p := range refused {
+		result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
 	}
 
 	list, err := w.Store.ListSyncEntries(ctx, workspace.ID)
@@ -450,13 +469,55 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		entries[entry.Path] = entry
 	}
 
-	maxBytes := principal.Policies.Limits().MaxFileBytes
-	taken := map[string]bool{}
-
+	// The removals first: the guard holds everything back before anything
+	// is read.
 	var (
-		updates []model.WorkspaceSyncEntry
+		removed []SyncChange
 		dropped []string
 	)
+
+	for p, entry := range entries {
+		if _, present := remote[p]; present {
+			continue
+		}
+
+		file, inManifest := manifest[p]
+
+		switch {
+		case !inManifest || file.Dir:
+			dropped = append(dropped, p)
+		case file.SHA256 == entry.SHA256:
+			removed = append(removed, SyncChange{Path: p, Removed: true})
+		}
+		// Changed in lightness since: it goes back to the folder.
+	}
+
+	files := 0
+	for _, file := range manifest {
+		if !file.Dir {
+			files++
+		}
+	}
+
+	if !confirmRemovals && len(removed) >= massRemovalCount && len(removed)*massRemovalShare >= files {
+		// Nothing is handed, nor recorded: the next synchronisation finds
+		// the same.
+		return &SyncResult{Enabled: true, Changes: []SyncChange{}, Removals: len(removed), Files: files}, nil
+	}
+
+	result.Changes = append(result.Changes, removed...)
+
+	maxBytes := principal.Policies.Limits().MaxFileBytes
+	taken := map[string]bool{}
+	// A copy never takes the name of a file of either side.
+	free := func(candidate string) bool {
+		_, inManifest := manifest[candidate]
+		_, inFolder := remote[candidate]
+
+		return !inManifest && !inFolder && !taken[candidate]
+	}
+
+	var updates []model.WorkspaceSyncEntry
 
 	paths := make([]string, 0, len(remote))
 	for p := range remote {
@@ -472,12 +533,21 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			continue
 		}
 
-		// Handed already, not published yet: handed again.
+		// Handed already, not published yet: handed again, apart when
+		// lightness changed the path since.
 		if known && entry.SeenTag != "" && object.Tag == entry.SeenTag {
-			if !w.landed(manifest, entry) {
-				result.Changes = append(result.Changes, handed(entry, object.Size))
-				taken[landing(entry)] = true
+			if w.landed(manifest, entry) {
+				continue
 			}
+
+			if file, ok := manifest[p]; entry.Landed == "" && ok && !file.Dir && file.SHA256 != entry.SHA256 {
+				entry.Landed = conflictPath(p, location.Name, free)
+				entry.UpdatedAt = w.now()
+				updates = append(updates, entry)
+			}
+
+			result.Changes = append(result.Changes, handed(entry, object.Size))
+			taken[landing(entry)] = true
 
 			continue
 		}
@@ -516,7 +586,7 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			entry.SeenTag, entry.SeenSHA256, entry.Landed = "", "", ""
 		case inManifest && (!known || file.SHA256 != entry.SHA256):
 			// Changed on both sides: the version of the folder lands apart.
-			copyPath := conflictPath(p, location.Name, manifest, taken)
+			copyPath := conflictPath(p, location.Name, free)
 			taken[copyPath] = true
 			entry.SeenTag, entry.SeenSHA256, entry.Landed = object.Tag, sha, copyPath
 			result.Changes = append(result.Changes, SyncChange{Path: copyPath, SHA256: sha, Size: object.Size, ConflictOf: p})
@@ -529,39 +599,6 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		}
 
 		updates = append(updates, entry)
-	}
-
-	removals := 0
-
-	for p, entry := range entries {
-		if _, present := remote[p]; present {
-			continue
-		}
-
-		file, inManifest := manifest[p]
-
-		switch {
-		case !inManifest || file.Dir:
-			dropped = append(dropped, p)
-		case file.SHA256 == entry.SHA256:
-			removals++
-
-			result.Changes = append(result.Changes, SyncChange{Path: p, Removed: true})
-		}
-		// Changed in lightness since: it goes back to the folder.
-	}
-
-	files := 0
-	for _, file := range manifest {
-		if !file.Dir {
-			files++
-		}
-	}
-
-	if !confirmRemovals && removals >= massRemovalCount && removals*massRemovalShare >= files {
-		// Nothing is handed, nor recorded: the next synchronisation finds
-		// the same.
-		return &SyncResult{Enabled: true, Changes: []SyncChange{}, Removals: removals, Files: files}, nil
 	}
 
 	sort.Slice(result.Changes, func(i, j int) bool { return result.Changes[i].Path < result.Changes[j].Path })
@@ -625,8 +662,9 @@ func (w *Workspaces) importFile(ctx context.Context, connector port.Connector, w
 }
 
 // conflictPath is where the version of the folder of a file changed on both
-// sides lands: "notes/a (Nextcloud).md", numbered when taken.
-func conflictPath(p, locationName string, manifest model.Manifest, taken map[string]bool) string {
+// sides lands: "notes/a (Nextcloud).md", numbered when free says the name
+// is taken.
+func conflictPath(p, locationName string, free func(string) bool) string {
 	label := strings.Map(func(r rune) rune {
 		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
 			return -1
@@ -654,7 +692,7 @@ func conflictPath(p, locationName string, manifest model.Manifest, taken map[str
 		}
 
 		candidate := dir + base + suffix + ext
-		if _, exists := manifest[candidate]; !exists && !taken[candidate] {
+		if free(candidate) {
 			return candidate
 		}
 	}

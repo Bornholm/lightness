@@ -201,9 +201,22 @@ func (s *Server) handleWorkspaceList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// One read of a location for all its workspaces.
+	readable := map[string]bool{}
+	for i := range workspaces {
+		if id := workspaces[i].StorageID; workspaces[i].FolderName() != "" {
+			if _, seen := readable[id]; !seen {
+				location, err := s.WorkspaceStore.GetStorage(r.Context(), id)
+				readable[id] = err == nil && location.ReadableFiles
+			}
+		}
+	}
+
 	items := make([]workspaceJSON, 0, len(workspaces))
 	for i := range workspaces {
-		items = append(items, toWorkspaceJSON(&workspaces[i]))
+		item := toWorkspaceJSON(&workspaces[i])
+		item.Synced = item.Folder != "" && readable[workspaces[i].StorageID]
+		items = append(items, item)
 	}
 
 	WriteJSON(w, http.StatusOK, map[string]any{"workspaces": items})
@@ -235,7 +248,7 @@ func (s *Server) handleWorkspaceCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusCreated, map[string]any{
-		"workspace": toWorkspaceJSON(created.Workspace),
+		"workspace": s.describeWorkspace(r.Context(), created.Workspace),
 		"omitted":   created.Omitted,
 	})
 }
@@ -341,7 +354,7 @@ func (s *Server) handleWorkspacePatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	WriteJSON(w, http.StatusOK, map[string]any{"workspace": toWorkspaceJSON(workspace)})
+	WriteJSON(w, http.StatusOK, map[string]any{"workspace": s.describeWorkspace(r.Context(), workspace)})
 }
 
 func (s *Server) handleWorkspaceDelete(w http.ResponseWriter, r *http.Request) {

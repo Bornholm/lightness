@@ -27,7 +27,11 @@ export function syncNotice(result: SyncResult, folder: string): SyncNotice | nul
   if (tooLarge.length === 1) parts.push(`${quoted(tooLarge)} est trop gros pour le workspace et n'est pas revenu.`);
   else if (tooLarge.length) parts.push(`${quoted(tooLarge)} sont trop gros pour le workspace et ne sont pas revenus.`);
 
-  const clashing = skipped.filter((s) => s.reason !== "too_large").map((s) => s.path);
+  const refused = skipped.filter((s) => s.reason === "name").map((s) => s.path);
+  if (refused.length === 1) parts.push(`Le nom ${quoted(refused)} ne convient pas à un workspace : le fichier n'est pas revenu.`);
+  else if (refused.length) parts.push(`Les noms ${quoted(refused)} ne conviennent pas à un workspace : ces fichiers ne sont pas revenus.`);
+
+  const clashing = skipped.filter((s) => s.reason === "kind").map((s) => s.path);
   if (clashing.length === 1) parts.push(`${quoted(clashing)} est un fichier dans le dossier mais un dossier ici, ou l'inverse : il n'est pas revenu.`);
   else if (clashing.length) parts.push(`${quoted(clashing)} sont des fichiers dans le dossier mais des dossiers ici, ou l'inverse : ils ne sont pas revenus.`);
 
