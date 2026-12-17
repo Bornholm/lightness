@@ -335,7 +335,18 @@ func (c *Connector) DeletePrefix(ctx context.Context, prefix string) error {
 		return err
 	}
 
-	return c.delete(ctx, c.target(c.segments(strings.TrimSuffix(prefix, "/")), true))
+	name := strings.TrimSuffix(prefix, "/")
+
+	// The prefix names what is under a collection. A server takes "a.md/"
+	// for the file a.md, which is not under it: Stat answers for a file,
+	// never for a collection.
+	if _, err := c.Stat(ctx, name); err == nil {
+		return nil
+	} else if !errors.Is(err, port.ErrNotFound) {
+		return err
+	}
+
+	return c.delete(ctx, c.target(c.segments(name), true))
 }
 
 func (c *Connector) delete(ctx context.Context, target string) error {

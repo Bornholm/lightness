@@ -240,6 +240,15 @@ func Run(t *testing.T, connector port.Connector) {
 		if got := read(t, "ws/bb/staging/y"); got != "y" {
 			t.Errorf("DeletePrefix reached a sibling prefix")
 		}
+
+		// A file named like the prefix is not under it.
+		write(t, "ws/c/a.md", "fichier")
+		if err := connector.DeletePrefix(ctx, "ws/c/a.md/"); err != nil {
+			t.Fatalf("%+v", err)
+		}
+		if got := read(t, "ws/c/a.md"); got != "fichier" {
+			t.Errorf("DeletePrefix removed a file named like the prefix")
+		}
 	})
 
 	t.Run("keys that leave the root are refused", func(t *testing.T) {

@@ -731,3 +731,36 @@ func TestSync_ConflictCopyRemoved(t *testing.T) {
 		t.Errorf("the copy came back: %+v", result.Changes)
 	}
 }
+
+// A write that fails leaves the file of the folder as it was.
+func TestPush_FailedWriteKeepsTheFolderFile(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "v1", model.OriginHuman)})
+
+	f.faulty.SetFail(func(op, key string) bool { return op == "commit" && key == workspace.FileKey("a.md") })
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "v2", model.OriginHuman)})
+	f.faulty.SetFail(nil)
+
+	if got, ok := f.inFolder(workspace, "a.md"); !ok || got != "v1" {
+		t.Errorf("the file of the folder was touched: %q, %v", got, ok)
+	}
+}
+
+// A directory the workspace replaced with a file gives way in the same
+// write.
+func TestPush_DirectoryReplacedByAFile(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "doc/a.md", "a", model.OriginHuman)})
+
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "doc", "un fichier", model.OriginHuman)}, "doc")
+
+	if got, ok := f.inFolder(workspace, "doc"); !ok || got != "un fichier" {
+		t.Errorf("the file did not take the place of the directory: %q, %v", got, ok)
+	}
+}

@@ -330,9 +330,10 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		}
 
 		err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256)
-		if err != nil && !holdsFiles(remote, p) {
-			// A directory the workspace replaced with a file, left empty
-			// in the folder: it goes, and the file takes its place.
+		if _, isFile := remote[p]; err != nil && !isFile && w.emptyDirectory(ctx, connector, target) {
+			// A directory the workspace replaced with a file, empty now in
+			// the folder: it goes, and the file takes its place. A file of
+			// the folder is never removed here.
 			if dropErr := connector.DeletePrefix(ctx, target+"/"); dropErr == nil {
 				err = w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256)
 			}
@@ -498,6 +499,12 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 	lock := w.folders.lock(workspace.ID)
 	lock.Lock()
 	defer lock.Unlock()
+
+	// A deletion may have taken the lock first: the workspace is read
+	// again under it.
+	if workspace, err = w.Store.GetWorkspace(ctx, workspace.ID); err != nil {
+		return nil, errors.WithStack(err)
+	}
 
 	connector, err := w.syncTarget(ctx, workspace)
 	if err != nil {
@@ -900,6 +907,15 @@ func holdsFiles(remote map[string]port.ObjectInfo, p string) bool {
 	}
 
 	return false
+}
+
+// emptyDirectory tells whether nothing at all is under key in the folder,
+// as the location sees it now: no file, not even one whose name the
+// workspace would refuse.
+func (w *Workspaces) emptyDirectory(ctx context.Context, connector port.Connector, key string) bool {
+	objects, err := connector.Scan(ctx, key+"/")
+
+	return err == nil && len(objects) == 0
 }
 
 // errTooLarge is a content of the folder past the size limit of a file.

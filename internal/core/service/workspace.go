@@ -963,6 +963,15 @@ func (w *Workspaces) discard(ctx context.Context, workspace *model.Workspace) {
 func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) error {
 	// A write to the folder under way finishes first: it would otherwise
 	// put files back once the folder is gone.
+	// Once the folder is gone, nothing writes to it any more: the lock is
+	// forgotten, after it is released.
+	forget := false
+	defer func() {
+		if forget {
+			w.folders.forget(workspace.ID)
+		}
+	}()
+
 	lock := w.folders.lock(workspace.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -972,10 +981,7 @@ func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) er
 		err = connector.DeletePrefix(ctx, workspace.StoragePrefix())
 	}
 
-	if err == nil {
-		// Nothing writes to a deleted workspace any more.
-		defer w.folders.forget(workspace.ID)
-	}
+	forget = err == nil
 
 	if err == nil {
 		err = w.Store.ClearSyncEntries(ctx, workspace.ID)

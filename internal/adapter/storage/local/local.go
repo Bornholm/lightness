@@ -102,7 +102,7 @@ func (c *Connector) WriteProvisional(_ context.Context, key string, content io.R
 		return errors.WithStack(err)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), tempPrefix+"*")
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -168,12 +168,25 @@ func (c *Connector) Delete(_ context.Context, key string) error {
 	return nil
 }
 
+// tempPrefix starts the name of a file being written. It is not a name a
+// person gives a file, and Scan leaves it out.
+const tempPrefix = ".lightness-tmp-"
+
 func (c *Connector) DeletePrefix(_ context.Context, prefix string) error {
 	if err := storage.CheckPrefix(prefix); err != nil {
 		return err
 	}
 
-	return errors.WithStack(os.RemoveAll(filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))))
+	dir := filepath.Join(c.root, filepath.FromSlash(strings.TrimSuffix(prefix, "/")))
+
+	// The prefix names what is under a directory: a file of that name is
+	// not under it.
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil
+	}
+
+	return errors.WithStack(os.RemoveAll(dir))
 }
 
 func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
@@ -208,7 +221,7 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 			return err
 		}
 
-		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".tmp-") {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), tempPrefix) {
 			return nil
 		}
 
