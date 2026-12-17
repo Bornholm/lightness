@@ -175,7 +175,7 @@ A storage location is a place where workspace files live. The administrator mana
 
 | Type | Field | Required | Purpose |
 |---|---|---|---|
-| `local-server` | `root` | yes | Directory on the server, created with `0750` permissions. |
+| `local-server` | `root` | yes | Directory on the server, created with `0750` permissions. POSIX systems only. |
 | `s3` | `endpoint` | yes | Host and port, without scheme, for example `s3.exemple.fr:9000`. |
 | `s3` | `bucket` | yes | Existing bucket. lightness does not create it. |
 | `s3` | `prefix` | no | Key prefix reserved for lightness, to share a bucket. |
@@ -205,7 +205,8 @@ A location may also hold the files of each workspace under their real names, in 
 
 lightness stays the authority, and the synchronisation goes both ways:
 
-- After each saved revision, the server writes the changed files to the folder and removes the ones the workspace removed. It never writes over, nor removes, a file changed in the folder since it last wrote it, and never removes anything of the folder to make room: a directory of the folder where the workspace now has a file of the same name stays, and that file reaches the folder once someone removes the directory there. A write cut short by a restart or by an unreachable location catches up when the server starts again.
+- After each saved revision, the server writes the changed files to the folder and removes the ones the workspace removed. It never writes over, nor removes, a file changed in the folder since it last wrote it, and never removes anything of the folder to make room: a directory of the folder where the workspace now has a file of the same name stays, and that file reaches the folder once someone removes the directory there. Before writing, it reads the folder again, and a file changed there in the meantime is left to the synchronisation. A write cut short by a restart or by an unreachable location catches up when the server starts again. A write that fails is only logged, as a warning naming the workspace: the person sees the file missing from the folder, not why.
+- The choice of a new folder is serialised within one server process. Run a single instance per database.
 - When the workspace opens, and with the « Synchroniser » button of the file panel, the tab asks the server what changed in the folder since the last agreement. It applies those changes to its files and saves them as a revision, attributed to `sync` in the history. The agent must read such a file again before changing it.
 - A file changed on both sides keeps both versions. The version of lightness stays at its path, and the version of the folder arrives next to it as `name (<location name>).ext`. Both end up in the folder.
 - A file removed from the folder is removed from the workspace, unless lightness changed it since. When at least 5 files and at least half of the files of the workspace disappear at once, nothing is removed: the tab says how many files are missing and asks for a confirmation.

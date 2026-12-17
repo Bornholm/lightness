@@ -605,6 +605,15 @@ func TestSync_NeedsTheLease(t *testing.T) {
 	if commitCode(err) != service.CommitLeaseLost {
 		t.Fatalf("expected a lost lease for a reader, got %v", err)
 	}
+	// The writer stopped renewing its lease: it no longer synchronises.
+	writer := f.lease(f.alice, workspace.ID, "autre", false)
+	f.service.Now = func() time.Time { return time.Now().Add(service.DefaultLeaseTTL + time.Minute) }
+	defer func() { f.service.Now = nil }()
+
+	_, err = f.service.SyncFolder(context.Background(), f.alice, workspace.ID, "autre", writer.Epoch, false)
+	if commitCode(err) != service.CommitLeaseLost {
+		t.Fatalf("expected a lost lease once expired, got %v", err)
+	}
 }
 
 // A file of the folder where the workspace has a directory, or under one of
@@ -850,5 +859,81 @@ func TestSync_HandedContentUnderANewTag(t *testing.T) {
 
 	if files := f.files(f.alice, workspace.ID); files["a.md"].SHA256 != digest("dossier") || len(files) != 1 {
 		t.Errorf("unexpected files %+v", files)
+	}
+}
+
+// A change handed before, written again in the folder with the same bytes
+// while lightness published a newer version: it lands apart, as when the
+// tag did not move.
+func TestSync_HandedUnderANewTagThenChangedInLightness(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "a.md", "dossier")
+	f.syncOnly(f.alice, workspace.ID, false)
+
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "plus récent", model.OriginHuman)})
+	f.handWrite(workspace, "a.md", "dossier")
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].Path != "a (Partagé).md" || result.Changes[0].ConflictOf != "a.md" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files["a.md"].SHA256 != digest("plus récent") || files["a (Partagé).md"].SHA256 != digest("dossier") {
+		t.Errorf("unexpected files %+v", files)
+	}
+}
+
+// A file changed in the folder while lightness prepares its write is not
+// written over: it is left to the synchronisation, which brings it back.
+func TestPush_ChangedDuringTheWrite(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "v1", model.OriginHuman)})
+
+	ctx := context.Background()
+	done := false
+
+	// While the content of lightness goes to the location, someone writes
+	// the file in the folder: through the connector underneath, the hook
+	// runs under the lock of the faulty one.
+	f.faulty.SetFail(func(op, key string) bool {
+		if op != "write" || done || !strings.Contains(key, "/file-") {
+			return false
+		}
+		done = true
+
+		time.Sleep(20 * time.Millisecond)
+		staging := workspace.StagingKey("hand")
+		if err := f.faulty.Connector.WriteProvisional(ctx, staging, strings.NewReader("dossier")); err != nil {
+			t.Errorf("%+v", err)
+		}
+		if err := f.faulty.Connector.Commit(ctx, staging, workspace.FileKey("a.md")); err != nil {
+			t.Errorf("%+v", err)
+		}
+
+		return false
+	})
+
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "v2", model.OriginHuman)})
+	f.faulty.SetFail(nil)
+
+	if !done {
+		t.Fatalf("the write never happened")
+	}
+	if got, _ := f.inFolder(workspace, "a.md"); got != "dossier" {
+		t.Fatalf("the change of the folder was written over: %q", got)
+	}
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].ConflictOf != "a.md" {
+		t.Errorf("unexpected changes %+v", result.Changes)
 	}
 }

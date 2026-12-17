@@ -42,7 +42,8 @@ type folderRunner struct {
 	// slots bounds the writes under way at once, all workspaces together:
 	// a start resumes every folder.
 	slots chan struct{}
-	// creating serialises the choice of a new folder with its insertion:
+	// creating serialises the choice of a new folder with its insertion,
+	// and with the removal of the folder of a deleted workspace:
 	// two workspaces never nest by a race.
 	creating sync.Mutex
 }
@@ -312,6 +313,8 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		}
 	}
 
+	var deletes []string
+
 	for p, entry := range entries {
 		if file, ok := manifest[p]; ok && !file.Dir {
 			continue
@@ -323,19 +326,74 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		case !present:
 			removed = append(removed, p)
 		case object.Tag == entry.Tag, entry.SeenTag != "" && object.Tag == entry.SeenTag && w.landed(manifest, entry):
-			if err := connector.Delete(ctx, object.Key); err != nil {
-				failed = cmp.Or(failed, errors.Wrapf(err, "remove %q", p))
+			deletes = append(deletes, p)
+		}
+	}
 
-				continue
+	// The contents go to the location first, out of the folder: that is
+	// the long part.
+	staged := make(map[string]string, len(writes))
+
+	for _, p := range writes {
+		staging, err := w.stageFile(ctx, connector, workspace, manifest[p].SHA256)
+		if err != nil {
+			failed = cmp.Or(failed, errors.Wrapf(err, "write %q", p))
+
+			continue
+		}
+
+		staged[p] = staging
+	}
+
+	// Then the folder is read again: a path changed there since the first
+	// scan is left to the synchronisation, neither written over nor
+	// removed.
+	var fresh map[string]port.ObjectInfo
+	if len(staged) > 0 || len(deletes) > 0 {
+		if fresh, _, err = folderFiles(ctx, connector, workspace, manifest); err != nil {
+			for _, staging := range staged {
+				dropStaging(ctx, connector, staging)
 			}
 
-			removed = append(removed, p)
+			return errors.WithStack(err)
 		}
+	}
+
+	unchanged := func(p string) bool {
+		before, was := remote[p]
+		now, is := fresh[p]
+
+		return was == is && (!was || before.Tag == now.Tag)
+	}
+
+	for _, p := range deletes {
+		if !unchanged(p) {
+			continue
+		}
+
+		if err := connector.Delete(ctx, remote[p].Key); err != nil {
+			failed = cmp.Or(failed, errors.Wrapf(err, "remove %q", p))
+
+			continue
+		}
+
+		removed = append(removed, p)
 	}
 
 	written := writes[:0]
 
 	for _, p := range writes {
+		staging, ok := staged[p]
+		if !ok {
+			continue
+		}
+
+		if !unchanged(p) {
+			dropStaging(ctx, connector, staging)
+
+			continue
+		}
+
 		// A file already there keeps its key, decomposed or not: another
 		// name next to it would make two of one path.
 		target := workspace.FileKey(p)
@@ -346,7 +404,8 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		// A directory of the folder where the workspace now has a file is
 		// left alone: the write fails until someone removes it there.
 		// Nothing of the folder is ever removed to make room.
-		if err := w.writeFile(ctx, connector, workspace, target, manifest[p].SHA256); err != nil {
+		if err := connector.Commit(ctx, staging, target); err != nil {
+			dropStaging(ctx, connector, staging)
 			failed = cmp.Or(failed, errors.Wrapf(err, "write %q", p))
 
 			continue
@@ -358,10 +417,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 	writes = written
 
 	if len(writes) > 0 {
-		// The tags the location gave the files just written. A change made
-		// in the folder in between, of another size, keeps the entry as it
-		// was: the next synchronisation brings it back. One of the same
-		// size passes for this write: the window is the time of one scan.
+		// The tags the location gave the files just written.
 		after, _, err := folderFiles(ctx, connector, workspace, manifest)
 		if err != nil {
 			// The writes happened: an entry without a tag says so, and the
@@ -423,13 +479,13 @@ func dropStaging(ctx context.Context, connector port.Connector, staging string) 
 	_ = connector.Delete(ctx, staging)
 }
 
-// writeFile copies a content of the workspace to its real name, through a
-// provisional key of its own: the staging key of the digest belongs to the
-// batches.
-func (w *Workspaces) writeFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, target, sha string) error {
+// stageFile copies a content of the workspace to a provisional key of its
+// own, which a Commit gives its real name: the staging key of the digest
+// belongs to the batches.
+func (w *Workspaces) stageFile(ctx context.Context, connector port.Connector, workspace *model.Workspace, sha string) (string, error) {
 	reader, err := connector.Read(ctx, workspace.ObjectKey(sha))
 	if err != nil {
-		return errors.WithStack(err)
+		return "", errors.WithStack(err)
 	}
 	defer reader.Close()
 
@@ -438,16 +494,10 @@ func (w *Workspaces) writeFile(ctx context.Context, connector port.Connector, wo
 	if err := connector.WriteProvisional(ctx, staging, reader); err != nil {
 		dropStaging(ctx, connector, staging)
 
-		return errors.WithStack(err)
+		return "", errors.WithStack(err)
 	}
 
-	if err := connector.Commit(ctx, staging, target); err != nil {
-		dropStaging(ctx, connector, staging)
-
-		return errors.WithStack(err)
-	}
-
-	return nil
+	return staging, nil
 }
 
 // SyncChange is a change of the folder for the browser to apply to the
@@ -513,7 +563,10 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		return nil, errors.WithStack(err)
 	}
 
-	if holder == "" || holder != workspace.LeaseHolder || leaseEpoch != workspace.LeaseEpoch {
+	// The lease must still be alive, as for a turn: a tab that stopped
+	// renewing it no longer writes.
+	alive := workspace.LeaseSeenAt.After(w.now().Add(-w.leaseTTL()))
+	if holder == "" || holder != workspace.LeaseHolder || leaseEpoch != workspace.LeaseEpoch || !alive {
 		return nil, errors.WithStack(&CommitError{Code: CommitLeaseLost})
 	}
 
@@ -642,28 +695,37 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			continue
 		}
 
-		// Handed already, not published yet: handed again, apart when
-		// lightness changed the path since.
+		// rehand hands again a change handed already and not published
+		// yet, apart when lightness changed the path since. It tells
+		// whether the entry changed, and false for ok when no name is free.
+		rehand := func(entry *model.WorkspaceSyncEntry) (changed, ok bool) {
+			if file, held := manifest[p]; entry.Landed == "" && held && !file.Dir && file.SHA256 != entry.SHA256 {
+				copyPath, found := conflictPath(p, location.Name, free)
+				if !found {
+					result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
+
+					return false, false
+				}
+
+				entry.Landed = copyPath
+				changed = true
+			}
+
+			result.Changes = append(result.Changes, handed(*entry, object.Size))
+			taken[landing(*entry)] = true
+
+			return changed, true
+		}
+
 		if known && entry.SeenTag != "" && object.Tag == entry.SeenTag {
 			if w.landed(manifest, entry) {
 				continue
 			}
 
-			if file, ok := manifest[p]; entry.Landed == "" && ok && !file.Dir && file.SHA256 != entry.SHA256 {
-				copyPath, ok := conflictPath(p, location.Name, free)
-				if !ok {
-					result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
-
-					continue
-				}
-
-				entry.Landed = copyPath
+			if changed, _ := rehand(&entry); changed {
 				entry.UpdatedAt = w.now()
 				updates = append(updates, entry)
 			}
-
-			result.Changes = append(result.Changes, handed(entry, object.Size))
-			taken[landing(entry)] = true
 
 			continue
 		}
@@ -701,8 +763,9 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 				break
 			}
 
-			result.Changes = append(result.Changes, handed(entry, object.Size))
-			taken[landing(entry)] = true
+			if _, ok := rehand(&entry); !ok {
+				continue
+			}
 		case known && entry.SHA256 == sha:
 			// Back to the agreed content, or only the tag moved: a change
 			// handed before is moot, and one of lightness is written next.

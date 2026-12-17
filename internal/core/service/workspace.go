@@ -976,6 +976,13 @@ func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) er
 		}
 	}()
 
+	// A folder deleted but still there is not free: a creation waits until
+	// it is gone, or until its cleanup failed, which FolderOverlaps counts.
+	if workspace.Folder != nil {
+		w.folders.creating.Lock()
+		defer w.folders.creating.Unlock()
+	}
+
 	lock := w.folders.lock(workspace.ID)
 	lock.Lock()
 	defer lock.Unlock()
