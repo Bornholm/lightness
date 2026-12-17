@@ -206,6 +206,12 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 
 	app := &App{Store: store, Plugins: plugins}
 
+	// A write to the folder of a workspace that a restart cut short, or
+	// that met an unreachable location, catches up.
+	if err := opts.Workspaces.ResumeFolders(ctx); err != nil {
+		slog.ErrorContext(ctx, "the folders of the workspaces were not caught up", slog.Any("error", err))
+	}
+
 	if engine := Knowledge(ctx, conf.Knowledge); engine != nil {
 		app.Knowledge = engine
 		opts.Knowledge.Engine = engine

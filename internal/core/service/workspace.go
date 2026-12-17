@@ -90,6 +90,8 @@ type Workspaces struct {
 	// current one. It must not block: the batch waits for it.
 	OnPublish func(ctx context.Context, workspaceID string)
 	Now       func() time.Time
+
+	folders folderRunner
 }
 
 func (w *Workspaces) now() time.Time {
@@ -550,6 +552,10 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 		w.OnPublish(context.WithoutCancel(ctx), workspace.ID)
 	}
 
+	if workspace.FolderName() != "" {
+		w.schedulePush(workspace.ID)
+	}
+
 	return &Committed{Revision: revision}, nil
 }
 
@@ -919,9 +925,19 @@ func (w *Workspaces) discard(ctx context.Context, workspace *model.Workspace) {
 // workspace is flagged for the administrator; it stays invisible to its
 // owner either way.
 func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) error {
+	// A write to the folder under way finishes first: it would otherwise
+	// put files back once the folder is gone.
+	lock := w.folders.lock(workspace.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
 	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err == nil {
 		err = connector.DeletePrefix(ctx, workspace.StoragePrefix())
+	}
+
+	if err == nil {
+		err = w.Store.ClearSyncEntries(ctx, workspace.ID)
 	}
 
 	status := model.WorkspaceDeleted

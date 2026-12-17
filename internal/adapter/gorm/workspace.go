@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"gorm.io/gorm/clause"
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -339,4 +340,37 @@ func (s *Store) PublishTemplate(ctx context.Context, template *model.WorkspaceTe
 
 func (s *Store) DeleteTemplate(ctx context.Context, key string) error {
 	return translate(s.db.WithContext(ctx).Delete(&model.WorkspaceTemplate{}, "key = ?", key).Error)
+}
+
+func (s *Store) ListSyncEntries(ctx context.Context, workspaceID string) ([]model.WorkspaceSyncEntry, error) {
+	var entries []model.WorkspaceSyncEntry
+	if err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("path").Find(&entries).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return entries, nil
+}
+
+func (s *Store) SaveSyncEntries(ctx context.Context, entries []model.WorkspaceSyncEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+
+	return translate(s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(entries, 200).Error)
+}
+
+func (s *Store) DeleteSyncEntries(ctx context.Context, workspaceID string, paths []string) error {
+	// Bounded batches: a database caps the number of parameters.
+	for start := 0; start < len(paths); start += 500 {
+		batch := paths[start:min(start+500, len(paths))]
+		if err := s.db.WithContext(ctx).Where("workspace_id = ? AND path IN ?", workspaceID, batch).Delete(&model.WorkspaceSyncEntry{}).Error; err != nil {
+			return translate(err)
+		}
+	}
+
+	return nil
+}
+
+func (s *Store) ClearSyncEntries(ctx context.Context, workspaceID string) error {
+	return translate(s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Delete(&model.WorkspaceSyncEntry{}).Error)
 }

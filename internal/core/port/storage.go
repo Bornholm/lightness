@@ -113,6 +113,16 @@ type WorkspaceStore interface {
 	// TouchLease records that the holder is alive.
 	TouchLease(ctx context.Context, workspaceID, holder string, now time.Time) error
 
+	// ListSyncEntries returns the last agreed state of every file of the
+	// folder of a workspace.
+	ListSyncEntries(ctx context.Context, workspaceID string) ([]model.WorkspaceSyncEntry, error)
+	// SaveSyncEntries writes entries, replacing those of the same path.
+	SaveSyncEntries(ctx context.Context, entries []model.WorkspaceSyncEntry) error
+	// DeleteSyncEntries removes the entries of paths of a workspace.
+	DeleteSyncEntries(ctx context.Context, workspaceID string, paths []string) error
+	// ClearSyncEntries removes every entry of a workspace.
+	ClearSyncEntries(ctx context.Context, workspaceID string) error
+
 	ListTemplates(ctx context.Context) ([]model.WorkspaceTemplate, error)
 	// DefinitionsDisabled returns the keys of the definitions of a kind
 	// that came from the directory of definitions and are turned off.
