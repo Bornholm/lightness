@@ -68,12 +68,20 @@ func (s *Store) table(name string) (*table, error) {
 	return nil, errors.Wrapf(port.ErrInvalid, "unknown table %q", name)
 }
 
-// isSession tells the table a backup leaves out. A restored instance must
-// not resurrect sessions: whoever held a cookie when the backup was taken
-// would be signed in again, possibly after having been signed out or
-// removed since. Users sign in again after a restore instead.
-func isSession(t table) bool {
-	return t.typ == reflect.TypeOf(model.Session{})
+// leftOut tells a table a backup leaves out.
+//
+// A restored instance must not resurrect sessions: whoever held a cookie
+// when the backup was taken would be signed in again, possibly after having
+// been signed out or removed since. Users sign in again after a restore
+// instead.
+//
+// Nor does it keep what the folders of the workspaces held: a restore does
+// not write those files back, and a synchronisation would take every one of
+// them for removed. Without it, the next write to a folder puts back the
+// files that are missing, and a file on both sides is compared, never
+// removed.
+func leftOut(t table) bool {
+	return t.typ == reflect.TypeOf(model.Session{}) || t.typ == reflect.TypeOf(model.WorkspaceSyncEntry{})
 }
 
 // BackupTables implements port.BackupStore. The order is the one of models,
@@ -88,7 +96,7 @@ func (s *Store) BackupTables() []string {
 
 	names := make([]string, 0, len(tables))
 	for _, t := range tables {
-		if !isSession(t) {
+		if !leftOut(t) {
 			names = append(names, t.name)
 		}
 	}

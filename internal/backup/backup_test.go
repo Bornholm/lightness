@@ -253,6 +253,13 @@ func manifest(t *testing.T, store *gormstore.Store, workspaceID string) model.Ma
 func TestExportRestore_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	src := newSource(t)
+
+	// What the folder held is not carried: the restore does not write the
+	// folder back.
+	if err := src.store.SaveSyncEntries(ctx, []model.WorkspaceSyncEntry{{WorkspaceID: src.first.ID, Path: "a.md", SHA256: "x", Tag: "t"}}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
 	archive := src.export()
 
 	dst := newInstance(t)
@@ -286,6 +293,10 @@ func TestExportRestore_RoundTrip(t *testing.T) {
 		if _, err := dst.connector.Stat(ctx, workspace.RevisionKey(workspace.Revision)); err != nil {
 			t.Errorf("workspace %s: manifest copy: %v", workspace.ID, err)
 		}
+	}
+
+	if entries, err := dst.store.ListSyncEntries(ctx, src.first.ID); err != nil || len(entries) != 0 {
+		t.Errorf("the state of a folder was restored: %v, %v", entries, err)
 	}
 
 	// Older revisions stay in the database, but their contents are not

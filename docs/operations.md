@@ -193,7 +193,25 @@ After saving, run the diagnostic. It writes, publishes, reads back and then dele
 
 You cannot delete a location that still holds workspaces. Disable it instead. Deleting a location does not touch its content.
 
-In a location, each workspace lives under `ws/<id>/`. Contents are stored by SHA-256 hash in `objects/`, pending uploads in `staging/` and a copy of each manifest in `revisions/`. Deleting a workspace first makes it inaccessible in the database, then cleans up the connector. A failed cleanup shows in `/admin/storages`, where the administrator can retry it.
+In a location, each workspace lives in a folder named after it: the slug of its name and a short random identifier, such as `rapport-annuel-2026-k3x9q2`. The person who creates the workspace may put it in a sub-folder, typed in the « Dossier » field of the creation form. `Clients/Été 2026` becomes `clients/ete-2026`: every segment turns into lowercase ASCII letters, digits and dashes. A sub-folder is relative, has no `..`, has 8 levels at most, and does not start with `ws`, `kb` or `diagnostic`, which lightness keeps for itself. A workspace never goes inside the folder of another one. Renaming a workspace keeps its folder.
+
+lightness keeps its own data in the `.lightness/` folder of the workspace folder. Contents are stored by SHA-256 hash in `objects/`, pending uploads in `staging/` and a copy of each manifest in `revisions/`. Workspaces created before version 0.18 keep the former layout, `ws/<id>/` with the same three folders, and have no readable files.
+
+Deleting a workspace first makes it inaccessible in the database, then removes its whole folder from the location, files added there by another tool included. The deletion form says so and names the folder. A failed cleanup shows in `/admin/storages`, where the administrator can retry it.
+
+### Readable and synchronised files
+
+A location may also hold the files of each workspace under their real names, in the workspace folder, next to `.lightness/`. Someone who opens the location with another tool, such as the Nextcloud client or the web interface of the WebDAV service, sees `notes/réunion du 3.md` and not a digest. The « Fichiers lisibles et synchronisés » box turns it on. It is checked by default for a new personal location and unchecked for an administered one. The contents then take twice their size on the location.
+
+lightness stays the authority, and the synchronisation goes both ways:
+
+- After each saved revision, the server writes the changed files to the folder and removes the ones the workspace removed. It never writes over, nor removes, a file changed in the folder since it last wrote it. A write cut short by a restart or by an unreachable location catches up when the server starts again.
+- When the workspace opens, and with the « Synchroniser » button of the file panel, the tab asks the server what changed in the folder since the last agreement. It applies those changes to its files and saves them as a revision, attributed to `sync` in the history. The agent must read such a file again before changing it.
+- A file changed on both sides keeps both versions. The version of lightness stays at its path, and the version of the folder arrives next to it as `name (<location name>).ext`. Both end up in the folder.
+- A file removed from the folder is removed from the workspace, unless lightness changed it since. When at least 5 files and at least half of the files of the workspace disappear at once, nothing is removed: the tab says how many files are missing and asks for a confirmation.
+- A file of the folder larger than `max_file_bytes` of the policy stays out of the workspace, and the tab names it. So does a name the workspace cannot hold. Names written decomposed, as macOS does, are composed (Unicode NFC).
+
+The server does not watch the folder. A change made there comes back at the next opening of the workspace or at the next « Synchroniser ».
 
 Who can create a workspace on a location is set in the policies, resource `storages`.
 

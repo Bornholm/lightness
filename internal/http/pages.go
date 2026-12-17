@@ -46,6 +46,7 @@ func userMessage(err error) (string, bool) {
 		notAllowed  *service.ModelNotAllowedError
 		commit      *service.CommitError
 		cleanup     *service.CleanupPendingError
+		folder      *service.FolderError
 	)
 
 	switch {
@@ -61,6 +62,10 @@ func userMessage(err error) (string, bool) {
 		return commitMessage(commit), true
 	case errors.As(err, &cleanup):
 		return "Le workspace est supprimé, mais le nettoyage du stockage a échoué. Un administrateur doit le relancer.", true
+	case errors.As(err, &folder) && folder.Inside:
+		return "Ce dossier est dans celui d'un autre workspace. Choisissez-en un autre. Rien n'a été créé.", true
+	case errors.As(err, &folder):
+		return "Ce dossier n'est pas valable : un chemin relatif, sans « .. », de 8 niveaux au plus, qui ne commence ni par ws, ni par kb, ni par diagnostic. Rien n'a été créé.", true
 	case errors.Is(err, port.ErrInvalid):
 		return "Saisie refusée : " + errors.Cause(err).Error() + ".", true
 	default:

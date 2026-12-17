@@ -101,3 +101,14 @@ func TestWorkspaceKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestFolderAncestors(t *testing.T) {
+	got := FolderAncestors("a/b/c-123456")
+	if strings.Join(got, "|") != "a|a/b" {
+		t.Errorf("got %q", got)
+	}
+
+	if got := FolderAncestors("c-123456"); len(got) != 0 {
+		t.Errorf("got %q", got)
+	}
+}

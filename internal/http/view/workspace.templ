@@ -249,11 +249,17 @@ templ Workspace(d WorkspaceData) {
 				<label>Nom<input type="text" name="name" maxlength="120" value={ d.Workspace.Name } required/></label>
 				<button class="btn">Renommer</button>
 			</div>
+			if d.Workspace.FolderName() != "" {
+				<p class="hint">Le dossier <code>{ d.Workspace.FolderName() }</code> de l'emplacement garde son nom.</p>
+			}
 		</form>
 		<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/delete") } class="card danger">
 			@csrf(d.Page)
 			<h2>Supprimer ce workspace</h2>
 			<p class="lead">La suppression est définitive. Les fichiers, les conversations et l'historique disparaissent. Pour confirmer, saisissez le nom du workspace.</p>
+			if d.Workspace.FolderName() != "" {
+				<p class="lead">Le dossier <code>{ d.Workspace.FolderName() }</code> disparaît de l'emplacement avec tout ce qu'il contient, y compris les fichiers qu'on y a ajoutés depuis un autre outil.</p>
+			}
 			<div class="row end">
 				<label>Nom du workspace<input type="text" name="confirm_name" autocomplete="off" required/></label>
 				<button class="btn danger">Supprimer définitivement</button>

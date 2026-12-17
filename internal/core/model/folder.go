@@ -96,10 +96,36 @@ func SubFolder(input string) (string, error) {
 		return "", errors.WithStack(ErrInvalidFolder)
 	}
 
+	// The namespaces lightness keeps for itself on a location: the
+	// workspaces without a folder, the knowledge bases, the diagnostic.
+	switch slugs[0] {
+	case "ws", "kb", "diagnostic":
+		return "", errors.WithStack(ErrInvalidFolder)
+	}
+
 	return strings.Join(slugs, "/"), nil
 }
 
 const shortIDAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+// FolderAncestors lists the folders that hold folder, from the top one:
+// "a/b/c" gives "a" and "a/b".
+func FolderAncestors(folder string) []string {
+	var ancestors []string
+
+	for i := strings.IndexByte(folder, '/'); i >= 0; {
+		ancestors = append(ancestors, folder[:i])
+
+		next := strings.IndexByte(folder[i+1:], '/')
+		if next < 0 {
+			break
+		}
+
+		i += next + 1
+	}
+
+	return ancestors
+}
 
 // WorkspaceFolder is the folder of a new workspace: its sub-folder, then
 // the slug of its name and a short random identifier, which tells apart

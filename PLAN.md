@@ -683,6 +683,13 @@ Dans un emplacement de stockage, un workspace occupe aujourd'hui `ws/<uuid>/`. O
 
 Confirmées le 17 décembre 2026.
 
+#### Décisions prises pendant la phase 12
+
+- Un workspace ne va jamais dans le dossier d'un autre, ni n'en contient un : sur un emplacement partagé, la synchronisation de l'un importerait les fichiers de l'autre, et sa suppression les effacerait. Le sous-dossier ne commence pas non plus par `ws`, `kb` ni `diagnostic`, que lightness garde pour lui.
+- Un contenu que la synchronisation remet à l'onglet se lit par son empreinte avant d'être publié. Tant que l'onglet ne l'a pas publié, la synchronisation suivante le remet de nouveau, et l'écriture vers l'emplacement ne l'écrase pas.
+- La sauvegarde ne garde pas l'état connu des dossiers. Restauré sans les fichiers lisibles, il ferait prendre chaque fichier pour effacé. Sans lui, l'écriture du démarrage remet les fichiers manquants, et un fichier présent des deux côtés est comparé, jamais retiré.
+- Le module du shell reconnaît l'acteur `sync`. Comme l'utilisateur, il n'a pas à lire un fichier pour le changer, et l'agent doit relire un fichier revenu de l'emplacement.
+
 ## 5. Couverture des critères d'acceptation
 
 | Critère | Phase | Test |

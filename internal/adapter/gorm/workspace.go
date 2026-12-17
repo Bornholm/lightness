@@ -342,6 +342,23 @@ func (s *Store) DeleteTemplate(ctx context.Context, key string) error {
 	return translate(s.db.WithContext(ctx).Delete(&model.WorkspaceTemplate{}, "key = ?", key).Error)
 }
 
+func (s *Store) FolderOverlaps(ctx context.Context, storageID, folder string, ancestors []string) (bool, error) {
+	query := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("storage_id = ?", storageID)
+
+	// A folder is made of slugs: no wildcard of LIKE in it.
+	inside := s.db.Where("folder LIKE ?", folder+"/%")
+	if len(ancestors) > 0 {
+		inside = inside.Or("folder IN ?", ancestors)
+	}
+
+	var count int64
+	if err := query.Where(inside).Count(&count).Error; err != nil {
+		return false, translate(err)
+	}
+
+	return count > 0, nil
+}
+
 func (s *Store) ListSyncEntries(ctx context.Context, workspaceID string) ([]model.WorkspaceSyncEntry, error) {
 	var entries []model.WorkspaceSyncEntry
 	if err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("path").Find(&entries).Error; err != nil {
