@@ -224,7 +224,7 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 		opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
 	}
 
-	app := &App{Store: store, Plugins: plugins, waitFolders: opts.Workspaces.WaitFolders}
+	app := &App{Store: store, Plugins: plugins, waitFolders: opts.Workspaces.StopFolders}
 
 	// A write to the folder of a workspace that a restart cut short, or
 	// that met an unreachable location, catches up.

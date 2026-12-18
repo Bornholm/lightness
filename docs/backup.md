@@ -52,6 +52,8 @@ The schema version identifies the shape of the rows. It changes when a data mode
 
 Version 5 added the table `mcp_credentials` and the fields of the personal modes of MCP servers. A restore needs every table the binary knows, so an archive of version 4 cannot be loaded by a binary of version 5.
 
+Version 7 added the folder of a workspace and the readable files of a storage location. An archive of version 6 needs the binary that made it.
+
 ## Backing up
 
 ```sh

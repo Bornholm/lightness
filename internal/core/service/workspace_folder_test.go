@@ -1023,3 +1023,77 @@ func TestSync_HandedCopyPathTakenSince(t *testing.T) {
 		t.Errorf("unexpected files %+v", files)
 	}
 }
+
+// A conflict resolved by taking the version of the folder at the path
+// itself, the copy never published: it is settled, not handed again.
+func TestSync_ConflictResolvedAtThePath(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "a.md", "dossier")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "lightness", model.OriginHuman)})
+
+	if first := f.syncOnly(f.alice, workspace.ID, false); len(first.Changes) != 1 || first.Changes[0].ConflictOf != "a.md" {
+		t.Fatalf("unexpected changes %+v", first.Changes)
+	}
+
+	// The person keeps the version of the folder, at a.md.
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "dossier", model.OriginHuman)})
+
+	if result := f.syncOnly(f.alice, workspace.ID, false); len(result.Changes) != 0 {
+		t.Errorf("the conflict came back: %+v", result.Changes)
+	}
+	if got, _ := f.inFolder(workspace, "a.md"); got != "dossier" {
+		t.Errorf("unexpected folder content %q", got)
+	}
+}
+
+// A copy path a file of the folder took since the conflict was handed:
+// the copy goes elsewhere, and both come through. Without an extension,
+// the path comes before its copy in the order of the folder.
+func TestSync_HandedCopyPathTakenInTheFolder(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "notes", "base", model.OriginHuman)})
+
+	f.handWrite(workspace, "notes", "dossier")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "notes", "lightness", model.OriginHuman)})
+
+	first := f.syncOnly(f.alice, workspace.ID, false)
+	if len(first.Changes) != 1 {
+		t.Fatalf("unexpected changes %+v", first.Changes)
+	}
+	copyPath := first.Changes[0].Path
+
+	f.handWrite(workspace, copyPath, "autre")
+
+	result := f.sync(f.alice, workspace.ID, false)
+
+	seen := map[string]bool{}
+	for _, change := range result.Changes {
+		if seen[change.Path] {
+			t.Fatalf("two changes on %q: %+v", change.Path, result.Changes)
+		}
+		seen[change.Path] = true
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files[copyPath].SHA256 != digest("autre") {
+		t.Errorf("the file of the folder was lost: %+v", files)
+	}
+
+	found := false
+	for p, file := range files {
+		if p != copyPath && p != "notes" && file.SHA256 == digest("dossier") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the handed copy was lost: %+v", files)
+	}
+}

@@ -38,6 +38,7 @@ type folderRunner struct {
 	running map[string]bool
 	again   map[string]bool
 	locks   map[string]*sync.Mutex
+	closed  bool
 	wg      sync.WaitGroup
 	// slots bounds the writes under way at once, all workspaces together:
 	// a start resumes every folder.
@@ -94,6 +95,13 @@ func (w *Workspaces) schedulePush(workspaceID string) {
 		return
 	}
 
+	if r.closed {
+		// The server is stopping: the next start resumes the folder.
+		r.mu.Unlock()
+
+		return
+	}
+
 	r.running[workspaceID] = true
 	r.wg.Add(1)
 	r.mu.Unlock()
@@ -138,6 +146,16 @@ const pushTimeout = 10 * time.Minute
 
 // WaitFolders waits for the writes to the folders under way.
 func (w *Workspaces) WaitFolders() {
+	w.folders.wg.Wait()
+}
+
+// StopFolders waits for the writes to the folders under way, and starts no
+// other: the server is stopping, and the next start resumes the folders.
+func (w *Workspaces) StopFolders() {
+	w.folders.mu.Lock()
+	w.folders.closed = true
+	w.folders.mu.Unlock()
+
 	w.folders.wg.Wait()
 }
 
@@ -197,9 +215,17 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		}
 
 		// Two names of the folder that differ only by their Unicode form
-		// are one path here: the second is named, not lost from view.
-		if _, taken := files[p]; taken {
-			refused = append(refused, strings.TrimPrefix(object.Key, workspace.StoragePrefix()))
+		// are one path here: the one written in that very form keeps it,
+		// the other is named, not lost from view.
+		if other, taken := files[p]; taken {
+			raw := func(o port.ObjectInfo) string { return strings.TrimPrefix(o.Key, workspace.StoragePrefix()) }
+
+			if raw(object) == p && raw(other) != p {
+				object, other = other, object
+				files[p] = other
+			}
+
+			refused = append(refused, raw(object))
 
 			continue
 		}
@@ -465,6 +491,13 @@ func (w *Workspaces) landed(manifest model.Manifest, entry model.WorkspaceSyncEn
 	}
 
 	file, ok := manifest[landed]
+	if ok && !file.Dir && file.SHA256 == entry.SeenSHA256 {
+		return true
+	}
+
+	// A conflict resolved by taking the version of the folder at the path
+	// itself: it landed too.
+	file, ok = manifest[entry.Path]
 
 	return ok && !file.Dir && file.SHA256 == entry.SeenSHA256
 }
@@ -714,8 +747,11 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			file, held := manifest[landing(*entry)]
 
 			// The caller saw the change had not landed: a copy path held
-			// in the workspace holds something newer.
-			occupied := held && entry.Landed != ""
+			// in the workspace holds something newer, and one the folder
+			// or another change of this synchronisation took since is not
+			// free either.
+			_, inFolder := remote[landing(*entry)]
+			occupied := entry.Landed != "" && (held || inFolder || taken[entry.Landed])
 			if entry.Landed == "" {
 				occupied = held && !file.Dir && file.SHA256 != entry.SHA256
 			}
