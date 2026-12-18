@@ -219,3 +219,41 @@ func TestScanWithoutContentLength(t *testing.T) {
 		t.Fatalf("unexpected objects %+v", objects)
 	}
 }
+
+// A server that redirects a collection named without its trailing slash:
+// DeletePrefix never asks for that form, and still removes the collection.
+func TestDeletePrefixOnARedirectingServer(t *testing.T) {
+	var dir string
+	serverURL, dir := newServer(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/") {
+				if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(r.URL.Path))); err == nil && info.IsDir() {
+					http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
+
+					return
+				}
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	ctx := context.Background()
+
+	if err := connector.WriteProvisional(ctx, "dossier/a.md", strings.NewReader("a")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := connector.DeletePrefix(ctx, "dossier/"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "dossier")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the collection survived: %v", err)
+	}
+}

@@ -70,13 +70,6 @@ func (r *folderRunner) lock(workspaceID string) *sync.Mutex {
 	return lock
 }
 
-// forget drops the lock of a deleted workspace.
-func (r *folderRunner) forget(workspaceID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	delete(r.locks, workspaceID)
-}
 
 // schedulePush writes the folder of a workspace in the background, after a
 // publication.
@@ -424,6 +417,16 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 
 		if !unchanged(p) {
 			dropStaging(ctx, connector, staging)
+
+			continue
+		}
+
+		// Files of the folder under p, or a file of the folder above it: a
+		// bucket would take the file next to them, and the next
+		// synchronisation would leave both out. Nothing is written.
+		if holdsFiles(fresh, p) || hasFileAncestor(fresh, p) {
+			dropStaging(ctx, connector, staging)
+			failed = cmp.Or(failed, errors.Errorf("write %q: the folder holds a directory there", p))
 
 			continue
 		}

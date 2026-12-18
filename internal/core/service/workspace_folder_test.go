@@ -1123,3 +1123,25 @@ func TestDelete_ReleasesTheFolderAfterItsCleanup(t *testing.T) {
 		t.Errorf("the folder was kept after its cleanup: %+v, %v", stored, err)
 	}
 }
+
+// A file of the workspace where the folder, a bucket, holds files under
+// that path: nothing is written next to them.
+func TestPush_FileWhereTheFolderHoldsFilesUnder(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.faulty.Connector = bucket{Connector: f.faulty.Connector, key: workspace.FileKey("doc/a.md"), content: "a"}
+
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "doc", "un fichier", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "b.md", "b", model.OriginHuman),
+	})
+
+	if _, ok := f.inFolder(workspace, "doc"); ok {
+		t.Errorf("the file was written next to the files under it")
+	}
+	if got, _ := f.inFolder(workspace, "b.md"); got != "b" {
+		t.Errorf("the other file did not go through: %q", got)
+	}
+}

@@ -335,18 +335,20 @@ func (c *Connector) DeletePrefix(ctx context.Context, prefix string) error {
 		return err
 	}
 
-	name := strings.TrimSuffix(prefix, "/")
+	target := c.target(c.segments(strings.TrimSuffix(prefix, "/")), true)
 
 	// The prefix names what is under a collection. A server takes "a.md/"
-	// for the file a.md, which is not under it: Stat answers for a file,
-	// never for a collection.
-	if _, err := c.Stat(ctx, name); err == nil {
-		return nil
-	} else if !errors.Is(err, port.ErrNotFound) {
+	// for the file a.md, which is not under it: only a collection goes.
+	// The probe uses the collection form, which no server redirects.
+	resources, err := c.propfind(ctx, target, "0")
+	if err != nil {
 		return err
 	}
+	if len(resources) == 0 || !resources[0].collection {
+		return nil
+	}
 
-	return c.delete(ctx, c.target(c.segments(name), true))
+	return c.delete(ctx, target)
 }
 
 func (c *Connector) delete(ctx context.Context, target string) error {
