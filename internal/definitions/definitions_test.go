@@ -298,6 +298,36 @@ func TestExport(t *testing.T) {
 	}
 }
 
+// A template published by 0.19 may still name the knowledge family. The
+// export leaves it out, so the directory it writes loads back clean.
+func TestExport_RetiredKnowledgeFamily(t *testing.T) {
+	_, store, _ := setup(t)
+	ctx := t.Context()
+
+	template := &model.WorkspaceTemplate{Key: "docs", Name: "Docs", Spec: model.TemplateSpec{
+		Files:        []model.TemplateFile{{Path: "AGENTS.md", Content: "# Docs\n"}},
+		Dependencies: []model.TemplateDependency{{Kind: model.RetiredKnowledge, ID: "kb-1", Required: true}},
+		Restrictions: map[model.ResourceKind][]string{model.RetiredKnowledge: {"kb-1"}, model.ResourceShellCommand: {"cat"}},
+	}}
+	if err := store.PublishTemplate(ctx, template); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	out := filepath.Join(t.TempDir(), "export")
+	if _, err := definitions.Export(ctx, store, out); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(out, "templates", "docs", "template.yaml"))
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if strings.Contains(string(raw), "knowledge") || !strings.Contains(string(raw), "shell_command") {
+		t.Errorf("manifest:\n%s", raw)
+	}
+}
+
 // flaky fails the publication of the skills while broken is set.
 type flaky struct {
 	*gormstore.Store

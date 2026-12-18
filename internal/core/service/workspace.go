@@ -750,6 +750,12 @@ func (w *Workspaces) CheckTemplate(ctx context.Context, principal *Principal, te
 	var omitted []model.TemplateDependency
 
 	for _, dependency := range template.Spec.Dependencies {
+		// A template published before 0.20 may depend on a knowledge base,
+		// a family that is gone: the dependency no longer means anything.
+		if dependency.Kind == model.RetiredKnowledge {
+			continue
+		}
+
 		available := principal.Policies.Evaluate(dependency.Kind, dependency.ID, nil).Allowed
 
 		if available {

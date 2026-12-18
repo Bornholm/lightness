@@ -51,6 +51,10 @@ func Export(ctx context.Context, store ExportStore, dir string) (int, error) {
 		manifest := templateManifest{Name: template.Name, Description: template.Spec.Description, DefaultModel: template.Spec.DefaultModel}
 
 		for _, dependency := range template.Spec.Dependencies {
+			if dependency.Kind == model.RetiredKnowledge {
+				continue
+			}
+
 			manifest.Dependencies = append(manifest.Dependencies, struct {
 				Kind     string `yaml:"kind"`
 				ID       string `yaml:"id"`
@@ -60,8 +64,8 @@ func Export(ctx context.Context, store ExportStore, dir string) (int, error) {
 
 		for kind, ids := range template.Spec.Restrictions {
 			// A template saved before 0.20 may still restrict the knowledge
-			// bases, which a definition no longer names.
-			if !model.ValidResourceKind(kind) {
+			// bases, or depend on one, which a definition no longer names.
+			if kind == model.RetiredKnowledge {
 				continue
 			}
 

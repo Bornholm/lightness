@@ -681,7 +681,7 @@ The upgrade deletes nothing. These leftovers stay until you remove them:
 - the files deposited in the administered bases, under `kb/` on their storage location, and those of the personal bases, on the location of their owner;
 - the index, in the directory `LIGHTNESS_KNOWLEDGE_DIR` pointed to, `/data/knowledge` in the image. The variable has no effect any more.
 
-A forced `restore` empties these tables too. A workspace template in the definitions directory that still restricts the `knowledge` family, or depends on a base, loads without it, and `definitions export` leaves the family out.
+A forced `restore` empties these tables too. A workspace template in the definitions directory that still restricts the `knowledge` family, or depends on a base, loads without it, and `definitions export` leaves the family out. A template already published with such a dependency creates its workspaces as if it had none.
 
 Take the files you want to keep out of `kb/` before deleting it. Lightness never writes there again, and a workspace folder still cannot be named `kb`.
 

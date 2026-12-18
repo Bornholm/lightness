@@ -576,6 +576,25 @@ func TestCreate_FromTemplate(t *testing.T) {
 	if list, _ := f.service.List(ctx, f.alice); len(list) != 1 {
 		t.Errorf("a blocked creation left a workspace: %+v", list)
 	}
+
+	// A template published by 0.19 may require a knowledge base: the
+	// family is gone, and the dependency no longer blocks anything.
+	retired := &model.WorkspaceTemplate{Key: "docs", Name: "Docs", Spec: model.TemplateSpec{
+		Files:        []model.TemplateFile{{Path: "x", Content: "x"}},
+		Dependencies: []model.TemplateDependency{{Kind: model.RetiredKnowledge, ID: "kb-1", Required: true}},
+	}}
+	if err := f.store.PublishTemplate(ctx, retired); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	created, err = f.service.Create(ctx, f.alice, service.CreateRequest{Name: "Docs", StorageID: f.storage.ID, TemplateKey: "docs"})
+	if err != nil {
+		t.Fatalf("a retired dependency blocked the creation: %+v", err)
+	}
+
+	if len(created.Omitted) != 0 {
+		t.Errorf("a retired dependency is reported as omitted: %+v", created.Omitted)
+	}
 }
 
 func TestCreate_IsAllOrNothing(t *testing.T) {

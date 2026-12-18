@@ -714,7 +714,7 @@ Les bases de connaissances quittent lightness. Une recherche documentaire passe 
 
 #### Décisions prises pendant la phase 13
 
-- Un modèle de workspace du dossier des définitions qui restreint encore la famille `knowledge`, ou en dépend, se charge sans elle, au lieu de bloquer toute la synchronisation. L'export ne la réécrit plus.
+- Un modèle de workspace du dossier des définitions qui restreint encore la famille `knowledge`, ou en dépend, se charge sans elle, au lieu de bloquer toute la synchronisation. L'export ne la réécrit plus, ni en restriction ni en dépendance. Un modèle déjà publié par la 0.19 avec une dépendance `knowledge` crée ses workspaces comme s'il n'en avait pas.
 - Une restauration forcée vide aussi les tables `knowledge_*` restées dans la base, comme le contrat de `LoadTables` le dit de toutes les tables.
 
 ## 5. Couverture des critères d'acceptation
