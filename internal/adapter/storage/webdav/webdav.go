@@ -284,6 +284,19 @@ func (c *Connector) Commit(ctx context.Context, provisionalKey, key string) erro
 	}
 
 	segments := c.segments(key)
+
+	// With "Overwrite: T", a server removes a collection at the
+	// destination, with all it holds: a file never takes the place of a
+	// collection. The probe uses the collection form, which no server
+	// redirects.
+	existing, err := c.propfind(ctx, c.target(segments, true), "0")
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 && existing[0].collection {
+		return errors.Wrapf(port.ErrConflict, "a collection is at %q", key)
+	}
+
 	if err := c.mkcol(ctx, segments[:len(segments)-1]); err != nil {
 		return err
 	}

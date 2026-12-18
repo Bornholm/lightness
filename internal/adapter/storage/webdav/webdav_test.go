@@ -257,3 +257,30 @@ func TestDeletePrefixOnARedirectingServer(t *testing.T) {
 		t.Errorf("the collection survived: %v", err)
 	}
 }
+
+// A commit onto a collection, even an empty one, fails and keeps it.
+func TestCommitOntoACollection(t *testing.T) {
+	serverURL, dir := newServer(t, nil)
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(dir, "notes", "doc"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if err := connector.WriteProvisional(ctx, "staging/x", strings.NewReader("un fichier")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := connector.Commit(ctx, "staging/x", "notes/doc"); err == nil {
+		t.Errorf("the commit replaced a collection")
+	}
+
+	if info, err := os.Stat(filepath.Join(dir, "notes", "doc")); err != nil || !info.IsDir() {
+		t.Errorf("the collection is gone: %v", err)
+	}
+}

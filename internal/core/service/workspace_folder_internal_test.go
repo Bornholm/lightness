@@ -190,3 +190,28 @@ func TestFolderFilesUnicodeCollisionOrder(t *testing.T) {
 		t.Errorf("unexpected files %+v, refused %q", files, refused)
 	}
 }
+
+// The workspace holds a name decomposed: its twin written composed in the
+// folder is named, not handed as another file.
+func TestFolderFilesUnicodeTwinOfAHeldName(t *testing.T) {
+	folder := "notes-abc123"
+	workspace := &model.Workspace{ID: "w", Folder: &folder}
+	composed, decomposed := "café.md", "café.md"
+	manifest := model.Manifest{decomposed: {SHA256: "x"}}
+
+	for _, order := range [][]string{{composed, decomposed}, {decomposed, composed}} {
+		var objects []port.ObjectInfo
+		for _, p := range order {
+			objects = append(objects, port.ObjectInfo{Key: workspace.FileKey(p), Tag: p})
+		}
+
+		files, refused, err := folderFiles(context.Background(), scanned{objects: objects}, workspace, manifest)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		if _, ok := files[decomposed]; !ok || len(files) != 1 || len(refused) != 1 || refused[0] != composed {
+			t.Errorf("order %q: unexpected files %+v, refused %q", order, files, refused)
+		}
+	}
+}

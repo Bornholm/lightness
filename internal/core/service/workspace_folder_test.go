@@ -1145,3 +1145,64 @@ func TestPush_FileWhereTheFolderHoldsFilesUnder(t *testing.T) {
 		t.Errorf("the other file did not go through: %q", got)
 	}
 }
+
+// A file of the folder replaced by a directory of the same name, and the
+// reverse: one synchronisation brings the replacement, removal first.
+func TestSync_ReplacementInOnePass(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+	ctx := context.Background()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "doc", "un fichier", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "rep/a.md", "a", model.OriginHuman),
+	})
+
+	// doc becomes a directory, rep a file.
+	if err := f.faulty.Delete(ctx, workspace.FileKey("doc")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.handWrite(workspace, "doc/b.md", "b")
+	if err := f.faulty.DeletePrefix(ctx, workspace.FileKey("rep")+"/"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.handWrite(workspace, "rep", "un autre fichier")
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Skipped) != 0 {
+		t.Errorf("unexpected skipped %+v", result.Skipped)
+	}
+
+	var order []string
+	for _, change := range result.Changes {
+		order = append(order, change.Path)
+	}
+	if strings.Join(order, ",") != "doc,rep/a.md,doc/b.md,rep" {
+		t.Errorf("unexpected order %q", order)
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files["doc/b.md"].SHA256 != digest("b") || files["rep"].SHA256 != digest("un autre fichier") {
+		t.Errorf("unexpected files %+v", files)
+	}
+	if _, ok := files["doc"]; ok && !files["doc"].Dir {
+		t.Errorf("the old file doc stayed: %+v", files)
+	}
+}
+
+// The workspace replaces a file with a directory of the same name: one
+// write brings it to the folder.
+func TestPush_FileReplacedByADirectory(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "doc", "un fichier", model.OriginHuman)})
+
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "doc/a.md", "a", model.OriginHuman)}, "doc")
+
+	if got, ok := f.inFolder(workspace, "doc/a.md"); !ok || got != "a" {
+		t.Errorf("the file under the new directory did not come: %q, %v", got, ok)
+	}
+}

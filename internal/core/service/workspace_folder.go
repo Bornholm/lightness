@@ -185,6 +185,23 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 	}
 
 	files := make(map[string]port.ObjectInfo, len(objects))
+	// canonical names, by their composed form, the path that took it.
+	canonical := map[string]string{}
+
+	raw := func(o port.ObjectInfo) string { return strings.TrimPrefix(o.Key, workspace.StoragePrefix()) }
+
+	// rank orders twins: the name the workspace holds, then the one
+	// written composed.
+	rank := func(p string, o port.ObjectInfo) int {
+		if _, held := manifest[p]; held {
+			return 2
+		}
+		if raw(o) == norm.NFC.String(raw(o)) {
+			return 1
+		}
+
+		return 0
+	}
 
 	var refused []string
 
@@ -213,23 +230,24 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		}
 
 		// Two names of the folder that differ only by their Unicode form
-		// are one path here: the one written in that very form keeps it,
-		// the other is named, not lost from view.
-		if other, taken := files[p]; taken {
-			raw := func(o port.ObjectInfo) string { return strings.TrimPrefix(o.Key, workspace.StoragePrefix()) }
-
-			if raw(object) == p && raw(other) != p {
-				object, other = other, object
-				files[p] = other
+		// are one name: the one the workspace holds, or else the one
+		// written composed, keeps it; the other is named, not lost from
+		// view.
+		c := norm.NFC.String(p)
+		if q, taken := canonical[c]; taken {
+			if rank(p, object) > rank(q, files[q]) {
+				refused = append(refused, raw(files[q]))
+				delete(files, q)
+				files[p], canonical[c] = object, p
+			} else {
+				refused = append(refused, raw(object))
 			}
-
-			refused = append(refused, raw(object))
 
 			continue
 		}
 
 		// The key stays the one of the location, decomposed or not.
-		files[p] = object
+		files[p], canonical[c] = object, p
 	}
 
 	return files, refused, nil
@@ -404,6 +422,9 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 			continue
 		}
 
+		// Gone from the folder: a file the workspace puts in its place,
+		// or under it, may go.
+		delete(fresh, p)
 		removed = append(removed, p)
 	}
 
@@ -695,6 +716,26 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 
 	result.Changes = append(result.Changes, removed...)
 
+	// The workspace once these removals are applied: a file of the folder
+	// that replaced a removed one, or the directory it was in, clashes
+	// with nothing.
+	prospective := make(model.Manifest, len(manifest))
+	for p, file := range manifest {
+		prospective[p] = file
+	}
+
+	for _, change := range removed {
+		delete(prospective, change.Path)
+	}
+
+	for _, change := range removed {
+		for _, ancestor := range model.FolderAncestors(change.Path) {
+			if file, ok := prospective[ancestor]; ok && file.Dir && !holdsPaths(prospective, ancestor) {
+				delete(prospective, ancestor)
+			}
+		}
+	}
+
 	maxBytes := principal.Policies.Limits().MaxFileBytes
 	taken := map[string]bool{}
 	// A copy never takes the name of a file or a directory of either side,
@@ -741,7 +782,7 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 
 		// A path is a file or a directory, on both sides: a bucket that
 		// holds an object p next to objects under p/ gives neither.
-		if kindClash(manifest, p) || remoteDirs[p] || hasFileAncestor(remote, p) {
+		if kindClash(prospective, p) || remoteDirs[p] || hasFileAncestor(remote, p) {
 			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "kind"})
 
 			continue
@@ -860,7 +901,16 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		updates = append(updates, entry)
 	}
 
-	sort.Slice(result.Changes, func(i, j int) bool { return result.Changes[i].Path < result.Changes[j].Path })
+	// The removals first: a file of the folder may take the place of a
+	// directory it removed.
+	sort.SliceStable(result.Changes, func(i, j int) bool {
+		a, b := result.Changes[i], result.Changes[j]
+		if a.Removed != b.Removed {
+			return a.Removed
+		}
+
+		return a.Path < b.Path
+	})
 
 	if err := w.Store.SaveSyncEntries(ctx, updates); err != nil {
 		return nil, errors.WithStack(err)
@@ -1037,6 +1087,18 @@ func kindClash(manifest model.Manifest, p string) bool {
 		}
 	}
 
+	prefix := p + "/"
+	for other := range manifest {
+		if strings.HasPrefix(other, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// holdsPaths tells whether the manifest has anything under the directory p.
+func holdsPaths(manifest model.Manifest, p string) bool {
 	prefix := p + "/"
 	for other := range manifest {
 		if strings.HasPrefix(other, prefix) {
