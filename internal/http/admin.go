@@ -37,6 +37,12 @@ func Render(w http.ResponseWriter, r *http.Request, status int, component templ.
 
 // Page builds the frame data of a signed-in page.
 func (s *Server) Page(r *http.Request, title, active string) view.Page {
+	return s.pageWith(r, title, active, nil)
+}
+
+// pageWith builds a page from the state of the administration a handler
+// already read, or reads it when st is nil.
+func (s *Server) pageWith(r *http.Request, title, active string, st *adminState) view.Page {
 	principal := PrincipalFrom(r.Context())
 
 	page := view.Page{
@@ -49,7 +55,11 @@ func (s *Server) Page(r *http.Request, title, active string) view.Page {
 	}
 
 	if page.Admin && view.InAdmin(active) {
-		st := s.adminState(r.Context(), principal)
+		if st == nil {
+			read := s.adminState(r.Context(), principal)
+			st = &read
+		}
+
 		page.Badges = st.badges()
 		page.Search = st.search()
 	}

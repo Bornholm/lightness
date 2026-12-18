@@ -195,7 +195,7 @@ dialog.goto::backdrop { background: rgba(9, 9, 11, .35); }
 label, .label { display: flex; flex-direction: column; gap: 8px; font-size: var(--text); font-weight: 500; }
 label.inline { flex-direction: row; align-items: center; gap: 8px; min-height: var(--ctl); font-weight: 400; }
 .hint { font-weight: 400; font-size: 12px; color: var(--muted); }
-input[type="text"], input[type="email"], input[type="url"], input[type="number"], input[type="password"], select, textarea {
+input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="number"], input[type="password"], select, textarea {
   min-height: var(--ctl); padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--input); color: var(--ink); font: inherit; font-size: var(--text); width: 100%;
 }
 textarea { font-family: var(--mono); font-size: 13px; min-height: 96px; resize: vertical; }
@@ -362,7 +362,10 @@ details.card { padding: 16px 20px; }
 .audit-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .audit-layout.with-detail { grid-template-columns: minmax(0, 1fr) 360px; }
 @media (max-width: 1100px) { .audit-layout.with-detail { grid-template-columns: minmax(0, 1fr); } }
+.audit-table { min-width: 0; }
 .audit-table td { font-size: 13px; }
+.with-detail .audit-table th:nth-child(6), .with-detail .audit-table td:nth-child(6) { display: none; }
+.with-detail .cell-clip { max-width: 160px; }
 .cell-clip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 tr.selected td { background: var(--accent-soft); }
 .facts { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; }

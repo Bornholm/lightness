@@ -69,6 +69,8 @@ type AuditData struct {
 	Paged    bool
 	Older    string
 	Selected *model.AuditEntry
+	// Missing tells the entry asked for does not exist.
+	Missing bool
 	Related  []model.AuditEntry
 }
 
@@ -177,6 +179,9 @@ templ Audit(d AuditData) {
 				</a>
 			}
 		</nav>
+		if d.Missing {
+			<div class="notice warn" role="status">Cette entrée n'existe pas dans le journal.</div>
+		}
 		<div class={ "audit-layout", templ.KV("with-detail", d.Selected != nil) }>
 			<div class="stack tight">
 				<div class="table-wrap">

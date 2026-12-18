@@ -205,11 +205,13 @@ func auditQuery(tx *gorm.DB, query model.AuditQuery) *gorm.DB {
 		tx = tx.Where(cond)
 	}
 
+	// The groups follow AuditEntry.Category: a refusal first, then a
+	// failure, then a change of configuration, each entry in one group.
 	switch query.Category {
 	case model.AuditDenied:
-		tx = tx.Where("decision IN ? OR status IN ?", model.AuditDeniedDecisions, model.AuditDeniedStatuses)
+		tx = tx.Where(deniedSQL, model.AuditDeniedDecisions, model.AuditDeniedStatuses)
 	case model.AuditFailed:
-		tx = tx.Where("status IN ?", model.AuditFailedStatuses)
+		tx = tx.Where("status IN ?", model.AuditFailedStatuses).Not(deniedSQL, model.AuditDeniedDecisions, model.AuditDeniedStatuses)
 	case model.AuditAdmin:
 		cond := tx.Session(&gorm.Session{NewDB: true})
 		for i, prefix := range model.AuditAdminPrefixes {
@@ -219,11 +221,16 @@ func auditQuery(tx *gorm.DB, query model.AuditQuery) *gorm.DB {
 				cond = cond.Or("action LIKE ? ESCAPE '\\'", escapeLike(prefix)+"%")
 			}
 		}
-		tx = tx.Where(cond)
+		tx = tx.Where(cond).
+			Not(deniedSQL, model.AuditDeniedDecisions, model.AuditDeniedStatuses).
+			Not("status IN ?", model.AuditFailedStatuses)
 	}
 
 	return tx
 }
+
+// deniedSQL selects the refusals.
+const deniedSQL = "(decision IN ? OR status IN ?)"
 
 // escapeLike makes a text literal inside a LIKE pattern.
 func escapeLike(value string) string {
@@ -236,7 +243,7 @@ func (s *Store) QueryAudit(ctx context.Context, query model.AuditQuery) ([]model
 	// The cursor orders on the start, then the identifier, which entries of
 	// the same instant share no more.
 	if b := query.Before; b != nil {
-		tx = tx.Where("started_at < ? OR (started_at = ? AND id < ?)", b.StartedAt, b.StartedAt, b.ID)
+		tx = tx.Where("(started_at < ? OR (started_at = ? AND id < ?))", b.StartedAt, b.StartedAt, b.ID)
 	}
 
 	if query.Limit > 0 {

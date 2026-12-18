@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -24,8 +25,10 @@ type adminState struct {
 	Affiliation      *model.AffiliationRuleSet
 	Providers        []model.LLMProvider
 	Models           []model.LLMModel
-	// Failures holds why the last listing of a provider failed.
+	// Failures holds why the last listing of a provider failed, Listed
+	// how many models its last listing gave.
 	Failures map[string]error
+	Listed   map[string]int
 	Pending  []model.Extension
 }
 
@@ -43,16 +46,20 @@ func (s *Server) adminState(ctx context.Context, principal *service.Principal) a
 	st.Models, _ = s.LLMStore.ListModels(ctx)
 
 	st.Failures = map[string]error{}
+	st.Listed = map[string]int{}
 	for i := range st.Providers {
 		p := &st.Providers[i]
 		if !p.Enabled || s.LLM == nil {
 			continue
 		}
 
+		models, err := s.LLM.Cached(principal, p)
+		st.Listed[p.ID] = len(models)
+
 		// A user who has not linked their account is no fault of the
 		// provider.
 		var reauth *service.ReauthRequiredError
-		if err := s.LLM.Failure(principal, p); err != nil && !errors.As(err, &reauth) {
+		if err != nil && !errors.As(err, &reauth) {
 			st.Failures[p.ID] = err
 		}
 	}
@@ -137,7 +144,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	st := s.adminState(ctx, principal)
 	now := s.Access.Clock()
 
-	data := view.OverviewData{Page: s.Page(r, "Vue d'ensemble", view.ActiveOverview)}
+	data := view.OverviewData{Page: s.pageWith(r, "Vue d'ensemble", view.ActiveOverview, &st)}
 
 	// What waits.
 	for _, draft := range st.PolicyDrafts {
@@ -222,7 +229,8 @@ func hasModel(st adminState) bool {
 			continue
 		}
 
-		if p.DiscoverModels && st.Failures[p.ID] == nil {
+		// A listing that gave models: one never read proves nothing.
+		if p.DiscoverModels && st.Listed[p.ID] > 0 {
 			return true
 		}
 	}
@@ -244,10 +252,13 @@ func (s *Server) hasPublishedRole(ctx context.Context, roles []model.Role) bool 
 			continue
 		}
 
-		if _, err := s.Policies.PublishedPolicy(ctx, model.ScopeRole, role.Name); err == nil {
+		_, err := s.Policies.PublishedPolicy(ctx, model.ScopeRole, role.Name)
+		if err == nil {
 			return true
-		} else if !errors.Is(err, port.ErrNotFound) {
-			return false
+		}
+
+		if !errors.Is(err, port.ErrNotFound) {
+			slog.WarnContext(ctx, "could not read the policy of a role", "role", role.Name, "error", err.Error())
 		}
 	}
 

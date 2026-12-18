@@ -173,6 +173,11 @@ func TestAdminLLMProvider(t *testing.T) {
 
 	page := "/admin/llm?provider=" + provider.ID
 
+	// A provider never asked proves no model: the setup step waits.
+	if body := adminPage(t, admin, "/admin"); !strings.Contains(body, `Un fournisseur LLM et un modèle</a> <span class="sr-only">(à faire)`) {
+		t.Errorf("the setup counts a provider never listed")
+	}
+
 	if res := admin.Form("/admin/llm/providers", url.Values{"id": {provider.ID}, "section": {"advanced"}, "session_header": {"x-session"}}); res.StatusCode != http.StatusOK {
 		t.Fatalf("advanced save failed: %d", res.StatusCode)
 	}
@@ -185,6 +190,10 @@ func TestAdminLLMProvider(t *testing.T) {
 	res := admin.Form("/admin/llm/providers/test", url.Values{"id": {provider.ID}})
 	if res.StatusCode != http.StatusOK || !strings.Contains(res.Request.URL.RawQuery, "Connexion+r%C3%A9ussie") {
 		t.Fatalf("the test did not succeed: %d %s", res.StatusCode, res.Request.URL)
+	}
+
+	if body := adminPage(t, admin, "/admin"); !strings.Contains(body, `Un fournisseur LLM et un modèle</a> <span class="sr-only">(fait)`) {
+		t.Errorf("the setup misses a provider that lists models")
 	}
 
 	body := adminPage(t, admin, page+"&declare=grand")
@@ -227,6 +236,7 @@ func TestAdminAudit(t *testing.T) {
 		{ID: "e1", Action: "tool.invoke", Target: "web_search", Decision: "declined", Status: "refused", CorrelationID: "op-1", StartedAt: now.Add(-time.Minute)},
 		{ID: "e2", Action: "tool.shell", Target: "=cmd()", Decision: "allowed", Status: "failed", CorrelationID: "op-1", StartedAt: now.Add(-2 * time.Minute)},
 		{ID: "e3", Action: "llm.provider.save", Target: "p-1", Decision: "allowed", Status: "ok", StartedAt: now.Add(-3 * time.Minute)},
+		{ID: "e5", Actor: "=HYPERLINK(1)", Action: "tool.shell", Target: "pwd", Decision: "allowed", Status: "ok", CorrelationID: "op-1", StartedAt: now.Add(-4 * time.Minute)},
 		{ID: "e4", Action: "tool.shell", Target: "ls", Decision: "allowed", Status: "ok", StartedAt: now.Add(-40 * 24 * time.Hour)},
 	} {
 		if err := app.Store.AppendAudit(t.Context(), &e); err != nil {
@@ -237,7 +247,7 @@ func TestAdminAudit(t *testing.T) {
 	body := adminPage(t, admin, "/admin/audit?category=denied&entry=e1")
 	for _, want := range []string{
 		`aria-current="page">Refusées <span class="count">1</span>`,
-		`Toutes <span class="count">3</span>`,
+		`Toutes <span class="count">4</span>`,
 		"Refusé par l&#39;utilisateur",
 		"Même opération",
 		`href="/admin/audit?category=denied&amp;entry=e2"`,
@@ -251,13 +261,17 @@ func TestAdminAudit(t *testing.T) {
 		t.Errorf("the refusals list a change of configuration")
 	}
 
+	if status, _ := admin.Raw(http.MethodGet, "/admin/audit?before=missing", nil); status != http.StatusNotFound {
+		t.Errorf("an unknown cursor gave %d", status)
+	}
+
 	if body := adminPage(t, admin, "/admin/audit?period=all&q=ls"); !strings.Contains(body, `title="ls"`) {
 		t.Errorf("a search over the whole period misses an old entry")
 	}
 
 	status, raw := admin.Raw(http.MethodGet, "/admin/audit?q=op-1&format=csv", nil)
 	csv := string(raw)
-	if status != http.StatusOK || !strings.HasPrefix(csv, "date,actor_id") || !strings.Contains(csv, ",'=cmd(),") || strings.Contains(csv, "llm.provider.save") {
+	if status != http.StatusOK || !strings.HasPrefix(csv, "date,actor_id") || !strings.Contains(csv, ",'=cmd(),") || !strings.Contains(csv, ",'=HYPERLINK(1),") || strings.Contains(csv, "llm.provider.save") {
 		t.Errorf("unexpected export %d:\n%s", status, csv)
 	}
 }

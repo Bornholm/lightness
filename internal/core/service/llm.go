@@ -206,10 +206,20 @@ func (l *LLM) Probe(ctx context.Context, principal *Principal, p *model.LLMProvi
 	}
 
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, normalizeListing(p, err)
 	}
 
 	return listed, nil
+}
+
+// normalizeListing turns the refusal of a user token into the request to
+// link one's account again, the one thing the user can do about it.
+func normalizeListing(p *model.LLMProvider, err error) error {
+	if errors.Is(err, port.ErrDiscoveryRefused) && p.AuthMode == model.AuthUserToken {
+		return errors.WithStack(&ReauthRequiredError{ProviderID: p.ID})
+	}
+
+	return errors.WithStack(err)
 }
 
 // Failure returns why the last listing of a provider failed, as the
@@ -217,18 +227,25 @@ func (l *LLM) Probe(ctx context.Context, principal *Principal, p *model.LLMProvi
 // succeeded, when it was never asked, or when a listing kept from before
 // still serves.
 func (l *LLM) Failure(principal *Principal, p *model.LLMProvider) error {
+	_, err := l.Cached(principal, p)
+
+	return err
+}
+
+// Cached returns what the last listing of a provider kept for the
+// principal, without asking the provider: the models while they serve, or
+// why the listing failed. Both are empty when it was never asked.
+func (l *LLM) Cached(principal *Principal, p *model.LLMProvider) ([]model.LLMModel, error) {
 	if !p.DiscoverModels {
-		return nil
+		return nil, nil
 	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if entry := l.discovered[discoveryKey(principal, p)]; entry != nil {
-		return entry.failure
-	}
+	models, _, err := l.discovered[discoveryKey(principal, p)].serves(l.now())
 
-	return nil
+	return models, err
 }
 
 // serves returns what a listing kept gives a page: the models listed less
@@ -285,8 +302,8 @@ func (l *LLM) list(ctx context.Context, key string, p *model.LLMProvider, creden
 func (l *LLM) settle(key string, p *model.LLMProvider, listed []model.DiscoveredModel, err error) {
 	// A provider that refuses the token of a user sends them back to the
 	// linking of their account, the one thing they can do about it.
-	if errors.Is(err, port.ErrDiscoveryRefused) && p.AuthMode == model.AuthUserToken {
-		err = errors.WithStack(&ReauthRequiredError{ProviderID: p.ID})
+	if err != nil {
+		err = normalizeListing(p, err)
 	}
 
 	now := l.now()

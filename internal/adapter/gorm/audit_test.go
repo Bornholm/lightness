@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ func TestQueryAudit(t *testing.T) {
 		{ID: "b", Actor: "u2", Action: "tool.invoke", Target: "web_search", Decision: "declined", Status: "refused", StartedAt: now.Add(-2 * time.Hour), CorrelationID: "c-1"},
 		{ID: "c", Actor: "u2", Action: "tool.shell", Target: "curl 100%_x", Decision: "allowed", Status: "failed", StartedAt: now.Add(-2 * time.Hour), CorrelationID: "c-1"},
 		{ID: "d", Actor: "", Action: "auth.sign_in", Target: "forge", Decision: "denied", Status: "no_rule", StartedAt: now.Add(-48 * time.Hour)},
+		{ID: "e", Actor: "u1", Action: "storage.diagnose", Target: "s3", Decision: "allowed", Status: "failed", StartedAt: now.Add(-72 * time.Hour)},
 	}
 	for i := range entries {
 		if err := store.AppendAudit(ctx, &entries[i]); err != nil {
@@ -58,19 +60,32 @@ func TestQueryAudit(t *testing.T) {
 		query model.AuditQuery
 		want  []string
 	}{
-		{"all, latest first", model.AuditQuery{}, []string{"a", "c", "b", "d"}},
+		{"all, latest first", model.AuditQuery{}, []string{"a", "c", "b", "d", "e"}},
 		{"denied", model.AuditQuery{Category: model.AuditDenied}, []string{"b", "d"}},
-		{"failed", model.AuditQuery{Category: model.AuditFailed}, []string{"c"}},
-		{"admin", model.AuditQuery{Category: model.AuditAdmin}, []string{"a"}},
+		{"failed, a failed change of configuration included", model.AuditQuery{Category: model.AuditFailed}, []string{"c", "e"}},
+		{"admin, without its failures", model.AuditQuery{Category: model.AuditAdmin}, []string{"a"}},
 		{"since a day", model.AuditQuery{Since: now.Add(-24 * time.Hour)}, []string{"a", "c", "b"}},
 		{"action", model.AuditQuery{Action: "tool.shell"}, []string{"c"}},
 		{"text in the target, wildcards literal", model.AuditQuery{Text: "100%_"}, []string{"c"}},
 		{"text matches no wildcard", model.AuditQuery{Text: "1%x"}, nil},
 		{"text in the correlation", model.AuditQuery{Text: "C-1"}, []string{"c", "b"}},
-		{"actors named by the caller", model.AuditQuery{Text: "Bob", Actors: []string{"u1"}}, []string{"a"}},
+		{"actors named by the caller", model.AuditQuery{Text: "Bob", Actors: []string{"u1"}}, []string{"a", "e"}},
 		{"correlation", model.AuditQuery{CorrelationID: "c-1"}, []string{"c", "b"}},
 		{"page", model.AuditQuery{Limit: 2}, []string{"a", "c"}},
 		{"next page", model.AuditQuery{Limit: 2, Before: &entries[2]}, []string{"b", "d"}},
+		{"cursor with another filter", model.AuditQuery{Category: model.AuditDenied, Before: &entries[1]}, []string{"d"}},
+	}
+
+	// Each entry falls in the group its Category says.
+	for _, e := range entries {
+		if e.Category() == "" {
+			continue
+		}
+
+		found := ids(model.AuditQuery{Category: e.Category()})
+		if !slices.Contains(found, e.ID) {
+			t.Errorf("%s is %s but its group lacks it: %v", e.ID, e.Category(), found)
+		}
 	}
 
 	for _, c := range cases {
@@ -91,7 +106,7 @@ func TestQueryAudit(t *testing.T) {
 	}
 
 	actions, err := store.AuditActions(ctx)
-	if err != nil || len(actions) != 4 || actions[0] != "auth.sign_in" {
+	if err != nil || len(actions) != 5 || actions[0] != "auth.sign_in" {
 		t.Errorf("actions: %v, %+v", actions, err)
 	}
 }

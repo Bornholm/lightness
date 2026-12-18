@@ -196,3 +196,32 @@ func TestDiscovered_OutlivesThePage(t *testing.T) {
 		t.Fatalf("got %v, %v", models, err)
 	}
 }
+
+// fixedToken gives the same access token to everybody.
+type fixedToken struct {
+	port.UserTokens
+	token string
+}
+
+func (t fixedToken) AccessToken(context.Context, string, *model.LLMProvider) (string, error) {
+	return t.token, nil
+}
+
+// A probe refused with a user token asks to link the account again, as a
+// listing does, and keeps the same answer for the page.
+func TestProbe_RefusedUserToken(t *testing.T) {
+	refuse := func() ([]model.DiscoveredModel, error) { return nil, errors.WithStack(port.ErrDiscoveryRefused) }
+	llm := &LLM{Tokens: fixedToken{token: "token"}, Discovery: &scriptedDiscovery{steps: []func() ([]model.DiscoveredModel, error){refuse}}}
+	principal := &Principal{User: &model.User{ID: "u1"}}
+	provider := &model.LLMProvider{ID: "p1", Kind: "openai", AuthMode: model.AuthUserToken, Enabled: true, DiscoverModels: true}
+
+	var reauth *ReauthRequiredError
+
+	if _, err := llm.Probe(context.Background(), principal, provider); !errors.As(err, &reauth) {
+		t.Fatalf("the probe gave %v", err)
+	}
+
+	if err := llm.Failure(principal, provider); !errors.As(err, &reauth) {
+		t.Fatalf("the cache kept %v", err)
+	}
+}

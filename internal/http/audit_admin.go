@@ -99,10 +99,15 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	page.Limit = auditPageSize + 1
 
 	if before := r.URL.Query().Get("before"); before != "" {
-		if cursor, err := s.Audit.GetAudit(ctx, before); err == nil {
-			page.Before = cursor
-			data.Paged = true
+		cursor, err := s.Audit.GetAudit(ctx, before)
+		if err != nil {
+			http.NotFound(w, r)
+
+			return
 		}
+
+		page.Before = cursor
+		data.Paged = true
 	}
 
 	data.Entries, err = s.Audit.QueryAudit(ctx, page)
@@ -119,7 +124,10 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 
 	// The entry opened beside the list, with those of the same operation.
 	if id := r.URL.Query().Get("entry"); id != "" {
-		if entry, err := s.Audit.GetAudit(ctx, id); err == nil {
+		entry, err := s.Audit.GetAudit(ctx, id)
+		if err != nil {
+			data.Missing = true
+		} else {
 			data.Selected = entry
 
 			if entry.CorrelationID != "" {
@@ -157,8 +165,8 @@ func (s *Server) auditCSV(w http.ResponseWriter, r *http.Request, query model.Au
 
 	for _, e := range entries {
 		_ = out.Write([]string{
-			e.StartedAt.UTC().Format(time.RFC3339), e.Actor, emails[e.Actor], e.Action, csvSafe(e.Target), e.Decision, e.Status,
-			strconv.FormatInt(e.DurationMs, 10), e.WorkspaceID, e.CorrelationID,
+			e.StartedAt.UTC().Format(time.RFC3339), csvSafe(e.Actor), csvSafe(emails[e.Actor]), csvSafe(e.Action), csvSafe(e.Target),
+			csvSafe(e.Decision), csvSafe(e.Status), strconv.FormatInt(e.DurationMs, 10), csvSafe(e.WorkspaceID), csvSafe(e.CorrelationID),
 		})
 	}
 

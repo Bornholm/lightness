@@ -78,9 +78,14 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		var failure error
+		if s.LLM != nil {
+			failure = s.LLM.Failure(principal, p)
+		}
+
 		var reauth *service.ReauthRequiredError
 
-		switch err := s.LLM.Failure(principal, p); {
+		switch err := failure; {
 		case !p.Enabled:
 			row.Status = "off"
 		case err != nil && !errors.As(err, &reauth):
