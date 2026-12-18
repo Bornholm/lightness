@@ -937,3 +937,89 @@ func TestPush_ChangedDuringTheWrite(t *testing.T) {
 		t.Errorf("unexpected changes %+v", result.Changes)
 	}
 }
+
+// bucket adds to a connector an object a directory of the disk could not
+// be: a file p next to files under p/, as S3 allows.
+type bucket struct {
+	port.Connector
+
+	key, content string
+}
+
+func (b bucket) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, error) {
+	objects, err := b.Connector.Scan(ctx, prefix)
+	if err != nil || !strings.HasPrefix(b.key, prefix) {
+		return objects, err
+	}
+
+	return append(objects, port.ObjectInfo{Key: b.key, Size: int64(len(b.content)), Tag: "seau"}), nil
+}
+
+func (b bucket) Read(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == b.key {
+		return io.NopCloser(strings.NewReader(b.content)), nil
+	}
+
+	return b.Connector.Read(ctx, key)
+}
+
+// A file of the folder next to files under it, as in a bucket: both stay
+// out, named, and the rest comes through.
+func TestSync_FileAndDirectoryInTheFolder(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.handWrite(workspace, "doc/a.md", "a")
+	f.handWrite(workspace, "b.md", "b")
+
+	f.faulty.Connector = bucket{Connector: f.faulty.Connector, key: workspace.FileKey("doc"), content: "un fichier"}
+
+	result := f.syncOnly(f.alice, workspace.ID, false)
+
+	if len(result.Changes) != 1 || result.Changes[0].Path != "b.md" {
+		t.Errorf("unexpected changes %+v", result.Changes)
+	}
+
+	kinds := map[string]bool{}
+	for _, skipped := range result.Skipped {
+		if skipped.Reason == "kind" {
+			kinds[skipped.Path] = true
+		}
+	}
+	if !kinds["doc"] || !kinds["doc/a.md"] {
+		t.Errorf("unexpected skipped %+v", result.Skipped)
+	}
+}
+
+// A change handed again whose copy path now holds something newer in the
+// workspace lands on another copy: the newer one stays.
+func TestSync_HandedCopyPathTakenSince(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "base", model.OriginHuman)})
+
+	// Changed on both sides: handed to a copy, never applied.
+	f.handWrite(workspace, "a.md", "dossier")
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, "a.md", "lightness", model.OriginHuman)})
+	first := f.syncOnly(f.alice, workspace.ID, false)
+	if len(first.Changes) != 1 || first.Changes[0].ConflictOf != "a.md" {
+		t.Fatalf("unexpected changes %+v", first.Changes)
+	}
+	copyPath := first.Changes[0].Path
+
+	// Someone writes that very path in lightness meanwhile.
+	f.publish(f.alice, workspace.ID, []model.Upsert{f.upload(f.alice, workspace.ID, copyPath, "à moi", model.OriginHuman)})
+
+	result := f.sync(f.alice, workspace.ID, false)
+	if len(result.Changes) != 1 || result.Changes[0].Path == copyPath || result.Changes[0].ConflictOf != "a.md" {
+		t.Fatalf("unexpected changes %+v", result.Changes)
+	}
+
+	files := f.files(f.alice, workspace.ID)
+	if files[copyPath].SHA256 != digest("à moi") || files[result.Changes[0].Path].SHA256 != digest("dossier") {
+		t.Errorf("unexpected files %+v", files)
+	}
+}

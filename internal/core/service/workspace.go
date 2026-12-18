@@ -893,8 +893,9 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 // choice and the insertion go together, alone on the instance: two
 // workspaces never nest by a race. The upload of its files is left out.
 func (w *Workspaces) insertWithFolder(ctx context.Context, workspace *model.Workspace, subFolder, name string) error {
-	w.folders.creating.Lock()
-	defer w.folders.creating.Unlock()
+	creating := w.folders.creating(workspace.StorageID)
+	creating.Lock()
+	defer creating.Unlock()
 
 	// The short identifier makes a collision rare; one more draw settles
 	// the one that happens.
@@ -976,16 +977,19 @@ func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) er
 		}
 	}()
 
-	// A folder deleted but still there is not free: a creation waits until
-	// it is gone, or until its cleanup failed, which FolderOverlaps counts.
-	if workspace.Folder != nil {
-		w.folders.creating.Lock()
-		defer w.folders.creating.Unlock()
-	}
-
 	lock := w.folders.lock(workspace.ID)
 	lock.Lock()
 	defer lock.Unlock()
+
+	// A folder deleted but still there is not free: a creation on its
+	// location waits until it is gone, or until its cleanup failed, which
+	// FolderOverlaps counts. Taken after the lock of the workspace, it
+	// never waits for a write to the folder.
+	if workspace.Folder != nil {
+		creating := w.folders.creating(workspace.StorageID)
+		creating.Lock()
+		defer creating.Unlock()
+	}
 
 	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err == nil {

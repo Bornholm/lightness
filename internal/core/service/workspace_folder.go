@@ -42,10 +42,13 @@ type folderRunner struct {
 	// slots bounds the writes under way at once, all workspaces together:
 	// a start resumes every folder.
 	slots chan struct{}
-	// creating serialises the choice of a new folder with its insertion,
-	// and with the removal of the folder of a deleted workspace:
-	// two workspaces never nest by a race.
-	creating sync.Mutex
+}
+
+// creating serialises, on one location, the choice of a new folder with its
+// insertion, and with the removal of the folder of a deleted workspace: two
+// workspaces never nest by a race. The other locations go on.
+func (r *folderRunner) creating(storageID string) *sync.Mutex {
+	return r.lock("storage:" + storageID)
 }
 
 func (r *folderRunner) lock(workspaceID string) *sync.Mutex {
@@ -670,8 +673,14 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 	var updates []model.WorkspaceSyncEntry
 
 	paths := make([]string, 0, len(remote))
+	remoteDirs := map[string]bool{}
+
 	for p := range remote {
 		paths = append(paths, p)
+
+		for _, ancestor := range model.FolderAncestors(p) {
+			remoteDirs[ancestor] = true
+		}
 	}
 	sort.Strings(paths)
 
@@ -689,17 +698,29 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			continue
 		}
 
-		if kindClash(manifest, p) {
+		// A path is a file or a directory, on both sides: a bucket that
+		// holds an object p next to objects under p/ gives neither.
+		if kindClash(manifest, p) || remoteDirs[p] || hasFileAncestor(remote, p) {
 			result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "kind"})
 
 			continue
 		}
 
 		// rehand hands again a change handed already and not published
-		// yet, apart when lightness changed the path since. It tells
-		// whether the entry changed, and false for ok when no name is free.
+		// yet, apart when lightness changed the path since, or put
+		// something else where its copy was going. It tells whether the
+		// entry changed, and false for ok when no name is free.
 		rehand := func(entry *model.WorkspaceSyncEntry) (changed, ok bool) {
-			if file, held := manifest[p]; entry.Landed == "" && held && !file.Dir && file.SHA256 != entry.SHA256 {
+			file, held := manifest[landing(*entry)]
+
+			// The caller saw the change had not landed: a copy path held
+			// in the workspace holds something newer.
+			occupied := held && entry.Landed != ""
+			if entry.Landed == "" {
+				occupied = held && !file.Dir && file.SHA256 != entry.SHA256
+			}
+
+			if occupied {
 				copyPath, found := conflictPath(p, location.Name, free)
 				if !found {
 					result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
@@ -974,6 +995,17 @@ func kindClash(manifest model.Manifest, p string) bool {
 	prefix := p + "/"
 	for other := range manifest {
 		if strings.HasPrefix(other, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// hasFileAncestor tells whether a directory above p is a file of the folder.
+func hasFileAncestor(remote map[string]port.ObjectInfo, p string) bool {
+	for _, ancestor := range model.FolderAncestors(p) {
+		if _, ok := remote[ancestor]; ok {
 			return true
 		}
 	}

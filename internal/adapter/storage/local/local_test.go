@@ -114,3 +114,30 @@ func TestScanOfAFileNamedLikeThePrefix(t *testing.T) {
 		t.Errorf("unexpected objects %+v, %v", objects, err)
 	}
 }
+
+// A commit onto an empty directory fails: the directory stays, even empty.
+func TestCommitOntoAnEmptyDirectory(t *testing.T) {
+	root := t.TempDir()
+
+	connector, err := local.New(root)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "notes", "doc"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if err := connector.WriteProvisional(ctx, "staging/x", strings.NewReader("un fichier")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := connector.Commit(ctx, "staging/x", "notes/doc"); err == nil {
+		t.Errorf("the commit replaced a directory")
+	}
+
+	if info, err := os.Stat(filepath.Join(root, "notes", "doc")); err != nil || !info.IsDir() {
+		t.Errorf("the directory is gone: %v", err)
+	}
+}
