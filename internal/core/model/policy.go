@@ -30,8 +30,6 @@ const (
 	ResourceTemplate        ResourceKind = "template"
 	// ResourceCollection is a collection of files the extensions read.
 	ResourceCollection ResourceKind = "collection"
-	// ResourceKnowledge is a knowledge base the agent searches.
-	ResourceKnowledge ResourceKind = "knowledge"
 )
 
 // CoreTools are the tools of the kernel, present on every instance.
@@ -41,7 +39,7 @@ var CoreTools = []string{"shell_exec", "read_file", "write_file", "list_dir", "l
 func ValidResourceKind(kind ResourceKind) bool {
 	switch kind {
 	case ResourceModel, ResourceStorage, ResourceTool, ResourceShellCommand, ResourceExtension,
-		ResourceServerToolAgent, ResourceServerToolShell, ResourceTemplate, ResourceCollection, ResourceKnowledge:
+		ResourceServerToolAgent, ResourceServerToolShell, ResourceTemplate, ResourceCollection:
 		return true
 	default:
 		return false
@@ -58,10 +56,6 @@ const Wildcard = "*"
 // do not get them silently.
 const PersonalStorages = "@personal"
 
-// PersonalKnowledge is the reserved identifier, in the knowledge family, of
-// the right to keep one's own knowledge bases. A wildcard does not grant it.
-const PersonalKnowledge = "@personal"
-
 // WasmCommand is the reserved identifier, in the shell commands family, of
 // the right to run a WebAssembly module held as a file of the workspace. A
 // wildcard does not grant it: it runs code nobody reviewed, so a role gets
@@ -76,8 +70,6 @@ func Reserved(kind ResourceKind, id string) bool {
 		return id == PersonalStorages
 	case ResourceShellCommand:
 		return id == WasmCommand
-	case ResourceKnowledge:
-		return id == PersonalKnowledge
 	default:
 		return false
 	}
@@ -175,7 +167,6 @@ type PolicyDocument struct {
 	ServerToolsShell ListRule `json:"server_tools_shell"`
 	Templates        ListRule `json:"templates"`
 	Collections      ListRule `json:"collections"`
-	Knowledge        ListRule `json:"knowledge"`
 	Limits           Limits   `json:"limits"`
 }
 
@@ -200,8 +191,6 @@ func (d PolicyDocument) Rule(kind ResourceKind) ListRule {
 		return d.Templates
 	case ResourceCollection:
 		return d.Collections
-	case ResourceKnowledge:
-		return d.Knowledge
 	default:
 		return ListRule{}
 	}

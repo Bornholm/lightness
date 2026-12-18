@@ -8,13 +8,12 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/testkit"
 )
 
 // A folder is exported alone, as the root of its archive.
 func TestExport_Folder(t *testing.T) {
-	a := newKnowledgeApp(t, model.ListRule{Allow: []string{model.PersonalKnowledge}})
+	a := newPersonalApp(t)
 	alice := a.Login(testkit.Verified("alice@exemple.fr"))
 
 	ws := createWorkspace(t, alice, a.shared.ID, "Export")

@@ -29,7 +29,6 @@ type Config struct {
 	UserStorage UserStorage `envPrefix:"USER_STORAGE_"`
 	MCP         MCP         `envPrefix:"MCP_"`
 	Render      Render      `envPrefix:"RENDER_"`
-	Knowledge   Knowledge   `envPrefix:"KNOWLEDGE_"`
 
 	// DefaultExtensions installs and approves the Web extensions the
 	// binary ships with (PDF viewer, HTML preview, memory) at start.
@@ -106,18 +105,6 @@ type Render struct {
 	Timeout time.Duration `env:"TIMEOUT" envDefault:"60s"`
 }
 
-// Knowledge configures the knowledge bases.
-type Knowledge struct {
-	// Dir holds the index of the knowledge bases. It is derived data, which
-	// `lightness knowledge rebuild` recreates. Empty, the knowledge bases
-	// are unavailable.
-	Dir string `env:"DIR" envDefault:"data/knowledge"`
-	// Workers is the number of documents indexed at the same time.
-	Workers int `env:"WORKERS" envDefault:"1"`
-	// TaskTimeout bounds the indexing of one document.
-	TaskTimeout time.Duration `env:"TASK_TIMEOUT" envDefault:"10m"`
-}
-
 // IdentityProvider configures one way of signing in.
 type IdentityProvider struct {
 	Name string `env:"-"`
@@ -191,14 +178,6 @@ func (c *Config) Validate() error {
 		default:
 			return errors.Errorf("identity provider %q has an unknown type %q", idp.Name, idp.Type)
 		}
-	}
-
-	if c.Knowledge.Workers < 1 {
-		return errors.Errorf("%sKNOWLEDGE_WORKERS must be at least 1, got %d", Prefix, c.Knowledge.Workers)
-	}
-
-	if c.Knowledge.TaskTimeout <= 0 {
-		return errors.Errorf("%sKNOWLEDGE_TASK_TIMEOUT must be positive, got %s", Prefix, c.Knowledge.TaskTimeout)
 	}
 
 	for i, email := range c.BootstrapAdmins {

@@ -130,19 +130,8 @@ type WorkspaceData struct {
 	Workspace   model.Workspace
 	StorageName string
 	Files       []FileRow
-	// Knowledge lists the bases the workspace may attach, nil when the
-	// instance has none to offer.
-	Knowledge []KnowledgeChoice
-	// KnowledgeLost counts the attached bases the policy no longer opens.
-	KnowledgeLost int
 	FlashKind     string
 	Flash         string
-}
-
-// KnowledgeChoice is a base the agent of a workspace may search.
-type KnowledgeChoice struct {
-	Base     model.KnowledgeBase
-	Attached bool
 }
 
 // WorkspaceApp is the page of the workspace application. The script reads
@@ -219,29 +208,6 @@ templ Workspace(d WorkspaceData) {
 				</table>
 			</div>
 		</section>
-		if len(d.Knowledge) > 0 || d.KnowledgeLost > 0 {
-			<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/knowledge") } class="card stack">
-				@csrf(d.Page)
-				<h2>Bases de connaissances</h2>
-				<p class="muted">L'agent du workspace cherche dans les bases cochées, avec les outils knowledge_search et knowledge_read.</p>
-				if d.KnowledgeLost > 0 {
-					<div class="notice warn" role="status">{ strconv.Itoa(d.KnowledgeLost) } base(s) rattachée(s) ne vous sont plus ouvertes : l'agent n'y cherche plus.</div>
-				}
-				<fieldset>
-					<legend>Bases consultées par l'agent</legend>
-					for _, choice := range d.Knowledge {
-						<label class="inline">
-							<input type="checkbox" name="base" value={ choice.Base.ID } checked?={ choice.Attached }/>
-							{ choice.Base.Name }
-							if choice.Base.Personal() {
-								<span class="muted">(personnelle)</span>
-							}
-						</label>
-					}
-				</fieldset>
-				<div><button class="btn">Enregistrer les bases</button></div>
-			</form>
-		}
 		<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/rename") } class="card">
 			@csrf(d.Page)
 			<h2>Renommer</h2>

@@ -97,7 +97,8 @@ func SubFolder(input string) (string, error) {
 	}
 
 	// The namespaces lightness keeps for itself on a location: the
-	// workspaces without a folder, the knowledge bases, the diagnostic.
+	// workspaces without a folder, the diagnostic, and kb, where the
+	// knowledge bases of the versions before 0.20 left their files.
 	switch slugs[0] {
 	case "ws", "kb", "diagnostic":
 		return "", errors.WithStack(ErrInvalidFolder)

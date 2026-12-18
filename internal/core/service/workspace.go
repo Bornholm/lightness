@@ -86,10 +86,7 @@ type Workspaces struct {
 	// OnDelete removes what else belongs to a workspace, its conversation
 	// first of all, once the workspace is hidden.
 	OnDelete func(ctx context.Context, workspaceID string) error
-	// OnPublish learns of every published revision, once it is the
-	// current one. It must not block: the batch waits for it.
-	OnPublish func(ctx context.Context, workspaceID string)
-	Now       func() time.Time
+	Now      func() time.Time
 
 	folders folderRunner
 }
@@ -564,10 +561,6 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 
 	if workspace.LeaseHolder != "" {
 		_ = w.Store.TouchLease(ctx, workspace.ID, workspace.LeaseHolder, w.now())
-	}
-
-	if w.OnPublish != nil {
-		w.OnPublish(context.WithoutCancel(ctx), workspace.ID)
 	}
 
 	if workspace.FolderName() != "" {

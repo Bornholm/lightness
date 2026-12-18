@@ -34,9 +34,6 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_RENDER_URL` | empty | Address of a Gotenberg service. Extensions with the `render` capability then take screenshots of published pages and print them to PDF. See [Rendering pages](#rendering-pages). |
 | `LIGHTNESS_RENDER_CALLBACK_URL` | `LIGHTNESS_HTTP_BASE_URL` | Address where Gotenberg reaches lightness, on the network they share. |
 | `LIGHTNESS_RENDER_TIMEOUT` | `60s` | Longest a rendering may take. |
-| `LIGHTNESS_KNOWLEDGE_DIR` | `data/knowledge`, `/data/knowledge` in the image | Index of the knowledge bases. It is derived data: `lightness knowledge rebuild` recreates it from the sources. PDF files need `pdftotext` (poppler), which the image ships. |
-| `LIGHTNESS_KNOWLEDGE_WORKERS` | `1` | Documents indexed at the same time. |
-| `LIGHTNESS_KNOWLEDGE_TASK_TIMEOUT` | `10m` | Longest the indexing of one document may take. |
 | `LIGHTNESS_PLUGINS_INSECURE_DEV` | `false` | Starts plugins even when isolation cannot apply. For development only. |
 | `LIGHTNESS_IDPS` | empty | Comma-separated names of the identity providers. |
 | `LIGHTNESS_IDP_<NAME>_TYPE` | `oidc` | `oidc` or `github`. |
@@ -673,3 +670,17 @@ WantedBy=multi-user.target
 An archive restores only into an instance with the same schema version. Keep the old binary as long as you might need to restore an archive from before the upgrade.
 
 The maintenance commands also migrate the database they open. So run `backup` and `verify` with the binary that serves the instance, not with a newer version.
+
+### Knowledge bases, removed in 0.20
+
+Version 0.20 removes the knowledge bases. For an agent that searches documents, declare a remote MCP server that indexes them, such as amoxtli-mcp, and let the roles call its search tool in the server tools families of their policies (see [mcp.md](mcp.md)).
+
+The upgrade deletes nothing. These leftovers stay until you remove them:
+
+- the tables `knowledge_bases`, `knowledge_sources`, `knowledge_documents` and `knowledge_tasks`, and the column `knowledge_bases` of `workspaces`;
+- the files deposited in the administered bases, under `kb/` on their storage location, and those of the personal bases, on the location of their owner;
+- the index, in the directory `LIGHTNESS_KNOWLEDGE_DIR` pointed to, `/data/knowledge` in the image. The variable has no effect any more.
+
+Take the files you want to keep out of `kb/` before deleting it. Lightness never writes there again, and a workspace folder still cannot be named `kb`.
+
+The backup schema version goes from 7 to 8: an archive from 0.19 restores only with a 0.19 binary.

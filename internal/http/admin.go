@@ -492,11 +492,6 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Known: s.knownCollections,
 		},
 		{
-			Key: "knowledge", Label: "Bases de connaissances", Hint: "Bases où l'agent peut chercher. « Tout » ne couvre pas les bases personnelles.",
-			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Knowledge },
-			Known: s.knownKnowledge,
-		},
-		{
 			Key: "tools", Label: "Outils du noyau", Hint: "shell_exec, read_file, write_file, list_dir, load_skill. Les outils d'une extension suivent la famille « Extensions ».",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Tools },
 		},

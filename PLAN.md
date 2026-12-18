@@ -551,6 +551,8 @@ L'agent prend des captures d'écran d'une page HTML ou d'une page de PDF du work
 
 ### Phase 11 : bases de connaissances
 
+Retirée en phase 13. Cette section décrit ce que lightness 0.19 livrait.
+
 Un administrateur ou un utilisateur crée des bases de connaissances, à partir de fichiers qu'il dépose ou d'un workspace. L'agent y cherche des passages et lit les sections utiles. Le moteur est amoxtli, la bibliothèque d'amx, embarquée dans le serveur.
 
 #### Choix
@@ -692,7 +694,25 @@ Confirmées le 17 décembre 2026.
 - La sauvegarde ne garde pas l'état connu des dossiers. Restauré sans les fichiers lisibles, il ferait prendre chaque fichier pour effacé. Sans lui, l'écriture du démarrage remet les fichiers manquants, et un fichier présent des deux côtés est comparé, jamais retiré.
 - Le module du shell reconnaît l'acteur `sync`. Comme l'utilisateur, il n'a pas à lire un fichier pour le changer, et l'agent doit relire un fichier revenu de l'emplacement.
 
-## 5. Couverture des critères d'acceptation
+### Phase 13 : retrait des bases de connaissances
+
+Les bases de connaissances quittent lightness. Une recherche documentaire passe désormais par un serveur MCP distant, comme amoxtli-mcp, déclaré dans `/admin/mcp`. Ce serveur indexe et cherche sur son propre hôte, avec son propre index vectoriel et son propre classement. Lightness n'a plus à embarquer amoxtli, ni à indexer dans le processus qui sert les pages.
+
+#### Choix
+
+- Le code des bases part en entier : moteur, service, outils `knowledge_search` et `knowledge_read`, pages `/knowledge` et `/admin/knowledge`, réglage des bases dans les paramètres d'un workspace, famille `knowledge` des politiques, commande `lightness knowledge rebuild`, variables `LIGHTNESS_KNOWLEDGE_*`. La dépendance à amoxtli et `poppler-utils` dans l'image et la CI partent avec lui.
+- Le retrait n'efface aucune donnée. Les tables `knowledge_*`, la colonne `knowledge_bases` des workspaces, les fichiers déposés sous `kb/` et le dossier de l'index restent en place. `docs/operations.md` dit comment les retirer. GORM ne supprime ni table ni colonne, et une migration qui effacerait des documents déposés ne se rattrape pas.
+- Le préfixe `kb` reste interdit comme sous-dossier d'un workspace, pour ne pas mêler un dossier synchronisé aux fichiers restés là.
+- La sauvegarde ne porte plus de dossier `knowledge/`. La version de schéma des sauvegardes passe à 8, car les politiques et les workspaces perdent un champ et quatre tables sortent de l'archive. Une archive de la 0.19 se restaure avec un binaire 0.19.
+- Une politique enregistrée avec une famille `knowledge` se lit toujours : le champ inconnu est ignoré, et disparaît à la prochaine publication.
+
+#### Étapes
+
+1. Retrait du code, des tests, de la page, de la commande et de la configuration.
+2. Version de schéma des sauvegardes 8, image et CI sans `poppler-utils`, `go mod tidy`.
+3. Documentation : `docs/knowledge.md` retiré, note de mise à jour dans `docs/operations.md`.
+
+
 
 | Critère | Phase | Test |
 |---|---|---|
@@ -749,6 +769,3 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |
 | Évolution de la spécification MCP | Usage limité à `tools/list` et `tools/call`, sans session, par le SDK officiel |
 | Emplacement personnel utilisé pour atteindre le réseau interne | Garde sur l'adresse réellement connectée, à chaque connexion, HTTPS seul, redirections hors origine refusées, liste d'hôtes tenue par l'opérateur |
-| Document d'une base qui détourne l'agent | Extraits balisés comme données avec leur origine, lecture bornée en taille, bases choisies par le workspace dans les limites de la politique |
-| Indexation qui sature l'hôte | Une tâche à la fois par défaut, durée maximale, plein texte seul tant que les vecteurs ne sont pas mesurés |
-| Pilote SQLite divergent entre amoxtli et Lightness | Constaté sur amoxtli v0.20.0 : l'index vectoriel ne compile pas avec `ncruces/go-sqlite3` v0.39.0. La V1 n'importe pas `index/sqlitevec` |

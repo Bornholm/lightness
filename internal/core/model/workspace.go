@@ -91,9 +91,6 @@ type Workspace struct {
 	TemplateVersion int
 	// Restriction narrows the role's rights, as the template asked.
 	Restriction map[ResourceKind][]string `gorm:"serializer:json"`
-	// KnowledgeBases are the bases the agent of the workspace searches,
-	// within what the policy allows at each call.
-	KnowledgeBases []string `gorm:"serializer:json"`
 	// UsedBytes is the size of the published revision.
 	UsedBytes int64
 

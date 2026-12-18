@@ -13,7 +13,6 @@ import (
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/adapter/gotenberg"
 	"github.com/bornholm/lightness/internal/adapter/identity"
-	"github.com/bornholm/lightness/internal/adapter/knowledge"
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
 	"github.com/bornholm/lightness/internal/adapter/netguard"
 	"github.com/bornholm/lightness/internal/adapter/oauthflow"
@@ -42,10 +41,6 @@ type App struct {
 	Server *httpserver.Server
 	// Plugins is nil when no plugin directory is configured.
 	Plugins *supervisor.Supervisor
-	// Knowledge is nil when the knowledge bases are unavailable.
-	Knowledge *knowledge.Engine
-
-	stopKnowledge func()
 	// waitFolders waits for the writes to the folders under way.
 	waitFolders func()
 }
@@ -56,10 +51,6 @@ const foldersGrace = 30 * time.Second
 
 // Close releases what the application holds.
 func (a *App) Close() error {
-	if a.stopKnowledge != nil {
-		a.stopKnowledge()
-	}
-
 	if a.waitFolders != nil {
 		done := make(chan struct{})
 		go func() {
@@ -73,35 +64,11 @@ func (a *App) Close() error {
 		}
 	}
 
-	if a.Knowledge != nil {
-		_ = a.Knowledge.Close()
-	}
-
 	if a.Plugins != nil {
 		_ = a.Plugins.Close()
 	}
 
 	return errors.WithStack(a.Store.Close())
-}
-
-// Knowledge opens the index of the knowledge bases. An index that does not
-// open leaves the bases unavailable without keeping the instance down.
-func Knowledge(ctx context.Context, conf config.Knowledge) *knowledge.Engine {
-	if conf.Dir == "" {
-		slog.InfoContext(ctx, "knowledge bases are disabled: LIGHTNESS_KNOWLEDGE_DIR is empty")
-
-		return nil
-	}
-
-	engine, err := knowledge.Open(ctx, knowledge.Config{Dir: conf.Dir})
-	if err != nil {
-		slog.ErrorContext(ctx, "the index of the knowledge bases does not open: they are unavailable",
-			slog.String("dir", conf.Dir), slog.Any("error", err))
-
-		return nil
-	}
-
-	return engine
 }
 
 // Plugins starts the supervisor of the server plugins. A plugin that cannot
@@ -230,27 +197,6 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 	// that met an unreachable location, catches up.
 	if err := opts.Workspaces.ResumeFolders(ctx); err != nil {
 		slog.ErrorContext(ctx, "the folders of the workspaces were not caught up", slog.Any("error", err))
-	}
-
-	if engine := Knowledge(ctx, conf.Knowledge); engine != nil {
-		app.Knowledge = engine
-		opts.Knowledge.Engine = engine
-
-		workers, cancel := context.WithCancel(ctx)
-		done := make(chan struct{})
-
-		go func() {
-			defer close(done)
-
-			if err := opts.Knowledge.Run(workers); err != nil {
-				slog.ErrorContext(ctx, "the indexing of the knowledge bases stopped", slog.Any("error", err))
-			}
-		}()
-
-		app.stopKnowledge = func() {
-			cancel()
-			<-done
-		}
 	}
 
 	server, err := httpserver.New(opts)
@@ -433,22 +379,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		}
 	}
 
-	// The engine joins in New: tests build their options without one.
-	knowledgeBases := &service.Knowledge{
-		Store: store, Locations: store, Connectors: storages,
-		Workspaces: workspaces, Principals: access.PrincipalFor, Audit: store,
-		Workers: conf.Knowledge.Workers, TaskTimeout: conf.Knowledge.TaskTimeout,
-	}
-
-	// A base that follows a workspace reads it again after a publication.
-	workspaces.OnPublish = knowledgeBases.WorkspacePublished
-
-	// The agent searches the bases its workspace attaches.
-	conversations.ServerTools = append(conversations.ServerTools,
-		service.KnowledgeSearchTool{Knowledge: knowledgeBases}, service.KnowledgeReadTool{Knowledge: knowledgeBases})
-
 	return httpserver.Options{
-		Knowledge:         knowledgeBases,
 		Conversations:     conversations,
 		MCP:               mcp,
 		Extensions:        extensions,

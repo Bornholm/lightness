@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bornholm/lightness/internal/adapter/knowledge"
 	"github.com/bornholm/lightness/internal/backup"
 	"github.com/bornholm/lightness/internal/config"
 	"github.com/bornholm/lightness/internal/core/model"
@@ -43,8 +42,6 @@ Commandes :
   restore -i FICHIER [-force]
                              restaure une archive dans une base vide
   verify [-deep]             vérifie que les objets des révisions courantes sont présents
-  knowledge rebuild          vide l'index des bases de connaissances et remet chaque
-                             document en file d'indexation, après une restauration
   definitions check          vérifie le dossier des définitions, sans rien changer
   definitions sync           applique le dossier des définitions à la base
   definitions export -o DOSSIER
@@ -118,21 +115,6 @@ func run(args []string) error {
 			fs.BoolVar(&deep, "deep", false, "relit chaque objet et contrôle son empreinte SHA-256")
 		}, func(ctx context.Context, conf *config.Config) error {
 			return runVerify(ctx, conf, deep)
-		})
-	case "knowledge":
-		action := ""
-		if len(args) > 0 {
-			action, args = args[0], args[1:]
-		}
-
-		return withConfig(args, "knowledge "+action, nil, func(ctx context.Context, conf *config.Config) error {
-			if action != "rebuild" {
-				fmt.Fprintln(os.Stderr, "Utilisation : lightness knowledge rebuild")
-
-				return errUsage
-			}
-
-			return runKnowledgeRebuild(ctx, conf)
 		})
 	case "definitions":
 		action := ""
@@ -309,53 +291,11 @@ func printSkipped(w io.Writer, skipped []backup.Skipped) {
 		return
 	}
 
-	fmt.Fprintf(w, "%d workspaces ou bases de connaissances sur un emplacement personnel : leurs fichiers restent chez leur propriétaire et ne sont pas dans l'archive.\n", len(skipped))
+	fmt.Fprintf(w, "%d workspaces sur un emplacement personnel : leurs fichiers restent chez leur propriétaire et ne sont pas dans l'archive.\n", len(skipped))
 
 	for _, s := range skipped {
-		if s.BaseID != "" {
-			fmt.Fprintf(w, "  base %s (emplacement %s, « %s »)\n", s.BaseID, s.StorageID, s.StorageName)
-
-			continue
-		}
-
 		fmt.Fprintf(w, "  workspace %s (emplacement %s, « %s »)\n", s.WorkspaceID, s.StorageID, s.StorageName)
 	}
-}
-
-// runKnowledgeRebuild empties the index directory and has the workers of
-// the server index every document again. The index follows from the
-// deposited files and the workspaces, which stay untouched.
-func runKnowledgeRebuild(ctx context.Context, conf *config.Config) error {
-	if conf.Knowledge.Dir == "" {
-		return errors.New("LIGHTNESS_KNOWLEDGE_DIR is empty: the knowledge bases are disabled")
-	}
-
-	store, _, err := setup.Maintenance(conf)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	defer func() { _ = store.Close() }()
-
-	if err := knowledge.Reset(conf.Knowledge.Dir); err != nil {
-		return errors.WithStack(err)
-	}
-
-	engine, err := knowledge.Open(ctx, knowledge.Config{Dir: conf.Knowledge.Dir})
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	defer func() { _ = engine.Close() }()
-
-	bases := &service.Knowledge{Store: store, Engine: engine}
-
-	count, err := bases.Rebuild(ctx)
-	if err != nil {
-		return err
-	}
-
-	fmt.Fprintf(os.Stderr, "Index vidé. %d base(s) de connaissances à réindexer : le serveur s'en charge à son démarrage.\n", count)
-
-	return nil
 }
 
 func runRestore(ctx context.Context, conf *config.Config, input string, force bool) error {

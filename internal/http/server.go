@@ -63,9 +63,6 @@ type Options struct {
 	Storages       *storage.Factory
 	// PersonalStorages serves the locations users keep for themselves.
 	PersonalStorages *service.PersonalStorages
-	// Knowledge keeps the knowledge bases. Without an engine, its pages
-	// say the bases are unavailable.
-	Knowledge *service.Knowledge
 
 	Policies port.PolicyStore
 	LLMStore port.LLMStore
@@ -126,7 +123,6 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
 	s.mountPersonalStorages()
-	s.mountKnowledge()
 	s.mountShellModules()
 	s.mountShellTools()
 	s.mountConversation()

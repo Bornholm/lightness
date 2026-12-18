@@ -56,7 +56,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bornholm/lightness/internal/adapter/knowledge"
 	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -490,16 +489,6 @@ func TestServe(t *testing.T) {
 		// one empty page.
 		opts.Renders.Renderer = fakeRenderer{}
 		opts.Renders.CallbackURL = "http://renderer.invalid"
-
-		// The knowledge bases, indexed as on an instance.
-		engine, err := knowledge.Open(t.Context(), knowledge.Config{Dir: t.TempDir()})
-		if err != nil {
-			t.Fatalf("%+v", err)
-		}
-		t.Cleanup(func() { _ = engine.Close() })
-
-		opts.Knowledge.Engine = engine
-		go func() { _ = opts.Knowledge.Run(t.Context()) }()
 	})
 	fake := testkit.NewLLM(t)
 	fake.Respond = respond
@@ -577,7 +566,6 @@ func TestServe(t *testing.T) {
 		// The collections a browser test puts in the definitions directory.
 		Collections: model.ListRule{Allow: []string{model.Wildcard}},
 		Tools:       model.ListRule{Allow: []string{model.Wildcard}},
-		Knowledge:   model.ListRule{Allow: []string{model.Wildcard, model.PersonalKnowledge}},
 		// The wildcard does not cover running WebAssembly modules.
 		ShellCommands: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}},
 		Extensions:    model.ListRule{Allow: extensions},

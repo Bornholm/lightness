@@ -103,10 +103,6 @@ var models = []any{
 	&model.ShellModuleCode{},
 	&model.Definition{},
 	&model.DefinitionSync{},
-	&model.KnowledgeBase{},
-	&model.KnowledgeSource{},
-	&model.KnowledgeDocument{},
-	&model.KnowledgeTask{},
 }
 
 // Close releases the database.

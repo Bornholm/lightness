@@ -129,9 +129,6 @@ type restorer struct {
 	// object entry arrives, once every row is known.
 	expected map[string]map[string]int64
 	restored map[string]map[string]bool
-	// knowledge and deposited do the same for the files of the bases.
-	knowledge map[string]map[string]int64
-	deposited map[string]map[string]bool
 }
 
 func (r *restorer) run(ctx context.Context, tr *tar.Reader) error {
@@ -168,15 +165,6 @@ func (r *restorer) run(ctx context.Context, tr *tar.Reader) error {
 				}
 			}
 			if err := r.restoreObject(ctx, parts[1], parts[2], entry.Size, tr); err != nil {
-				return err
-			}
-		case len(parts) == 3 && parts[0] == knowledgeDir:
-			if r.expected == nil {
-				if err := r.expect(); err != nil {
-					return err
-				}
-			}
-			if err := r.restoreDeposit(ctx, parts[1], parts[2], entry.Size, tr); err != nil {
 				return err
 			}
 		default:
@@ -254,62 +242,6 @@ func (r *restorer) expect() error {
 		r.restored[workspace.ID] = map[string]bool{}
 	}
 
-	r.knowledge = map[string]map[string]int64{}
-	r.deposited = map[string]map[string]bool{}
-
-	for _, base := range r.refs.sortedBases() {
-		digests := map[string]int64{}
-		for _, o := range r.refs.knowledgeObjects(base) {
-			digests[o.sha] = o.size
-		}
-
-		r.knowledge[base.ID] = digests
-		r.deposited[base.ID] = map[string]bool{}
-	}
-
-	return nil
-}
-
-// restoreDeposit writes one deposited file of a knowledge base back, as
-// restoreObject does for a workspace.
-func (r *restorer) restoreDeposit(ctx context.Context, baseID, sha string, size int64, content io.Reader) error {
-	expectedSize, ok := r.knowledge[baseID][sha]
-	if !ok {
-		return errors.Wrapf(ErrInvalidArchive, "knowledge base %s: object %s is not one of its documents", baseID, sha)
-	}
-	if r.deposited[baseID][sha] {
-		return errors.Wrapf(ErrInvalidArchive, "knowledge base %s: object %s appears twice", baseID, sha)
-	}
-	if size != expectedSize {
-		return errors.Wrapf(ErrInvalidArchive, "knowledge base %s: object %s has %d bytes, its document says %d", baseID, sha, size, expectedSize)
-	}
-
-	connector, err := r.conns.base(ctx, r.refs.bases[baseID])
-	if err != nil {
-		return err
-	}
-
-	hash := sha256.New()
-	staging := knowledgeStagingKey(baseID, sha)
-
-	if err := connector.WriteProvisional(ctx, staging, io.TeeReader(content, hash)); err != nil {
-		return errors.Wrapf(err, "knowledge base %s: write object %s", baseID, sha)
-	}
-
-	if hex.EncodeToString(hash.Sum(nil)) != sha {
-		if err := connector.Delete(ctx, staging); err != nil {
-			return errors.Wrapf(err, "knowledge base %s: remove corrupt object %s", baseID, sha)
-		}
-
-		return errors.Wrapf(ErrInvalidArchive, "knowledge base %s: object %s does not match its digest", baseID, sha)
-	}
-
-	if err := connector.Commit(ctx, staging, knowledgeObjectKey(baseID, sha)); err != nil {
-		return errors.Wrapf(err, "knowledge base %s: commit object %s", baseID, sha)
-	}
-
-	r.deposited[baseID][sha] = true
-
 	return nil
 }
 
@@ -382,14 +314,6 @@ func (r *restorer) finish(ctx context.Context) error {
 
 		if err := r.writeManifest(ctx, workspace); err != nil {
 			return errors.Wrapf(err, "workspace %s: write the manifest of revision %d", workspace.ID, workspace.Revision)
-		}
-	}
-
-	for _, base := range r.refs.sortedBases() {
-		for _, o := range r.refs.knowledgeObjects(base) {
-			if !r.deposited[base.ID][o.sha] {
-				return errors.Wrapf(ErrInvalidArchive, "knowledge base %s: file %q (object %s) is missing from the archive", base.ID, o.path, o.sha)
-			}
 		}
 	}
 
