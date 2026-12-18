@@ -1014,13 +1014,16 @@ export class Controller {
         // A directory the folder replaced with this file, emptied by the
         // removals above, gives way; one that still holds something stays,
         // and the write fails.
+        // Only empty directories under it, at any depth: they go with it.
         if (present.has(change.path)) {
           const entries = this.shell.snapshot().entries;
           const isDir = entries.some((entry) => entry.is_dir && toWorkspace(entry.path) === change.path);
-          const holds = entries.some((entry) => (toWorkspace(entry.path) ?? "").startsWith(`${change.path}/`));
-          if (isDir && !holds) await this.shell.run({ op: "remove", path, recursive: false }, "sync");
+          const holds = entries.some((entry) => !entry.is_dir && (toWorkspace(entry.path) ?? "").startsWith(`${change.path}/`));
+          if (isDir && !holds) await this.shell.run({ op: "remove", path, recursive: true }, "sync");
         }
-        await this.shell.run({ op: "write_bytes", path, data: encodeBase64(bytes) }, "sync");
+        // A write that fails is named, as a removal is, and the others go
+        // on: the next synchronisation hands it again.
+        await this.shell.run({ op: "write_bytes", path, data: encodeBase64(bytes) }, "sync").catch(() => failed.push(change.path));
       }
       if (result.changes.length && !(await this.publisher.publish("human"))) return;
       const notice = syncNotice(result, this.workspace.folder ?? "", failed);

@@ -192,8 +192,9 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 
 	// rank orders twins: the name the workspace holds, then the one
 	// written composed.
-	rank := func(p string, o port.ObjectInfo) int {
-		if _, held := manifest[p]; held {
+	rank := func(o port.ObjectInfo) int {
+		// The very name the workspace holds, not only its composed form.
+		if _, held := manifest[raw(o)]; held {
 			return 2
 		}
 		if raw(o) == norm.NFC.String(raw(o)) {
@@ -235,7 +236,7 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		// view.
 		c := norm.NFC.String(p)
 		if q, taken := canonical[c]; taken {
-			if rank(p, object) > rank(q, files[q]) {
+			if rank(object) > rank(files[q]) {
 				refused = append(refused, raw(files[q]))
 				delete(files, q)
 				files[p], canonical[c] = object, p

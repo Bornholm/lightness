@@ -215,3 +215,24 @@ func TestFolderFilesUnicodeTwinOfAHeldName(t *testing.T) {
 		}
 	}
 }
+
+// The workspace holds a name composed: its twin written decomposed, listed
+// first by the location, does not take its place.
+func TestFolderFilesUnicodeTwinOfAHeldComposedName(t *testing.T) {
+	folder := "notes-abc123"
+	workspace := &model.Workspace{ID: "w", Folder: &folder}
+	composed, decomposed := "café.md", "café.md"
+	manifest := model.Manifest{composed: {SHA256: "x"}}
+
+	files, refused, err := folderFiles(context.Background(), scanned{objects: []port.ObjectInfo{
+		{Key: workspace.FileKey(decomposed), Tag: "décomposé"},
+		{Key: workspace.FileKey(composed), Tag: "composé"},
+	}}, workspace, manifest)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if files[composed].Tag != "composé" || len(files) != 1 || len(refused) != 1 || refused[0] != decomposed {
+		t.Errorf("unexpected files %+v, refused %q", files, refused)
+	}
+}

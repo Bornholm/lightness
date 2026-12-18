@@ -23,8 +23,8 @@ export function syncNotice(result: SyncResult, folder: string, failed: string[] 
     parts.push(`« ${conflict.conflict_of} » a changé des deux côtés : la version du dossier est dans « ${conflict.path} ».`);
   }
 
-  if (failed.length === 1) parts.push(`${quoted(failed)} a disparu du dossier mais n'a pas pu être retiré ici.`);
-  else if (failed.length) parts.push(`${quoted(failed)} ont disparu du dossier mais n'ont pas pu être retirés ici.`);
+  if (failed.length === 1) parts.push(`${quoted(failed)} a changé dans le dossier mais n'a pas pu être appliqué ici : il reviendra à la prochaine synchronisation.`);
+  else if (failed.length) parts.push(`${quoted(failed)} ont changé dans le dossier mais n'ont pas pu être appliqués ici : ils reviendront à la prochaine synchronisation.`);
 
   const tooLarge = skipped.filter((s) => s.reason === "too_large").map((s) => s.path);
   if (tooLarge.length === 1) parts.push(`${quoted(tooLarge)} est trop gros pour le workspace et n'est pas revenu.`);

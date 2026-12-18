@@ -38,6 +38,6 @@ describe("syncNotice", () => {
   it("names the removals that failed here", () => {
     const notice = syncNotice({ enabled: true, changes: [{ path: "a.md", removed: true }, { path: "b.md", removed: true }] }, "notes-abc123", ["b.md"]);
     expect(notice?.kind).toBe("warn");
-    expect(notice?.text).toBe("1 changement est revenu du dossier « notes-abc123 ». « b.md » a disparu du dossier mais n'a pas pu être retiré ici.");
+    expect(notice?.text).toBe("1 changement est revenu du dossier « notes-abc123 ». « b.md » a changé dans le dossier mais n'a pas pu être appliqué ici : il reviendra à la prochaine synchronisation.");
   });
 });
