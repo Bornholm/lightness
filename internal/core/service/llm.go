@@ -56,6 +56,11 @@ type LLM struct {
 
 	mu         sync.Mutex
 	discovered map[string]*discovery
+	// listing holds, by key, the end of the listing under way: one at a
+	// time per provider and credential.
+	listing map[string]chan struct{}
+	// background counts the listings under way, for the tests.
+	background sync.WaitGroup
 }
 
 const (
@@ -64,10 +69,18 @@ const (
 	// discoveryStale is how long a listing still serves when the provider
 	// no longer answers. The provider decides at each call anyway.
 	discoveryStale = time.Hour
-	// discoveryRetry spaces the attempts on a provider that fails, so that
-	// a page does not wait for it at each load.
+	// discoveryRetry spaces the attempts on a provider that fails.
 	discoveryRetry = 30 * time.Second
 )
+
+// discoveryWait is how long a page waits for a provider of which nothing is
+// kept yet. A listing kept is served at once, and the provider asked again
+// behind it: a page never waits for a provider that knows its models.
+var discoveryWait = 2 * time.Second
+
+// ErrDiscoveryPending tells that a provider is still listing its models:
+// they come with a later page.
+var ErrDiscoveryPending = errors.New("the provider is still listing its models")
 
 // discovery is what a provider listed for one credential.
 type discovery struct {
@@ -131,24 +144,105 @@ func (l *LLM) Discovered(ctx context.Context, principal *Principal, p *model.LLM
 
 	l.mu.Lock()
 	entry := l.discovered[key]
-	l.mu.Unlock()
 
-	if entry != nil && (now.Sub(entry.listed) < discoveryFresh || now.Sub(entry.failed) < discoveryRetry) {
-		if entry.models == nil {
-			return nil, entry.failure
-		}
-
-		return entry.models, nil
+	if entry == nil || now.Sub(entry.listed) >= discoveryFresh && now.Sub(entry.failed) >= discoveryRetry {
+		l.list(ctx, key, p, credential)
 	}
 
-	listed, err := l.Discovery.Discover(ctx, p, credential)
+	done := l.listing[key]
+	l.mu.Unlock()
 
+	// What is kept serves at once, the listing under way or not.
+	if models, ok, err := entry.serves(now); ok {
+		return models, err
+	}
+
+	if done != nil {
+		timer := time.NewTimer(discoveryWait)
+		defer timer.Stop()
+
+		select {
+		case <-done:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
+
+	l.mu.Lock()
+	entry = l.discovered[key]
+	l.mu.Unlock()
+
+	if models, ok, err := entry.serves(l.now()); ok {
+		return models, err
+	}
+
+	return nil, errors.WithStack(ErrDiscoveryPending)
+}
+
+// serves returns what a listing kept gives a page: the models listed less
+// than discoveryStale ago, or the failure of the last attempt. ok is false
+// when it gives nothing yet.
+func (d *discovery) serves(now time.Time) ([]model.LLMModel, bool, error) {
+	switch {
+	case d == nil:
+		return nil, false, nil
+	case d.models != nil && now.Sub(d.listed) < discoveryStale:
+		return d.models, true, nil
+	case d.failure != nil:
+		return nil, true, d.failure
+	default:
+		return nil, false, nil
+	}
+}
+
+// list asks the provider for its models in the background, unless a
+// listing of key is under way. The caller holds l.mu.
+func (l *LLM) list(ctx context.Context, key string, p *model.LLMProvider, credential string) {
+	if _, running := l.listing[key]; running {
+		return
+	}
+
+	if l.listing == nil {
+		l.listing = map[string]chan struct{}{}
+	}
+
+	done := make(chan struct{})
+	l.listing[key] = done
+	provider := *p
+
+	// The listing outlives the page that started it: the adapter bounds
+	// it.
+	ctx = context.WithoutCancel(ctx)
+
+	l.background.Add(1)
+
+	go func() {
+		defer l.background.Done()
+
+		listed, err := l.Discovery.Discover(ctx, &provider, credential)
+		l.settle(key, &provider, listed, err)
+
+		l.mu.Lock()
+		delete(l.listing, key)
+		l.mu.Unlock()
+		close(done)
+	}()
+}
+
+// settle keeps what a listing gave.
+func (l *LLM) settle(key string, p *model.LLMProvider, listed []model.DiscoveredModel, err error) {
 	// A provider that refuses the token of a user sends them back to the
 	// linking of their account, the one thing they can do about it.
 	if errors.Is(err, port.ErrDiscoveryRefused) && p.AuthMode == model.AuthUserToken {
 		err = errors.WithStack(&ReauthRequiredError{ProviderID: p.ID})
 	}
 
+	now := l.now()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	entry := l.discovered[key]
 	next := &discovery{listed: now}
 
 	switch {
@@ -163,7 +257,6 @@ func (l *LLM) Discovered(ctx context.Context, principal *Principal, p *model.LLM
 		next = &discovery{failed: now, failure: err}
 	}
 
-	l.mu.Lock()
 	if l.discovered == nil {
 		l.discovered = map[string]*discovery{}
 	}
@@ -175,13 +268,6 @@ func (l *LLM) Discovered(ctx context.Context, principal *Principal, p *model.LLM
 	}
 
 	l.discovered[key] = next
-	l.mu.Unlock()
-
-	if next.models == nil {
-		return nil, next.failure
-	}
-
-	return next.models, nil
 }
 
 // refused reports whether the provider answered and said no, as opposed to
@@ -259,6 +345,11 @@ func (l *LLM) Catalog(ctx context.Context, principal *Principal, restriction pol
 		var reauth *ReauthRequiredError
 
 		switch {
+		case errors.Is(err, ErrDiscoveryPending):
+			// Its models come with a later page.
+			slog.DebugContext(ctx, "a provider is still listing its models", slog.String("provider", p.ID))
+
+			continue
 		case errors.As(err, &reauth):
 			// Nothing can be listed before the user links their account:
 			// this entry is how they get to do it.
