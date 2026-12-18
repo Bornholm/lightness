@@ -89,12 +89,6 @@ export function Header() {
       </span>
       <h1 class="ws-title">{c.workspace.name}</h1>
       <div class="spacer" />
-      <button type="button" class="btn danger small" onClick={() => void c.stop()} disabled={!c.canStop || c.stopping} aria-describedby="stop-hint">
-        {c.stopping ? "Arrêt…" : "Stop"}
-      </button>
-      <span id="stop-hint" class="sr-only">
-        Arrête le tour en cours et le script qui tourne. Ce qu'un script interrompu a écrit n'est pas enregistré.
-      </span>
       <a class="btn quiet small" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`}>
         Paramètres
       </a>

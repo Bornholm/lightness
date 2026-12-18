@@ -425,7 +425,7 @@ export function Composer() {
 
   let hint = "";
   if (!c.writer) hint = "Lecture seule : reprenez l'écriture dans cet onglet pour envoyer un message.";
-  else if (c.sending) hint = "L'agent travaille. Stop arrête le tour.";
+  else if (c.sending) hint = "L'agent travaille. Le bouton carré, à la place d'Envoyer, arrête le tour.";
   else if (c.waiting) hint = "L'agent attend votre réponse à une demande de la conversation.";
 
   return (
@@ -503,9 +503,31 @@ export function Composer() {
         )}
         <div class="composer-foot">
           <ModelPick />
-          <button class="btn primary icon" type="submit" disabled={(disabled && command?.name !== "help") || !text.trim()} aria-label="Envoyer" title="Envoyer">
-            <Icon name="send" />
-          </button>
+          {c.stopping ? (
+            <button class="btn stop icon" type="button" disabled aria-label="Arrêt en cours" title="Arrêt en cours">
+              <span class="spin">
+                <Icon name="spinner" />
+              </span>
+            </button>
+          ) : c.canStop ? (
+            <button
+              class="btn stop icon"
+              type="button"
+              onClick={() => void c.stop()}
+              aria-label="Arrêter le tour"
+              title="Arrêter le tour et le script en cours"
+              aria-describedby="stop-hint"
+            >
+              <Icon name="stop" />
+            </button>
+          ) : (
+            <button class="btn primary icon" type="submit" disabled={(disabled && command?.name !== "help") || !text.trim()} aria-label="Envoyer" title="Envoyer">
+              <Icon name="send" />
+            </button>
+          )}
+          <span id="stop-hint" class="sr-only">
+            Arrête le tour en cours et le script qui tourne. Ce qu'un script interrompu a écrit n'est pas enregistré.
+          </span>
         </div>
       </form>
     </div>

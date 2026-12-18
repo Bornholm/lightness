@@ -304,3 +304,11 @@ h3.md-h { font-size: 15px; }
 @media (hover: none) { .msg-user .msg-edit { opacity: 1; } }
 .msg-editing textarea { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
 .msg-edit-actions { display: flex; justify-content: flex-end; gap: 0.5em; margin-top: 0.4em; }
+
+/* Stop takes the place of Send while the agent works: same size, filled. */
+.btn.stop { background: var(--danger-solid); border-color: var(--danger-solid); color: #fff; }
+.btn.stop:hover { background: var(--danger-solid); border-color: var(--danger-solid); color: #fff; filter: brightness(.9); }
+.btn.stop[disabled] { opacity: .7; }
+.spin { display: inline-flex; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

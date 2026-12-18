@@ -54,7 +54,9 @@ test("QCM: the question survives a reload, is answered once, and stays read only
   await expect(question).toContainText("En attente de votre réponse");
   let frame = page.frameLocator('iframe[title="QCM : ask"]');
   await expect(frame.getByRole("group", { name: "Quel format préférez-vous pour le rapport ?" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeDisabled();
+  // The turn waits for the answer: Stop takes the place of Send.
+  await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Arrêter le tour" })).toBeEnabled();
 
   // The frame is sandboxed without its own origin.
   await expect(page.locator('iframe[title="QCM : ask"]')).toHaveAttribute("sandbox", "allow-scripts");

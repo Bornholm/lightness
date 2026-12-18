@@ -32,6 +32,12 @@ const PATHS = {
   ),
   home: <path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />,
   send: <path d="M4 12l16-8-6 16-3-6z" />,
+  // A full square: the stop of a player.
+  stop: <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" />,
+  // An open circle, turned by its holder while something stops.
+  spinner: <path d="M12 3a9 9 0 1 0 9 9" />,
+  // An arrow that leaves a frame, to the left.
+  logout: <path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />,
   chevron: <path d="M9 6l6 6-6 6" />,
   back: <path d="M15 6l-6 6 6 6" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,

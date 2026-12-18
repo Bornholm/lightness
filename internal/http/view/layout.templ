@@ -56,6 +56,8 @@ var iconPaths = map[string]string{
 	"sliders": `<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>`,
 	"sun":   `<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/>`,
 	"moon":  `<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>`,
+	// An arrow that leaves a frame, to the left.
+	"logout": `<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>`,
 	"link":  `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
 }
 
@@ -91,10 +93,6 @@ templ titlebar(p Page) {
 		<a class="brand" href="/">lightness</a>
 		<div class="spacer"></div>
 		@themeToggle()
-		<form method="post" action="/logout">
-			<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
-			<button class="btn ghost small" type="submit">Se déconnecter</button>
-		</form>
 	</header>
 }
 
@@ -121,6 +119,14 @@ templ activity(p Page) {
 			if p.Admin {
 				@activityItem("Administration", "/admin/affiliations", "sliders", inAdmin(p.Active))
 			}
+		</div>
+		<div class="activity-group activity-end">
+			<form method="post" action="/logout" class="activity-logout">
+				<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
+				<button type="submit" class="activity-item" aria-label="Se déconnecter" title="Se déconnecter">
+					@icon("logout", "22", "")
+				</button>
+			</form>
 		</div>
 	</nav>
 }

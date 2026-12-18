@@ -148,10 +148,11 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
 
   // Stop is reached with the keyboard while a script runs, and stops it.
   await send(page, "shell: while true; do :; done");
-  const stop = page.getByRole("button", { name: "Stop" });
+  // It sits where Send was, right after the field of the message.
+  const stop = page.getByRole("button", { name: "Arrêter le tour" });
   await expect(conversation(page).locator(".tool-status")).toHaveText("en cours…");
   await expect(stop).toBeEnabled();
-  await page.getByRole("link", { name: "lightness" }).focus();
+  await page.getByRole("textbox", { name: "Message" }).focus();
   for (let i = 0; i < 10 && !(await stop.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(stop).toBeFocused();
   await page.keyboard.press("Enter");

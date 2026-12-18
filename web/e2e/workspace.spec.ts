@@ -91,7 +91,9 @@ test("chat, files and terminal of a workspace", async ({ page }) => {
   await second.locator("summary").click();
   // The agent is told to read the file again (variant "Conflit de fichier").
   await expect(second).toContainText("changed since it was read: read it again before changing it");
-  await expect(page.getByRole("button", { name: "Stop" })).toBeDisabled();
+  // Between two turns, Send takes back the place of Stop.
+  await expect(page.getByRole("button", { name: "Arrêter le tour" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeVisible();
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 3/);
   expect(await published(page, id, "notes.md")).toBe("version humaine\n");
   await page.getByRole("button", { name: "Fermer notes.md" }).click();
@@ -134,13 +136,16 @@ test("stop drops what the interrupted script wrote (AGT-03)", async ({ page }) =
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);
 
   await send(page, "shell: echo pendant > pendant.md; while true; do :; done");
-  const stop = page.getByRole("button", { name: "Stop" });
+  // Stop takes the place of Send while the turn runs.
+  const stop = page.getByRole("button", { name: "Arrêter le tour" });
   await expect(conversation(page).locator(".tool-status")).toHaveText("en cours…");
+  await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toHaveCount(0);
   await stop.click();
 
   await expect(page.getByText("Le script en cours a été interrompu")).toBeVisible();
   await expect(conversation(page).locator(".tool-status")).toHaveText("interrompu");
-  await expect(stop).toBeDisabled();
+  await expect(stop).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeVisible();
   await expect(fileRow(page, "pendant.md")).toHaveCount(0);
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);
   expect(await published(page, id, "pendant.md")).toBeNull();

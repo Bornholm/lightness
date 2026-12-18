@@ -182,6 +182,12 @@ function Activity({ shown, toggle }: { shown: Shown; toggle: (view: View) => voi
           <Icon name="home" size={22} />
           <span class="activity-label">Mes workspaces</span>
         </a>
+        <form method="post" action="/logout" class="activity-logout">
+          <input type="hidden" name="_csrf" value={c.config.csrf} />
+          <button type="submit" class="activity-item" aria-label="Se déconnecter" title="Se déconnecter">
+            <Icon name="logout" size={22} />
+          </button>
+        </form>
       </div>
     </nav>
   );
