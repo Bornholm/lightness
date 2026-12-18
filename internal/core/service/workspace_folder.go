@@ -46,8 +46,9 @@ type folderRunner struct {
 }
 
 // creating serialises, on one location, the choice of a new folder with its
-// insertion, and with the removal of the folder of a deleted workspace: two
-// workspaces never nest by a race. The other locations go on.
+// insertion: two workspaces never nest by a race. The folder of a deleted
+// workspace counts until its cleanup released it. The other locations go
+// on.
 func (r *folderRunner) creating(storageID string) *sync.Mutex {
 	return r.lock("storage:" + storageID)
 }
@@ -163,6 +164,10 @@ func (w *Workspaces) StopFolders() {
 // at startup: a write that a restart or an unreachable location cut short
 // catches up.
 func (w *Workspaces) ResumeFolders(ctx context.Context) error {
+	w.folders.mu.Lock()
+	w.folders.closed = false
+	w.folders.mu.Unlock()
+
 	workspaces, err := w.Store.ListWorkspacesByStatus(ctx, model.WorkspaceActive)
 	if err != nil {
 		return errors.WithStack(err)
@@ -751,7 +756,8 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 			// or another change of this synchronisation took since is not
 			// free either.
 			_, inFolder := remote[landing(*entry)]
-			occupied := entry.Landed != "" && (held || inFolder || taken[entry.Landed])
+			occupied := entry.Landed != "" && (held || inFolder || taken[entry.Landed] ||
+				kindClash(manifest, entry.Landed) || holdsFiles(remote, entry.Landed))
 			if entry.Landed == "" {
 				occupied = held && !file.Dir && file.SHA256 != entry.SHA256
 			}

@@ -170,4 +170,22 @@ func TestFolderOverlaps_StaysInItsLocation(t *testing.T) {
 			t.Errorf("%s %s: got %v, want %v", c.storage, c.folder, got, c.want)
 		}
 	}
+
+	// Deleted, its folder still counts until the cleanup released it.
+	deleted := "archive/vieux-def456"
+	if err := store.CreateWorkspace(ctx, &model.Workspace{ID: "w2", OwnerID: "u1", Name: "Vieux", StorageID: "s1", Status: model.WorkspaceDeleted, Folder: &deleted}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if got, _ := store.FolderOverlaps(ctx, "s1", "archive/vieux-def456/sous-ghi789", []string{"archive", "archive/vieux-def456"}); !got {
+		t.Errorf("the folder of a deleted workspace was free before its cleanup")
+	}
+
+	if err := store.ReleaseFolder(ctx, "w2"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if got, _ := store.FolderOverlaps(ctx, "s1", "archive/vieux-def456/sous-ghi789", []string{"archive", "archive/vieux-def456"}); got {
+		t.Errorf("the released folder still counts")
+	}
 }

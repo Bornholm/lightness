@@ -343,9 +343,9 @@ func (s *Store) DeleteTemplate(ctx context.Context, key string) error {
 }
 
 func (s *Store) FolderOverlaps(ctx context.Context, storageID, folder string, ancestors []string) (bool, error) {
-	// A deleted workspace left nothing behind; one whose cleanup failed
-	// still has its folder.
-	query := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("storage_id = ? AND status <> ?", storageID, model.WorkspaceDeleted)
+	// A deleted workspace keeps its folder until its cleanup removed it,
+	// and ReleaseFolder forgot it: until then, its files are there.
+	query := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("storage_id = ?", storageID)
 
 	// A folder is made of slugs: no wildcard of LIKE in it.
 	inside := s.db.Where("folder LIKE ?", folder+"/%")
@@ -359,6 +359,10 @@ func (s *Store) FolderOverlaps(ctx context.Context, storageID, folder string, an
 	}
 
 	return count > 0, nil
+}
+
+func (s *Store) ReleaseFolder(ctx context.Context, workspaceID string) error {
+	return translate(s.db.WithContext(ctx).Model(&model.Workspace{}).Where("id = ?", workspaceID).Update("folder", nil).Error)
 }
 
 func (s *Store) ListSyncEntries(ctx context.Context, workspaceID string) ([]model.WorkspaceSyncEntry, error) {

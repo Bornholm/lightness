@@ -290,6 +290,14 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 	}
 	defer func() { _ = root.Close() }()
 
+	// What the prefix names is a directory of its own: a link there, even
+	// to a directory of the root, is followed by nothing.
+	if info, err := root.Lstat(filepath.FromSlash(base)); errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil, nil
+	} else if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
 	var objects []port.ObjectInfo
 
 	err = fs.WalkDir(root.FS(), base, func(path string, entry fs.DirEntry, err error) error {

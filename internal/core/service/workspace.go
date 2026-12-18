@@ -981,16 +981,6 @@ func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) er
 	lock.Lock()
 	defer lock.Unlock()
 
-	// A folder deleted but still there is not free: a creation on its
-	// location waits until it is gone, or until its cleanup failed, which
-	// FolderOverlaps counts. Taken after the lock of the workspace, it
-	// never waits for a write to the folder.
-	if workspace.Folder != nil {
-		creating := w.folders.creating(workspace.StorageID)
-		creating.Lock()
-		defer creating.Unlock()
-	}
-
 	connector, _, err := w.connector(ctx, workspace.StorageID, workspace.OwnerID)
 	if err == nil {
 		err = connector.DeletePrefix(ctx, workspace.StoragePrefix())
@@ -1000,6 +990,11 @@ func (w *Workspaces) cleanup(ctx context.Context, workspace *model.Workspace) er
 
 	if err == nil {
 		err = w.Store.ClearSyncEntries(ctx, workspace.ID)
+	}
+
+	// The folder is gone: another workspace may take it now, not before.
+	if err == nil && workspace.Folder != nil {
+		err = w.Store.ReleaseFolder(ctx, workspace.ID)
 	}
 
 	status := model.WorkspaceDeleted

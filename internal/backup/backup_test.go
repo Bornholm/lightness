@@ -58,6 +58,9 @@ type source struct {
 	alice, bob *service.Principal
 	first      *model.Workspace
 	second     *model.Workspace
+	// gonePrefix is where the deleted workspace kept its objects: its
+	// folder is released with them.
+	gonePrefix string
 	// replaced is a content only an older revision references.
 	replaced string
 }
@@ -114,6 +117,7 @@ func newSource(t *testing.T) *source {
 	// exported.
 	gone := s.create(s.bob, "Obsolète", location.ID)
 	s.commit(s.bob, gone.ID, "op1", map[string]string{"ancien.txt": "à oublier"})
+	s.gonePrefix = gone.StoragePrefix()
 	if err := s.workspaces.Delete(ctx, s.bob, gone.ID, "Obsolète"); err != nil {
 		t.Fatalf("%+v", err)
 	}
@@ -313,10 +317,10 @@ func TestExportRestore_RoundTrip(t *testing.T) {
 	if err != nil || len(deleted) != 1 {
 		t.Fatalf("deleted workspaces: %v, %v", deleted, err)
 	}
-	if deleted[0].FolderName() == "" {
-		t.Fatalf("the deleted workspace has no folder: the check below would prove nothing")
+	if deleted[0].FolderName() != "" || !strings.HasPrefix(src.gonePrefix, "obsolete-") {
+		t.Fatalf("the deleted workspace kept its folder %q, or had none: %q", deleted[0].FolderName(), src.gonePrefix)
 	}
-	if keys, _ := dst.connector.List(ctx, deleted[0].StoragePrefix()); len(keys) != 0 {
+	if keys, _ := dst.connector.List(ctx, src.gonePrefix); len(keys) != 0 {
 		t.Errorf("objects of a deleted workspace were restored: %v", keys)
 	}
 

@@ -1097,3 +1097,29 @@ func TestSync_HandedCopyPathTakenInTheFolder(t *testing.T) {
 		t.Errorf("the handed copy was lost: %+v", files)
 	}
 }
+
+// The folder of a deleted workspace is released once its files are gone,
+// and not before: a cleanup that fails keeps it.
+func TestDelete_ReleasesTheFolderAfterItsCleanup(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+	ctx := context.Background()
+
+	failed := f.createIn(f.alice, "Échec", "")
+	f.faulty.SetFail(func(op, _ string) bool { return op == "delete" || op == "delete_prefix" })
+	_ = f.service.Delete(ctx, f.alice, failed.ID, failed.Name)
+	f.faulty.SetFail(nil)
+
+	if stored, err := f.store.GetWorkspace(ctx, failed.ID); err != nil || stored.Folder == nil || stored.Status != model.WorkspaceCleanupFailed {
+		t.Errorf("a failed cleanup released the folder: %+v, %v", stored, err)
+	}
+
+	done := f.createIn(f.alice, "Fini", "")
+	if err := f.service.Delete(ctx, f.alice, done.ID, done.Name); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if stored, err := f.store.GetWorkspace(ctx, done.ID); err != nil || stored.Folder != nil {
+		t.Errorf("the folder was kept after its cleanup: %+v, %v", stored, err)
+	}
+}

@@ -113,9 +113,12 @@ type WorkspaceStore interface {
 	// TouchLease records that the holder is alive.
 	TouchLease(ctx context.Context, workspaceID, holder string, now time.Time) error
 
-	// FolderOverlaps tells whether a workspace of a location lives in one
-	// of ancestors, or in a folder under folder.
+	// FolderOverlaps tells whether a workspace of a location, whatever its
+	// status, has its folder in one of ancestors, or under folder.
 	FolderOverlaps(ctx context.Context, storageID, folder string, ancestors []string) (bool, error)
+	// ReleaseFolder forgets the folder of a deleted workspace, once its
+	// files are gone: another workspace may then use it.
+	ReleaseFolder(ctx context.Context, workspaceID string) error
 
 	// ListSyncEntries returns the last agreed state of every file of the
 	// folder of a workspace.

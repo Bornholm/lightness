@@ -141,3 +141,28 @@ func TestCommitOntoAnEmptyDirectory(t *testing.T) {
 		t.Errorf("the directory is gone: %v", err)
 	}
 }
+
+// A prefix that is a link to a directory of the root gives nothing.
+func TestScanOfALinkedPrefixInsideTheRoot(t *testing.T) {
+	root := t.TempDir()
+
+	connector, err := local.New(root)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "cible"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cible", "a.md"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("cible", filepath.Join(root, "notes")); err != nil {
+		t.Fatal(err)
+	}
+
+	objects, err := connector.Scan(context.Background(), "notes/")
+	if err != nil || len(objects) != 0 {
+		t.Errorf("unexpected objects %+v, %v", objects, err)
+	}
+}
