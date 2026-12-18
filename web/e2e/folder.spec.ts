@@ -89,6 +89,19 @@ test("the files of a workspace live in its folder and come back from it", async 
     await expect.poll(() => published(page, id, "notes de réunion.md")).toBe("lightness 2\n");
     await expect.poll(async () => (await remote.get(fileURL(folder, "notes de réunion.md"))).text()).toBe("lightness 2\n");
     await expect.poll(async () => (await remote.get(fileURL(folder, copy))).text()).toBe("nuage 2\n");
+
+    // A directory of the workspace replaced in the folder by a file of the
+    // same name: one synchronisation brings it.
+    await command.fill("mkdir plan && echo 'étape' > plan/a.md && echo rangé");
+    await command.press("Enter");
+    await expect(page.getByRole("log", { name: "Sortie du terminal" })).toContainText("rangé");
+    await expect.poll(async () => (await remote.get(fileURL(folder, "plan/a.md"))).text()).toBe("étape\n");
+
+    expect((await remote.delete(`${fileURL(folder, "plan")}/`)).ok()).toBeTruthy();
+    expect((await remote.put(fileURL(folder, "plan"), { data: "un plan à plat\n" })).ok()).toBeTruthy();
+
+    await page.getByRole("button", { name: "Synchroniser" }).click();
+    await expect.poll(() => published(page, id, "plan")).toBe("un plan à plat\n");
   } finally {
     await remote.dispose();
     await signInNextAs(page);

@@ -296,10 +296,14 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 		return err
 	}
 
-	remote, _, err := folderFiles(ctx, connector, workspace, manifest)
+	remote, refusedList, err := folderFiles(ctx, connector, workspace, manifest)
 	if err != nil {
 		return err
 	}
+
+	// A name of the folder the workspace cannot tell apart is there, not
+	// missing: nothing is written over it, nor removed.
+	refused := setOf(refusedList)
 
 	list, err := w.Store.ListSyncEntries(ctx, workspace.ID)
 	if err != nil {
@@ -321,7 +325,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 	)
 
 	for p, file := range manifest {
-		if file.Dir {
+		if file.Dir || refused[p] {
 			continue
 		}
 
@@ -361,7 +365,7 @@ func (w *Workspaces) PushFolder(ctx context.Context, workspaceID string) error {
 	var deletes []string
 
 	for p, entry := range entries {
-		if file, ok := manifest[p]; ok && !file.Dir {
+		if file, ok := manifest[p]; (ok && !file.Dir) || refused[p] {
 			continue
 		}
 
@@ -683,8 +687,12 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		dropped []string
 	)
 
+	// A name of the folder the workspace cannot tell apart is there, not
+	// removed.
+	refusedSet := setOf(refused)
+
 	for p, entry := range entries {
-		if _, present := remote[p]; present {
+		if _, present := remote[p]; present || refusedSet[p] {
 			continue
 		}
 
@@ -728,11 +736,18 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		delete(prospective, change.Path)
 	}
 
+	// A directory emptied by the removals goes too, the deepest first: its
+	// parent then sees it gone.
+	var emptied []string
 	for _, change := range removed {
-		for _, ancestor := range model.FolderAncestors(change.Path) {
-			if file, ok := prospective[ancestor]; ok && file.Dir && !holdsPaths(prospective, ancestor) {
-				delete(prospective, ancestor)
-			}
+		emptied = append(emptied, model.FolderAncestors(change.Path)...)
+	}
+
+	sort.Slice(emptied, func(i, j int) bool { return strings.Count(emptied[i], "/") > strings.Count(emptied[j], "/") })
+
+	for _, ancestor := range emptied {
+		if file, ok := prospective[ancestor]; ok && file.Dir && !holdsPaths(prospective, ancestor) {
+			delete(prospective, ancestor)
 		}
 	}
 
@@ -1095,6 +1110,15 @@ func kindClash(manifest model.Manifest, p string) bool {
 	}
 
 	return false
+}
+
+func setOf(values []string) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value] = true
+	}
+
+	return set
 }
 
 // holdsPaths tells whether the manifest has anything under the directory p.

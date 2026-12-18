@@ -1206,3 +1206,60 @@ func TestPush_FileReplacedByADirectory(t *testing.T) {
 		t.Errorf("the file under the new directory did not come: %q, %v", got, ok)
 	}
 }
+
+// The workspace holds both Unicode forms of one name: the twin the folder
+// cannot tell apart is named, never removed from the workspace.
+func TestSync_UnicodeTwinsAreNotRemoved(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "café.md", "composé", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "café.md", "décomposé", model.OriginHuman),
+	})
+
+	result := f.sync(f.alice, workspace.ID, false)
+	for _, change := range result.Changes {
+		if change.Removed {
+			t.Errorf("a twin was removed: %+v", result.Changes)
+		}
+	}
+
+	if files := f.files(f.alice, workspace.ID); len(files) != 2 {
+		t.Errorf("unexpected files %+v", files)
+	}
+}
+
+// Nested directories emptied by removals of the folder give way to a file
+// of the same name as the outermost, in one synchronisation.
+func TestSync_NestedDirectoriesReplacedByAFile(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+	ctx := context.Background()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		{Path: "a", Dir: true, Origin: model.OriginHuman},
+		{Path: "a/b", Dir: true, Origin: model.OriginHuman},
+		f.upload(f.alice, workspace.ID, "a/b/c.md", "c", model.OriginHuman),
+	})
+
+	if err := f.faulty.DeletePrefix(ctx, workspace.FileKey("a")+"/"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	f.handWrite(workspace, "a", "à plat")
+
+	result := f.syncOnly(f.alice, workspace.ID, false)
+	if len(result.Skipped) != 0 {
+		t.Errorf("unexpected skipped %+v", result.Skipped)
+	}
+
+	var paths []string
+	for _, change := range result.Changes {
+		paths = append(paths, change.Path)
+	}
+	if strings.Join(paths, ",") != "a/b/c.md,a" {
+		t.Errorf("unexpected changes %q", paths)
+	}
+}

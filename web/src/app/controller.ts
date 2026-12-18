@@ -1011,6 +1011,15 @@ export class Controller {
           continue;
         }
         const bytes = await this.api.getBlob(change.sha256!);
+        // A directory the folder replaced with this file, emptied by the
+        // removals above, gives way; one that still holds something stays,
+        // and the write fails.
+        if (present.has(change.path)) {
+          const entries = this.shell.snapshot().entries;
+          const isDir = entries.some((entry) => entry.is_dir && toWorkspace(entry.path) === change.path);
+          const holds = entries.some((entry) => (toWorkspace(entry.path) ?? "").startsWith(`${change.path}/`));
+          if (isDir && !holds) await this.shell.run({ op: "remove", path, recursive: false }, "sync");
+        }
         await this.shell.run({ op: "write_bytes", path, data: encodeBase64(bytes) }, "sync");
       }
       if (result.changes.length && !(await this.publisher.publish("human"))) return;
