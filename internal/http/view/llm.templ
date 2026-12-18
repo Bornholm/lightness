@@ -1,0 +1,488 @@
+package view
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/bornholm/lightness/internal/core/model"
+)
+
+// The tabs of a provider.
+const (
+	TabModels     = "models"
+	TabConnection = "connection"
+	TabDiscovery  = "discovery"
+	TabAdvanced   = "advanced"
+)
+
+// LLMTab returns a known tab, models by default.
+func LLMTab(tab string) string {
+	switch tab {
+	case TabConnection, TabDiscovery, TabAdvanced:
+		return tab
+	default:
+		return TabModels
+	}
+}
+
+// ProviderRow is a provider in the list. Status is "ok", "error" or "off".
+type ProviderRow struct {
+	Provider model.LLMProvider
+	Status   string
+	Note     string
+	Enabled  int
+}
+
+type LLMData struct {
+	Page
+	Providers   []ProviderRow
+	Selected    *model.LLMProvider
+	SelectedRow ProviderRow
+	New         bool
+	Tab         string
+	Filter      string
+	Kinds       []string
+	// All holds the models declared for the selected provider.
+	All []model.LLMModel
+	// Discovered holds what the provider lists, DiscoveryNote why not.
+	Discovered    []model.LLMModel
+	DiscoveryNote string
+	// Declare fills the form to add a model.
+	Declare   *model.LLMModel
+	FlashKind string
+	Flash     string
+}
+
+func (d LLMData) models() []model.LLMModel {
+	var out []model.LLMModel
+	for _, m := range d.All {
+		switch d.Filter {
+		case "enabled":
+			if !m.Enabled {
+				continue
+			}
+		case "vision":
+			if !m.Vision {
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+
+	return out
+}
+
+func (d LLMData) count(filter string) int {
+	n := 0
+	for _, m := range d.All {
+		if filter == "" || filter == "enabled" && m.Enabled || filter == "vision" && m.Vision {
+			n++
+		}
+	}
+
+	return n
+}
+
+// declared tells whether a discovered model is also declared here.
+func (d LLMData) declared(name string) bool {
+	for _, m := range d.All {
+		if m.Name == name {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (d LLMData) url(tab string) templ.SafeURL {
+	u := "/admin/llm?provider=" + d.Selected.ID
+	if tab != TabModels {
+		u += "&tab=" + tab
+	}
+
+	return templ.SafeURL(u)
+}
+
+func (d LLMData) filterURL(filter string) templ.SafeURL {
+	u := "/admin/llm?provider=" + d.Selected.ID
+	if filter != "" {
+		u += "&filter=" + filter
+	}
+
+	return templ.SafeURL(u)
+}
+
+func (d LLMData) declareURL(name string) templ.SafeURL {
+	return templ.SafeURL("/admin/llm?provider=" + d.Selected.ID + "&declare=" + url.QueryEscape(name) + "#add-model")
+}
+
+// current marks the link of the page shown.
+func current(on bool) templ.Attributes {
+	if on {
+		return templ.Attributes{"aria-current": "page"}
+	}
+
+	return templ.Attributes{}
+}
+
+func joinFields(values []string) string {
+	return strings.Join(values, " ")
+}
+
+func providerStatusLabel(row ProviderRow) string {
+	switch row.Status {
+	case "off":
+		return "Désactivé"
+	case "error":
+		return "En erreur"
+	default:
+		return "En service"
+	}
+}
+
+func intValue(n int) string {
+	if n <= 0 {
+		return ""
+	}
+
+	return strconv.Itoa(n)
+}
+
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	out := ""
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			out += " "
+		}
+		out += string(c)
+	}
+
+	return out
+}
+
+templ connectionFields(p model.LLMProvider, kinds []string) {
+	<div class="grid">
+		<label>Nom<input type="text" name="name" value={ p.Name } required/></label>
+		<label>
+			Type
+			<select name="kind">
+				for _, kind := range kinds {
+					<option value={ kind } selected?={ p.Kind == kind }>{ kind }</option>
+				}
+			</select>
+		</label>
+		<label>URL de base<input type="url" name="base_url" value={ p.BaseURL } required/></label>
+		<label>
+			Authentification
+			<select name="auth_mode">
+				<option value="api_key" selected?={ p.AuthMode != model.AuthUserToken }>Clé d'API de l'instance</option>
+				<option value="user_token" selected?={ p.AuthMode == model.AuthUserToken }>Jeton de l'utilisateur (OAuth2)</option>
+			</select>
+		</label>
+		<label>Référence de la clé<input type="text" name="secret_ref" value={ p.SecretRef } placeholder="env:MISTRAL_API_KEY"/><span class="hint">Mode clé d'API. <code>env:NOM</code> ou <code>file:/chemin</code>, jamais la clé.</span></label>
+	</div>
+	<details open?={ p.AuthMode == model.AuthUserToken }>
+		<summary>Client OAuth2 du mode jeton utilisateur</summary>
+		<div class="grid" style="margin-top: 12px">
+			<label>Émetteur (découverte)<input type="url" name="oauth_issuer" value={ p.OAuth.Issuer }/></label>
+			<label>URL d'autorisation<input type="url" name="oauth_auth_url" value={ p.OAuth.AuthURL }/></label>
+			<label>URL de jeton<input type="url" name="oauth_token_url" value={ p.OAuth.TokenURL }/></label>
+			<label>Client ID<input type="text" name="oauth_client_id" value={ p.OAuth.ClientID }/></label>
+			<label>Référence du secret client<input type="text" name="oauth_client_secret_ref" value={ p.OAuth.ClientSecretRef }/></label>
+			<label>Audience<input type="text" name="oauth_audience" value={ p.OAuth.Audience }/></label>
+			<label>Scopes<input type="text" name="oauth_scopes" value={ joinFields(p.OAuth.Scopes) }/><span class="hint">Séparés par des espaces.</span></label>
+		</div>
+	</details>
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ p.Enabled }/> Fournisseur activé</label>
+}
+
+templ discoveryFields(p model.LLMProvider) {
+	<label class="inline"><input type="checkbox" name="discover_models" value="true" checked?={ p.DiscoverModels }/> Demander au fournisseur la liste de ses modèles</label>
+	<span class="hint">lightness lit <code>&lt;URL de base&gt;/models</code>. En mode jeton de l'utilisateur, chacun voit les modèles que le fournisseur lui accorde. Autorisez-les dans une politique par « Tous les modèles découverts de ce fournisseur ».</span>
+	<div class="grid">
+		<label>Fenêtre de contexte par défaut<input type="number" name="default_context_window" min="0" value={ intValue(p.DefaultContextWindow) }/></label>
+		<label>Sortie maximale par défaut<input type="number" name="default_max_output_tokens" min="0" value={ intValue(p.DefaultMaxOutputTokens) }/><span class="hint">Pour un modèle dont le fournisseur ne donne pas les tailles.</span></label>
+	</div>
+	<label class="inline"><input type="checkbox" name="discovered_vision" value="true" checked?={ p.DiscoveredVision }/> Les modèles découverts acceptent les images</label>
+}
+
+templ advancedFields(p model.LLMProvider) {
+	<label>Nom de l'en-tête de session<input type="text" name="session_header" value={ p.SessionHeader } spellcheck="false" autocomplete="off" placeholder="x-opencode-session"/><span class="hint">Certains fournisseurs demandent un identifiant stable par conversation, pour leur routage et leur cache. lightness y envoie une empreinte du workspace, jamais son identifiant. Vide, rien n'est envoyé.</span></label>
+}
+
+templ modelSwitch(d LLMData, m model.LLMModel, action string, on bool, label string) {
+	<form method="post" action={ templ.SafeURL("/admin/llm/models/" + action) }>
+		@csrf(d.Page)
+		<input type="hidden" name="id" value={ m.ID }/>
+		<input type="hidden" name="filter" value={ d.Filter }/>
+		<button class="switch" role="switch" aria-checked={ strconv.FormatBool(on) } aria-label={ label + " : " + m.Label }><span class="knob" aria-hidden="true"></span></button>
+	</form>
+}
+
+templ LLM(d LLMData) {
+	@Admin(d.Page) {
+		<div class="page-head">
+			<div class="stack tight">
+				<h1>Fournisseurs LLM</h1>
+			</div>
+			<a class="btn" href="/admin/llm?provider=new">Nouveau fournisseur</a>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		<div class="master-detail wide">
+			<nav class="master" aria-label="Fournisseurs">
+				<ul>
+					for _, row := range d.Providers {
+						<li>
+							<a
+								href={ templ.SafeURL("/admin/llm?provider=" + row.Provider.ID) }
+								if !d.New && d.Selected != nil && d.Selected.ID == row.Provider.ID {
+									aria-current="page"
+								}
+							>
+								<span class={ "dot", row.Status } aria-hidden="true"></span>
+								<span class="stack tight grow">
+									<strong>{ row.Provider.Name }</strong>
+									<span class="muted">
+										{ row.Provider.Kind } ·
+										if row.Status == "error" {
+											<span class="err-text">découverte en échec</span>
+										} else if row.Provider.DiscoverModels {
+											découverte, { strconv.Itoa(row.Enabled) } déclaré(s)
+										} else {
+											{ strconv.Itoa(row.Enabled) } modèle(s) activé(s)
+										}
+									</span>
+								</span>
+								<span class="sr-only">{ providerStatusLabel(row) }</span>
+							</a>
+						</li>
+					}
+				</ul>
+			</nav>
+			if d.New {
+				<section class="detail card" aria-labelledby="new-title">
+					<h2 id="new-title">Nouveau fournisseur</h2>
+					<form method="post" action="/admin/llm/providers" class="stack">
+						@csrf(d.Page)
+						@connectionFields(*d.Selected, d.Kinds)
+						<details>
+							<summary>Découverte des modèles</summary>
+							<div class="stack" style="margin-top: 12px">
+								@discoveryFields(*d.Selected)
+							</div>
+						</details>
+						<details>
+							<summary>Avancé</summary>
+							<div class="stack" style="margin-top: 12px">
+								@advancedFields(*d.Selected)
+							</div>
+						</details>
+						<div><button class="btn primary">Créer le fournisseur</button></div>
+					</form>
+				</section>
+			} else {
+				<section class="detail" aria-labelledby="provider-title">
+					<div class="detail-head">
+						<div class="stack tight">
+							<div class="row tight">
+								<h2 id="provider-title" class="detail-title">{ d.Selected.Name }</h2>
+								if d.SelectedRow.Status == "error" {
+									<span class="tag danger">En erreur</span>
+								} else if d.Selected.Enabled {
+									<span class="tag ok">Activé</span>
+								} else {
+									<span class="tag muted-tag">Désactivé</span>
+								}
+							</div>
+							<span class="muted">
+								{ d.Selected.Kind } · <span class="mono">{ d.Selected.BaseURL }</span>
+								if d.Selected.AuthMode == model.AuthUserToken {
+									· jeton de chaque utilisateur
+								} else if d.Selected.SecretRef != "" {
+									· clé <span class="mono">{ d.Selected.SecretRef }</span>
+								}
+							</span>
+						</div>
+						<div class="row tight">
+							<form method="post" action="/admin/llm/providers/test">
+								@csrf(d.Page)
+								<input type="hidden" name="id" value={ d.Selected.ID }/>
+								<input type="hidden" name="tab" value={ d.Tab }/>
+								<button class="btn">Tester la connexion</button>
+							</form>
+							<a class="btn icon" href={ d.url(TabModels) + "#add-model" } aria-label="Ajouter un modèle" title="Ajouter un modèle">
+								@icon("plus", "16", "")
+							</a>
+						</div>
+					</div>
+					if d.SelectedRow.Status == "error" {
+						<div class="notice danger" role="status">{ d.SelectedRow.Note }</div>
+					}
+					<nav class="tabs" aria-label="Sections du fournisseur">
+						<a href={ d.url(TabModels) } { current(d.Tab == TabModels)... }>Modèles <span class="count">{ strconv.Itoa(len(d.All)) }</span></a>
+						<a href={ d.url(TabConnection) } { current(d.Tab == TabConnection)... }>Connexion</a>
+						<a href={ d.url(TabDiscovery) } { current(d.Tab == TabDiscovery)... }>Découverte</a>
+						<a href={ d.url(TabAdvanced) } { current(d.Tab == TabAdvanced)... }>Avancé</a>
+					</nav>
+					switch d.Tab {
+						case TabConnection:
+							<form method="post" action="/admin/llm/providers" class="stack tab-panel">
+								@csrf(d.Page)
+								<input type="hidden" name="id" value={ d.Selected.ID }/>
+								<input type="hidden" name="section" value={ TabConnection }/>
+								@connectionFields(*d.Selected, d.Kinds)
+								<div><button class="btn primary">Enregistrer la connexion</button></div>
+							</form>
+						case TabDiscovery:
+							<form method="post" action="/admin/llm/providers" class="stack tab-panel">
+								@csrf(d.Page)
+								<input type="hidden" name="id" value={ d.Selected.ID }/>
+								<input type="hidden" name="section" value={ TabDiscovery }/>
+								if d.DiscoveryNote != "" {
+									<p class="notice warn">{ d.DiscoveryNote }</p>
+								} else if d.Selected.DiscoverModels {
+									<p class="notice ok">Le fournisseur liste { strconv.Itoa(len(d.Discovered)) } modèle(s).</p>
+								}
+								@discoveryFields(*d.Selected)
+								<div><button class="btn primary">Enregistrer la découverte</button></div>
+							</form>
+						case TabAdvanced:
+							<form method="post" action="/admin/llm/providers" class="stack tab-panel">
+								@csrf(d.Page)
+								<input type="hidden" name="id" value={ d.Selected.ID }/>
+								<input type="hidden" name="section" value={ TabAdvanced }/>
+								@advancedFields(*d.Selected)
+								<div><button class="btn primary">Enregistrer</button></div>
+							</form>
+							<section class="card danger" aria-labelledby="delete-title">
+								<h2 id="delete-title">Supprimer le fournisseur</h2>
+								<p class="muted">Ses modèles partent avec lui. Les conversations qui les utilisaient restent consultables.</p>
+								<form method="post" action="/admin/llm/providers/delete">
+									@csrf(d.Page)
+									<input type="hidden" name="id" value={ d.Selected.ID }/>
+									<button class="btn danger">Supprimer { d.Selected.Name }</button>
+								</form>
+							</section>
+						default:
+							<div class="stack tab-panel">
+								<div class="row between">
+									<h3>Déclarés ici</h3>
+									<nav class="chips" aria-label="Filtrer les modèles">
+										<a href={ d.filterURL("") } { current(d.Filter == "")... }>Tous <span class="count">{ strconv.Itoa(d.count("")) }</span></a>
+										<a href={ d.filterURL("enabled") } { current(d.Filter == "enabled")... }>Activés <span class="count">{ strconv.Itoa(d.count("enabled")) }</span></a>
+										<a href={ d.filterURL("vision") } { current(d.Filter == "vision")... }>Images <span class="count">{ strconv.Itoa(d.count("vision")) }</span></a>
+									</nav>
+								</div>
+								<div class="table-wrap">
+									<table>
+										<thead><tr><th scope="col">Modèle</th><th scope="col">Contexte</th><th scope="col">Sortie max.</th><th scope="col">Images</th><th scope="col">Activé</th><th scope="col">Identifiant</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+										<tbody>
+											for _, m := range d.models() {
+												<tr class={ templ.KV("off", !m.Enabled) }>
+													<td><span class="stack tight"><strong>{ m.Label }</strong><span class="mono muted">{ m.Name }</span></span></td>
+													<td class="num">{ thousands(m.ContextWindow) }</td>
+													<td class="num">{ thousands(m.MaxOutputTokens) }</td>
+													<td>@modelSwitch(d, m, "vision", m.Vision, "Accepte les images")</td>
+													<td>@modelSwitch(d, m, "toggle", m.Enabled, "Activé")</td>
+													<td class="mono muted">{ m.ID }</td>
+													<td class="actions">
+														<form method="post" action="/admin/llm/models/delete">
+															@csrf(d.Page)
+															<input type="hidden" name="id" value={ m.ID }/>
+															<button class="btn ghost icon" aria-label={ "Supprimer le modèle " + m.Label } title="Supprimer">
+																@icon("trash", "16", "")
+															</button>
+														</form>
+													</td>
+												</tr>
+											}
+											if len(d.models()) == 0 {
+												<tr>
+													<td colspan="7" class="muted">
+														if len(d.All) > 0 {
+															Aucun modèle ne correspond à ce filtre.
+														} else if d.Selected.DiscoverModels {
+															Aucun modèle déclaré : ceux que le fournisseur liste suffisent. Déclarez-en un pour régler ses tailles.
+														} else {
+															Aucun modèle exposé. Ajoutez-en un, ou activez la découverte.
+														}
+													</td>
+												</tr>
+											}
+										</tbody>
+									</table>
+								</div>
+								<details id="add-model" class="card" open?={ d.Declare != nil || len(d.All) == 0 && !d.Selected.DiscoverModels }>
+									<summary>Ajouter un modèle</summary>
+									<form method="post" action="/admin/llm/models" class="stack" style="margin-top: 12px">
+										@csrf(d.Page)
+										<input type="hidden" name="provider_id" value={ d.Selected.ID }/>
+										if d.Declare != nil {
+											<div class="grid">
+												<label>Nom chez le fournisseur<input type="text" name="name" value={ d.Declare.Name } required/></label>
+												<label>Libellé<input type="text" name="label" value={ d.Declare.Label }/></label>
+												<label>Fenêtre de contexte (tokens)<input type="number" min="1" name="context_window" value={ strconv.Itoa(d.Declare.ContextWindow) } required/></label>
+												<label>Sortie maximale (tokens)<input type="number" min="1" name="max_output_tokens" value={ strconv.Itoa(d.Declare.MaxOutputTokens) } required/></label>
+											</div>
+											<label class="inline"><input type="checkbox" name="vision" value="true" checked?={ d.Declare.Vision }/> Le modèle accepte les images</label>
+										} else {
+											<div class="grid">
+												<label>Nom chez le fournisseur<input type="text" name="name" required/></label>
+												<label>Libellé<input type="text" name="label"/></label>
+												<label>Fenêtre de contexte (tokens)<input type="number" min="1" name="context_window" value="128000" required/></label>
+												<label>Sortie maximale (tokens)<input type="number" min="1" name="max_output_tokens" value="4096" required/></label>
+											</div>
+											<label class="inline"><input type="checkbox" name="vision" value="true"/> Le modèle accepte les images</label>
+										}
+										<span class="hint">Il voit alors les captures d'écran et les images que les outils renvoient. Un modèle qui ne les accepte pas reçoit leur chemin.</span>
+										<div><button class="btn primary">Ajouter le modèle</button></div>
+									</form>
+								</details>
+								if d.Selected.DiscoverModels {
+									<div class="row between">
+										<h3>Découverts chez le fournisseur</h3>
+										<span class="hint">Une politique les autorise tous par <code>{ model.DiscoveredID(d.Selected.ID, model.DiscoveredAll) }</code>.</span>
+									</div>
+									if d.DiscoveryNote != "" {
+										<p class="notice warn">{ d.DiscoveryNote }</p>
+									} else {
+										<div class="table-wrap">
+											<table>
+												<thead><tr><th scope="col">Modèle</th><th scope="col">Contexte</th><th scope="col">Sortie max.</th><th scope="col">Images</th><th scope="col">Identifiant</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+												<tbody>
+													for _, m := range d.Discovered {
+														<tr>
+															<td><span class="stack tight"><strong>{ m.Label }</strong><span class="mono muted">{ m.Name }</span></span></td>
+															<td class="num">{ thousands(m.ContextWindow) }</td>
+															<td class="num">{ thousands(m.MaxOutputTokens) }</td>
+															<td>
+																if m.Vision {
+																	<span class="yes">Oui</span>
+																} else {
+																	<span class="muted">Non</span>
+																}
+															</td>
+															<td class="mono">{ m.ID }</td>
+															<td class="actions">
+																if d.declared(m.Name) {
+																	<span class="muted">Déclaré</span>
+																} else {
+																	<a class="btn small quiet" href={ d.declareURL(m.Name) }>Déclarer</a>
+																}
+															</td>
+														</tr>
+													}
+												</tbody>
+											</table>
+										</div>
+									}
+								}
+							</div>
+					}
+				</section>
+			}
+		</div>
+	}
+}

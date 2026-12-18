@@ -108,6 +108,8 @@ type AuditStore interface {
 	// CountAudit counts the entries a query selects, its limit and cursor
 	// left aside.
 	CountAudit(ctx context.Context, query model.AuditQuery) (int64, error)
+	// GetAudit returns one entry, or ErrNotFound.
+	GetAudit(ctx context.Context, id string) (*model.AuditEntry, error)
 	// AuditActions lists the distinct actions of the journal.
 	AuditActions(ctx context.Context) ([]string, error)
 }

@@ -268,3 +268,12 @@ func (s *Store) AuditActions(ctx context.Context) ([]string, error) {
 
 	return actions, nil
 }
+
+func (s *Store) GetAudit(ctx context.Context, id string) (*model.AuditEntry, error) {
+	var entry model.AuditEntry
+	if err := s.db.WithContext(ctx).First(&entry, "id = ?", id).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &entry, nil
+}

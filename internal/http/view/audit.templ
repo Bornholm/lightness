@@ -1,0 +1,284 @@
+package view
+
+import (
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/bornholm/lightness/internal/core/model"
+)
+
+// AuditFilters are the filters of the journal, as the address gives them.
+type AuditFilters struct {
+	Text     string
+	Period   string
+	Action   string
+	Category model.AuditCategory
+}
+
+// query returns the filters as an address, with extra values set.
+func (f AuditFilters) query(extra ...string) url.Values {
+	v := url.Values{}
+	if f.Text != "" {
+		v.Set("q", f.Text)
+	}
+	if f.Period != "" && f.Period != "7d" {
+		v.Set("period", f.Period)
+	}
+	if f.Action != "" {
+		v.Set("action", f.Action)
+	}
+	if f.Category != "" {
+		v.Set("category", string(f.Category))
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		if extra[i+1] == "" {
+			v.Del(extra[i])
+		} else {
+			v.Set(extra[i], extra[i+1])
+		}
+	}
+
+	return v
+}
+
+func (f AuditFilters) url(extra ...string) templ.SafeURL {
+	q := f.query(extra...).Encode()
+	if q == "" {
+		return "/admin/audit"
+	}
+
+	return templ.SafeURL("/admin/audit?" + q)
+}
+
+type AuditCount struct {
+	Category model.AuditCategory
+	Count    int64
+}
+
+type AuditData struct {
+	Page
+	Filters AuditFilters
+	Counts  []AuditCount
+	Actions []string
+	Entries []model.AuditEntry
+	Names   map[string]Actor
+	Now     time.Time
+	// Paged tells the list does not start at the latest entry; Older is the
+	// cursor of the next page, "" on the last one.
+	Paged    bool
+	Older    string
+	Selected *model.AuditEntry
+	Related  []model.AuditEntry
+}
+
+func categoryLabel(c model.AuditCategory) string {
+	switch c {
+	case model.AuditDenied:
+		return "Refusées"
+	case model.AuditFailed:
+		return "Erreurs"
+	case model.AuditAdmin:
+		return "Administration"
+	default:
+		return "Toutes"
+	}
+}
+
+// decision returns the badge of an entry: its words and its color.
+func decision(e model.AuditEntry) (string, string) {
+	switch e.Category() {
+	case model.AuditDenied:
+		if e.Decision == "declined" {
+			return "Refusé par l'utilisateur", "danger"
+		}
+		return "Refusé", "danger"
+	case model.AuditFailed:
+		return "Échec", "draft"
+	}
+
+	if e.Decision == "confirmed" {
+		return "Confirmé", "ok"
+	}
+
+	return "Autorisé", "ok"
+}
+
+func decisionText(e model.AuditEntry) string {
+	text, _ := decision(e)
+	return text
+}
+
+func decisionKind(e model.AuditEntry) string {
+	_, kind := decision(e)
+	return kind
+}
+
+func actorEmail(names map[string]Actor, id string) string {
+	if a, ok := names[id]; ok && a.Email != a.Name {
+		return a.Email
+	}
+
+	return ""
+}
+
+func duration(ms int64) string {
+	if ms < 1000 {
+		return strconv.FormatInt(ms, 10) + " ms"
+	}
+
+	return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + " s"
+}
+
+func (d AuditData) selected(id string) bool {
+	return d.Selected != nil && d.Selected.ID == id
+}
+
+templ Audit(d AuditData) {
+	@Admin(d.Page) {
+		<div class="page-head">
+			<div class="stack tight">
+				<h1>Journal d'audit</h1>
+			</div>
+			<a class="btn" href={ d.Filters.url("format", "csv") } download>Exporter en CSV</a>
+		</div>
+		<form method="get" action="/admin/audit" class="audit-filters" role="search" aria-label="Filtrer le journal">
+			if d.Filters.Category != "" {
+				<input type="hidden" name="category" value={ string(d.Filters.Category) }/>
+			}
+			<label class="grow">
+				<span class="sr-only">Rechercher</span>
+				<input type="search" name="q" value={ d.Filters.Text } placeholder="Acteur, cible ou corrélation" spellcheck="false"/>
+			</label>
+			<label>
+				<span class="sr-only">Période</span>
+				<select name="period">
+					<option value="24h" selected?={ d.Filters.Period == "24h" }>Dernières 24 h</option>
+					<option value="7d" selected?={ d.Filters.Period == "7d" }>7 derniers jours</option>
+					<option value="30d" selected?={ d.Filters.Period == "30d" }>30 derniers jours</option>
+					<option value="all" selected?={ d.Filters.Period == "all" }>Depuis le début</option>
+				</select>
+			</label>
+			<label>
+				<span class="sr-only">Action</span>
+				<select name="action">
+					<option value="">Toutes les actions</option>
+					for _, a := range d.Actions {
+						<option value={ a } selected?={ d.Filters.Action == a }>{ a }</option>
+					}
+				</select>
+			</label>
+			<button class="btn">Filtrer</button>
+		</form>
+		<nav class="chips" aria-label="Décision">
+			for _, c := range d.Counts {
+				<a href={ d.Filters.url("category", string(c.Category)) } { current(d.Filters.Category == c.Category)... }>
+					{ categoryLabel(c.Category) } <span class="count">{ strconv.FormatInt(c.Count, 10) }</span>
+				</a>
+			}
+		</nav>
+		<div class={ "audit-layout", templ.KV("with-detail", d.Selected != nil) }>
+			<div class="stack tight">
+				<div class="table-wrap">
+					<table class="audit-table">
+						<thead><tr><th scope="col">Quand</th><th scope="col">Acteur</th><th scope="col">Action</th><th scope="col">Cible</th><th scope="col">Décision</th><th scope="col">Durée</th><th scope="col"><span class="sr-only">Détail</span></th></tr></thead>
+						<tbody>
+							for _, e := range d.Entries {
+								<tr class={ templ.KV("refuse", e.Category() == model.AuditDenied), templ.KV("selected", d.selected(e.ID)) }>
+									<td class="nowrap"><time datetime={ e.StartedAt.Format(time.RFC3339) } title={ e.StartedAt.Format("02/01/2006 15:04:05") }>{ Ago(d.Now, e.StartedAt) }</time></td>
+									<td>
+										<span class="stack tight">
+											<span>{ actorName(d.Names, e.Actor) }</span>
+											if email := actorEmail(d.Names, e.Actor); email != "" {
+												<span class="muted">{ email }</span>
+											}
+										</span>
+									</td>
+									<td><span class="mono">{ e.Action }</span></td>
+									<td class="mono cell-clip" title={ e.Target }>{ e.Target }</td>
+									<td><span class={ "tag", decisionKind(e) }>{ decisionText(e) }</span></td>
+									<td class="num">{ duration(e.DurationMs) }</td>
+									<td class="actions">
+										<a class="btn ghost icon" href={ d.Filters.url("entry", e.ID, "before", "") } aria-label={ "Détail de l'entrée " + e.Action + " " + Ago(d.Now, e.StartedAt) } title="Détail">
+											@icon("chevron", "16", "")
+										</a>
+									</td>
+								</tr>
+							}
+							if len(d.Entries) == 0 {
+								<tr><td colspan="7" class="muted">Aucune entrée pour ces filtres.</td></tr>
+							}
+						</tbody>
+					</table>
+				</div>
+				<nav class="row between" aria-label="Pages du journal">
+					if d.Paged {
+						<a class="btn small quiet" href={ d.Filters.url() }>Les plus récentes</a>
+					} else {
+						<span></span>
+					}
+					if d.Older != "" {
+						<a class="btn small quiet" href={ d.Filters.url("before", d.Older) }>Plus anciennes</a>
+					}
+				</nav>
+			</div>
+			if e := d.Selected; e != nil {
+				<aside class="card side-card audit-detail" aria-labelledby="entry-title">
+					<div class="row between">
+						<h2 id="entry-title">Détail</h2>
+						<a class="btn ghost icon" href={ d.Filters.url() } aria-label="Fermer le détail" title="Fermer">
+							@icon("close", "16", "")
+						</a>
+					</div>
+					<dl class="facts">
+						<dt>Quand</dt>
+						<dd>{ e.StartedAt.Format("02/01/2006 à 15:04:05") }</dd>
+						<dt>Acteur</dt>
+						<dd>
+							{ actorName(d.Names, e.Actor) }
+							if email := actorEmail(d.Names, e.Actor); email != "" {
+								<span class="muted">{ email }</span>
+							}
+						</dd>
+						<dt>Action</dt>
+						<dd class="mono">{ e.Action }</dd>
+						<dt>Cible</dt>
+						<dd><pre class="mono">{ e.Target }</pre></dd>
+						<dt>Décision</dt>
+						<dd><span class={ "tag", decisionKind(*e) }>{ decisionText(*e) }</span> <span class="mono muted">{ e.Decision } · { e.Status }</span></dd>
+						<dt>Durée</dt>
+						<dd>{ duration(e.DurationMs) }</dd>
+						if e.WorkspaceID != "" {
+							<dt>Workspace</dt>
+							<dd class="mono">{ e.WorkspaceID }</dd>
+						}
+						if e.CorrelationID != "" {
+							<dt>Corrélation</dt>
+							<dd><a class="mono" href={ d.Filters.url("q", e.CorrelationID, "entry", e.ID, "period", "all") }>{ e.CorrelationID }</a></dd>
+						}
+					</dl>
+					if len(d.Related) > 1 {
+						<h3>Même opération</h3>
+						<ul class="plain-list">
+							for _, rel := range d.Related {
+								<li>
+									if rel.ID == e.ID {
+										<strong class="mono">{ rel.Action }</strong> <span class="muted">(cette entrée)</span>
+									} else {
+										<a class="mono" href={ d.Filters.url("entry", rel.ID) }>{ rel.Action }</a> <span class="muted">{ decisionText(rel) }</span>
+									}
+								</li>
+							}
+						</ul>
+					}
+					if e.Category() == model.AuditDenied && e.Action != "auth.sign_in" {
+						<p class="muted">Le journal ne garde pas la règle qui a refusé. La politique du rôle de cette personne la contient.</p>
+						<a class="btn small" href="/admin/policies">Ouvrir les politiques</a>
+					} else if e.Action == "auth.sign_in" {
+						<a class="btn small" href="/admin/affiliations">Ouvrir les affiliations</a>
+					}
+				</aside>
+			}
+		</div>
+	}
+}

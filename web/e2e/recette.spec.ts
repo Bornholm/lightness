@@ -204,11 +204,13 @@ test("a withdrawn model: the conversation stays readable and the next send asks 
 
 async function toggleModel(page: import("@playwright/test").Page, label: string, action: "Activer" | "Désactiver") {
   await page.goto(base() + "/admin/llm");
-  const row = page.getByRole("row").filter({ has: page.getByRole("cell", { name: label, exact: true }) });
-  await row.getByRole("button", { name: action }).click();
-  await expect(page.getByText("Modèle mis à jour.")).toBeVisible();
-  await expect(page.getByRole("row").filter({ has: page.getByRole("cell", { name: label, exact: true }) })).toContainText(
-    action === "Activer" ? "Activé" : "Désactivé",
+  const toggle = page.getByRole("switch", { name: `Activé : ${label}`, exact: true });
+  await expect(toggle).toHaveAttribute("aria-checked", action === "Activer" ? "false" : "true");
+  await toggle.click();
+  await expect(page.getByText(`Modèle « ${label} » mis à jour.`)).toBeVisible();
+  await expect(page.getByRole("switch", { name: `Activé : ${label}`, exact: true })).toHaveAttribute(
+    "aria-checked",
+    action === "Activer" ? "true" : "false",
   );
 }
 

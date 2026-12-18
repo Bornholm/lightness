@@ -140,6 +140,12 @@ The only built-in role is `admin`. It gives access to the `/admin` pages. The ad
 
 The `admin` role follows policies like any other role. As long as no policy is published for it, an administrator can administer but cannot create a workspace or choose a model.
 
+## The administration
+
+`/admin` opens on an overview. It lists what waits for you: unpublished drafts of policies and affiliations, providers whose model listing fails, extensions to approve. It follows the four steps of the setup, gives four figures (accounts, open workspaces, declared models, refusals over 24 hours) and the latest configuration changes from the audit log.
+
+The side navigation groups the pages under Accès, Modèles et outils, Contenus and Infrastructure. An entry shows a count, or what waits on its page: « brouillon », « N erreurs », « N à approuver ». Ctrl K, or the field of the title bar, opens « Aller à », which finds a page, a role, a provider or a model as you type.
+
 ## Database
 
 The application database holds users, sessions, rules, policies, the LLM catalog, workspaces and their revisions, conversations, extensions and the audit log. Workspace files live in the storage locations, not in the database.
@@ -254,7 +260,11 @@ An entry is a host name or an IP address, compared without case and without port
 
 ## LLM providers and models
 
-You manage the catalog in `/admin/llm`. A provider has a name, a type, a base URL, an authentication mode and a state. The available types come from the genai library. They are `openai`, `openai-responses`, `mistral`, `openrouter`, `anthropic` and `gemini`. The `openai` type fits any OpenAI-compatible API.
+You manage the catalog in `/admin/llm`. The page lists the providers on the left, each with its state: in service, disabled, or in error when its last model listing failed. The provider you pick opens on the right, in four tabs. « Modèles » holds the declared models and, for a provider that lists its own, the discovered ones. « Connexion » holds the type, the address and the authentication, « Découverte » the model listing, « Avancé » the session header and the deletion. Each tab saves its own fields only.
+
+« Tester la connexion » asks the provider for its model list at once, with the credential of its authentication mode, and says how many models came back or why it failed. A provider in `user_token` mode is tested with the token of the administrator, who has to link their account first. The `anthropic` and `gemini` types have no such listing, and the button says so.
+
+A provider has a name, a type, a base URL, an authentication mode and a state. The available types come from the genai library. They are `openai`, `openai-responses`, `mistral`, `openrouter`, `anthropic` and `gemini`. The `openai` type fits any OpenAI-compatible API.
 
 There are two authentication modes.
 
@@ -265,7 +275,7 @@ In `user_token` mode, the provider declares an OAuth2 client separate from the s
 
 A model belongs to a provider. It has the name the provider gives it, a label, a context window and a maximum output smaller than the window. The window is used to compute compaction. A model shows up for a user only if their role's policy allows it, resource `models`. A disabled provider or model is no longer offered, and a send that targets it is rejected with the `model_not_allowed` error. There is never a fallback to another model.
 
-A model may accept images. Check « Le modèle accepte les images » when you add it, or use « Accepter les images » on its row. Such a model sees the screenshots and pictures that extension tools return, the 4 latest of the conversation. Any other model gets the path of each picture and a note saying it does not see it. For the models a provider discovers, the box « Les modèles découverts acceptent les images » in « Découverte des modèles » sets this for all of them. A provider refuses a request with an image for a model that does not read images: check the box only for models that do.
+A model may accept images. Check « Le modèle accepte les images » when you add it, or turn on the « Images » switch on its row. Such a model sees the screenshots and pictures that extension tools return, the 4 latest of the conversation. Any other model gets the path of each picture and a note saying it does not see it. For the models a provider discovers, the box « Les modèles découverts acceptent les images » in the « Découverte » tab sets this for all of them. A provider refuses a request with an image for a model that does not read images: check the box only for models that do.
 
 The relay rejects any redirect from the provider to an origin other than its base URL.
 
@@ -273,16 +283,16 @@ Every request to a provider carries the user agent `lightness/1`.
 
 ### Session header
 
-Some providers ask each request to name its conversation, for their routing and their prompt cache. OpenCode Go is one: it answers `MissingSessionID` to a chat request without `x-opencode-session`. Give the name of that header in "En-tête de session" of the provider form. lightness then sends it on every chat request, with a value that stays the same for a workspace and differs from one workspace to the next. The value is a digest of the workspace identifier, so the provider can tell conversations apart and cannot find the workspace from it. Left empty, the field sends nothing. The form refuses the headers that carry a credential or shape the request, such as `Authorization` or `Content-Type`.
+Some providers ask each request to name its conversation, for their routing and their prompt cache. OpenCode Go is one: it answers `MissingSessionID` to a chat request without `x-opencode-session`. Give the name of that header in « Nom de l'en-tête de session », in the « Avancé » tab of the provider. lightness then sends it on every chat request, with a value that stays the same for a workspace and differs from one workspace to the next. The value is a digest of the workspace identifier, so the provider can tell conversations apart and cannot find the workspace from it. Left empty, the field sends nothing. The form refuses the headers that carry a credential or shape the request, such as `Authorization` or `Content-Type`.
 
 ### Model discovery
 
-A provider can list its models itself instead of having you declare them one by one. Tick "Demander au fournisseur la liste de ses modèles" in its form. lightness then reads `GET <base URL>/models`, the listing OpenAI defines, with the credential of the authentication mode. Only the `openai`, `openai-responses`, `mistral` and `openrouter` types have this listing.
+A provider can list its models itself instead of having you declare them one by one. Tick « Demander au fournisseur la liste de ses modèles » in its « Découverte » tab. lightness then reads `GET <base URL>/models`, the listing OpenAI defines, with the credential of the authentication mode. Only the `openai`, `openai-responses`, `mistral` and `openrouter` types have this listing.
 
 - With `api_key`, the listing is read with the instance key and is the same for everybody.
 - With `user_token`, each user gets the models the provider grants to their own account, read with their own token. Until they link their account, their catalog shows one entry for the provider, "Relier mon compte pour voir les modèles". Sending a message with it selected opens the linking.
 
-The identifier of a discovered model is `<provider id>/<model name>`. A policy grants every discovered model of a provider with `<provider id>/*`, which the policy editor offers as "Tous les modèles découverts de" the provider. It can also name models one by one, and deny some by name or a whole provider with the same pattern. The `*` of the models family covers discovered models too. The policy and the provider both have to agree: a model the policy allows shows up only if the provider lists it for that user. The policy editor lists each model the provider gives the administrator at that moment, as a box to allow and a box to deny, so a role can get a few of them. With a user token the list is the one of the administrator who edits, and another user may be given other models. A model the policy names and the provider no longer lists stays in the form, marked "absent de la liste". The administration page of the providers shows the same list, marked "Découvert".
+The identifier of a discovered model is `<provider id>/<model name>`. A policy grants every discovered model of a provider with `<provider id>/*`, which the policy editor offers as "Tous les modèles découverts de" the provider. It can also name models one by one, and deny some by name or a whole provider with the same pattern. The `*` of the models family covers discovered models too. The policy and the provider both have to agree: a model the policy allows shows up only if the provider lists it for that user. The « + Ajouter » fields of the policy editor suggest each model the provider gives the administrator at that moment, to allow or to deny, so a role can get a few of them. With a user token the list is the one of the administrator who edits, and another user may be given other models. A model the policy names and the provider no longer lists keeps its pill, with a dashed edge. The provider page shows the same list under « Découverts chez le fournisseur ». « Déclarer » fills the form to add the model with the sizes the provider gives, so you can change them.
 
 The label, the context window and the maximum output come from the listing when it follows the OpenRouter format (`name`, `context_length`, `top_provider.max_completion_tokens`). The two default sizes of the form apply to a model whose listing gives none. A model that declares no text output, or that a Xolo gateway marks as a `decision` model, is left out.
 
@@ -321,16 +331,31 @@ A policy is a versioned document, for the instance or for a role. Like affiliati
 
 | Document key | Resource | Expected IDs |
 |---|---|---|
-| `models` | LLM models | catalog IDs (checkboxes) |
-| `storages` | storage locations | location IDs, and `@personal` for personal locations (checkboxes) |
-| `templates` | workspace templates | template keys (checkboxes) |
+| `models` | LLM models | catalog IDs |
+| `storages` | storage locations | location IDs, and `@personal` for personal locations |
+| `templates` | workspace templates | template keys |
 | `tools` | core tools | `shell_exec`, `read_file`, `write_file`, `list_dir`, `load_skill` |
 | `shell_commands` | shell commands | command names, for both the agent and the terminal |
 | `extensions` | Web extensions | extension IDs |
 | `server_tools_agent` | server tools offered to the agent | qualified IDs, for example `documents.render_pdf` or `amx.search` |
 | `server_tools_shell` | server tools exposed to the shell, for the agent and the terminal | qualified IDs of tools without external effect, for example `amx.search`. See [mcp.md](mcp.md#tools-in-the-shell) |
 
-Lists without checkboxes take one value per line. `*` in an allow list grants the whole family.
+`*` in an allow list grants the whole family. The editor shows it as « Tout ».
+
+### The policy editor
+
+The editor has one row per family, with what the role allows and what it denies. Each identifier is a pill. Untick a pill to remove it at the next save. The « + Ajouter » field of a column takes one or more identifiers, separated by commas or spaces, and suggests those the server knows. On a role, what the instance policy denies shows greyed in the deny column. A pill the draft adds to the published version has a blue ring.
+
+You type the limits in their unit: seconds, Kio or Mio. An empty field shows, greyed, the default value for a role, and « aucun plafond » for the instance. A limit the draft changes is highlighted, with the published value under it.
+
+The column on the right has four parts.
+
+- « Changements depuis vN » lists what the draft adds, removes or changes from the published version.
+- « Tester une demande » takes a family and an identifier, and gives the decision of the draft and of the published version, with the level that refused. For a role, the published instance policy takes part.
+- « Qui reçoit ce rôle » lists the published affiliation rules that give the role, and how many accounts have it today.
+- « Versions » lists every version. « Restaurer » copies an earlier version into the draft, which you then read and publish.
+
+« Abandonner le brouillon » deletes the draft. The published version stays in force.
 
 ### Right to personal locations
 
@@ -582,7 +607,7 @@ The session is an opaque `lightness_session` cookie, `HttpOnly`, `SameSite=Lax`,
 
 ## Audit log
 
-The audit log is in the database, table `audit_entries`. The `/admin/audit` page shows the 200 most recent entries. An entry gives the actor, the workspace, the action, the target, the decision, the status, the date and the duration. It holds no token, no secret and no business content.
+The audit log is in the database, table `audit_entries`. The `/admin/audit` page shows it 50 entries at a time, the latest first. You can search the actor (their identifier, name or address), the target, the action and the correlation ID, narrow it to a period (24 hours, 7 days by default, 30 days, or everything) and to one action. The chips « Refusées », « Erreurs » and « Administration » keep the refusals, the failed operations and the configuration changes, each with its count. The detail of an entry opens beside the list, with the entries of the same correlation ID. An entry gives the actor, the workspace, the action, the target, the decision, the status, the date and the duration. It holds no token, no secret and no business content.
 
 The following actions are recorded.
 
@@ -592,15 +617,17 @@ The following actions are recorded.
 - Personal MCP credentials (`mcp.credential.save`, `mcp.credential.delete`, `mcp.credential.test`, `mcp.credential.link`, `mcp.credential.unlink`), with the server as target. The entry holds neither the key nor a token.
 - Server tool calls (`tool.invoke`), with the decision `allowed`, `refused`, `confirmation_required`, `confirmed` or `declined`. A call that reached its plugin carries the correlation ID the plugin received, which the supervisor writes to its logs.
 - Takeover of a workspace's write lease by another tab (`workspace.lease.takeover`).
-- Affiliation and policy publications (`affiliation.publish`, `policy.publish`).
+- Affiliation and policy publications (`affiliation.publish`, `policy.publish`), a discarded policy draft (`policy.discard`) and a version restored into the draft (`policy.restore`).
 - Role creation and deletion (`role.save`, `role.delete`).
-- LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.delete`).
+- LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.vision`, `llm.model.delete`).
 - Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
 - Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
 - Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).
 
-There is no export and no automatic retention. To extract the log, query the table directly.
+« Exporter en CSV » downloads the entries the filters select, at most 10,000, with the address of each actor. A target that starts like a spreadsheet formula gets a leading `'`. There is no automatic retention.
+
+The log does not keep the rule that refused an operation. The detail of a refusal links to the policies, where the role of the person holds it.
 
 ## Reverse proxy
 

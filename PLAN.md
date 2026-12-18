@@ -754,6 +754,10 @@ La maquette « Refonte de l'administration lightness » (Claude Design, décembr
 4. Journal d'audit : filtres, comptes, détail, pagination, export CSV.
 5. Tests, captures d'écran, documentation.
 
+#### Avancement
+
+Les étapes 1 à 4 sont livrées. Le test d'une demande montre le niveau qui refuse (instance ou rôle), pas la règle : la décision ne garde que la version. Le numéro d'un brouillon abandonné reste libre et sert au brouillon suivant, puisqu'il n'a jamais été publié.
+
 ## 5. Couverture des critères d'acceptation
 
 
