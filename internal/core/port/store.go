@@ -72,6 +72,13 @@ type PolicyStore interface {
 	DraftPolicy(ctx context.Context, scope model.PolicyScope, role string) (*model.Policy, error)
 	SavePolicyDraft(ctx context.Context, scope model.PolicyScope, role string, doc model.PolicyDocument, now time.Time) (*model.Policy, error)
 	PublishPolicyDraft(ctx context.Context, scope model.PolicyScope, role string, by string, now time.Time) (*model.Policy, error)
+	// DiscardPolicyDraft removes the draft of a scope, or returns
+	// ErrNotFound.
+	DiscardPolicyDraft(ctx context.Context, scope model.PolicyScope, role string) error
+	// ListPolicyVersions returns every version of a scope, the latest first.
+	ListPolicyVersions(ctx context.Context, scope model.PolicyScope, role string) ([]model.Policy, error)
+	// ListPolicyDrafts returns the drafts of every scope.
+	ListPolicyDrafts(ctx context.Context) ([]model.Policy, error)
 }
 
 // LLMStore persists the provider and model catalog, and user tokens.
@@ -96,6 +103,13 @@ type LLMStore interface {
 type AuditStore interface {
 	AppendAudit(ctx context.Context, entry *model.AuditEntry) error
 	ListAudit(ctx context.Context, limit int) ([]model.AuditEntry, error)
+	// QueryAudit returns the entries a query selects, the latest first.
+	QueryAudit(ctx context.Context, query model.AuditQuery) ([]model.AuditEntry, error)
+	// CountAudit counts the entries a query selects, its limit and cursor
+	// left aside.
+	CountAudit(ctx context.Context, query model.AuditQuery) (int64, error)
+	// AuditActions lists the distinct actions of the journal.
+	AuditActions(ctx context.Context) ([]string, error)
 }
 
 // SecretResolver turns a secret reference into its value. References look

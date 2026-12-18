@@ -133,12 +133,7 @@ func (l *LLM) Discovered(ctx context.Context, principal *Principal, p *model.LLM
 		return nil, err
 	}
 
-	// A saved provider gets a new key: its address or its mode may have
-	// changed.
-	key := p.ID + "\x00" + p.UpdatedAt.Format(time.RFC3339Nano) + "\x00"
-	if p.AuthMode == model.AuthUserToken {
-		key += principal.User.ID
-	}
+	key := discoveryKey(principal, p)
 
 	now := l.now()
 
@@ -177,6 +172,63 @@ func (l *LLM) Discovered(ctx context.Context, principal *Principal, p *model.LLM
 	}
 
 	return nil, errors.WithStack(ErrDiscoveryPending)
+}
+
+// discoveryKey names what a listing is kept under. A saved provider gets a
+// new key, since its address or its mode may have changed; with a user
+// token each user has their own.
+func discoveryKey(principal *Principal, p *model.LLMProvider) string {
+	key := p.ID + "\x00" + p.UpdatedAt.Format(time.RFC3339Nano) + "\x00"
+	if p.AuthMode == model.AuthUserToken {
+		key += principal.User.ID
+	}
+
+	return key
+}
+
+// Probe asks a provider for its models now, as the principal would, to
+// tell whether its address and its credential work. A provider that
+// discovers its models keeps the answer, as a listing would.
+func (l *LLM) Probe(ctx context.Context, principal *Principal, p *model.LLMProvider) ([]model.DiscoveredModel, error) {
+	if l.Discovery == nil {
+		return nil, errors.WithStack(ErrDiscoveryPending)
+	}
+
+	credential, err := l.credential(ctx, principal, p)
+	if err != nil {
+		return nil, err
+	}
+
+	listed, err := l.Discovery.Discover(ctx, p, credential)
+
+	if p.DiscoverModels {
+		l.settle(discoveryKey(principal, p), p, listed, err)
+	}
+
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return listed, nil
+}
+
+// Failure returns why the last listing of a provider failed, as the
+// principal would see it, without asking the provider: nil when it
+// succeeded, when it was never asked, or when a listing kept from before
+// still serves.
+func (l *LLM) Failure(principal *Principal, p *model.LLMProvider) error {
+	if !p.DiscoverModels {
+		return nil
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if entry := l.discovered[discoveryKey(principal, p)]; entry != nil {
+		return entry.failure
+	}
+
+	return nil
 }
 
 // serves returns what a listing kept gives a page: the models listed less

@@ -1,8 +1,10 @@
 package http
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,6 +17,7 @@ import (
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/policy"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/http/view"
@@ -39,7 +42,7 @@ func Render(w http.ResponseWriter, r *http.Request, status int, component templ.
 func (s *Server) Page(r *http.Request, title, active string) view.Page {
 	principal := PrincipalFrom(r.Context())
 
-	return view.Page{
+	page := view.Page{
 		Title:     title,
 		UserName:  principal.User.DisplayName,
 		Role:      principal.Role,
@@ -47,12 +50,18 @@ func (s *Server) Page(r *http.Request, title, active string) view.Page {
 		CSRFToken: principal.CSRFToken,
 		Active:    active,
 	}
+
+	if page.Admin && view.InAdmin(active) {
+		st := s.adminState(r.Context(), principal)
+		page.Badges = st.badges()
+		page.Search = st.search()
+	}
+
+	return page
 }
 
 func (s *Server) mountAdmin() {
-	s.mux.Handle("GET /admin", s.Admin(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/affiliations", http.StatusSeeOther)
-	}))
+	s.mux.Handle("GET /admin", s.Admin(s.handleOverview))
 
 	s.mux.Handle("GET /admin/affiliations", s.Admin(s.handleAffiliations))
 	s.mux.Handle("POST /admin/affiliations", s.Admin(s.handleAffiliationsPost))
@@ -64,6 +73,10 @@ func (s *Server) mountAdmin() {
 	s.mux.Handle("POST /admin/policies/instance", s.Admin(s.handlePolicyPost))
 	s.mux.Handle("GET /admin/policies/role/{role}", s.Admin(s.handlePolicy))
 	s.mux.Handle("POST /admin/policies/role/{role}", s.Admin(s.handlePolicyPost))
+	s.mux.Handle("POST /admin/policies/instance/discard", s.Admin(s.handlePolicyDiscard))
+	s.mux.Handle("POST /admin/policies/role/{role}/discard", s.Admin(s.handlePolicyDiscard))
+	s.mux.Handle("POST /admin/policies/instance/restore", s.Admin(s.handlePolicyRestore))
+	s.mux.Handle("POST /admin/policies/role/{role}/restore", s.Admin(s.handlePolicyRestore))
 
 	s.mux.Handle("GET /admin/llm", s.Admin(s.handleLLM))
 	s.mux.Handle("POST /admin/llm/providers", s.Admin(s.handleProviderSave))
@@ -361,8 +374,33 @@ func (s *Server) handlePolicyIndex(w http.ResponseWriter, r *http.Request) {
 		roles = append([]model.Role{{Name: model.RoleAdmin, Description: "Rôle intégré : accès à l'administration."}}, roles...)
 	}
 
-	data := view.PolicyIndexData{Page: s.Page(r, "Rôles et politiques", "policies"), Roles: roles}
+	data := view.PolicyIndexData{Page: s.Page(r, "Rôles et politiques", "policies")}
 	data.FlashKind, data.Flash = flash(r)
+
+	users, _ := s.Access.Users(r.Context())
+	members := map[string]int{}
+	for _, u := range users {
+		if u.Affiliation.Allowed {
+			members[u.Affiliation.Role]++
+		}
+	}
+
+	status := func(scope model.PolicyScope, role string) view.PolicyStatus {
+		st := view.PolicyStatus{}
+		if p, err := s.Policies.PublishedPolicy(r.Context(), scope, role); err == nil {
+			st.Published = p.Version
+		}
+		if p, err := s.Policies.DraftPolicy(r.Context(), scope, role); err == nil {
+			st.Draft = p.Version
+		}
+
+		return st
+	}
+
+	data.Instance = status(model.ScopeInstance, "")
+	for _, role := range roles {
+		data.Roles = append(data.Roles, view.RoleRow{Role: role, Status: status(model.ScopeRole, role.Name), Members: members[role.Name]})
+	}
 
 	render(w, r, http.StatusOK, view.PolicyIndex(data))
 }
@@ -407,6 +445,7 @@ func (s *Server) handleRoleDelete(w http.ResponseWriter, r *http.Request) {
 // PolicyKindSpec describes one family of resources in the policy form.
 type PolicyKindSpec struct {
 	Key   string
+	Kind  model.ResourceKind
 	Label string
 	Hint  string
 	Get   func(doc *model.PolicyDocument) *model.ListRule
@@ -420,7 +459,7 @@ type PolicyKindSpec struct {
 func (s *Server) policyKinds() []PolicyKindSpec {
 	return []PolicyKindSpec{
 		{
-			Key: "models", Label: "Modèles LLM", Hint: "Modèles que l'utilisateur peut sélectionner. Pour un fournisseur qui liste ses modèles, cochez-les tous d'un coup ou un par un.",
+			Key: "models", Kind: model.ResourceModel, Label: "Modèles LLM", Hint: "Modèles que l'utilisateur peut sélectionner. Pour un fournisseur qui liste ses modèles, cochez-les tous d'un coup ou un par un.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Models },
 			Known: func(r *http.Request) ([]view.KnownResource, error) {
 				models, err := s.LLMStore.ListModels(r.Context())
@@ -477,39 +516,39 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			},
 		},
 		{
-			Key: "storages", Label: "Emplacements de stockage", Hint: "Emplacements où créer un workspace. « Tout » ne couvre pas les emplacements personnels.",
+			Key: "storages", Kind: model.ResourceStorage, Label: "Emplacements de stockage", Hint: "Emplacements où créer un workspace. « Tout » ne couvre pas les emplacements personnels.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Storages },
 			Known: s.knownStorages,
 		},
 		{
-			Key: "templates", Label: "Modèles de workspace", Hint: "Modèles utilisables à la création.",
+			Key: "templates", Kind: model.ResourceTemplate, Label: "Modèles de workspace", Hint: "Modèles utilisables à la création.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Templates },
 			Known: s.knownTemplates,
 		},
 		{
-			Key: "collections", Label: "Collections", Hint: "Collections de fichiers que les extensions peuvent lire.",
+			Key: "collections", Kind: model.ResourceCollection, Label: "Collections", Hint: "Collections de fichiers que les extensions peuvent lire.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Collections },
 			Known: s.knownCollections,
 		},
 		{
-			Key: "tools", Label: "Outils du noyau", Hint: "shell_exec, read_file, write_file, list_dir, load_skill. Les outils d'une extension suivent la famille « Extensions ».",
+			Key: "tools", Kind: model.ResourceTool, Label: "Outils du noyau", Hint: "shell_exec, read_file, write_file, list_dir, load_skill. Les outils d'une extension suivent la famille « Extensions ».",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Tools },
 		},
 		{
-			Key: "shell_commands", Label: "Commandes shell", Hint: "Commandes admises dans le shell, pour l'agent comme pour le terminal. « * » ne couvre pas l'exécution des modules WebAssembly du workspace.",
+			Key: "shell_commands", Kind: model.ResourceShellCommand, Label: "Commandes shell", Hint: "Commandes admises dans le shell, pour l'agent comme pour le terminal. « * » ne couvre pas l'exécution des modules WebAssembly du workspace.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.ShellCommands },
 			Known: s.knownShellCommands, Open: true,
 		},
 		{
-			Key: "extensions", Label: "Extensions Web", Hint: "Identifiants d'extensions installées.",
+			Key: "extensions", Kind: model.ResourceExtension, Label: "Extensions Web", Hint: "Identifiants d'extensions installées.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Extensions },
 		},
 		{
-			Key: "server_tools_agent", Label: "Outils serveur exposés à l'agent", Hint: "Identifiants qualifiés, par exemple documents.render_pdf.",
+			Key: "server_tools_agent", Kind: model.ResourceServerToolAgent, Label: "Outils serveur exposés à l'agent", Hint: "Identifiants qualifiés, par exemple documents.render_pdf.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ServerToolsAgent },
 		},
 		{
-			Key: "server_tools_shell", Label: "Outils serveur exposés au shell", Hint: "Outils sans effet extérieur seulement, par exemple amx.search. Laissez vide pour ne rien exposer.",
+			Key: "server_tools_shell", Kind: model.ResourceServerToolShell, Label: "Outils serveur exposés au shell", Hint: "Outils sans effet extérieur seulement, par exemple amx.search. Laissez vide pour ne rien exposer.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ServerToolsShell },
 		},
 	}
@@ -537,38 +576,50 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
 	data := view.PolicyData{Page: s.Page(r, "Politique", "policies"), Scope: scope, Role: role}
 	data.FlashKind, data.Flash = flash(r)
 
-	var doc model.PolicyDocument
-
-	published, err := s.Policies.PublishedPolicy(r.Context(), scope, role)
+	published, err := s.Policies.PublishedPolicy(ctx, scope, role)
 	if err != nil && !errors.Is(err, port.ErrNotFound) {
 		s.pageError(w, r, err)
 
 		return
 	}
-	if err == nil {
+
+	draft, err := s.Policies.DraftPolicy(ctx, scope, role)
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	var doc, base model.PolicyDocument
+	if published != nil {
 		data.PublishedVersion = published.Version
-		doc = published.Document
+		doc, base = published.Document, published.Document
 	}
 
-	draft, err := s.Policies.DraftPolicy(r.Context(), scope, role)
-	if err != nil && !errors.Is(err, port.ErrNotFound) {
-		s.pageError(w, r, err)
-
-		return
-	}
-	if err == nil {
+	if draft != nil {
 		data.HasDraft = true
 		data.DraftVersion = draft.Version
 		doc = draft.Document
 	}
 
-	data.Limits = doc.Limits
+	// What the instance forbids, shown greyed in the deny column of a role.
+	var instance *model.Policy
+	if scope == model.ScopeRole {
+		instance, err = s.Policies.PublishedPolicy(ctx, model.ScopeInstance, "")
+		if err != nil && !errors.Is(err, port.ErrNotFound) {
+			s.pageError(w, r, err)
+
+			return
+		}
+	}
 
 	for _, spec := range s.policyKinds() {
-		kind := view.PolicyKind{Key: spec.Key, Label: spec.Label, Hint: spec.Hint, Rule: *spec.Get(&doc), Open: spec.Open}
+		rule := *spec.Get(&doc)
+		kind := view.PolicyKind{Key: spec.Key, Kind: string(spec.Kind), Label: spec.Label, Hint: spec.Hint, Rule: rule, Open: spec.Open || spec.Known == nil}
 
 		if spec.Known != nil {
 			known, err := spec.Known(r)
@@ -577,28 +628,200 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 
 				return
 			}
+
 			kind.Known = known
+		}
 
-			// What the policy names and the server no longer lists stays
-			// in the form: saving would drop it otherwise.
-			if !spec.Open && len(known) > 0 {
-				for _, id := range slices.Concat(kind.Rule.Allow, kind.Rule.Deny) {
-					listed := id == model.Wildcard
-					for _, k := range kind.Known {
-						listed = listed || k.ID == id
-					}
+		if instance != nil {
+			kind.InstanceDeny = instance.Document.Rule(spec.Kind).Deny
+		}
 
-					if !listed {
-						kind.Known = append(kind.Known, view.KnownResource{ID: id, Label: id + " (absent de la liste)"})
-					}
-				}
-			}
+		if published != nil || draft != nil {
+			was := *spec.Get(&base)
+			kind.Added = slices.Concat(missing(rule.Allow, was.Allow), missing(rule.Deny, was.Deny))
+			data.Changes = append(data.Changes, ruleChanges(spec.Label, rule, was, published != nil)...)
 		}
 
 		data.Kinds = append(data.Kinds, kind)
 	}
 
+	data.Limits = view.LimitFields(scope, doc.Limits, base.Limits, published != nil)
+	if published != nil {
+		data.Changes = append(data.Changes, limitChanges(data.Limits)...)
+	}
+
+	if !data.HasDraft {
+		data.Changes = nil
+	}
+
+	// A request tried against the draft and the published version.
+	if id := strings.TrimSpace(r.URL.Query().Get("test_id")); id != "" {
+		data.Test = s.testPolicy(scope, r.URL.Query().Get("test_kind"), id, instance, published, draft)
+	}
+
+	if scope == model.ScopeRole {
+		data.Grants, data.Members = s.roleGrants(ctx, role)
+	}
+
+	versions, err := s.Policies.ListPolicyVersions(ctx, scope, role)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	users, _ := s.Access.Identities.ListUsers(ctx)
+	names := s.actorNames(users)
+
+	for _, v := range versions {
+		version := view.PolicyVersion{Version: v.Version, Draft: v.Status == model.StatusDraft, Current: published != nil && v.Version == published.Version}
+		if v.PublishedAt != nil {
+			version.When = view.Ago(s.Access.Clock(), *v.PublishedAt)
+			version.By = names[v.PublishedBy].Name
+		} else {
+			version.When = view.Ago(s.Access.Clock(), v.UpdatedAt)
+		}
+
+		data.Versions = append(data.Versions, version)
+	}
+
 	render(w, r, http.StatusOK, view.Policy(data))
+}
+
+// missing returns the values of now that before lacks.
+func missing(now, before []string) []string {
+	var out []string
+	for _, v := range now {
+		if !slices.Contains(before, v) {
+			out = append(out, v)
+		}
+	}
+
+	return out
+}
+
+// ruleChanges says what a draft changes in a family. Without a published
+// version everything is new, and the list would only repeat the form.
+func ruleChanges(label string, now, was model.ListRule, hasBase bool) []view.PolicyChange {
+	if !hasBase {
+		return nil
+	}
+
+	var changes []view.PolicyChange
+
+	for _, side := range []struct {
+		verb     string
+		now, was []string
+	}{{"autorise", now.Allow, was.Allow}, {"interdit", now.Deny, was.Deny}} {
+		for _, id := range missing(side.now, side.was) {
+			changes = append(changes, view.PolicyChange{Kind: "add", Family: label, Text: side.verb + " " + view.PillLabel(id)})
+		}
+
+		for _, id := range missing(side.was, side.now) {
+			changes = append(changes, view.PolicyChange{Kind: "remove", Family: label, Text: "n'" + side.verb + " plus " + view.PillLabel(id)})
+		}
+	}
+
+	return changes
+}
+
+func limitChanges(fields []view.LimitField) []view.PolicyChange {
+	var changes []view.PolicyChange
+	for _, f := range fields {
+		if f.Changed {
+			changes = append(changes, view.PolicyChange{Kind: "change", Family: "Limites", Text: f.Label + " : " + f.Was + " → " + f.Shown()})
+		}
+	}
+
+	return changes
+}
+
+// testPolicy evaluates one request against the draft and the published
+// version of the policy being edited.
+func (s *Server) testPolicy(scope model.PolicyScope, kindKey, id string, instance, published, draft *model.Policy) *view.PolicyTest {
+	var kind model.ResourceKind
+
+	for _, spec := range s.policyKinds() {
+		if spec.Key == kindKey {
+			kind = spec.Kind
+		}
+	}
+
+	if kind == "" {
+		return nil
+	}
+
+	test := &view.PolicyTest{KindKey: kindKey, ID: id}
+
+	evaluate := func(p *model.Policy) view.TestOutcome {
+		if scope == model.ScopeInstance {
+			if p != nil && model.Listed(kind, p.Document.Rule(kind).Deny, id) {
+				return view.TestOutcome{Allowed: false, Text: "Interdit par l'instance."}
+			}
+
+			return view.TestOutcome{Allowed: true, Text: "L'instance ne l'interdit pas : le rôle décide."}
+		}
+
+		decision := policy.Set{Instance: instance, Role: p}.Evaluate(kind, id, nil)
+		if decision.Allowed {
+			return view.TestOutcome{Allowed: true, Text: "Autorisé."}
+		}
+
+		return view.TestOutcome{Text: adminDecision(decision.Reason)}
+	}
+
+	if published != nil {
+		outcome := evaluate(published)
+		test.Published = &outcome
+	}
+
+	if draft != nil {
+		outcome := evaluate(draft)
+		test.Draft = &outcome
+	}
+
+	return test
+}
+
+// adminDecision says to an administrator which level refused.
+func adminDecision(reason model.DecisionReason) string {
+	switch reason {
+	case model.DecisionInstanceDeny:
+		return "Refusé : la politique d'instance l'interdit."
+	case model.DecisionRoleDeny:
+		return "Refusé : le rôle l'interdit."
+	case model.DecisionRoleNotAllowed:
+		return "Refusé : le rôle ne l'autorise pas."
+	case model.DecisionNoRole:
+		return "Refusé : aucune version de ce rôle."
+	default:
+		return "Refusé."
+	}
+}
+
+// roleGrants lists the published affiliation rules that give a role, and
+// how many accounts hold it.
+func (s *Server) roleGrants(ctx context.Context, role string) ([]view.Grant, int) {
+	var grants []view.Grant
+
+	if set, err := s.Policies.PublishedAffiliation(ctx); err == nil {
+		for i, rule := range set.Rules {
+			if rule.Enabled && rule.Role == role {
+				grants = append(grants, view.Grant{Index: i + 1, Kind: string(rule.Kind), Value: rule.Value})
+			}
+		}
+	}
+
+	members := 0
+	if users, err := s.Access.Users(ctx); err == nil {
+		for _, u := range users {
+			if u.Affiliation.Allowed && u.Affiliation.Role == role {
+				members++
+			}
+		}
+	}
+
+	return grants, members
 }
 
 func splitLines(value string) []string {
@@ -612,6 +835,19 @@ func splitLines(value string) []string {
 	return items
 }
 
+// splitWords cuts what the field of a family adds: identifiers separated
+// by commas or spaces.
+func splitWords(value string) []string {
+	var items []string
+	for _, word := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == '\r' }) {
+		if !slices.Contains(items, word) {
+			items = append(items, word)
+		}
+	}
+
+	return items
+}
+
 func formInt(r *http.Request, name string) int64 {
 	value, err := strconv.ParseInt(strings.TrimSpace(r.PostFormValue(name)), 10, 64)
 	if err != nil || value < 0 {
@@ -619,6 +855,42 @@ func formInt(r *http.Request, name string) int64 {
 	}
 
 	return value
+}
+
+// formUnit reads a limit typed in its unit, else the same limit in its
+// base unit under its older name.
+func formUnit(r *http.Request, name string, unit int64, legacy string) int64 {
+	raw := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue(name), ",", "."))
+	if raw == "" {
+		return formInt(r, legacy)
+	}
+
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || value < 0 {
+		return 0
+	}
+
+	return int64(math.Round(value * float64(unit)))
+}
+
+// dedupe keeps the first of each value, in order.
+func dedupe(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+
+	return out
+}
+
+func (s *Server) policyPage(scope model.PolicyScope, role string) string {
+	if scope == model.ScopeRole {
+		return "/admin/policies/role/" + url.PathEscape(role)
+	}
+
+	return "/admin/policies/instance"
 }
 
 func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
@@ -640,29 +912,26 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 	for _, spec := range s.policyKinds() {
 		rule := spec.Get(&doc)
 
-		// The same family is posted as checkboxes when the server can list
-		// it, as free text otherwise.
-		rule.Deny = append(splitLines(r.PostFormValue(spec.Key+"_deny")), r.PostForm[spec.Key+"_deny_known"]...)
+		// A family comes as the pills kept, the identifiers added, and,
+		// from older forms, a text of one identifier per line.
+		rule.Deny = dedupe(slices.Concat(r.PostForm[spec.Key+"_deny_known"], splitWords(r.PostFormValue(spec.Key+"_deny_add")), splitLines(r.PostFormValue(spec.Key+"_deny"))))
 
 		if scope == model.ScopeRole {
-			rule.Allow = append(splitLines(r.PostFormValue(spec.Key+"_allow")), r.PostForm[spec.Key+"_allow_known"]...)
+			rule.Allow = dedupe(slices.Concat(r.PostForm[spec.Key+"_allow_known"], splitWords(r.PostFormValue(spec.Key+"_allow_add")), splitLines(r.PostFormValue(spec.Key+"_allow"))))
 		}
 	}
 
 	doc.Limits = model.Limits{
-		ScriptTimeoutMs:   int(formInt(r, "script_timeout_ms")),
+		ScriptTimeoutMs:   int(formUnit(r, "script_timeout_s", 1000, "script_timeout_ms")),
 		MaxCommands:       int(formInt(r, "max_commands")),
-		MaxOutputBytes:    int(formInt(r, "max_output_bytes")),
-		MaxFileBytes:      formInt(r, "max_file_bytes"),
+		MaxOutputBytes:    int(formUnit(r, "max_output_kib", 1<<10, "max_output_bytes")),
+		MaxFileBytes:      formUnit(r, "max_file_mib", 1<<20, "max_file_bytes"),
 		MaxFiles:          int(formInt(r, "max_files")),
-		MaxWorkspaceBytes: formInt(r, "max_workspace_bytes"),
+		MaxWorkspaceBytes: formUnit(r, "max_workspace_mib", 1<<20, "max_workspace_bytes"),
 		ShellToolCalls:    int(formInt(r, "shell_tool_calls")),
 	}
 
-	target := "/admin/policies/instance"
-	if scope == model.ScopeRole {
-		target = "/admin/policies/role/" + url.PathEscape(role)
-	}
+	target := s.policyPage(scope, role)
 
 	if _, err := s.Policies.SavePolicyDraft(r.Context(), scope, role, doc, time.Now()); err != nil {
 		s.pageError(w, r, err)
@@ -685,6 +954,71 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 
 	s.audit(r, "policy.publish", fmt.Sprintf("%s:%s@%d", scope, role, published.Version), "ok")
 	flashRedirect(w, r, target, "ok", fmt.Sprintf("Version %d publiée. Elle s'applique dès la prochaine opération.", published.Version))
+}
+
+func (s *Server) handlePolicyDiscard(w http.ResponseWriter, r *http.Request) {
+	scope, role, ok := s.policyTarget(r)
+	if !ok {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	target := s.policyPage(scope, role)
+
+	err := s.Policies.DiscardPolicyDraft(r.Context(), scope, role)
+	if errors.Is(err, port.ErrNotFound) {
+		flashRedirect(w, r, target, "warn", "Il n'y a pas de brouillon à abandonner.")
+
+		return
+	}
+
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "policy.discard", fmt.Sprintf("%s:%s", scope, role), "ok")
+	flashRedirect(w, r, target, "ok", "Brouillon abandonné. La version publiée reste en vigueur.")
+}
+
+// handlePolicyRestore copies an earlier version into the draft, to publish
+// after a look.
+func (s *Server) handlePolicyRestore(w http.ResponseWriter, r *http.Request) {
+	scope, role, ok := s.policyTarget(r)
+	if !ok {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	target := s.policyPage(scope, role)
+	number := int(formInt(r, "version"))
+
+	versions, err := s.Policies.ListPolicyVersions(r.Context(), scope, role)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	i := slices.IndexFunc(versions, func(p model.Policy) bool { return p.Version == number && p.Status == model.StatusPublished })
+	if i < 0 {
+		flashRedirect(w, r, target, "danger", "Cette version n'existe pas.")
+
+		return
+	}
+
+	draft, err := s.Policies.SavePolicyDraft(r.Context(), scope, role, versions[i].Document, time.Now())
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "policy.restore", fmt.Sprintf("%s:%s@%d", scope, role, number), "ok")
+	flashRedirect(w, r, target, "ok", fmt.Sprintf("La version %d est recopiée dans le brouillon v%d. Relisez-le, puis publiez-le.", number, draft.Version))
 }
 
 // LLM catalog
@@ -736,7 +1070,7 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 			data.DiscoveryNotes[provider.ID] = "Chaque utilisateur reçoit sa propre liste. Reliez votre compte à ce fournisseur pour voir la vôtre."
 		case err != nil:
 			slog.WarnContext(r.Context(), "could not list the models of a provider", "provider", provider.ID, "error", err.Error())
-			data.DiscoveryNotes[provider.ID] = "Le fournisseur n'a pas donné la liste de ses modèles. Vérifiez son URL de base et sa clé."
+			data.DiscoveryNotes[provider.ID] = discoveryNote(err)
 		case len(discovered) == 0:
 			data.DiscoveryNotes[provider.ID] = "Le fournisseur ne liste aucun modèle de conversation."
 		default:
@@ -745,6 +1079,15 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 	}
 
 	render(w, r, http.StatusOK, view.LLM(data))
+}
+
+// discoveryNote says why a provider gave no list of its models.
+func discoveryNote(err error) string {
+	if errors.Is(err, port.ErrDiscoveryRefused) {
+		return "Le fournisseur a refusé la clé. Vérifiez sa référence et ses droits."
+	}
+
+	return "Le fournisseur n'a pas donné la liste de ses modèles. Vérifiez son URL de base et sa clé."
 }
 
 func absoluteURL(value string) bool {

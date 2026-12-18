@@ -126,42 +126,76 @@ func simEmail(s *Simulation) string {
 	return s.Email
 }
 
+type PolicyStatus struct {
+	Published int
+	Draft     int
+}
+
+type RoleRow struct {
+	Role    model.Role
+	Status  PolicyStatus
+	Members int
+}
+
 type PolicyIndexData struct {
 	Page
-	Roles     []model.Role
+	Instance  PolicyStatus
+	Roles     []RoleRow
 	FlashKind string
 	Flash     string
+}
+
+templ policyStatus(st PolicyStatus) {
+	<span class="row tight">
+		if st.Published > 0 {
+			<span class="tag ok">v{ strconv.Itoa(st.Published) }</span>
+		} else {
+			<span class="tag muted-tag">Aucune version</span>
+		}
+		if st.Draft > 0 {
+			<span class="tag draft">Brouillon v{ strconv.Itoa(st.Draft) }</span>
+		}
+	</span>
 }
 
 templ PolicyIndex(d PolicyIndexData) {
 	@Admin(d.Page) {
 		<div class="stack tight">
 			<h1>Rôles et politiques</h1>
+			<p class="lead">La politique d'instance interdit pour tous. Celle d'un rôle autorise ce que ses membres peuvent utiliser. Les affiliations donnent les rôles.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
-		<a class="card card-link" href="/admin/policies/instance">
-			<strong>Politique d'instance</strong>
-		</a>
-		for _, role := range d.Roles {
-			<div class="card">
-				<div class="row between">
-					<div class="stack tight">
-						<strong>{ role.Name }</strong>
-						<span class="muted">{ role.Description }</span>
-					</div>
-					<div class="row">
-						<a class="btn" href={ templ.SafeURL("/admin/policies/role/" + role.Name) }>Politique</a>
-						if role.Name != model.RoleAdmin {
-							<form method="post" action="/admin/roles/delete">
-								@csrf(d.Page)
-								<input type="hidden" name="name" value={ role.Name }/>
-								<button class="btn danger">Supprimer</button>
-							</form>
-						}
-					</div>
-				</div>
-			</div>
-		}
+		<div class="table-wrap">
+			<table>
+				<thead><tr><th scope="col">Politique</th><th scope="col">Description</th><th scope="col">En vigueur</th><th scope="col">Comptes</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+				<tbody>
+					<tr>
+						<th scope="row" class="cell-title"><a href="/admin/policies/instance">Politique d'instance</a></th>
+						<td class="muted">Interdit pour tous les rôles.</td>
+						<td>@policyStatus(d.Instance)</td>
+						<td class="muted">tous</td>
+						<td></td>
+					</tr>
+					for _, row := range d.Roles {
+						<tr>
+							<th scope="row" class="cell-title"><a href={ templ.SafeURL("/admin/policies/role/" + row.Role.Name) }>{ row.Role.Name }</a></th>
+							<td class="muted">{ row.Role.Description }</td>
+							<td>@policyStatus(row.Status)</td>
+							<td>{ strconv.Itoa(row.Members) }</td>
+							<td class="actions">
+								if row.Role.Name != model.RoleAdmin {
+									<form method="post" action="/admin/roles/delete">
+										@csrf(d.Page)
+										<input type="hidden" name="name" value={ row.Role.Name }/>
+										<button class="btn small danger" aria-label={ "Supprimer le rôle " + row.Role.Name }>Supprimer</button>
+									</form>
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
 		<form method="post" action="/admin/roles" class="card">
 			@csrf(d.Page)
 			<h2>Nouveau rôle</h2>
@@ -177,37 +211,201 @@ templ PolicyIndex(d PolicyIndexData) {
 // PolicyKind is one family of resources in the policy form.
 type PolicyKind struct {
 	Key   string
+	Kind  string
 	Label string
 	Hint  string
 	Rule  model.ListRule
-	// Known lists the identifiers that exist, to tick instead of type.
+	// Known lists the identifiers that exist, offered when one adds.
 	Known []KnownResource
-	// Open tells the family also holds identifiers the server cannot list:
-	// the form then shows a free text besides the boxes.
+	// Open tells the family also holds identifiers the server cannot list.
 	Open bool
-}
-
-// unlisted returns the values no box of the form stands for.
-func unlisted(values []string, known []KnownResource) []string {
-	var rest []string
-
-	for _, value := range values {
-		listed := false
-		for _, k := range known {
-			listed = listed || k.ID == value
-		}
-
-		if !listed {
-			rest = append(rest, value)
-		}
-	}
-
-	return rest
+	// InstanceDeny is what the instance forbids whatever the role says.
+	InstanceDeny []string
+	// Added holds the identifiers the draft adds to the published version.
+	Added []string
 }
 
 type KnownResource struct {
 	ID    string
 	Label string
+}
+
+// label returns the name a pill shows for an identifier.
+func (k PolicyKind) label(id string) string {
+	for _, known := range k.Known {
+		if known.ID == id {
+			return known.Label
+		}
+	}
+
+	return PillLabel(id)
+}
+
+// listed tells whether the server knows the identifier, the wildcard and
+// the patterns of an open family aside.
+func (k PolicyKind) listed(id string) bool {
+	if id == model.Wildcard || k.Open || len(k.Known) == 0 {
+		return true
+	}
+
+	for _, known := range k.Known {
+		if known.ID == id {
+			return true
+		}
+	}
+
+	return false
+}
+
+// suggestions returns what one may add to a side: the known identifiers
+// not there yet, and the wildcard for the allow side.
+func (k PolicyKind) suggestions(present []string, allow bool) []KnownResource {
+	var out []KnownResource
+	if allow && !contains(present, model.Wildcard) {
+		out = append(out, KnownResource{ID: model.Wildcard, Label: "Tout"})
+	}
+
+	for _, known := range k.Known {
+		if !contains(present, known.ID) {
+			out = append(out, known)
+		}
+	}
+
+	return out
+}
+
+func (k PolicyKind) added(id string) bool {
+	return contains(k.Added, id)
+}
+
+// PillLabel names an identifier with no better label.
+func PillLabel(id string) string {
+	if id == model.Wildcard {
+		return "Tout"
+	}
+
+	return id
+}
+
+// PolicyChange is one difference between the draft and the published
+// version. Kind is "add", "remove" or "change".
+type PolicyChange struct {
+	Kind   string
+	Family string
+	Text   string
+}
+
+// LimitField is one limit of the form, in the unit it is typed in.
+type LimitField struct {
+	Name        string
+	Label       string
+	Unit        string
+	Step        string
+	Value       string
+	Placeholder string
+	// Changed tells the draft differs from the published version, which
+	// said Was.
+	Changed bool
+	Was     string
+}
+
+// Shown is the value as the page says it.
+func (f LimitField) Shown() string {
+	if f.Value == "" {
+		return "défaut"
+	}
+
+	if f.Unit == "" {
+		return f.Value
+	}
+
+	return f.Value + " " + f.Unit
+}
+
+type limitSpec struct {
+	name, label, unit, step string
+	scale                   float64
+	get                     func(model.Limits) int64
+}
+
+var limitSpecs = []limitSpec{
+	{"script_timeout_s", "Délai d'un script", "s", "any", 1000, func(l model.Limits) int64 { return int64(l.ScriptTimeoutMs) }},
+	{"max_commands", "Commandes par script", "", "1", 1, func(l model.Limits) int64 { return int64(l.MaxCommands) }},
+	{"max_output_kib", "Sortie par flux", "Kio", "any", 1 << 10, func(l model.Limits) int64 { return int64(l.MaxOutputBytes) }},
+	{"max_file_mib", "Taille d'un fichier", "Mio", "any", 1 << 20, func(l model.Limits) int64 { return l.MaxFileBytes }},
+	{"max_files", "Nombre de fichiers", "", "1", 1, func(l model.Limits) int64 { return int64(l.MaxFiles) }},
+	{"max_workspace_mib", "Taille d'un workspace", "Mio", "any", 1 << 20, func(l model.Limits) int64 { return l.MaxWorkspaceBytes }},
+	{"shell_tool_calls", "Appels d'outils serveur par script", "", "1", 1, func(l model.Limits) int64 { return int64(l.ShellToolCalls) }},
+}
+
+func inUnit(v int64, scale float64) string {
+	if v == 0 {
+		return ""
+	}
+
+	return strconv.FormatFloat(float64(v)/scale, 'f', -1, 64)
+}
+
+// LimitFields lays the limits out for the form: now is the document being
+// edited, base the published one.
+func LimitFields(scope model.PolicyScope, now, base model.Limits, hasBase bool) []LimitField {
+	defaults := model.DefaultLimits()
+	fields := make([]LimitField, 0, len(limitSpecs))
+
+	for _, spec := range limitSpecs {
+		f := LimitField{Name: spec.name, Label: spec.label, Unit: spec.unit, Step: spec.step, Value: inUnit(spec.get(now), spec.scale)}
+
+		if scope == model.ScopeInstance {
+			f.Placeholder = "aucun plafond"
+		} else {
+			f.Placeholder = inUnit(spec.get(defaults), spec.scale)
+		}
+
+		if hasBase && spec.get(now) != spec.get(base) {
+			f.Changed = true
+			f.Was = LimitField{Unit: spec.unit, Value: inUnit(spec.get(base), spec.scale)}.Shown()
+		}
+
+		fields = append(fields, f)
+	}
+
+	return fields
+}
+
+// PolicyTest is a request tried against both versions of the policy.
+type PolicyTest struct {
+	KindKey   string
+	ID        string
+	Draft     *TestOutcome
+	Published *TestOutcome
+}
+
+type TestOutcome struct {
+	Allowed bool
+	Text    string
+}
+
+// Grant is an affiliation rule that gives the role.
+type Grant struct {
+	Index int
+	Kind  string
+	Value string
+}
+
+func (g Grant) describe() string {
+	if g.Kind == string(model.SelectorEmail) {
+		return "l'adresse " + g.Value
+	}
+
+	return "le domaine " + g.Value
+}
+
+type PolicyVersion struct {
+	Version int
+	Draft   bool
+	Current bool
+	When    string
+	By      string
 }
 
 type PolicyData struct {
@@ -218,7 +416,12 @@ type PolicyData struct {
 	DraftVersion     int
 	HasDraft         bool
 	Kinds            []PolicyKind
-	Limits           model.Limits
+	Limits           []LimitField
+	Changes          []PolicyChange
+	Test             *PolicyTest
+	Grants           []Grant
+	Members          int
+	Versions         []PolicyVersion
 	FlashKind        string
 	Flash            string
 }
@@ -234,11 +437,32 @@ func (d PolicyData) title() string {
 	if d.Scope == model.ScopeInstance {
 		return "Politique d'instance"
 	}
-	return "Politique du rôle " + d.Role
+	return "Rôle " + d.Role
 }
 
-func lines(values []string) string {
-	return strings.Join(values, "\n")
+// nextVersion is the number the next publication takes.
+func (d PolicyData) nextVersion() int {
+	if d.HasDraft {
+		return d.DraftVersion
+	}
+
+	return d.PublishedVersion + 1
+}
+
+func (d PolicyData) testKind(key string) bool {
+	if d.Test != nil {
+		return d.Test.KindKey == key
+	}
+
+	return key == "models"
+}
+
+func (d PolicyData) testID() string {
+	if d.Test != nil {
+		return d.Test.ID
+	}
+
+	return ""
 }
 
 func contains(values []string, value string) bool {
@@ -250,101 +474,274 @@ func contains(values []string, value string) bool {
 	return false
 }
 
-func num[T int | int64](v T) string {
-	if v == 0 {
-		return ""
-	}
-	return strconv.FormatInt(int64(v), 10)
+templ pill(kind PolicyKind, side string, id string) {
+	<label class={ "pill", side, templ.KV("added", kind.added(id)), templ.KV("absent", !kind.listed(id)) } title={ id }>
+		<input type="checkbox" name={ kind.Key + "_" + side + "_known" } value={ id } checked/>
+		<span>{ kind.label(id) }</span>
+		if !kind.listed(id) {
+			<span class="sr-only">(absent de la liste)</span>
+		}
+	</label>
+}
+
+templ pillAdd(kind PolicyKind, side string, present []string) {
+	<label class="pill-add">
+		<span class="sr-only">
+			if side == "allow" {
+				Autoriser aussi, famille { kind.Label }
+			} else {
+				Interdire aussi, famille { kind.Label }
+			}
+		</span>
+		<input type="text" name={ kind.Key + "_" + side + "_add" } list={ "known-" + kind.Key + "-" + side } placeholder="+ Ajouter" spellcheck="false" autocomplete="off"/>
+	</label>
+	<datalist id={ "known-" + kind.Key + "-" + side }>
+		for _, k := range kind.suggestions(present, side == "allow") {
+			<option value={ k.ID }>{ k.Label }</option>
+		}
+	</datalist>
 }
 
 templ Policy(d PolicyData) {
 	@Admin(d.Page) {
-		<div class="row between end">
+		<div class="page-head">
 			<div class="stack tight">
-				<h1>{ d.title() }</h1>
+				<nav class="breadcrumb" aria-label="Fil d'Ariane"><a href="/admin/policies">Rôles et politiques</a> <span aria-hidden="true">/</span></nav>
+				<div class="row tight">
+					<h1>{ d.title() }</h1>
+					if d.HasDraft {
+						<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
+					}
+					if d.PublishedVersion > 0 {
+						<span class="tag ok">En vigueur : v{ strconv.Itoa(d.PublishedVersion) }</span>
+					} else {
+						<span class="tag muted-tag">Aucune version publiée</span>
+					}
+				</div>
 			</div>
-			<span class="muted">
+			<div class="row tight">
 				if d.HasDraft {
-					<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
+					<button class="btn quiet" form="discard-form">Abandonner le brouillon</button>
 				}
-				if d.PublishedVersion > 0 {
-					Version publiée : { strconv.Itoa(d.PublishedVersion) }
-				} else {
-					Aucune version publiée
-				}
-			</span>
+				<button class="btn" form="policy-form" name="action" value="save">Enregistrer</button>
+				<button class="btn primary" form="policy-form" name="action" value="publish">Publier v{ strconv.Itoa(d.nextVersion()) }</button>
+			</div>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
-		<form method="post" action={ d.action() } class="stack">
-			@csrf(d.Page)
-			for _, kind := range d.Kinds {
-				<section class="card">
-					<div class="stack tight">
-						<h2>{ kind.Label }</h2>
-						<span class="hint">{ kind.Hint }</span>
+		if d.HasDraft {
+			<form method="post" action={ d.action() + "/discard" } id="discard-form" hidden>
+				@csrf(d.Page)
+			</form>
+		}
+		<div class="policy-layout">
+			<form method="post" action={ d.action() } id="policy-form" class="stack">
+				@csrf(d.Page)
+				<section class="stack tight" aria-labelledby="resources-title">
+					<div class="row between">
+						<h2 id="resources-title">Ressources</h2>
+						<span class="hint">Décochez une pastille pour la retirer. Interdire l'emporte toujours.</span>
 					</div>
-					if kind.Open && len(kind.Known) > 0 {
-						if d.Scope == model.ScopeRole {
-							<label>Autoriser<textarea name={ kind.Key + "_allow" } spellcheck="false">{ lines(unlisted(kind.Rule.Allow, kind.Known)) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
-							<fieldset>
-								<legend>Autoriser aussi</legend>
-								for _, known := range kind.Known {
-									<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value={ known.ID } checked?={ contains(kind.Rule.Allow, known.ID) }/> { known.Label }</label>
+					<div class="table-wrap">
+						<table class="policy-table">
+							<thead>
+								<tr>
+									<th scope="col">Famille</th>
+									if d.Scope == model.ScopeRole {
+										<th scope="col">Autorisé</th>
+									}
+									<th scope="col">Interdit</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, kind := range d.Kinds {
+									<tr>
+										<th scope="row" class="family">
+											<span>{ kind.Label }</span>
+											<span class="hint">{ kind.Hint }</span>
+										</th>
+										if d.Scope == model.ScopeRole {
+											<td>
+												<div class="pills">
+													for _, id := range kind.Rule.Allow {
+														@pill(kind, "allow", id)
+													}
+													@pillAdd(kind, "allow", kind.Rule.Allow)
+												</div>
+											</td>
+										}
+										<td>
+											<div class="pills">
+												for _, id := range kind.InstanceDeny {
+													<span class="pill inherited" title="Interdit par la politique d'instance">{ kind.label(id) }<span class="sr-only"> (interdit par l'instance)</span></span>
+												}
+												for _, id := range kind.Rule.Deny {
+													@pill(kind, "deny", id)
+												}
+												@pillAdd(kind, "deny", kind.Rule.Deny)
+											</div>
+										</td>
+									</tr>
 								}
-							</fieldset>
+							</tbody>
+						</table>
+					</div>
+				</section>
+				<section class="stack tight" aria-labelledby="limits-title">
+					<div class="row between">
+						<h2 id="limits-title">Limites d'exécution</h2>
+						<span class="hint">
+							if d.Scope == model.ScopeInstance {
+								Vide : pas de plafond.
+							} else {
+								Vide : la valeur par défaut, affichée en grisé.
+							}
+						</span>
+					</div>
+					<div class="limits">
+						for _, f := range d.Limits {
+							<label class={ "limit", templ.KV("changed", f.Changed) }>
+								<span>{ f.Label }</span>
+								<span class="limit-input">
+									<input type="number" min="0" step={ f.Step } name={ f.Name } value={ f.Value } placeholder={ f.Placeholder } inputmode="decimal"/>
+									if f.Unit != "" {
+										<span class="unit">{ f.Unit }</span>
+									}
+								</span>
+								if f.Changed {
+									<span class="hint">v{ strconv.Itoa(d.PublishedVersion) } : { f.Was }</span>
+								}
+							</label>
 						}
-						<label>Interdire<textarea name={ kind.Key + "_deny" } spellcheck="false">{ lines(unlisted(kind.Rule.Deny, kind.Known)) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
-						<fieldset>
-							<legend>Interdire aussi</legend>
-							for _, known := range kind.Known {
-								<label class="inline"><input type="checkbox" name={ kind.Key + "_deny_known" } value={ known.ID } checked?={ contains(kind.Rule.Deny, known.ID) }/> { known.Label }</label>
-							}
-						</fieldset>
-					} else if len(kind.Known) > 0 && d.Scope == model.ScopeRole {
-						<fieldset>
-							<legend>Autoriser</legend>
-							<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value="*" checked?={ contains(kind.Rule.Allow, "*") }/> Tout (<code>*</code>)</label>
-							for _, known := range kind.Known {
-								<label class="inline"><input type="checkbox" name={ kind.Key + "_allow_known" } value={ known.ID } checked?={ contains(kind.Rule.Allow, known.ID) }/> { known.Label }</label>
-							}
-						</fieldset>
-					} else if d.Scope == model.ScopeRole {
-						<label>Autoriser<textarea name={ kind.Key + "_allow" } spellcheck="false">{ lines(kind.Rule.Allow) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
-					}
-					if kind.Open && len(kind.Known) > 0 {
-					} else if len(kind.Known) > 0 {
-						<fieldset>
-							<legend>Interdire</legend>
-							for _, known := range kind.Known {
-								<label class="inline"><input type="checkbox" name={ kind.Key + "_deny_known" } value={ known.ID } checked?={ contains(kind.Rule.Deny, known.ID) }/> { known.Label }</label>
-							}
-						</fieldset>
+					</div>
+				</section>
+			</form>
+			<aside class="policy-aside stack" aria-label="À propos de cette politique">
+				<section class="card side-card" aria-labelledby="changes-title">
+					<h2 id="changes-title">
+						if d.PublishedVersion > 0 {
+							Changements depuis v{ strconv.Itoa(d.PublishedVersion) }
+						} else {
+							Changements
+						}
+					</h2>
+					if !d.HasDraft {
+						<p class="muted">Aucun brouillon : la page montre la version en vigueur.</p>
+					} else if d.PublishedVersion == 0 {
+						<p class="muted">Première version : tout ce que montre la page est nouveau.</p>
+					} else if len(d.Changes) == 0 {
+						<p class="muted">Le brouillon ne change rien.</p>
 					} else {
-						<label>Interdire<textarea name={ kind.Key + "_deny" } spellcheck="false">{ lines(kind.Rule.Deny) }</textarea><span class="hint">Un identifiant par ligne.</span></label>
+						<ul class="changes">
+							for _, c := range d.Changes {
+								<li class={ c.Kind }>
+									<span class="change-mark" aria-hidden="true">
+										switch c.Kind {
+											case "add":
+												+
+											case "remove":
+												−
+											default:
+												~
+										}
+									</span>
+									<span><strong>{ c.Family }</strong> { c.Text }</span>
+								</li>
+							}
+						</ul>
 					}
 				</section>
-			}
-			<section class="card">
-				<div class="stack tight">
-					<h2>Limites d'exécution</h2>
-					<span class="hint">Vide : valeur par défaut pour un rôle, pas de plafond pour l'instance.</span>
-				</div>
-				<div class="grid">
-					<label>Délai d'un script (ms)<input type="number" min="0" name="script_timeout_ms" value={ num(d.Limits.ScriptTimeoutMs) }/></label>
-					<label>Commandes par script<input type="number" min="0" name="max_commands" value={ num(d.Limits.MaxCommands) }/></label>
-					<label>Sortie par flux (octets)<input type="number" min="0" name="max_output_bytes" value={ num(d.Limits.MaxOutputBytes) }/></label>
-					<label>Taille d'un fichier (octets)<input type="number" min="0" name="max_file_bytes" value={ num(d.Limits.MaxFileBytes) }/></label>
-					<label>Nombre de fichiers<input type="number" min="0" name="max_files" value={ num(d.Limits.MaxFiles) }/></label>
-					<label>Taille d'un workspace (octets)<input type="number" min="0" name="max_workspace_bytes" value={ num(d.Limits.MaxWorkspaceBytes) }/></label>
-					<label>Appels d'outils serveur par script<input type="number" min="0" name="shell_tool_calls" value={ num(d.Limits.ShellToolCalls) }/></label>
-				</div>
-			</section>
-			<div class="row">
-				<button class="btn" name="action" value="save">Enregistrer le brouillon</button>
-				<button class="btn primary" name="action" value="publish">Publier</button>
-				<a class="btn quiet" href="/admin/policies">Retour</a>
-			</div>
-		</form>
+				<section class="card side-card" aria-labelledby="test-title">
+					<h2 id="test-title">Tester une demande</h2>
+					<form method="get" action={ d.action() } class="stack tight">
+						<label>
+							<span class="sr-only">Famille</span>
+							<select name="test_kind">
+								for _, kind := range d.Kinds {
+									<option value={ kind.Key } selected?={ d.testKind(kind.Key) }>{ kind.Label }</option>
+								}
+							</select>
+						</label>
+						<div class="row tight nowrap-row">
+							<label class="grow">
+								<span class="sr-only">Identifiant</span>
+								<input type="text" name="test_id" value={ d.testID() } placeholder="Identifiant, par exemple mistral/large" spellcheck="false" required/>
+							</label>
+							<button class="btn">Tester</button>
+						</div>
+					</form>
+					if t := d.Test; t != nil {
+						<dl class="test-result" aria-live="polite">
+							if t.Draft != nil {
+								<div class={ templ.KV("allowed", t.Draft.Allowed), templ.KV("denied", !t.Draft.Allowed) }>
+									<dt>Brouillon v{ strconv.Itoa(d.DraftVersion) }</dt>
+									<dd>{ t.Draft.Text }</dd>
+								</div>
+							}
+							if t.Published != nil {
+								<div class={ templ.KV("allowed", t.Published.Allowed), templ.KV("denied", !t.Published.Allowed) }>
+									<dt>En vigueur v{ strconv.Itoa(d.PublishedVersion) }</dt>
+									<dd>{ t.Published.Text }</dd>
+								</div>
+							}
+						</dl>
+					}
+				</section>
+				if d.Scope == model.ScopeRole {
+					<section class="card side-card" aria-labelledby="grants-title">
+						<h2 id="grants-title">Qui reçoit ce rôle</h2>
+						if len(d.Grants) == 0 {
+							<p class="muted">Aucune règle d'affiliation publiée ne donne ce rôle.</p>
+						} else {
+							<ul class="plain-list">
+								for _, g := range d.Grants {
+									<li>Règle { strconv.Itoa(g.Index) } : { g.describe() }</li>
+								}
+							</ul>
+						}
+						<p class="muted">{ strconv.Itoa(d.Members) } compte(s) l'ont aujourd'hui. <a href="/admin/affiliations">Affiliations</a></p>
+					</section>
+				}
+				<section class="card side-card" aria-labelledby="versions-title">
+					<h2 id="versions-title">Versions</h2>
+					if len(d.Versions) == 0 {
+						<p class="muted">Aucune version encore.</p>
+					} else {
+						<ul class="versions">
+							for _, v := range d.Versions {
+								<li>
+									<span class="stack tight">
+										<span>
+											<strong>v{ strconv.Itoa(v.Version) }</strong>
+											if v.Draft {
+												<span class="tag draft">Brouillon</span>
+											} else if v.Current {
+												<span class="tag ok">En vigueur</span>
+											}
+										</span>
+										<span class="muted">
+											if v.Draft {
+												Modifié { v.When }
+											} else if v.By != "" {
+												Publiée { v.When } par { v.By }
+											} else {
+												Publiée { v.When }
+											}
+										</span>
+									</span>
+									if !v.Draft && !v.Current {
+										<form method="post" action={ d.action() + "/restore" }>
+											@csrf(d.Page)
+											<input type="hidden" name="version" value={ strconv.Itoa(v.Version) }/>
+											<button class="btn small quiet" aria-label={ "Restaurer la version " + strconv.Itoa(v.Version) + " en brouillon" }>Restaurer</button>
+										</form>
+									}
+								</li>
+							}
+						</ul>
+					}
+				</section>
+			</aside>
+		</div>
 	}
 }
 

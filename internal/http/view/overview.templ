@@ -1,0 +1,235 @@
+package view
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/bornholm/lightness/internal/core/model"
+)
+
+// TodoItem is something that waits for the administrator. Kind is "warn",
+// "danger" or "info".
+type TodoItem struct {
+	Kind   string
+	Title  string
+	Detail string
+	Action string
+	URL    string
+}
+
+// SetupStep is a step of the setup of the instance.
+type SetupStep struct {
+	Title string
+	Done  bool
+	URL   string
+}
+
+// Stat is a figure of the overview. Alert draws the eye to it.
+type Stat struct {
+	Label string
+	Value string
+	URL   string
+	Alert bool
+}
+
+// Actor is what a page shows of a user named in the journal.
+type Actor struct {
+	Name  string
+	Email string
+}
+
+type OverviewData struct {
+	Page
+	Todo   []TodoItem
+	Setup  []SetupStep
+	Stats  []Stat
+	Recent []model.AuditEntry
+	Names  map[string]Actor
+	Now    time.Time
+}
+
+func (d OverviewData) setupDone() int {
+	n := 0
+	for _, step := range d.Setup {
+		if step.Done {
+			n++
+		}
+	}
+
+	return n
+}
+
+// Ago says how long ago a moment was, in words.
+func Ago(now, then time.Time) string {
+	d := now.Sub(then)
+
+	switch {
+	case d < time.Minute:
+		return "à l'instant"
+	case d < time.Hour:
+		return "il y a " + strconv.Itoa(int(d.Minutes())) + " min"
+	case d < 24*time.Hour:
+		return "il y a " + strconv.Itoa(int(d.Hours())) + " h"
+	case d < 48*time.Hour:
+		return "hier"
+	case d < 30*24*time.Hour:
+		return "il y a " + strconv.Itoa(int(d.Hours()/24)) + " jours"
+	default:
+		return "le " + then.Format("02/01/2006")
+	}
+}
+
+// actorName returns the name of a user of the journal, or its identifier.
+func actorName(names map[string]Actor, id string) string {
+	if a, ok := names[id]; ok && a.Name != "" {
+		return a.Name
+	}
+
+	if a, ok := names[id]; ok && a.Email != "" {
+		return a.Email
+	}
+
+	if id == "" {
+		return "système"
+	}
+
+	return id
+}
+
+// actionLabel turns an action of the journal into words.
+func actionLabel(action string) string {
+	if label, ok := actionLabels[action]; ok {
+		return label
+	}
+
+	return action
+}
+
+var actionLabels = map[string]string{
+	"affiliation.publish":         "a publié les affiliations",
+	"definitions.sync":            "a synchronisé les définitions",
+	"extension.install":           "a installé une extension",
+	"extension.approve":           "a approuvé une extension",
+	"extension.disable":           "a désactivé une extension",
+	"extension.delete":            "a supprimé une extension",
+	"extension.priority":          "a changé la priorité d'une extension",
+	"shell_module.enable":         "a activé un module du shell",
+	"shell_module.disable":        "a désactivé un module du shell",
+	"shell_module.delete":         "a supprimé un module du shell",
+	"llm.model.delete":            "a supprimé un modèle",
+	"llm.model.save":              "a déclaré un modèle",
+	"llm.model.toggle":            "a activé ou désactivé un modèle",
+	"llm.model.vision":            "a changé les images d'un modèle",
+	"llm.provider.delete":         "a supprimé un fournisseur",
+	"llm.provider.save":           "a modifié un fournisseur",
+	"mcp.server.delete":           "a supprimé un serveur MCP",
+	"mcp.server.refresh":          "a relu un serveur MCP",
+	"mcp.server.save":             "a modifié un serveur MCP",
+	"mcp.server.toggle":           "a activé ou désactivé un serveur MCP",
+	"mcp.tool.approve":            "a approuvé un outil MCP",
+	"mcp.tool.suspend":            "a suspendu un outil MCP",
+	"policy.publish":              "a publié une politique",
+	"policy.discard":              "a abandonné un brouillon de politique",
+	"policy.restore":              "a restauré une version de politique",
+	"role.delete":                 "a supprimé un rôle",
+	"role.save":                   "a créé un rôle",
+	"skill.delete":                "a supprimé un skill",
+	"storage.delete":              "a supprimé un emplacement",
+	"storage.diagnose":            "a diagnostiqué un emplacement",
+	"storage.save":                "a modifié un emplacement",
+	"template.delete":             "a supprimé un modèle de workspace",
+	"user.block":                  "a bloqué un compte",
+	"user.unblock":                "a débloqué un compte",
+}
+
+templ Overview(d OverviewData) {
+	@Admin(d.Page) {
+		<h1>Vue d'ensemble</h1>
+		<section class="stack tight" aria-labelledby="todo-title">
+			<h2 id="todo-title" class="section-title">À traiter</h2>
+			if len(d.Todo) == 0 {
+				<p class="card quiet-card muted">Rien n'attend. Les brouillons, les fournisseurs en erreur et les extensions à approuver apparaissent ici.</p>
+			} else {
+				<ul class="todo-list">
+					for _, item := range d.Todo {
+						<li class={ "todo", item.Kind }>
+							<span class="todo-mark" aria-hidden="true"></span>
+							<div class="stack tight todo-text">
+								<strong>{ item.Title }</strong>
+								<span class="muted">{ item.Detail }</span>
+							</div>
+							<a class="btn small" href={ templ.SafeURL(item.URL) }>{ item.Action }</a>
+						</li>
+					}
+				</ul>
+			}
+		</section>
+		<div class="overview-grid">
+			<section class="card setup" aria-labelledby="setup-title">
+				<div class="row between">
+					<h2 id="setup-title">Mise en route</h2>
+					<span class="muted">{ strconv.Itoa(d.setupDone()) } sur { strconv.Itoa(len(d.Setup)) }</span>
+				</div>
+				<progress max={ strconv.Itoa(len(d.Setup)) } value={ strconv.Itoa(d.setupDone()) } aria-labelledby="setup-title"></progress>
+				<ol class="setup-list">
+					for _, step := range d.Setup {
+						<li class={ templ.KV("done", step.Done) }>
+							<span class="check" aria-hidden="true">
+								if step.Done {
+									@icon("check", "14", "")
+								}
+							</span>
+							<a href={ templ.SafeURL(step.URL) }>{ step.Title }</a>
+							<span class="sr-only">
+								if step.Done {
+									(fait)
+								} else {
+									(à faire)
+								}
+							</span>
+						</li>
+					}
+				</ol>
+			</section>
+			<section class="stats" aria-label="Chiffres">
+				for _, stat := range d.Stats {
+					if stat.URL != "" {
+						<a class={ "stat", templ.KV("alert", stat.Alert) } href={ templ.SafeURL(stat.URL) }>
+							<span class="stat-value">{ stat.Value }</span>
+							<span class="stat-label">{ stat.Label }</span>
+						</a>
+					} else {
+						<div class="stat">
+							<span class="stat-value">{ stat.Value }</span>
+							<span class="stat-label">{ stat.Label }</span>
+						</div>
+					}
+				}
+			</section>
+		</div>
+		<section class="stack tight" aria-labelledby="recent-title">
+			<div class="row between">
+				<h2 id="recent-title" class="section-title">Changements de configuration récents</h2>
+				<a href="/admin/audit?category=admin">Tout le journal</a>
+			</div>
+			<div class="table-wrap">
+				<table>
+					<thead><tr><th>Quand</th><th>Qui</th><th>Quoi</th><th>Cible</th></tr></thead>
+					<tbody>
+						for _, e := range d.Recent {
+							<tr>
+								<td class="nowrap"><time datetime={ e.StartedAt.Format(time.RFC3339) } title={ e.StartedAt.Format("02/01/2006 15:04:05") }>{ Ago(d.Now, e.StartedAt) }</time></td>
+								<td>{ actorName(d.Names, e.Actor) }</td>
+								<td>{ actionLabel(e.Action) }</td>
+								<td class="mono">{ e.Target }</td>
+							</tr>
+						}
+						if len(d.Recent) == 0 {
+							<tr><td colspan="4" class="muted">Aucun changement enregistré.</td></tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	}
+}

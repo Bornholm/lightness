@@ -717,6 +717,43 @@ Les bases de connaissances quittent lightness. Une recherche documentaire passe 
 - Un modèle de workspace du dossier des définitions qui restreint encore la famille `knowledge`, ou en dépend, se charge sans elle, au lieu de bloquer toute la synchronisation. L'export ne la réécrit plus, ni en restriction ni en dépendance. Un modèle déjà publié par la 0.19 avec une dépendance `knowledge` crée ses workspaces comme s'il n'en avait pas.
 - Une restauration forcée vide aussi les tables `knowledge_*` restées dans la base, comme le contrat de `LoadTables` le dit de toutes les tables.
 
+### Phase 14 : refonte de l'administration
+
+La maquette « Refonte de l'administration lightness » (Claude Design, décembre 2026) propose quatre écrans. L'administration compte quinze pages rangées dans une liste plate, sans rien qui dise où une action attend. Cette phase la regroupe, ajoute une page d'accueil, et refait les trois pages les plus utilisées : politiques, fournisseurs LLM, journal d'audit.
+
+#### Choix
+
+- Navigation. La colonne de l'administration commence par « Vue d'ensemble », puis quatre groupes : Accès (utilisateurs, affiliations, rôles et politiques), Modèles et outils (fournisseurs LLM, serveurs MCP, outils serveur, modules du shell, extensions Web), Contenus (modèles de workspace, collections, skills, commandes, définitions), Infrastructure (emplacements de stockage, journal d'audit). Une entrée porte un compteur, ou un état quand une action attend : « brouillon », « N erreur(s) », « N à approuver ».
+- La barre de titre de l'administration dit « lightness / Administration » et ouvre une recherche, « Aller à… », par Ctrl K ou par un clic. Elle cherche dans les pages, les rôles, les fournisseurs et les modèles. Elle est un `<dialog>` avec une liste filtrée au clavier. Sans script, les liens de la colonne suffisent.
+- Vue d'ensemble, à `/admin`. Elle montre :
+  - ce qui attend : brouillons non publiés, fournisseurs en erreur, extensions à approuver ;
+  - la mise en route : un emplacement, un fournisseur avec un modèle, un rôle avec une politique publiée, des affiliations publiées ;
+  - quatre chiffres : comptes, workspaces, modèles, refus des dernières 24 heures ;
+  - les derniers changements de configuration, lus dans le journal d'audit.
+- Politique. Un tableau a une ligne par famille, une colonne pour ce qui est autorisé et une pour ce qui est interdit. Chaque identifiant est une pastille qu'on retire en la décochant. Un champ avec une liste de suggestions ajoute un identifiant. Le formulaire reste un formulaire HTML : il marche sans script.
+  - Les limites se saisissent dans leur unité (secondes, Kio, Mio), et le champ vide montre la valeur par défaut.
+  - Une colonne de côté montre les changements depuis la version publiée, un test de demande contre le brouillon et la version publiée, les règles d'affiliation qui donnent le rôle, et les versions, chacune restaurable en brouillon.
+  - « Abandonner le brouillon » le supprime.
+- Fournisseurs LLM. La page a deux volets : la liste des fournisseurs avec leur état, puis le fournisseur choisi, en quatre onglets qui sont des liens : Modèles, Connexion, Découverte, Avancé.
+  - Chaque onglet enregistre ses seuls champs.
+  - « Tester la connexion » lit la liste des modèles du fournisseur et dit ce qui revient.
+  - Les modèles découverts ont leur propre tableau, et « Déclarer » préremplit l'ajout d'un modèle.
+- Journal d'audit. Il gagne :
+  - une recherche sur l'acteur, la cible et la corrélation ;
+  - une période, une action et une décision, chacune avec son nombre d'entrées ;
+  - une pagination par 50 et un export CSV ;
+  - un panneau de détail, qui lie les entrées de même corrélation et, pour un refus, ouvre la politique.
+  Le journal ne garde pas la règle qui a décidé : le panneau ne la montre pas.
+- Aucune table ne change. Le magasin gagne la liste des versions d'une politique, la suppression d'un brouillon, et une requête filtrée du journal avec ses comptes.
+
+#### Étapes
+
+1. Navigation groupée, compteurs et états, recherche « Aller à… », vue d'ensemble.
+2. Éditeur de politique : tableau à pastilles, limites en unités, différences, test, versions, abandon du brouillon.
+3. Fournisseurs LLM en deux volets et en onglets, test de connexion.
+4. Journal d'audit : filtres, comptes, détail, pagination, export CSV.
+5. Tests, captures d'écran, documentation.
+
 ## 5. Couverture des critères d'acceptation
 
 

@@ -246,22 +246,21 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 		}
 	}
 
-	// The policy form offers each of them, and the whole provider.
+	// The policy form offers each of them to add, and the whole provider.
 	app.PublishPolicy("admin", model.PolicyDocument{Models: model.ListRule{Allow: []string{model.DiscoveredID(provider.ID, "b")}}})
 
 	_, raw = admin.Raw(http.MethodGet, "/admin/policies/role/admin", nil)
 	for _, want := range []string{
-		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, "a") + `"`,
+		`<option value="` + model.DiscoveredID(provider.ID, "a") + `">`,
 		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, "b") + `" checked`,
-		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, model.DiscoveredAll) + `"`,
-		`name="models_deny_known" value="` + model.DiscoveredID(provider.ID, "a") + `"`,
+		`<option value="` + model.DiscoveredID(provider.ID, model.DiscoveredAll) + `">Tous les modèles découverts`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the policy form lacks %s", want)
 		}
 	}
 
-	if strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "a")+`" checked`) {
+	if strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "a")+`"`) {
 		t.Errorf("a model the policy does not name shows as allowed")
 	}
 

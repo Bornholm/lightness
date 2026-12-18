@@ -326,8 +326,8 @@ func TestShellModules(t *testing.T) {
 	}
 }
 
-// The policy form of the shell commands keeps the free text for the names
-// the server cannot list, besides the boxes of the modules.
+// The policy form of the shell commands shows every name as a pill, the
+// ones the server cannot list too, and offers the modules to add.
 func TestShellCommandsPolicyForm(t *testing.T) {
 	a := newAgentApp(t, 8000)
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
@@ -347,18 +347,19 @@ func TestShellCommandsPolicyForm(t *testing.T) {
 	page := string(raw)
 
 	for _, want := range []string{
-		`name="shell_commands_allow" spellcheck="false">*` + "\ncat</textarea>",
+		`name="shell_commands_allow_known" value="*" checked`,
+		`name="shell_commands_allow_known" value="cat" checked`,
 		`name="shell_commands_allow_known" value="wasm" checked`,
-		`name="shell_commands_allow_known" value="sonde"`,
-		`name="shell_commands_deny" spellcheck="false">rm</textarea>`,
+		`name="shell_commands_deny_known" value="rm" checked`,
 		`name="shell_commands_deny_known" value="sonde" checked`,
+		`<datalist id="known-shell_commands-allow"><option value="sonde">`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the policy form lacks %q", want)
 		}
 	}
 
-	if strings.Contains(page, `name="shell_commands_allow_known" value="sonde" checked`) {
+	if strings.Contains(page, `name="shell_commands_allow_known" value="sonde"`) {
 		t.Errorf("a module that is only denied shows as allowed")
 	}
 }

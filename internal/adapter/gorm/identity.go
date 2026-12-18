@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -171,4 +172,99 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]model.AuditEntry, e
 	}
 
 	return entries, nil
+}
+
+// auditQuery applies the filters of a query, its limit and cursor aside.
+func auditQuery(tx *gorm.DB, query model.AuditQuery) *gorm.DB {
+	if !query.Since.IsZero() {
+		tx = tx.Where("started_at >= ?", query.Since)
+	}
+
+	if !query.Until.IsZero() {
+		tx = tx.Where("started_at < ?", query.Until)
+	}
+
+	if query.Action != "" {
+		tx = tx.Where("action = ?", query.Action)
+	}
+
+	if query.CorrelationID != "" {
+		tx = tx.Where("correlation_id = ?", query.CorrelationID)
+	}
+
+	if text := strings.TrimSpace(query.Text); text != "" {
+		like := "%" + escapeLike(strings.ToLower(text)) + "%"
+		cond := tx.Session(&gorm.Session{NewDB: true}).
+			Where("LOWER(actor) LIKE ? ESCAPE '\\'", like).
+			Or("LOWER(target) LIKE ? ESCAPE '\\'", like).
+			Or("LOWER(action) LIKE ? ESCAPE '\\'", like).
+			Or("LOWER(correlation_id) LIKE ? ESCAPE '\\'", like)
+		if len(query.Actors) > 0 {
+			cond = cond.Or("actor IN ?", query.Actors)
+		}
+		tx = tx.Where(cond)
+	}
+
+	switch query.Category {
+	case model.AuditDenied:
+		tx = tx.Where("decision IN ? OR status IN ?", model.AuditDeniedDecisions, model.AuditDeniedStatuses)
+	case model.AuditFailed:
+		tx = tx.Where("status IN ?", model.AuditFailedStatuses)
+	case model.AuditAdmin:
+		cond := tx.Session(&gorm.Session{NewDB: true})
+		for i, prefix := range model.AuditAdminPrefixes {
+			if i == 0 {
+				cond = cond.Where("action LIKE ? ESCAPE '\\'", escapeLike(prefix)+"%")
+			} else {
+				cond = cond.Or("action LIKE ? ESCAPE '\\'", escapeLike(prefix)+"%")
+			}
+		}
+		tx = tx.Where(cond)
+	}
+
+	return tx
+}
+
+// escapeLike makes a text literal inside a LIKE pattern.
+func escapeLike(value string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(value)
+}
+
+func (s *Store) QueryAudit(ctx context.Context, query model.AuditQuery) ([]model.AuditEntry, error) {
+	tx := auditQuery(s.db.WithContext(ctx).Model(&model.AuditEntry{}), query)
+
+	// The cursor orders on the start, then the identifier, which entries of
+	// the same instant share no more.
+	if b := query.Before; b != nil {
+		tx = tx.Where("started_at < ? OR (started_at = ? AND id < ?)", b.StartedAt, b.StartedAt, b.ID)
+	}
+
+	if query.Limit > 0 {
+		tx = tx.Limit(query.Limit)
+	}
+
+	var entries []model.AuditEntry
+	if err := tx.Order("started_at DESC").Order("id DESC").Find(&entries).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return entries, nil
+}
+
+func (s *Store) CountAudit(ctx context.Context, query model.AuditQuery) (int64, error) {
+	var count int64
+	if err := auditQuery(s.db.WithContext(ctx).Model(&model.AuditEntry{}), query).Count(&count).Error; err != nil {
+		return 0, translate(err)
+	}
+
+	return count, nil
+}
+
+func (s *Store) AuditActions(ctx context.Context) ([]string, error) {
+	var actions []string
+	if err := s.db.WithContext(ctx).Model(&model.AuditEntry{}).Distinct("action").Order("action").Pluck("action", &actions).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return actions, nil
 }

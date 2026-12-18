@@ -192,3 +192,42 @@ func (s *Store) PublishPolicyDraft(ctx context.Context, scope model.PolicyScope,
 
 	return draft, nil
 }
+
+func (s *Store) DiscardPolicyDraft(ctx context.Context, scope model.PolicyScope, role string) error {
+	if scope == model.ScopeInstance {
+		role = ""
+	}
+
+	result := s.db.WithContext(ctx).Where("scope = ? AND role = ? AND status = ?", scope, role, model.StatusDraft).Delete(&model.Policy{})
+	if result.Error != nil {
+		return translate(result.Error)
+	}
+
+	if result.RowsAffected == 0 {
+		return errors.WithStack(port.ErrNotFound)
+	}
+
+	return nil
+}
+
+func (s *Store) ListPolicyVersions(ctx context.Context, scope model.PolicyScope, role string) ([]model.Policy, error) {
+	if scope == model.ScopeInstance {
+		role = ""
+	}
+
+	var versions []model.Policy
+	if err := s.db.WithContext(ctx).Where("scope = ? AND role = ?", scope, role).Order("version DESC").Find(&versions).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return versions, nil
+}
+
+func (s *Store) ListPolicyDrafts(ctx context.Context) ([]model.Policy, error) {
+	var drafts []model.Policy
+	if err := s.db.WithContext(ctx).Where("status = ?", model.StatusDraft).Order("scope, role").Find(&drafts).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return drafts, nil
+}

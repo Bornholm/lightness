@@ -9,6 +9,32 @@ type Page struct {
 	CSRFToken string
 	// Active is the administration section being shown, "" outside of it.
 	Active string
+	// Badges holds what an entry of the administration says besides its
+	// name: a count, or something that waits. Search lists where the
+	// « Aller à » dialog goes besides the pages.
+	Badges map[string]NavBadge
+	Search []SearchItem
+}
+
+// NavBadge is the count or the state an entry of the navigation shows.
+// Kind is "" for a count, "warn" for something to publish or approve,
+// "danger" for an error. Label says it to a screen reader.
+type NavBadge struct {
+	Text  string
+	Kind  string
+	Label string
+}
+
+// SearchItem is a destination of the « Aller à » dialog.
+type SearchItem struct {
+	Label string
+	Kind  string
+	URL   string
+}
+
+type navGroup struct {
+	Label string
+	Items []navItem
 }
 
 type navItem struct {
@@ -25,27 +51,57 @@ const ActiveMyStorages = "my-storages"
 // credentials for MCP servers.
 const ActiveMyConnections = "my-connections"
 
-// inAdmin tells whether the page belongs to the administration.
+// InAdmin tells whether the page belongs to the administration.
+func InAdmin(active string) bool {
+	return inAdmin(active)
+}
+
 func inAdmin(active string) bool {
 	return active != "" && active != ActiveMyStorages && active != ActiveMyConnections
 }
 
-var adminNav = []navItem{
-	{"affiliations", "Affiliations", "/admin/affiliations"},
-	{"users", "Utilisateurs", "/admin/users"},
-	{"policies", "Rôles et politiques", "/admin/policies"},
-	{"llm", "Fournisseurs et modèles LLM", "/admin/llm"},
-	{"storages", "Emplacements de stockage", "/admin/storages"},
-	{"definitions", "Définitions", "/admin/definitions"},
-	{"collections", "Collections", "/admin/collections"},
-	{"templates", "Modèles de workspace", "/admin/templates"},
-	{"skills", "Skills administrés", "/admin/skills"},
-	{"commands", "Commandes", "/admin/commands"},
-	{"extensions", "Extensions Web", "/admin/extensions"},
-	{"tools", "Outils serveur", "/admin/tools"},
-	{"modules", "Modules du shell", "/admin/modules"},
-	{"mcp", "Serveurs MCP", "/admin/mcp"},
-	{"audit", "Journal d'audit", "/admin/audit"},
+// ActiveOverview is the home of the administration.
+const ActiveOverview = "overview"
+
+var adminOverview = navItem{ActiveOverview, "Vue d'ensemble", "/admin"}
+
+var adminNav = []navGroup{
+	{"Accès", []navItem{
+		{"users", "Utilisateurs", "/admin/users"},
+		{"affiliations", "Affiliations", "/admin/affiliations"},
+		{"policies", "Rôles et politiques", "/admin/policies"},
+	}},
+	{"Modèles et outils", []navItem{
+		{"llm", "Fournisseurs LLM", "/admin/llm"},
+		{"mcp", "Serveurs MCP", "/admin/mcp"},
+		{"tools", "Outils serveur", "/admin/tools"},
+		{"modules", "Modules du shell", "/admin/modules"},
+		{"extensions", "Extensions Web", "/admin/extensions"},
+	}},
+	{"Contenus", []navItem{
+		{"templates", "Modèles de workspace", "/admin/templates"},
+		{"collections", "Collections", "/admin/collections"},
+		{"skills", "Skills", "/admin/skills"},
+		{"commands", "Commandes", "/admin/commands"},
+		{"definitions", "Définitions", "/admin/definitions"},
+	}},
+	{"Infrastructure", []navItem{
+		{"storages", "Emplacements de stockage", "/admin/storages"},
+		{"audit", "Journal d'audit", "/admin/audit"},
+	}},
+}
+
+// AdminPages lists every page of the administration, for the « Aller à »
+// dialog.
+func AdminPages() []SearchItem {
+	items := []SearchItem{{adminOverview.Label, "Page", adminOverview.URL}}
+	for _, g := range adminNav {
+		for _, item := range g.Items {
+			items = append(items, SearchItem{item.Label, "Page", item.URL})
+		}
+	}
+
+	return items
 }
 
 // iconPaths holds the drawings of the icons, on a 24 px grid, stroked.
@@ -58,6 +114,8 @@ var iconPaths = map[string]string{
 	"moon":  `<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>`,
 	// An arrow that leaves a frame, to the left.
 	"logout": `<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>`,
+	"check":  `<path d="M5 12l5 5 9-10"/>`,
+	"search": `<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,
 	"link":  `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
 }
 
@@ -91,6 +149,16 @@ templ themeToggle() {
 templ titlebar(p Page) {
 	<header class="titlebar">
 		<a class="brand" href="/">lightness</a>
+		if inAdmin(p.Active) {
+			<span class="crumb-sep" aria-hidden="true">/</span>
+			<a class="crumb" href="/admin">Administration</a>
+			<div class="spacer"></div>
+			<button type="button" class="goto-open" data-goto-open hidden aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+				@icon("search", "14", "")
+				<span>Aller à une page, un rôle, un modèle…</span>
+				<kbd>Ctrl K</kbd>
+			</button>
+		}
 		<div class="spacer"></div>
 		@themeToggle()
 	</header>
@@ -117,7 +185,7 @@ templ activity(p Page) {
 			@activityItem("Mes emplacements", "/storages", "disk", p.Active == ActiveMyStorages)
 			@activityItem("Mes connexions", "/connections", "link", p.Active == ActiveMyConnections)
 			if p.Admin {
-				@activityItem("Administration", "/admin/affiliations", "sliders", inAdmin(p.Active))
+				@activityItem("Administration", "/admin", "sliders", inAdmin(p.Active))
 			}
 		</div>
 		<div class="activity-group activity-end">
@@ -175,12 +243,11 @@ templ Admin(p Page) {
 			@titlebar(p)
 			@activity(p)
 			<nav class="sidenav" aria-label="Administration">
-				<p class="side-title">Administration</p>
-				for _, item := range adminNav {
-					if item.Key == p.Active {
-						<a href={ templ.SafeURL(item.URL) } aria-current="page">{ item.Label }</a>
-					} else {
-						<a href={ templ.SafeURL(item.URL) }>{ item.Label }</a>
+				@navLink(p, adminOverview)
+				for _, group := range adminNav {
+					<p class="side-title">{ group.Label }</p>
+					for _, item := range group.Items {
+						@navLink(p, item)
 					}
 				}
 			</nav>
@@ -188,8 +255,49 @@ templ Admin(p Page) {
 				{ children... }
 			</main>
 			@statusbar(p)
+			@gotoDialog(p)
+			<script src="/assets/admin.js" defer></script>
 		</body>
 	</html>
+}
+
+templ navLink(p Page, item navItem) {
+	<a
+		href={ templ.SafeURL(item.URL) }
+		if item.Key == p.Active {
+			aria-current="page"
+		}
+	>
+		<span class="nav-label">{ item.Label }</span>
+		if b, ok := p.Badges[item.Key]; ok {
+			<span class={ "nav-badge", b.Kind }>
+				<span aria-hidden="true">{ b.Text }</span>
+				<span class="sr-only">{ b.Label }</span>
+			</span>
+		}
+	</a>
+}
+
+// gotoDialog lists every destination; admin.js filters it as one types.
+templ gotoDialog(p Page) {
+	<dialog class="goto" id="goto" aria-label="Aller à">
+		<form method="dialog" class="goto-form">
+			<label class="goto-field">
+				@icon("search", "16", "")
+				<span class="sr-only">Aller à</span>
+				<input type="search" data-goto-input autocomplete="off" spellcheck="false" placeholder="Aller à une page, un rôle, un modèle…" role="combobox" aria-expanded="true" aria-controls="goto-list" aria-autocomplete="list"/>
+			</label>
+			<ul class="goto-list" id="goto-list" role="listbox" aria-label="Destinations">
+				for _, item := range AdminPages() {
+					<li role="option" aria-selected="false" data-goto-url={ item.URL }><span>{ item.Label }</span><span class="muted">{ item.Kind }</span></li>
+				}
+				for _, item := range p.Search {
+					<li role="option" aria-selected="false" data-goto-url={ item.URL }><span>{ item.Label }</span><span class="muted">{ item.Kind }</span></li>
+				}
+			</ul>
+			<p class="goto-empty muted" data-goto-empty hidden>Rien ne correspond.</p>
+		</form>
+	</dialog>
 }
 
 templ csrf(p Page) {
