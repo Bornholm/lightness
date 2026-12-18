@@ -231,6 +231,8 @@ export interface Session {
   shell_commands?: string[] | null;
   /** WebAssembly modules the page adds to the shell as commands. */
   shell_modules?: ShellModule[] | null;
+  /** Where the tools of hardness are, when the server has them. */
+  shell_tools?: string | null;
   /** MCP servers whose tools wait for a credential of the user. */
   mcp_connections?: { server: string; label: string }[] | null;
   /** Where the user reset or compacted the conversation. */

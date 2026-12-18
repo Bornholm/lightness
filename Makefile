@@ -6,6 +6,7 @@ HARDNESS_VERSION := $(shell go list -m -f '{{.Version}}' github.com/bornholm/har
 
 DIST := internal/http/dist
 WASM := $(DIST)/lightness.wasm
+TOOLS_WASM := $(DIST)/hardness-tools.wasm
 
 # The extensions built into the binary, installed and approved at start.
 DEFAULTS_DIST := internal/defaults/dist
@@ -19,12 +20,19 @@ build: generate wasm web extensions
 # hardness run at the version go.mod pins, writes one into the module, so that
 # it cannot grow past it. Keep it in step with maxMemoryBytes in
 # cmd/lightness-wasm.
-wasm: $(WASM)
+wasm: $(WASM) $(TOOLS_WASM)
 
 $(WASM): $(shell find cmd/lightness-wasm internal/sandbox internal/guardfs internal/war -name '*.go' -not -name '*_test.go') go.mod
 	mkdir -p $(DIST)
 	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o $(WASM) ./cmd/lightness-wasm
 	go run github.com/bornholm/hardness/scripts/wasm-max-memory@$(HARDNESS_VERSION) -max 512MiB $(WASM)
+
+# The commands of hardness loaded on first use (unzip, tar, gzip, file, od,
+# xxd...), one WASI program built from the hardness go.mod pins. The page
+# fetches it only when a script runs one of them.
+$(TOOLS_WASM): go.mod go.sum
+	mkdir -p $(DIST)
+	GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o $(TOOLS_WASM) github.com/bornholm/hardness/cmd/hardness-tools
 
 # The workspace application, built into $(DIST) as workspace.js,
 # workspace.css and their chunks. The previous build is removed first, the

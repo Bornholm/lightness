@@ -128,6 +128,7 @@ func New(opts Options) (*Server, error) {
 	s.mountPersonalStorages()
 	s.mountKnowledge()
 	s.mountShellModules()
+	s.mountShellTools()
 	s.mountConversation()
 	s.mountExtensions()
 	s.mountPreview()

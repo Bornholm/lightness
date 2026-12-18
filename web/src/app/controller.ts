@@ -7,7 +7,7 @@ import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
 import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
-import { loadShellModules } from "../lib/modules";
+import { loadShellModules, shellTools } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
 import { Publisher, type SaveState, uploadPercent } from "../lib/publisher";
 import { Shell } from "../lib/shell";
@@ -311,7 +311,9 @@ export class Controller {
         remoteCommands: session.shell_commands?.length
           ? { url: `/api/workspaces/${encodeURIComponent(this.config.workspace)}/shell-calls`, timeout: this.sandbox.timeout_ms || 10000, token: this.config.csrf }
           : null,
-        modules: loaded.modules,
+        // A name of the catalogue is never one of the tools: the server
+        // refuses it.
+        modules: { ...shellTools(session.shell_tools), ...loaded.modules },
         base: loaded.base,
         onChanges: () => this.emit(),
       });

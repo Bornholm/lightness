@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -515,10 +516,23 @@ func TestHostCallsStopWithTheScript(t *testing.T) {
 }
 
 func TestCommandTaken(t *testing.T) {
-	for _, name := range []string{"grep", "cat", "echo", "cd", "help"} {
+	for _, name := range []string{"grep", "cat", "echo", "cd", "help", "unzip", "tar", "xxd"} {
 		if !sandbox.CommandTaken(name) {
 			t.Errorf("%s is a command of the shell", name)
 		}
+	}
+
+	// The tools the page fetches on first use are commands like the others,
+	// for the description of shell_exec.
+	commands := sandbox.Commands()
+	for _, name := range []string{"grep", "unzip", "zip", "file", "od"} {
+		if !slices.Contains(commands, name) {
+			t.Errorf("%s is missing from %v", name, commands)
+		}
+	}
+
+	if !slices.IsSorted(commands) {
+		t.Errorf("%v is not sorted", commands)
 	}
 
 	for _, name := range []string{"amx", "crm", "documents"} {

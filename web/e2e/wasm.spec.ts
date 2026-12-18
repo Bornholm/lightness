@@ -63,6 +63,45 @@ test("a module of the workspace runs in the terminal, without network, and one t
   expect(errors).toEqual([]);
 });
 
+test("the tools of hardness come on first use, in one download", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  const fetched: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/shell-tools/")) fetched.push(request.url());
+  });
+
+  await signIn(page);
+  const id = await createWorkspace(page, { name: `Outils ${Date.now()}` });
+
+  const command = page.getByRole("textbox", { name: /Commande/ });
+  const output = page.getByRole("log", { name: "Sortie du terminal" });
+  const run = async (script: string) => {
+    await command.fill(script);
+    await command.press("Enter");
+  };
+
+  // The shell knows them, and has fetched nothing yet. A script that names
+  // one, even as command -v does, would fetch it.
+  await run("help");
+  await expect(output).toContainText("list, test or extract zip archives");
+  expect(fetched).toEqual([]);
+
+  await run("printf 'contenu archivé\\n' > note.txt && zip -q archive.zip note.txt && rm note.txt && echo zippé-$?");
+  await expect(output).toContainText("zippé-0");
+  await expect(fileRow(page, "archive.zip")).toBeVisible();
+
+  // The other tools share the download.
+  await run("unzip -q archive.zip && cat note.txt && file archive.zip && printf A | xxd");
+  await expect(output).toContainText("contenu archivé");
+  await expect(output).toContainText("archive.zip: Zip archive data");
+  await expect(output).toContainText("00000000: 41");
+  await expect.poll(async () => (await publishedBytes(page, id, "note.txt"))?.toString("utf8"), { timeout: 15_000 }).toBe("contenu archivé\n");
+  expect(fetched).toHaveLength(1);
+
+  expect(errors).toEqual([]);
+});
+
 test("a module of the directory of definitions is a command of the shell once an administrator turns it on", async ({ page, browser }) => {
   test.setTimeout(90_000);
   const errors: string[] = [];

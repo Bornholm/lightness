@@ -102,6 +102,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"interactions":    interactions,
 		"shell_commands":  view.ShellCommands,
 		"shell_modules":   view.ShellModules,
+		"shell_tools":     shellToolsURL(),
 		"mcp_connections": view.Connections,
 		"marks":           toMarksJSON(view.Marks),
 		"commands":        commandsJSON(view.Commands),

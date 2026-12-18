@@ -371,7 +371,7 @@ A module gets its arguments, the exported variables, its standard input and the 
 
 An administrator can also add modules to the shell as commands. A module is a directory of the [definitions directory](#definitions-directory): `modules/<name>/module.yaml` with a description, and the `.wasm` file beside it. The name of the directory is the name of the command. There are 20 modules of 32 MiB at most. The server checks that the file is a program for WASI preview 1 and refuses a name the shell already uses. It only stores the module. The browser of each user runs it, with the same isolation as a module of the workspace. A new module arrives disabled: enable it under **Modules du shell** in the administration.
 
-A module of the catalogue is a command like `grep`. A policy allows or denies it by its name in `shell_commands`, and `*` covers it, because an administrator chose it. `help` lists it, and the agent is told of it. The page downloads the modules a user may run when it starts the shell, so a long catalogue slows every page down. A module that does not load is left out, with a notice. Installing, disabling and deleting a module are written to the audit log, and reach the open pages at their next load.
+A module of the catalogue is a command like `grep`. A policy allows or denies it by its name in `shell_commands`, and `*` covers it, because an administrator chose it. `help` lists it, and the agent is told of it. The shell knows the names of the modules a user may run from the start, and the page fetches the code of one the first time a script runs it: a long catalogue costs nothing until it is used. A module whose code does not load fails when it runs, with the reason on its standard error, and the script goes on; the next run tries again. Installing, disabling and deleting a module are written to the audit log, and reach the open pages at their next load.
 
 The browser runs the module, at the speed of compiled code. `script_timeout_ms` stops it at its next file or output operation. A module that computes without any is stopped 5 seconds after the timeout, when the page restarts the shell: the script is then lost, and the files stay as the last completed command left them.
 
@@ -385,11 +385,15 @@ Each release of hardness carries three modules built for its shell: CPython 3.15
 misc/modules/hardness-modules.sh "$LIGHTNESS_DEFINITIONS_DIR"
 ```
 
-It writes `modules/python3`, `modules/sqlite3` and `modules/jq`, each with its `module.yaml` and the licenses. They arrive disabled at the next synchronization. The page downloads them only for the roles allowed to run them: 8 MB for Python and 2.9 MB for its library, then 1.9 and 1.5 MB. The browser keeps them in its cache, under their digest.
+It writes `modules/python3`, `modules/sqlite3` and `modules/jq`, each with its `module.yaml` and the licenses. They arrive disabled at the next synchronization. The page downloads the code of a module the first time a script runs it: 8 MB for Python, 1.9 MB for `sqlite3`, 1.5 MB for jq. The library of Python, 2.9 MB, is its base: the page fetches it when it starts the shell, for the roles allowed to run Python. The browser keeps them in its cache, under their digest.
 
 Python runs scripts and `python3 -c`, with `json`, `csv`, `re`, `datetime` and the rest of the standard library. It has no network, so no `pip`, and no `sqlite3` module. Its first run in a page takes about 200 ms, the next ones less. The shell exports `PYTHONDONTWRITEBYTECODE=1`, so Python writes no compiled module into the workspace.
 
 The `sqlite3` shell runs on databases held as files of the workspace, saved and versioned like the others. Queries, transactions, `.import --csv` and the `-json` and `-csv` outputs work, `.system` and `.shell` do not. A database is read and written whole at each save of the workspace, so this suits databases of a few megabytes.
+
+#### The tools of hardness
+
+The shell also has `unzip`, `zip`, `tar`, `gzip`, `gunzip`, `zcat`, `file`, `od`, `xxd` and `base64`. They are one WASI program of hardness, `hardness-tools.wasm`, which `make wasm` builds at the version `go.mod` pins and the binary embeds: 4.7 MB, 1.3 MB compressed. The page fetches it from `/api/shell-tools/<sha256>` the first time a script runs one of them, once for all ten, and the browser keeps it in its cache. They are commands like `grep`: a policy allows or denies them by name in `shell_commands`, `help` lists them, and neither a module of the catalogue nor a server tool can take their names.
 
 #### The base of a module
 
@@ -403,7 +407,7 @@ base:
   file: python-lib.tar.gz
 ```
 
-The directory is under `/usr` or `/opt`, so it never hides a file of the workspace. The archive weighs 32 MiB at most, and 128 MiB once unpacked. The shell reads the base and cannot change it: writing to one of its files makes a copy in the workspace, and nothing of the base is saved or published. A page that cannot fetch the base leaves the module out, with a notice.
+The directory is under `/usr` or `/opt`, so it never hides a file of the workspace. The archive weighs 32 MiB at most, and 128 MiB once unpacked. The shell reads the base and cannot change it: writing to one of its files makes a copy in the workspace, and nothing of the base is saved or published. A page that cannot fetch the base when it starts the shell leaves the module out, with a notice.
 
 ### Execution limits
 

@@ -50,7 +50,9 @@ type modulesOut struct {
 		Description string `json:"description"`
 		SHA256      string `json:"sha256"`
 	} `json:"shell_modules"`
-	Tools []struct {
+	// ShellTools is where the tools of hardness are, empty without them.
+	ShellTools string `json:"shell_tools"`
+	Tools      []struct {
 		Spec struct {
 			Name        string `json:"name"`
 			Description string `json:"description"`
@@ -175,6 +177,18 @@ func TestShellModules(t *testing.T) {
 	// A new module waits for an administrator to turn it on.
 	if out := session(); len(out.Modules) != 0 {
 		t.Fatalf("a module nobody turned on is offered: %+v", out.Modules)
+	}
+
+	// The tools of hardness are there for every user, as a build has them:
+	// the shell fetches them by the address the session names.
+	if tools := session().ShellTools; tools != "" {
+		if status, code := a.client.Raw(http.MethodGet, tools, nil); status != http.StatusOK || !bytes.HasPrefix(code, []byte("\x00asm")) {
+			t.Errorf("%s answered %d", tools, status)
+		}
+
+		if res := a.NewClient().Do(http.MethodGet, tools, "", nil); res.StatusCode == http.StatusOK {
+			t.Errorf("%s answered %d to nobody", tools, res.StatusCode)
+		}
 	}
 
 	admin.Form("/admin/modules/enable", url.Values{"name": {"sonde"}})
