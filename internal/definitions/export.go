@@ -59,6 +59,12 @@ func Export(ctx context.Context, store ExportStore, dir string) (int, error) {
 		}
 
 		for kind, ids := range template.Spec.Restrictions {
+			// A template saved before 0.20 may still restrict the knowledge
+			// bases, which a definition no longer names.
+			if !model.ValidResourceKind(kind) {
+				continue
+			}
+
 			if manifest.Restrictions == nil {
 				manifest.Restrictions = map[string][]string{}
 			}

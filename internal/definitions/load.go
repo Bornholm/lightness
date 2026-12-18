@@ -309,6 +309,10 @@ func (l *loader) template(key string) (Template, bool) {
 
 	for _, dependency := range manifest.Dependencies {
 		kind := model.ResourceKind(dependency.Kind)
+		if kind == model.RetiredKnowledge {
+			continue
+		}
+
 		// A collection is read by an extension: a template restricts it,
 		// and depends on the extension.
 		if dependency.ID == "" || !model.ValidResourceKind(kind) || kind == model.ResourceCollection {
@@ -322,6 +326,10 @@ func (l *loader) template(key string) (Template, bool) {
 
 	for name, ids := range manifest.Restrictions {
 		kind := model.ResourceKind(name)
+		if kind == model.RetiredKnowledge {
+			continue
+		}
+
 		if !model.ValidResourceKind(kind) {
 			l.problem(where, "famille de restriction inconnue : %s", name)
 

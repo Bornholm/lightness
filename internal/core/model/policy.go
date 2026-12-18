@@ -32,6 +32,10 @@ const (
 	ResourceCollection ResourceKind = "collection"
 )
 
+// RetiredKnowledge is the family of the knowledge bases, removed in 0.20.
+// A definition that still names it loads without it.
+const RetiredKnowledge ResourceKind = "knowledge"
+
 // CoreTools are the tools of the kernel, present on every instance.
 var CoreTools = []string{"shell_exec", "read_file", "write_file", "list_dir", "load_skill"}
 

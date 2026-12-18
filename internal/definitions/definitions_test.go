@@ -81,6 +81,39 @@ restrictions:
 	write(t, dir, "modules/outil/outil.wasm", string(tinyModule))
 }
 
+// A template written for 0.19 may restrict the knowledge bases, or depend
+// on one. The family is gone: the template loads without it, and the rest
+// of the directory still applies.
+func TestSync_RetiredKnowledgeFamily(t *testing.T) {
+	syncer, store, dir := setup(t)
+	ctx := t.Context()
+
+	write(t, dir, "templates/docs/template.yaml", `
+name: Documentation
+dependencies:
+  - kind: knowledge
+    id: kb-1
+restrictions:
+  knowledge: [kb-1]
+  shell_command: [cat]
+`)
+
+	outcome, err := syncer.Sync(ctx)
+	if err != nil || !outcome.OK {
+		t.Fatalf("sync: %+v, %+v", outcome, err)
+	}
+
+	template, err := store.PublishedTemplate(ctx, "docs")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if len(template.Spec.Dependencies) != 0 || len(template.Spec.Restrictions) != 1 ||
+		!slices.Equal(template.Spec.Restrictions[model.ResourceShellCommand], []string{"cat"}) {
+		t.Errorf("template: %+v", template.Spec)
+	}
+}
+
 // A directory is applied as a whole: every definition becomes a version in
 // the database, turned off until an administrator turns it on. Applying it
 // again changes nothing, a change publishes a new version, and what leaves

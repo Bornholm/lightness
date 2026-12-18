@@ -18,6 +18,10 @@ import (
 // a restore refuses the dump instead of losing columns silently.
 const schemaVersion = 8
 
+// retiredTables are the tables of the knowledge bases, removed in 0.20. The
+// upgrade leaves them in the database, children first.
+var retiredTables = []string{"knowledge_tasks", "knowledge_documents", "knowledge_sources", "knowledge_bases"}
+
 // SchemaVersion implements port.BackupStore.
 func (s *Store) SchemaVersion() int {
 	return schemaVersion
@@ -185,6 +189,16 @@ func (s *Store) LoadTables(ctx context.Context, wipe bool, fn func(loader port.T
 			for i := len(models) - 1; i >= 0; i-- {
 				if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(models[i]).Error; err != nil {
 					return err
+				}
+			}
+
+			// The tables of the knowledge bases outlive their removal:
+			// a forced restore empties them too.
+			for _, name := range retiredTables {
+				if tx.Migrator().HasTable(name) {
+					if err := tx.Exec("DELETE FROM " + name).Error; err != nil {
+						return err
+					}
 				}
 			}
 		} else {

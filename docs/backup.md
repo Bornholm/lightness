@@ -54,6 +54,8 @@ Version 5 added the table `mcp_credentials` and the fields of the personal modes
 
 Version 7 added the folder of a workspace and the readable files of a storage location. An archive of version 6 needs the binary that made it.
 
+Version 8, in 0.20, removed the knowledge bases: their four tables, the bases attached to a workspace, the family of the policies and the `knowledge/` directory of the archive. An archive of version 7 needs a 0.19 binary.
+
 ## Backing up
 
 ```sh

@@ -712,6 +712,13 @@ Les bases de connaissances quittent lightness. Une recherche documentaire passe 
 2. Version de schéma des sauvegardes 8, image et CI sans `poppler-utils`, `go mod tidy`.
 3. Documentation : `docs/knowledge.md` retiré, note de mise à jour dans `docs/operations.md`.
 
+#### Décisions prises pendant la phase 13
+
+- Un modèle de workspace du dossier des définitions qui restreint encore la famille `knowledge`, ou en dépend, se charge sans elle, au lieu de bloquer toute la synchronisation. L'export ne la réécrit plus.
+- Une restauration forcée vide aussi les tables `knowledge_*` restées dans la base, comme le contrat de `LoadTables` le dit de toutes les tables.
+
+## 5. Couverture des critères d'acceptation
+
 
 
 | Critère | Phase | Test |
