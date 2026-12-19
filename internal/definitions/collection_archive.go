@@ -31,6 +31,8 @@ type CollectionArchive struct {
 	Data []byte
 	// SHA256 names the content: the page fetches the archive by it.
 	SHA256 string
+	// Unpacked is the size of the tar the shell unpacks, headers included.
+	Unpacked int64
 }
 
 // archiveEntry is a file of a collection as the archive holds it.
@@ -96,6 +98,8 @@ func packCollection(root, key string, entries []archiveEntry) (*CollectionArchiv
 
 	for _, entry := range entries {
 		// A header takes a block of 512 bytes, the content whole blocks.
+		// The directories and long names add more, which the writer below
+		// counts: this only refuses early what cannot fit.
 		unpacked += 512 + (entry.size+511)/512*512
 	}
 
@@ -118,7 +122,10 @@ func packCollection(root, key string, entries []archiveEntry) (*CollectionArchiv
 		return nil, errors.WithStack(err)
 	}
 
-	writer := tar.NewWriter(gz)
+	// The tar itself is bounded too: the shell refuses a base whose
+	// archive holds more, headers of directories and long names included.
+	tarred := &countingWriter{writer: gz, max: model.MaxShellModuleBaseBytes}
+	writer := tar.NewWriter(tarred)
 	written := map[string]bool{}
 
 	for _, entry := range entries {
@@ -170,7 +177,7 @@ func packCollection(root, key string, entries []archiveEntry) (*CollectionArchiv
 
 	sum := sha256.Sum256(buffer.Bytes())
 
-	return &CollectionArchive{Data: buffer.Bytes(), SHA256: hex.EncodeToString(sum[:])}, nil
+	return &CollectionArchive{Data: buffer.Bytes(), SHA256: hex.EncodeToString(sum[:]), Unpacked: tarred.count}, nil
 }
 
 // writeDirectories writes the directories that lead to name and that
@@ -206,6 +213,25 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 	}
 
 	return w.buffer.Write(p)
+}
+
+// countingWriter counts what goes through it, and refuses to pass max
+// bytes.
+type countingWriter struct {
+	writer io.Writer
+	count  int64
+	max    int64
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	if w.count+int64(len(p)) > w.max {
+		return 0, ErrCollectionArchiveTooLarge
+	}
+
+	n, err := w.writer.Write(p)
+	w.count += int64(n)
+
+	return n, err
 }
 
 // DefaultArchiveRecheck is how long an archive is served without looking
@@ -286,10 +312,32 @@ func (c *CollectionArchives) forget(cacheKey string) {
 	delete(c.entries, cacheKey)
 }
 
+// Retain drops the archives of the collections of the directory root that
+// keys does not name, such as one an administrator turned off: the cache
+// keeps only what a session may still ask for.
+func (c *CollectionArchives) Retain(root string, keys []string) {
+	kept := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		kept[root+"\x00"+key] = true
+	}
+
+	prefix := root + "\x00"
+
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	for cacheKey := range c.entries {
+		if strings.HasPrefix(cacheKey, prefix) && !kept[cacheKey] {
+			delete(c.entries, cacheKey)
+		}
+	}
+}
+
 // Archive returns the archive of a collection of the directory root. The
 // files are looked at again past Recheck, and packed anew when one
-// changed. A collection that could not be packed is not tried again until
-// one of its files changes: the same error comes back.
+// changed. A collection too large to mount is not packed again until one
+// of its files changes: the same error comes back. Any other failure is
+// tried again at the next look.
 func (c *CollectionArchives) Archive(root, key string) (*CollectionArchive, error) {
 	cacheKey := root + "\x00" + key
 	state := c.entry(cacheKey)
@@ -329,8 +377,15 @@ func (c *CollectionArchives) Archive(root, key string) (*CollectionArchive, erro
 		return state.archive, state.err
 	}
 
-	state.fingerprint = print
 	state.archive, state.err = packCollection(root, key, entries)
+
+	// Only a collection too large stays so while its files do not change.
+	// Another failure, such as a file that changed or could not be read
+	// while it was packed, may pass at the next look.
+	state.fingerprint = ""
+	if state.err == nil || errors.Is(state.err, ErrCollectionArchiveTooLarge) {
+		state.fingerprint = print
+	}
 
 	return state.archive, state.err
 }

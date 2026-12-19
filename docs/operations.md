@@ -451,7 +451,7 @@ collections:
   path: /usr/share/amatl
 ```
 
-Each collection of that kind that is on, and that the policy of the user allows in the family "Collections", is mounted in `<path>/<key>`, read-only like a base. The page fetches it before the first script that names the module, as a gzipped tar the server packs from the directory and keeps until a file changes. The server looks at the files again at most every 5 seconds, so a file changed in the directory reaches the pages that load after that. A collection that does not fit a base, 32 MiB packed or 128 MiB unpacked, or that holds a file the server cannot read, is left out, and the server logs it. A collection too large is not packed again until one of its files changes. No extension is needed: the module is the reader.
+Each collection of that kind that is on, and that the policy of the user allows in the family "Collections", is mounted in `<path>/<key>`, read-only like a base. The page fetches it before the first script that names the module, as a gzipped tar the server packs from the directory and keeps until a file changes. The server looks at the files again at most every 5 seconds, so a file changed in the directory reaches the pages that load after that. A collection that does not fit a base, 32 MiB packed or 128 MiB unpacked, or that holds a file the server cannot read, is left out, and the server logs it. A collection too large is not packed again until one of its files changes; another failure is tried again at the next look. The collections of a module weigh 128 MiB unpacked together: past that, the next ones in the order of their keys are left out too. No extension is needed: the module is the reader.
 
 #### amatl
 

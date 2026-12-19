@@ -21,6 +21,11 @@ import (
 // as a base. The page fetches the archive of a collection by its digest,
 // before the first script that names the module.
 
+// MaxModuleCollectionsBytes bounds what the collections a module reads hold
+// together once unpacked. Past it, the next ones in the order of their keys
+// are left out.
+const MaxModuleCollectionsBytes = model.MaxShellModuleBaseBytes
+
 func (s *Server) mountModuleCollections() {
 	s.mux.Handle("GET /api/workspaces/{id}/shell-collections/{key}/{digest}", s.Authenticated(s.handleModuleCollection))
 }
@@ -52,6 +57,14 @@ func (s *Server) withModuleCollections(r *http.Request, view *service.SessionVie
 		return
 	}
 
+	keys := make([]string, 0, len(enabled))
+	for _, collection := range enabled {
+		keys = append(keys, collection.Key)
+	}
+
+	// The archives of the collections turned off leave the cache.
+	s.Definitions.Archives.Retain(s.Definitions.Dir, keys)
+
 	set := PrincipalFrom(r.Context()).Policies
 	restriction := service.Restriction(view.Workspace)
 
@@ -61,6 +74,8 @@ func (s *Server) withModuleCollections(r *http.Request, view *service.SessionVie
 			continue
 		}
 
+		var unpacked int64
+
 		for _, collection := range mountableCollections(enabled, set, restriction, module.CollectionsKind) {
 			archive, err := s.Definitions.Archives.Archive(s.Definitions.Dir, collection.Key)
 			if err != nil {
@@ -68,6 +83,16 @@ func (s *Server) withModuleCollections(r *http.Request, view *service.SessionVie
 
 				continue
 			}
+
+			// The shell holds every base in memory: the collections of a
+			// module weigh together what one base may weigh.
+			if unpacked+archive.Unpacked > MaxModuleCollectionsBytes {
+				slog.WarnContext(r.Context(), "collection left out of the shell", slog.String("collection", collection.Key), slog.String("error", "the collections of the module weigh too much together"))
+
+				continue
+			}
+
+			unpacked += archive.Unpacked
 
 			module.Collections = append(module.Collections, service.ModuleCollectionView{
 				Key: collection.Key, Path: path.Join(module.CollectionsPath, collection.Key), SHA256: archive.SHA256,

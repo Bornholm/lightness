@@ -1,8 +1,12 @@
 package definitions
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +124,56 @@ func TestCollectionArchives(t *testing.T) {
 
 	if _, kept := archives.entries[root+"\x00lourde"]; kept {
 		t.Errorf("a removed collection is still kept")
+	}
+}
+
+// The size of an archive once unpacked counts the whole tar, directory
+// headers and long names included, and Retain drops the archives of the
+// collections no longer named.
+func TestCollectionArchiveSize(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, CollectionsDir, "maison", strings.Repeat("d", 120), "a", "b", "c", strings.Repeat("n", 150)+".txt")
+	writeFile(t, deep, "x")
+
+	archives := &CollectionArchives{Recheck: -1}
+
+	archive, err := archives.Archive(root, "maison")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	reader, err := gzip.NewReader(bytes.NewReader(archive.Data))
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	tarred, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if archive.Unpacked != int64(len(tarred)) {
+		t.Errorf("unpacked size %d, the tar holds %d bytes", archive.Unpacked, len(tarred))
+	}
+
+	// One file: what only the files count would give.
+	if archive.Unpacked <= 512+512 {
+		t.Errorf("the directories and the long names are not counted: %d", archive.Unpacked)
+	}
+
+	writeFile(t, filepath.Join(root, CollectionsDir, "autre", "a.txt"), "a")
+
+	if _, err := archives.Archive(root, "autre"); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	archives.Retain(root, []string{"autre"})
+
+	if _, kept := archives.entries[root+"\x00maison"]; kept {
+		t.Errorf("an archive no longer named is still kept")
+	}
+
+	if _, kept := archives.entries[root+"\x00autre"]; !kept {
+		t.Errorf("an archive still named was dropped")
 	}
 }
