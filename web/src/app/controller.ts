@@ -299,7 +299,7 @@ export class Controller {
 
       this.loadStep = "Démarrage du shell…";
       this.emit();
-      const loaded = await loadShellModules(session.shell_modules);
+      const loaded = loadShellModules(session.shell_modules);
       this.#worker = await HardnessWorker.start({
         wasmURL: "/app/lightness.wasm",
         workerURL,
@@ -314,7 +314,6 @@ export class Controller {
         // A name of the catalogue is never one of the tools: the server
         // refuses it.
         modules: { ...shellTools(session.shell_tools), ...loaded.modules },
-        base: loaded.base,
         onChanges: () => this.emit(),
       });
 
@@ -334,7 +333,7 @@ export class Controller {
       });
       this.#commandFiles = commandFiles(this.publisher.manifest);
 
-      this.shell = new Shell(worker as any, this.publisher, reads, snapshot.cwd);
+      this.shell = new Shell(worker as any, this.publisher, reads, snapshot.cwd, loaded.bases);
       this.shell.subscribe(() => this.emit());
       // The files came in as a restore: no mutation. The reads come back
       // from the saved state (CTX-03).
@@ -393,17 +392,6 @@ export class Controller {
               ? `Les outils du serveur ${names} attendent votre connexion personnelle.`
               : `Les outils des serveurs ${names} attendent votre connexion personnelle.`,
           link: { href: "/connections", label: "Mes connexions" },
-        };
-      }
-
-      if (loaded.failed.length) {
-        const names = loaded.failed.map((name) => `« ${name} »`).join(", ");
-        this.notice = {
-          kind: "warn",
-          text:
-            loaded.failed.length === 1
-              ? `Le module ${names} n'a pas pu être chargé : cette commande manque au shell.`
-              : `Les modules ${names} n'ont pas pu être chargés : ces commandes manquent au shell.`,
         };
       }
 

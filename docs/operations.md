@@ -409,7 +409,7 @@ misc/modules/hardness-modules.sh "$LIGHTNESS_DEFINITIONS_DIR"
 
 It writes `modules/python3`, `modules/sqlite3` and `modules/jq`, each with its `module.yaml` and the licenses. They arrive disabled at the next synchronization. The page downloads the code of a module the first time a script runs it: 10.3 MB for Python, 1.7 MB for `sqlite3`, 1.3 MB for jq. The browser keeps them in its cache, under their digest.
 
-The base of Python holds its standard library, each module compiled, and numpy 2.5 and pandas 3.1 with their C++ runtime, python-dateutil and tzdata. A release gives them as two archives; a module of lightness has one base, so the script unpacks both and packs them again into `python-base.tar.gz`, 22 MB, 87 MB unpacked. The page fetches it when it starts the shell, for the roles allowed to run Python, and it takes 87 MB of the memory of the shell. `--no-data` leaves numpy and pandas out: the base is then `python-lib.tar.gz`, the standard library alone, 2.9 MB and 13 MB unpacked.
+The base of Python holds its standard library, each module compiled, and numpy 2.5 and pandas 3.1 with their C++ runtime, python-dateutil and tzdata. A release gives them as two archives; a module of lightness has one base, so the script unpacks both and packs them again into `python-base.tar.gz`, 22 MB, 87 MB unpacked. The page fetches it before the first script that names `python3`, and from then on it takes 87 MB of the memory of the shell: a session that never runs Python neither downloads nor holds it. `--no-data` leaves numpy and pandas out: the base is then `python-lib.tar.gz`, the standard library alone, 2.9 MB and 13 MB unpacked.
 
 ```sh
 misc/modules/hardness-modules.sh --no-data "$LIGHTNESS_DEFINITIONS_DIR"
@@ -437,7 +437,7 @@ base:
   file: python-lib.tar.gz
 ```
 
-The directory is under `/usr` or `/opt`, so it never hides a file of the workspace. The archive weighs 32 MiB at most, and 128 MiB once unpacked. The shell reads the base and cannot change it: writing to one of its files makes a copy in the workspace, and nothing of the base is saved or published. A page that cannot fetch the base when it starts the shell leaves the module out, with a notice.
+The directory is under `/usr` or `/opt`, so it never hides a file of the workspace. The archive weighs 32 MiB at most, and 128 MiB once unpacked. The shell reads the base and cannot change it: writing to one of its files makes a copy in the workspace, and nothing of the base is saved or published. The page fetches the base before the first script that names the module, a word of the script equal to its name, and unpacks it into the running shell, which keeps it when it restarts. A script that builds the name, as `t=pyth; ${t}on3`, runs the module without its base: the page then fetches it for the next scripts, and says so on the standard error. A base that cannot be fetched stops the script before it runs, with the reason; the next script that names the module tries again.
 
 ### Execution limits
 

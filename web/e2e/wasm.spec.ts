@@ -220,6 +220,11 @@ test("a module of the catalogue reads its base, which stays out of the workspace
     await admin.getByRole("button", { name: "Activer langue" }).click();
     await expect(admin.getByText("Module « langue » activé.")).toBeVisible();
 
+    const fetched: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/shell-modules/")) fetched.push(request.url());
+    });
+
     await signIn(page);
     const id = await createWorkspace(page, { name: `Base ${Date.now()}` });
     await expect(saveStatus(page)).toHaveText(/Enregistré/);
@@ -231,9 +236,17 @@ test("a module of the catalogue reads its base, which stays out of the workspace
       await command.press("Enter");
     };
 
+    // Opening the workspace fetched neither the code nor the base: a script
+    // that does not name the module fetches nothing either.
+    await run("echo sans-module-$?");
+    await expect(output).toContainText("sans-module-0");
+    expect(fetched).toEqual([]);
+
     await run("langue cat /usr/local/lib/langue/lib.txt; echo; langue env PYTHONDONTWRITEBYTECODE; echo fin-$?");
     await expect(output).toContainText("bibliothèque de la langue");
     await expect(output).toContainText("fin-0");
+    // The code and the base, once each.
+    expect(fetched).toHaveLength(2);
 
     // The base is no file of the workspace: nothing of it is published.
     await run("echo trace > trace.txt");

@@ -5,6 +5,7 @@
 // to bring them back into a module that replaces this one.
 
 import { decodeBase64, type ShellSnapshot } from "./files";
+import { unloaded, type ModuleBases } from "./modules";
 import type { Mutation, Origin } from "./types";
 
 /** The most a restore_write request carries: the 1 MiB of hardness. */
@@ -13,6 +14,8 @@ const RESTORE_CHUNK_BYTES = 1 << 20;
 /** What the shell needs of a HardnessWorker. */
 export interface WorkerLike {
   call(request: Record<string, unknown>): Promise<any>;
+  /** Unpacks an archive into the base of the shell, kept across restarts. */
+  addBase?(path: string, source: ArrayBuffer): Promise<void>;
   interrupt(): Promise<void>;
   snapshot(): ShellSnapshot;
 }
@@ -28,13 +31,15 @@ export class Shell {
   /** True while a request of an actor is in the module. */
   #running = false;
   #listeners = new Set<() => void>();
+  #bases: ModuleBases | null;
 
   /** What the agent had read after the last completed request. */
   reads: Record<string, string>;
   cwd: string;
 
-  constructor(worker: WorkerLike, sink: MutationSink, reads: Record<string, string>, cwd: string) {
+  constructor(worker: WorkerLike, sink: MutationSink, reads: Record<string, string>, cwd: string, bases: ModuleBases | null = null) {
     this.#worker = worker;
+    this.#bases = bases;
     this.#sink = sink;
     this.reads = { ...reads };
     this.cwd = cwd;
@@ -70,6 +75,10 @@ export class Shell {
    */
   run(request: Record<string, unknown>, actor: Origin): Promise<any> {
     return this.#serial(async () => {
+      const exec = request.op === "exec" && typeof request.script === "string";
+      // The files a module reads come in before the first script that
+      // names it. One that cannot come stops the script before it runs.
+      if (exec) await this.#bases?.prepare(request.script as string, this.#addBase);
       this.#running = true;
       let response: any;
       try {
@@ -85,11 +94,34 @@ export class Shell {
         throw err;
       }
       this.#running = false;
+      if (exec) await this.#lateBases(response);
       await this.#collect();
       if (typeof response?.cwd === "string" && response.cwd) this.cwd = response.cwd;
       this.#changed();
       return response;
     });
+  }
+
+  #addBase = (path: string, source: ArrayBuffer) => {
+    if (!this.#worker.addBase) throw new Error("this shell takes no base");
+    return this.#worker.addBase(path, source);
+  };
+
+  /**
+   * A script that builds the name of a module runs it without its base,
+   * which the script did not name: the base comes in for the next ones, and
+   * the script says so on its standard error.
+   */
+  async #lateBases(response: any) {
+    const waiting = this.#bases?.waiting ?? [];
+    const commands: { args?: string[] }[] = response?.result?.commands ?? [];
+    const late = waiting.filter((name) => commands.some((c) => c.args?.[0] === name));
+    if (!late.length) return;
+    const failed = await this.#bases!.load(late, this.#addBase);
+    const note = failed.length
+      ? `${unloaded(failed)} : le script suivant qui le nomme essaiera de nouveau.`
+      : `Ce script construit le nom de ${late.join(", ")}, qui a tourné sans ses fichiers : ils sont chargés pour les scripts suivants.`;
+    response.result.stderr = (response.result.stderr ?? "") + `lightness: ${note}\n`;
   }
 
   /**

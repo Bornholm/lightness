@@ -2,11 +2,10 @@
 // and the tools of hardness (unzip, tar, gzip, file, od, xxd...). The shell
 // knows their names from the start; their code is fetched and compiled when
 // a script first runs one, so that opening a workspace downloads none. The
-// bases of the modules, the files a module reads, such as the library of
-// Python, are fetched before the shell starts: a module whose base does not
-// load is left out with it, where a base the shell could not fetch would
-// keep it from starting. A restart of the shell reuses what it compiled and
-// unpacked without the network.
+// base of a module, the files it reads, such as the library of Python, is
+// fetched and unpacked into the shell before the first script that names
+// the module: a session that never runs Python never downloads its 22 MB.
+// A restart of the shell keeps what it compiled and unpacked.
 
 import { hardnessTools } from "../vendor/hardness/hardness-async.js";
 
@@ -21,28 +20,15 @@ export interface ShellModule {
   base_sha256?: string;
 }
 
-/** An archive the shell unpacks below path, for a module to read. */
-export interface ModuleBase {
-  path: string;
-  source: ArrayBuffer;
-}
-
 export interface LoadedModules {
   modules: Record<string, { description?: string; source: string; lazy: true }>;
-  /** The bases of the modules loaded. */
-  base: ModuleBase[];
-  /** Names of the modules that could not be loaded. */
-  failed: string[];
+  /** The bases of the modules, fetched when a script first needs one. */
+  bases: ModuleBases;
 }
 
 export type ModuleFetcher = (url: string) => Promise<Response>;
 
 const sameOrigin: ModuleFetcher = (url) => fetch(url, { credentials: "same-origin" });
-
-async function archive(response: Response): Promise<ArrayBuffer> {
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return await response.arrayBuffer();
-}
 
 /**
  * The address of a module, absolute: the Worker resolves a relative one
@@ -52,26 +38,90 @@ export function moduleURL(path: string, origin: string = globalThis.location?.hr
   return new URL(path, origin).href;
 }
 
-export async function loadShellModules(list: ShellModule[] | null | undefined, fetcher: ModuleFetcher = sameOrigin, origin?: string): Promise<LoadedModules> {
-  const loaded: LoadedModules = { modules: {}, base: [], failed: [] };
+/** The modules of the catalogue, as the shell takes them, and their bases. Fetches nothing. */
+export function loadShellModules(list: ShellModule[] | null | undefined, fetcher: ModuleFetcher = sameOrigin, origin?: string): LoadedModules {
   const url = (sha: string) => moduleURL(`/api/shell-modules/${encodeURIComponent(sha)}`, origin);
-  const results = await Promise.allSettled(
-    (list ?? []).map((m) =>
-      // A module without the files it reads would fail at each run: it
-      // is left out with its base.
-      m.base_path && m.base_sha256 ? fetcher(url(m.base_sha256)).then(archive) : Promise.resolve(null),
-    ),
-  );
-  results.forEach((result, i) => {
-    const m = list![i]!;
-    if (result.status === "rejected") {
-      loaded.failed.push(m.name);
-      return;
+  const modules: LoadedModules["modules"] = {};
+  const bases: PendingBase[] = [];
+  for (const m of list ?? []) {
+    modules[m.name] = { description: m.description || undefined, source: url(m.sha256), lazy: true };
+    if (m.base_path && m.base_sha256) bases.push({ name: m.name, path: m.base_path, url: url(m.base_sha256) });
+  }
+  return { modules, bases: new ModuleBases(bases, fetcher) };
+}
+
+/**
+ * Whether a script holds a name as a word: the rule hardness follows to
+ * fetch a module before a script.
+ */
+export function mentions(script: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\w.-])${escaped}($|[^\\w.-])`).test(script);
+}
+
+interface PendingBase {
+  name: string;
+  path: string;
+  url: string;
+}
+
+/** Unpacks an archive below path in the base of the shell. */
+export type AddBase = (path: string, source: ArrayBuffer) => Promise<void>;
+
+/**
+ * The bases not yet in the shell. Each is fetched once, the first time a
+ * script names its module; a base that fails to load is tried again by the
+ * next script that names it.
+ */
+export class ModuleBases {
+  #waiting: Map<string, PendingBase>;
+  #fetcher: ModuleFetcher;
+
+  constructor(bases: PendingBase[], fetcher: ModuleFetcher = sameOrigin) {
+    this.#waiting = new Map(bases.map((base) => [base.name, base]));
+    this.#fetcher = fetcher;
+  }
+
+  /** The modules whose base is not in the shell yet. */
+  get waiting(): string[] {
+    return [...this.#waiting.keys()];
+  }
+
+  /**
+   * Adds to the shell the bases of the modules the script names. Throws,
+   * naming each module, when one could not be loaded: the module would run
+   * without the files it reads, so the script does not run.
+   */
+  async prepare(script: string, add: AddBase): Promise<void> {
+    const failed = await this.load(this.waiting.filter((name) => mentions(script, name)), add);
+    if (failed.length) throw new Error(`${unloaded(failed)} : le script n'a pas été lancé. Réessayez.`);
+  }
+
+  /**
+   * Adds to the shell the bases of the named modules still waiting, and
+   * returns those that failed, each with its reason.
+   */
+  async load(names: string[], add: AddBase): Promise<string[]> {
+    const failed: string[] = [];
+    for (const name of names) {
+      const base = this.#waiting.get(name);
+      if (!base) continue;
+      try {
+        const response = await this.#fetcher(base.url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        await add(base.path, await response.arrayBuffer());
+        this.#waiting.delete(name);
+      } catch (err) {
+        failed.push(`« ${name} » (${err instanceof Error ? err.message : String(err)})`);
+      }
     }
-    loaded.modules[m.name] = { description: m.description || undefined, source: url(m.sha256), lazy: true };
-    if (result.value) loaded.base.push({ path: m.base_path!, source: result.value });
-  });
-  return loaded;
+    return failed;
+  }
+}
+
+/** Says which modules lack their files, as load returns them. */
+export function unloaded(failed: string[]): string {
+  return failed.length === 1 ? `Les fichiers du module ${failed[0]} n'ont pas pu être chargés` : `Les fichiers des modules ${failed.join(", ")} n'ont pas pu être chargés`;
 }
 
 /**
