@@ -7,6 +7,9 @@
 // the module: a session that never runs Python never downloads its 22 MB.
 // So are the collections a module reads, one base each.
 // A restart of the shell keeps what it compiled and unpacked.
+// The code of a module comes into the cache of the browser before the
+// script too: hardness counts the timeout of a script from when it sends
+// the call, and fetching a module of 28 MB over a phone would take it.
 
 import { hardnessTools } from "../vendor/hardness/hardness-async.js";
 
@@ -50,14 +53,16 @@ export function loadShellModules(list: ShellModule[] | null | undefined, fetcher
   const url = (sha: string) => moduleURL(`/api/shell-modules/${encodeURIComponent(sha)}`, origin);
   const modules: LoadedModules["modules"] = {};
   const bases: PendingBase[] = [];
+  const codes: Record<string, string> = {};
   for (const m of list ?? []) {
     modules[m.name] = { description: m.description || undefined, source: url(m.sha256), lazy: true };
+    codes[m.name] = url(m.sha256);
     if (m.base_path && m.base_sha256) bases.push({ name: m.name, label: `« ${m.name} »`, path: m.base_path, url: url(m.base_sha256) });
     for (const c of m.collections ?? []) {
       bases.push({ name: m.name, label: `« ${m.name} », collection « ${c.key} »`, path: c.path, url: moduleURL(c.url, origin) });
     }
   }
-  return { modules, bases: new ModuleBases(bases, fetcher) };
+  return { modules, bases: new ModuleBases(bases, fetcher, codes) };
 }
 
 /**
@@ -90,10 +95,13 @@ export type AddBase = (path: string, source: ArrayBuffer) => Promise<void>;
  */
 export class ModuleBases {
   #waiting = new Map<string, PendingBase[]>();
+  /** The address of the code of each module not in the cache yet. */
+  #codes = new Map<string, string>();
   #fetcher: ModuleFetcher;
 
-  constructor(bases: PendingBase[], fetcher: ModuleFetcher = sameOrigin) {
+  constructor(bases: PendingBase[], fetcher: ModuleFetcher = sameOrigin, codes: Record<string, string> = {}) {
     for (const base of bases) this.#waiting.set(base.name, [...(this.#waiting.get(base.name) ?? []), base]);
+    for (const [name, url] of Object.entries(codes)) this.#codes.set(name, url);
     this.#fetcher = fetcher;
   }
 
@@ -109,8 +117,29 @@ export class ModuleBases {
    * the downloads; the bases not added yet stay waiting.
    */
   async prepare(script: string, add: AddBase, signal?: AbortSignal): Promise<void> {
-    const failed = await this.load(this.waiting.filter((name) => mentions(script, name)), add, signal);
+    const [failed] = await Promise.all([this.load(this.waiting.filter((name) => mentions(script, name)), add, signal), this.#warm(script, signal)]);
     if (failed.length) throw new Error(`${unloaded(failed)} : le script n'a pas été lancé. Réessayez.`);
+  }
+
+  /**
+   * Brings the code of the modules the script names into the cache of the
+   * browser, where the shell then finds it: the timeout of the script
+   * counts only its compilation and its run. A failure is left to the
+   * shell, which fetches the code itself and says why it could not.
+   */
+  async #warm(script: string, signal?: AbortSignal): Promise<void> {
+    const named = [...this.#codes].filter(([name]) => mentions(script, name));
+    await Promise.allSettled(
+      named.map(async ([name, url]) => {
+        const response = await this.#fetcher(url, signal);
+        if (!response.ok) return;
+        // Read to the end, so that the cache keeps it, without holding it.
+        if (response.body) await response.body.pipeTo(new WritableStream(), { signal });
+        else await response.arrayBuffer();
+        this.#codes.delete(name);
+      }),
+    );
+    signal?.throwIfAborted();
   }
 
   /**

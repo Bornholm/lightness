@@ -18,9 +18,14 @@ const runner = (shell: Hardness, actor = "agent") => (script: string) => (shell.
 describe("modules of the catalogue", () => {
   it("fetches nothing at the start: the code comes when a script runs a module, the base before the first script that names it", async () => {
     const asked: string[] = [];
+    const codes: string[] = [];
     const archive = gzipSync(tar("lang/lib.txt", "bibliothèque"));
     let fail = true;
     const fetcher = async (url: string) => {
+      if (url.endsWith("/code")) {
+        codes.push(url);
+        return new Response("wasm");
+      }
       asked.push(url);
       if (url.endsWith("/lib")) return new Response(archive);
       if (url.endsWith("/flaky") && !(fail = !fail)) return new Response("busy", { status: 503 });
@@ -40,6 +45,7 @@ describe("modules of the catalogue", () => {
     );
 
     expect(asked).toEqual([]);
+    expect(codes).toEqual([]);
     expect(loaded.modules).toEqual({
       sonde: { description: "Sonde", source: "https://lightness.example/api/shell-modules/code", lazy: true },
       langue: { description: undefined, source: "https://lightness.example/api/shell-modules/code", lazy: true },
@@ -57,14 +63,18 @@ describe("modules of the catalogue", () => {
     // that only contains the name is not the name.
     await loaded.bases.prepare("sonde args x; echo langues; cat langue.txt", add);
     expect(asked).toEqual([]);
+    // The code of the module named comes into the cache, and only it.
+    expect(codes).toEqual(["https://lightness.example/api/shell-modules/code"]);
 
     await loaded.bases.prepare("echo début | langue cat /usr/local/lib/lang/lib.txt", add);
     expect(asked).toEqual(["https://lightness.example/api/shell-modules/lib"]);
     expect(added).toEqual(["/usr/local/lib"]);
 
-    // Once in the shell, a base is not fetched again.
+    // Once in the shell, a base is not fetched again, nor the code.
     await loaded.bases.prepare("langue", add);
     expect(asked).toHaveLength(1);
+    await loaded.bases.prepare("sonde; langue", add);
+    expect(codes).toHaveLength(2);
 
     // A base that does not load stops the script, naming the module, and is
     // tried again by the next script.
@@ -93,6 +103,7 @@ describe("modules of the catalogue", () => {
         },
       ],
       async (url) => {
+        if (url.endsWith("/code")) return new Response("wasm");
         asked.push(url);
         if (url.endsWith("/autre/c2") && flaky) return new Response("busy", { status: 503 });
         return new Response(gzipSync(tar("a.txt", url)));
@@ -120,6 +131,25 @@ describe("modules of the catalogue", () => {
     expect(asked).toHaveLength(4);
     expect(added).toEqual(["/usr/share/amatl/lib", "/usr/share/amatl/cadoles", "/usr/share/amatl/autre"]);
     expect(loaded.bases.waiting).toEqual([]);
+  });
+
+  it("brings the code of a module into the cache before the script, and leaves a failure to the shell", async () => {
+    const codes: string[] = [];
+    let status = 503;
+    const loaded = loadShellModules([{ name: "amatl", description: "", sha256: "code" }], async (url) => {
+      codes.push(url);
+      return new Response("wasm", { status });
+    });
+    const add = async () => {};
+
+    // Without a base, the module still comes before the script; a failure
+    // does not stop it, and the next script tries again.
+    await loaded.bases.prepare("ls /usr/share/amatl", add);
+    expect(codes).toHaveLength(1);
+    status = 200;
+    await loaded.bases.prepare("amatl --version", add);
+    await loaded.bases.prepare("amatl --version", add);
+    expect(codes).toHaveLength(2);
   });
 
   it("follows the rule of hardness for a name in a script", () => {
@@ -224,7 +254,7 @@ describe.skipIf(!haveWasm || !existsSync(probePath))("modules run by the shell o
     const archive = gzipSync(tar("lang/lib.txt", "bibliothèque"));
     const asked: string[] = [];
     const loaded = loadShellModules([{ name: "sonde", description: "", sha256: "code", base_path: "/usr/local/lib", base_sha256: "lib" }], async (url) => {
-      asked.push(url);
+      if (!url.endsWith("/code")) asked.push(url);
       return new Response(archive);
     });
 
