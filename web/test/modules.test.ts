@@ -75,6 +75,53 @@ describe("modules of the catalogue", () => {
     expect(loaded.bases.waiting).toEqual(["orphelin"]);
   });
 
+  it("mounts the collections a module reads, each a base of its own, and tries again the one that failed", async () => {
+    const asked: string[] = [];
+    let flaky = true;
+    const loaded = loadShellModules(
+      [
+        {
+          name: "amatl",
+          description: "",
+          sha256: "code",
+          base_path: "/usr/share/amatl/lib",
+          base_sha256: "lib",
+          collections: [
+            { key: "cadoles", path: "/usr/share/amatl/cadoles", sha256: "c1", url: "/api/workspaces/w/shell-collections/cadoles/c1" },
+            { key: "autre", path: "/usr/share/amatl/autre", sha256: "c2", url: "/api/workspaces/w/shell-collections/autre/c2" },
+          ],
+        },
+      ],
+      async (url) => {
+        asked.push(url);
+        if (url.endsWith("/autre/c2") && flaky) return new Response("busy", { status: 503 });
+        return new Response(gzipSync(tar("a.txt", url)));
+      },
+      "https://lightness.example/app/",
+    );
+    expect(loaded.bases.waiting).toEqual(["amatl"]);
+
+    const added: string[] = [];
+    const add = async (path: string) => {
+      added.push(path);
+    };
+    await expect(loaded.bases.prepare("amatl render html doc.md", add)).rejects.toThrow(/« amatl », collection « autre » \(HTTP 503\)/);
+    expect(asked).toEqual([
+      "https://lightness.example/api/shell-modules/lib",
+      "https://lightness.example/api/workspaces/w/shell-collections/cadoles/c1",
+      "https://lightness.example/api/workspaces/w/shell-collections/autre/c2",
+    ]);
+    expect(added).toEqual(["/usr/share/amatl/lib", "/usr/share/amatl/cadoles"]);
+    expect(loaded.bases.waiting).toEqual(["amatl"]);
+
+    // Only the base that failed is fetched again.
+    flaky = false;
+    await loaded.bases.prepare("amatl", add);
+    expect(asked).toHaveLength(4);
+    expect(added).toEqual(["/usr/share/amatl/lib", "/usr/share/amatl/cadoles", "/usr/share/amatl/autre"]);
+    expect(loaded.bases.waiting).toEqual([]);
+  });
+
   it("follows the rule of hardness for a name in a script", () => {
     expect(mentions("python3 -c 1", "python3")).toBe(true);
     expect(mentions("x=1;python3", "python3")).toBe(true);

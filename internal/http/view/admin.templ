@@ -784,6 +784,9 @@ templ ShellModules(d ShellModulesData) {
 						if module.BasePath != "" {
 							<span class="muted">Base de { moduleSize(module.BaseSize) } dans <code>{ module.BasePath }</code></span>
 						}
+						if module.CollectionsKind != "" {
+							<span class="muted">Lit les collections de genre <code>{ module.CollectionsKind }</code>, montées dans <code>{ module.CollectionsPath }/&lt;clé&gt;</code></span>
+						}
 					</div>
 					if module.Enabled {
 						<span class="tag">Activé</span>

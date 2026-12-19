@@ -76,7 +76,7 @@ restrictions:
 	write(t, dir, "templates/csv/files/AGENTS.md", "# Consignes\n")
 	write(t, dir, "templates/csv/files/data/exemple.csv", "a,b\n1,2\n")
 	write(t, dir, "skills/charte/SKILL.md", "---\nname: Charte\ndescription: La charte de rédaction.\n---\n\n# Charte\n\nÉcrire court.\n")
-	write(t, dir, "modules/outil/module.yaml", "description: Un outil\nbase:\n  path: /opt/outil\n  file: lib.tar.gz\n")
+	write(t, dir, "modules/outil/module.yaml", "description: Un outil\nbase:\n  path: /opt/outil\n  file: lib.tar.gz\ncollections:\n  kind: outil\n  path: /usr/share/outil\n")
 	write(t, dir, "modules/outil/lib.tar.gz", string(baseArchive()))
 	write(t, dir, "modules/outil/outil.wasm", string(tinyModule))
 }
@@ -154,6 +154,10 @@ func TestSync(t *testing.T) {
 		t.Errorf("modules: a new module must arrive disabled: %+v", modules)
 	}
 
+	if modules[0].CollectionsKind != "outil" || modules[0].CollectionsPath != "/usr/share/outil" {
+		t.Errorf("modules: the collections the module reads were not kept: %+v", modules[0])
+	}
+
 	for _, kind := range []model.DefinitionKind{model.DefinitionTemplate, model.DefinitionSkill} {
 		if disabled, _ := store.DefinitionsDisabled(ctx, kind); len(disabled) != 1 {
 			t.Errorf("%s: a new definition must arrive turned off: %v", kind, disabled)
@@ -196,6 +200,8 @@ func TestSync(t *testing.T) {
 	write(t, dir, "modules/faux/faux.wasm", "pas un module")
 	write(t, dir, "modules/ls/module.yaml", "description: Nom pris\n")
 	write(t, dir, "modules/ls/ls.wasm", string(tinyModule))
+	write(t, dir, "modules/lecteur/module.yaml", "description: Lit l'espace de travail\ncollections:\n  kind: amatl\n  path: /home/user\n")
+	write(t, dir, "modules/lecteur/lecteur.wasm", string(tinyModule))
 
 	outcome, err = syncer.Sync(ctx)
 	if err != nil || outcome.OK {
@@ -203,7 +209,7 @@ func TestSync(t *testing.T) {
 	}
 
 	problems := strings.Join(outcome.Problems, "\n")
-	for _, want := range []string{"templates/cassé", "templates/vide/template.yaml", "templates/sorti/files/binaire.bin", "modules/faux", "modules/ls"} {
+	for _, want := range []string{"templates/cassé", "templates/vide/template.yaml", "templates/sorti/files/binaire.bin", "modules/faux", "modules/ls", "modules/lecteur"} {
 		if !strings.Contains(problems, want) {
 			t.Errorf("no problem reported for %s in:\n%s", want, problems)
 		}
@@ -218,7 +224,7 @@ func TestSync(t *testing.T) {
 	}
 
 	// What leaves the directory is removed; what was made by hand stays.
-	for _, gone := range []string{"templates/cassé", "templates/vide", "templates/sorti", "modules/faux", "modules/ls", "modules/outil", "skills/charte"} {
+	for _, gone := range []string{"templates/cassé", "templates/vide", "templates/sorti", "modules/faux", "modules/ls", "modules/lecteur", "modules/outil", "skills/charte"} {
 		if err := os.RemoveAll(filepath.Join(dir, filepath.FromSlash(gone))); err != nil {
 			t.Fatalf("%+v", err)
 		}
@@ -291,6 +297,10 @@ func TestExport(t *testing.T) {
 
 	if base := got.Modules[0].Base; base == nil || base.Path != "/opt/outil" {
 		t.Errorf("the export lost the base of the module: %+v", base)
+	}
+
+	if collections := got.Modules[0].Collections; collections == nil || collections.Kind != "outil" || collections.Path != "/usr/share/outil" {
+		t.Errorf("the export lost the collections of the module: %+v", collections)
 	}
 
 	if _, err := definitions.Export(ctx, store, out); err == nil {

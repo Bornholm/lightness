@@ -86,8 +86,10 @@ type Module struct {
 	Description string
 	Code        []byte
 	// Base holds the files the module reads, nil for none.
-	Base   *service.ModuleBase
-	Digest string
+	Base *service.ModuleBase
+	// Collections names the collections the module reads, nil for none.
+	Collections *service.ModuleCollections
+	Digest      string
 }
 
 // Tree is everything a directory defines.
@@ -132,6 +134,12 @@ type moduleManifest struct {
 		Path string `yaml:"path"`
 		File string `yaml:"file"`
 	} `yaml:"base,omitempty"`
+	// Collections names the kind of the collections the module reads, and
+	// the directory where the shell mounts them, one per key.
+	Collections *struct {
+		Kind string `yaml:"kind"`
+		Path string `yaml:"path"`
+	} `yaml:"collections,omitempty"`
 }
 
 // loader reads a directory and collects what is wrong with it.
@@ -568,6 +576,16 @@ func (l *loader) module(name string) (Module, bool) {
 		}
 	}
 
+	if manifest.Collections != nil {
+		module.Collections = &service.ModuleCollections{Kind: manifest.Collections.Kind, Path: manifest.Collections.Path}
+
+		if err := service.CheckModuleCollections(module.Collections); err != nil {
+			l.problem(where, "%s", err)
+
+			return Module{}, false
+		}
+	}
+
 	if l.modules != nil {
 		if err := l.modules.Check(module.Name, module.Description, module.Code); err != nil {
 			l.problem(dir, "%s", err)
@@ -583,6 +601,11 @@ func (l *loader) module(name string) (Module, bool) {
 	if module.Base != nil {
 		base := sha256.Sum256(module.Base.Archive)
 		parts = append(parts, path.Clean(module.Base.Path), hex.EncodeToString(base[:]))
+	}
+
+	// Nor does one that reads no collection.
+	if module.Collections != nil {
+		parts = append(parts, "collections", module.Collections.Kind, path.Clean(module.Collections.Path))
 	}
 
 	module.Digest = digest(parts...)

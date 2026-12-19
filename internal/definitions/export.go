@@ -146,6 +146,13 @@ func Export(ctx context.Context, store ExportStore, dir string) (int, error) {
 			}
 		}
 
+		if module.CollectionsKind != "" {
+			manifest.Collections = &struct {
+				Kind string `yaml:"kind"`
+				Path string `yaml:"path"`
+			}{Kind: module.CollectionsKind, Path: module.CollectionsPath}
+		}
+
 		encoded, err := yaml.Marshal(manifest)
 		if err != nil {
 			return 0, errors.WithStack(err)

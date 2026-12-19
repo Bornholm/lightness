@@ -220,6 +220,17 @@ func (c *Conversations) shellModules(ctx context.Context, principal *Principal, 
 	return c.Modules.Usable(all, principal.Policies, Restriction(workspace), reserved), nil
 }
 
+// UsableModules returns the modules of the catalogue the shell of the
+// principal offers in a workspace, as the session lists them.
+func (c *Conversations) UsableModules(ctx context.Context, principal *Principal, workspaceID string) ([]model.ShellModule, error) {
+	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.shellModules(ctx, principal, workspace, nil)
+}
+
 // Tools returns the tools the principal may use in a workspace: the model
 // is told about these and no other.
 func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]Tool, error) {

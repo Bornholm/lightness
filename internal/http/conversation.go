@@ -76,6 +76,8 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.withModuleCollections(r, view)
+
 	messages := make([]messageJSON, 0, len(view.Messages))
 	for i := range view.Messages {
 		messages = append(messages, toMessageJSON(&view.Messages[i]))

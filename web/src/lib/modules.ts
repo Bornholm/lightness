@@ -5,6 +5,7 @@
 // base of a module, the files it reads, such as the library of Python, is
 // fetched and unpacked into the shell before the first script that names
 // the module: a session that never runs Python never downloads its 22 MB.
+// So are the collections a module reads, one base each.
 // A restart of the shell keeps what it compiled and unpacked.
 
 import { hardnessTools } from "../vendor/hardness/hardness-async.js";
@@ -18,6 +19,12 @@ export interface ShellModule {
   base_path?: string;
   /** Digest of the archive of the base. */
   base_sha256?: string;
+  /**
+   * The collections of the instance the module reads, such as the
+   * configurations of amatl: each one is a base of its own, mounted below
+   * path.
+   */
+  collections?: { key: string; path: string; sha256: string; url: string }[];
 }
 
 export interface LoadedModules {
@@ -45,7 +52,10 @@ export function loadShellModules(list: ShellModule[] | null | undefined, fetcher
   const bases: PendingBase[] = [];
   for (const m of list ?? []) {
     modules[m.name] = { description: m.description || undefined, source: url(m.sha256), lazy: true };
-    if (m.base_path && m.base_sha256) bases.push({ name: m.name, path: m.base_path, url: url(m.base_sha256) });
+    if (m.base_path && m.base_sha256) bases.push({ name: m.name, label: `« ${m.name} »`, path: m.base_path, url: url(m.base_sha256) });
+    for (const c of m.collections ?? []) {
+      bases.push({ name: m.name, label: `« ${m.name} », collection « ${c.key} »`, path: c.path, url: moduleURL(c.url, origin) });
+    }
   }
   return { modules, bases: new ModuleBases(bases, fetcher) };
 }
@@ -62,7 +72,10 @@ export function mentions(script: string, name: string): boolean {
 }
 
 interface PendingBase {
+  /** The module that reads the base. */
   name: string;
+  /** How a failure names the base. */
+  label: string;
   path: string;
   url: string;
 }
@@ -71,20 +84,20 @@ interface PendingBase {
 export type AddBase = (path: string, source: ArrayBuffer) => Promise<void>;
 
 /**
- * The bases not yet in the shell. Each is fetched once, the first time a
- * script names its module; a base that fails to load is tried again by the
- * next script that names it.
+ * The bases not yet in the shell, by module. Each is fetched once, the first
+ * time a script names its module; a base that fails to load is tried again
+ * by the next script that names it.
  */
 export class ModuleBases {
-  #waiting: Map<string, PendingBase>;
+  #waiting = new Map<string, PendingBase[]>();
   #fetcher: ModuleFetcher;
 
   constructor(bases: PendingBase[], fetcher: ModuleFetcher = sameOrigin) {
-    this.#waiting = new Map(bases.map((base) => [base.name, base]));
+    for (const base of bases) this.#waiting.set(base.name, [...(this.#waiting.get(base.name) ?? []), base]);
     this.#fetcher = fetcher;
   }
 
-  /** The modules whose base is not in the shell yet. */
+  /** The modules with a base not in the shell yet. */
   get waiting(): string[] {
     return [...this.#waiting.keys()];
   }
@@ -107,10 +120,7 @@ export class ModuleBases {
    * of signal once it is aborted.
    */
   async load(names: string[], add: AddBase, signal?: AbortSignal): Promise<string[]> {
-    const wanted = names.flatMap((name) => {
-      const base = this.#waiting.get(name);
-      return base ? [base] : [];
-    });
+    const wanted = names.flatMap((name) => this.#waiting.get(name) ?? []);
     const archives = await Promise.allSettled(
       wanted.map(async (base) => {
         const response = await this.#fetcher(base.url, signal);
@@ -124,18 +134,25 @@ export class ModuleBases {
     for (const [i, base] of wanted.entries()) {
       const archive = archives[i]!;
       if (archive.status === "rejected") {
-        failed.push(`« ${base.name} » (${reason(archive.reason)})`);
+        failed.push(`${base.label} (${reason(archive.reason)})`);
         continue;
       }
       try {
         await add(base.path, archive.value);
-        this.#waiting.delete(base.name);
+        this.#done(base);
       } catch (err) {
-        failed.push(`« ${base.name} » (${reason(err)})`);
+        failed.push(`${base.label} (${reason(err)})`);
       }
       signal?.throwIfAborted();
     }
     return failed;
+  }
+
+  /** Forgets a base now in the shell, and its module once none waits. */
+  #done(base: PendingBase) {
+    const rest = (this.#waiting.get(base.name) ?? []).filter((other) => other !== base);
+    if (rest.length) this.#waiting.set(base.name, rest);
+    else this.#waiting.delete(base.name);
   }
 }
 

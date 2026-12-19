@@ -33,6 +33,13 @@ type ShellModule struct {
 	BasePath   string    `json:"base_path,omitempty"`
 	BaseSHA256 string    `json:"base_sha256,omitempty"`
 	BaseSize   int64     `json:"base_size,omitempty"`
+	// CollectionsKind names the kind of the collections of the definitions
+	// directory the module reads, such as "amatl" for its configurations.
+	// The shell mounts each one the user may read below CollectionsPath,
+	// in a directory named after its key. Both are empty when the module
+	// reads none.
+	CollectionsKind string `json:"collections_kind,omitempty"`
+	CollectionsPath string `json:"collections_path,omitempty"`
 	Enabled    bool      `json:"enabled"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -72,12 +73,20 @@ type ModuleBase struct {
 	Archive []byte
 }
 
-// Install adds a module to the catalogue, or replaces the code, the base and
-// the description of the one of that name. base is nil for a module without
-// one. A new module starts disabled, for
-// an administrator to enable: it is code that runs in the browser of the
-// users. A replaced one keeps its state.
-func (m *ShellModules) Install(ctx context.Context, name, description string, code []byte, base *ModuleBase) (*model.ShellModule, error) {
+// ModuleCollections says which collections of the definitions directory a
+// module reads: those of Kind, each mounted in its own directory below
+// Path, where the shell unpacks a base.
+type ModuleCollections struct {
+	Kind string
+	Path string
+}
+
+// Install adds a module to the catalogue, or replaces the code, the base,
+// the collections and the description of the one of that name. base and
+// collections are nil for a module without them. A new module starts
+// disabled, for an administrator to enable: it is code that runs in the
+// browser of the users. A replaced one keeps its state.
+func (m *ShellModules) Install(ctx context.Context, name, description string, code []byte, base *ModuleBase, collections *ModuleCollections) (*model.ShellModule, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 
 	if err := m.Check(name, description, code); err != nil {
@@ -85,6 +94,10 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 	}
 
 	if err := CheckModuleBase(base); err != nil {
+		return nil, err
+	}
+
+	if err := CheckModuleCollections(collections); err != nil {
 		return nil, err
 	}
 
@@ -101,6 +114,10 @@ func (m *ShellModules) Install(ctx context.Context, name, description string, co
 		sum := sha256.Sum256(base.Archive)
 		module.BasePath, module.BaseSHA256, module.BaseSize = path.Clean(base.Path), hex.EncodeToString(sum[:]), int64(len(base.Archive))
 		archive = base.Archive
+	}
+
+	if collections != nil {
+		module.CollectionsKind, module.CollectionsPath = collections.Kind, path.Clean(collections.Path)
 	}
 
 	switch err := m.Store.SaveShellModule(ctx, module, code, archive, model.MaxShellModules); {
@@ -148,8 +165,7 @@ func CheckModuleBase(base *ModuleBase) error {
 		return nil
 	}
 
-	dir := path.Clean(base.Path)
-	if !path.IsAbs(base.Path) || !slices.ContainsFunc(baseRoots, func(root string) bool { return strings.HasPrefix(dir+"/", root) && dir+"/" != root }) {
+	if !baseDirectory(base.Path) {
 		return refuseModule("La base doit aller dans un dossier sous /usr ou /opt, pas « %s ».", base.Path)
 	}
 
@@ -159,6 +175,33 @@ func CheckModuleBase(base *ModuleBase) error {
 
 	if err := checkArchive(base.Archive); err != nil {
 		return refuseModule("L'archive de la base n'est pas utilisable : %s.", err)
+	}
+
+	return nil
+}
+
+// baseDirectory tells whether a base may be unpacked below dir: an absolute
+// directory under /usr or /opt, not one of them.
+func baseDirectory(dir string) bool {
+	clean := path.Clean(dir)
+
+	return path.IsAbs(dir) && slices.ContainsFunc(baseRoots, func(root string) bool { return strings.HasPrefix(clean+"/", root) && clean+"/" != root })
+}
+
+// collectionKind is the form of the kind of a collection.
+var collectionKind = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+// CheckModuleCollections tells whether a module may read the collections
+// it names: a kind written like a key, and a directory a base may go in.
+// nil is no collection, which is fine. A refusal is a *ShellModuleError.
+func CheckModuleCollections(collections *ModuleCollections) error {
+	switch {
+	case collections == nil:
+		return nil
+	case !collectionKind.MatchString(collections.Kind):
+		return refuseModule("Le genre des collections « %s » n'est pas valide : des minuscules, des chiffres, « - » et « _ ».", collections.Kind)
+	case !baseDirectory(collections.Path):
+		return refuseModule("Les collections doivent aller dans un dossier sous /usr ou /opt, pas « %s ».", collections.Path)
 	}
 
 	return nil
