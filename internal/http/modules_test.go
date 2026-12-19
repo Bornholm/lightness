@@ -174,6 +174,14 @@ func TestShellModules(t *testing.T) {
 		t.Fatalf("a user installed a module: %v", names)
 	}
 
+	// The loader of libraries of hardness is the one import allowed besides
+	// WASI: CPython loads numpy with it.
+	post(admin, "sonde", "", wasmModule("hardness_dl.load", "_start"))
+
+	if names := installed(); len(names) != 1 || names[0] != "sonde" {
+		t.Fatalf("a module importing the loader of libraries was not installed: %v", names)
+	}
+
 	post(admin, "sonde", "Sonde de test", good)
 
 	if names := installed(); len(names) != 1 || names[0] != "sonde" {

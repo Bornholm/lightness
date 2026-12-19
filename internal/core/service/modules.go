@@ -323,7 +323,9 @@ func checkWASI(code []byte) error {
 					return errors.Errorf("il importe « %s.%s », hors de WASI preview 1 et du chargeur de bibliothèques de hardness", from, field)
 				}
 
-				section.importDesc()
+				if kind := section.importDesc(); section.err == nil && from == dlModule && kind != 0 {
+					return errors.Errorf("il importe « %s.%s » autrement que comme une fonction", from, field)
+				}
 			}
 		case 7:
 			for n := section.u32(); n > 0 && section.err == nil; n-- {
@@ -436,8 +438,12 @@ func (r *wasmReader) limits() {
 }
 
 // importDesc skips what an import describes.
-func (r *wasmReader) importDesc() {
-	switch r.byte() {
+// importDesc reads the description of an import and returns its kind: 0 for
+// a function.
+func (r *wasmReader) importDesc() byte {
+	kind := r.byte()
+
+	switch kind {
 	case 0: // function: its type
 		r.u32()
 	case 1: // table: element type, limits
@@ -451,4 +457,6 @@ func (r *wasmReader) importDesc() {
 	default:
 		r.fail()
 	}
+
+	return kind
 }

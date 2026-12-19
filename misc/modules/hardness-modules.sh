@@ -65,7 +65,7 @@ if [ "$data" = yes ]; then
 	mkdir "$work/base"
 	tar -xzf "$work/python-lib-compiled.tar.gz" -C "$work/base"
 	tar -xzf "$work/python-data.tar.gz" -C "$work/base"
-	tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -czf "$work/python-base.tar.gz" -C "$work/base" .
+	tar -czf "$work/python-base.tar.gz" -C "$work/base" .
 	pybase=python-base.tar.gz
 	pydescription="Python 3.15 avec numpy, pandas et sa bibliothèque standard, sans réseau : python3 script.py"
 else
