@@ -65,7 +65,13 @@ if [ "$data" = yes ]; then
 	mkdir "$work/base"
 	tar -xzf "$work/python-lib-compiled.tar.gz" -C "$work/base"
 	tar -xzf "$work/python-data.tar.gz" -C "$work/base"
-	tar -czf "$work/python-base.tar.gz" -C "$work/base" .
+	# GNU tar packs the same bytes on any machine, so the base keeps its
+	# digest and the pages their cache; another tar packs what it can.
+	if tar --version 2>/dev/null | grep -q GNU; then
+		tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf - -C "$work/base" . | gzip -n >"$work/python-base.tar.gz"
+	else
+		tar -cf - -C "$work/base" . | gzip -n >"$work/python-base.tar.gz"
+	fi
 	pybase=python-base.tar.gz
 	pydescription="Python 3.15 avec numpy, pandas et sa bibliothèque standard, sans réseau : python3 script.py"
 else

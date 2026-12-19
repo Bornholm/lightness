@@ -291,8 +291,9 @@ const dlModule = "hardness_dl"
 var dlFunctions = []string{"needed", "load", "sym", "error"}
 
 // checkWASI reads the structure of a WebAssembly binary and reports why the
-// shell could not run it: it must import from WASI preview 1 and the loader
-// of libraries of hardness only, and export its entry point _start. The
+// shell could not run it: it must import functions from WASI preview 1 and
+// the loader of libraries of hardness only, and export its entry point
+// _start. The
 // browser validates the code itself; this only refuses early what would
 // never start.
 func checkWASI(code []byte) error {
@@ -323,7 +324,7 @@ func checkWASI(code []byte) error {
 					return errors.Errorf("il importe « %s.%s », hors de WASI preview 1 et du chargeur de bibliothèques de hardness", from, field)
 				}
 
-				if kind := section.importDesc(); section.err == nil && from == dlModule && kind != 0 {
+				if kind := section.importDesc(); section.err == nil && kind != 0 {
 					return errors.Errorf("il importe « %s.%s » autrement que comme une fonction", from, field)
 				}
 			}
@@ -437,7 +438,6 @@ func (r *wasmReader) limits() {
 	}
 }
 
-// importDesc skips what an import describes.
 // importDesc reads the description of an import and returns its kind: 0 for
 // a function.
 func (r *wasmReader) importDesc() byte {

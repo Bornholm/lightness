@@ -21,8 +21,14 @@ import (
 
 // wasmModule assembles a small WebAssembly binary: a program that imports
 // one function from importFrom, "module" or "module.function", and, unless
-// start is "", exports its entry point under that name.
+// start is "", exports its entry point under that name. "module.global:"
+// imports a global of that name instead of a function.
 func wasmModule(importFrom, start string) []byte {
+	desc := []byte{0, 0} // a function of type 0
+	if name, ok := strings.CutSuffix(importFrom, ":"); ok {
+		importFrom, desc = name, []byte{3, 0x7f, 0} // an immutable i32 global
+	}
+
 	from, field, ok := strings.Cut(importFrom, ".")
 	if !ok {
 		field = "f"
@@ -36,9 +42,9 @@ func wasmModule(importFrom, start string) []byte {
 	}
 
 	out := []byte("\x00asm\x01\x00\x00\x00")
-	out = append(out, section(1, []byte{1, 0x60, 0, 0})...)                            // one type: () -> ()
-	out = append(out, section(2, []byte{1}, name(from), name(field), []byte{0, 0})...) // one imported function
-	out = append(out, section(3, []byte{1, 0})...)                                     // one function of that type
+	out = append(out, section(1, []byte{1, 0x60, 0, 0})...)                    // one type: () -> ()
+	out = append(out, section(2, []byte{1}, name(from), name(field), desc)...) // one import
+	out = append(out, section(3, []byte{1, 0})...)                             // one function of that type
 
 	if start != "" {
 		out = append(out, section(7, []byte{1}, name(start), []byte{0, 1})...)
@@ -153,6 +159,8 @@ func TestShellModules(t *testing.T) {
 		"not WebAssembly":                {"sonde", []byte("#!/bin/sh\necho no\n")},
 		"an import outside WASI":         {"sonde", wasmModule("env", "_start")},
 		"another function of the loader": {"sonde", wasmModule("hardness_dl.open", "_start")},
+		"the loader as a global":         {"sonde", wasmModule("hardness_dl.load:", "_start")},
+		"WASI as a global":               {"sonde", wasmModule(wasi+".args_get:", "_start")},
 		"a library without _start":       {"sonde", wasmModule(wasi, "")},
 		"an entry point of another name": {"sonde", wasmModule(wasi, "main")},
 		"a truncated file":               {"sonde", good[:len(good)-3]},
