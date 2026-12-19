@@ -239,6 +239,27 @@ describe("TurnRunner", () => {
     expect(api.log).toContain("result c1 ok ok");
   });
 
+  it("hands the model a script the shell stopped past its timeout, and goes on", async () => {
+    const api = new FakeApi([
+      { messages: [msg("assistant", { tool_calls: [call("c1", "shell_exec")] })], status: "running" },
+      { messages: [msg("assistant", { content: "Le script a été arrêté." })], status: "done" },
+    ]);
+    const { runner, view } = setup(api, async () => {
+      throw new HardnessInterrupted("the script ran past its timeout");
+    });
+
+    await runner.send("lance amatl");
+
+    expect(api.log).toEqual([
+      "start lance amatl",
+      "step",
+      "publish",
+      "result c1 error error: the script ran past its timeout. The shell was restarted from the state before the call: nothing this call wrote was kept.",
+      "step",
+    ]);
+    expect(view.turns.at(-1)).toBe("done");
+  });
+
   it("throws the errors of the server for the page to show", async () => {
     const api = new FakeApi([new ApiError(403, { code: "model_not_allowed", message: "Ce modèle n'est plus disponible pour vous." })]);
     const { runner } = setup(api, async () => ({ content: "", status: "ok" }));

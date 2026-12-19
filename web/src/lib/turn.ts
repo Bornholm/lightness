@@ -329,11 +329,23 @@ export class TurnRunner {
       }
 
       this.#view.running(call.id);
-      const outcome =
-        call.extension && this.#deps.runExtension
-          ? await this.#deps.runExtension(call, this.#abort?.signal ?? new AbortController().signal)
-          : await this.#deps.runLocal(call.name, call.arguments);
-      this.#view.running(null);
+      let outcome: ToolOutcome;
+      try {
+        outcome =
+          call.extension && this.#deps.runExtension
+            ? await this.#deps.runExtension(call, this.#abort?.signal ?? new AbortController().signal)
+            : await this.#deps.runLocal(call.name, call.arguments);
+      } catch (err) {
+        // A script the shell stopped on its own, past its timeout, is a
+        // result for the model: only a stop of the turn ends the turn.
+        if (this.#stopped || !(err instanceof HardnessInterrupted)) throw err;
+        outcome = {
+          content: `error: ${err.message}. The shell was restarted from the state before the call: nothing this call wrote was kept.`,
+          status: "error",
+        };
+      } finally {
+        this.#view.running(null);
+      }
 
       // The call completed: what it changed is published before its result
       // reaches the model, so the model never builds on unsaved files. A
