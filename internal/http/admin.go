@@ -1028,4 +1028,3 @@ func (s *Server) handlePolicyRestore(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, "policy.restore", fmt.Sprintf("%s:%s@%d", scope, role, number), "ok")
 	flashRedirect(w, r, target, "ok", fmt.Sprintf("La version %d est recopiée dans le brouillon v%d. Relisez-le, puis publiez-le.", number, draft.Version))
 }
-
