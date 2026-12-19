@@ -38,10 +38,16 @@ type archiveEntry struct {
 	name    string
 	size    int64
 	modTime time.Time
+	// changed is the time the file last changed on the disk, its ctime,
+	// which a copy that keeps the date of the file still moves. Zero
+	// where the system does not give it.
+	changed int64
 }
 
 // collectionEntries lists the regular files of a collection with what
-// tells that one changed, sorted. Links are not followed.
+// tells that one changed, sorted. Links are not followed. A file or a
+// directory that cannot be read fails the listing: an archive without it
+// would be served as the collection.
 func collectionEntries(root, key string) ([]archiveEntry, error) {
 	dir, err := openCollection(root, key)
 	if err != nil {
@@ -55,11 +61,7 @@ func collectionEntries(root, key string) ([]archiveEntry, error) {
 	err = fs.WalkDir(dir.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
-			if entry != nil && entry.IsDir() {
-				return fs.SkipDir
-			}
-
-			return nil
+			return err
 		case entry.IsDir() && entry.Name() == ".git":
 			return fs.SkipDir
 		case entry.IsDir(), !entry.Type().IsRegular(), entry.Name() == ".git":
@@ -70,10 +72,10 @@ func collectionEntries(root, key string) ([]archiveEntry, error) {
 
 		info, err := entry.Info()
 		if err != nil {
-			return nil
+			return err
 		}
 
-		entries = append(entries, archiveEntry{name: name, size: info.Size(), modTime: info.ModTime()})
+		entries = append(entries, archiveEntry{name: name, size: info.Size(), modTime: info.ModTime(), changed: changeTime(info)})
 
 		return nil
 	})
@@ -110,7 +112,8 @@ func packCollection(root, key string, entries []archiveEntry) (*CollectionArchiv
 
 	var buffer bytes.Buffer
 
-	gz, err := gzip.NewWriterLevel(&buffer, gzip.BestCompression)
+	// The archive stops as soon as it passes the bound, not once packed.
+	gz, err := gzip.NewWriterLevel(&boundedWriter{buffer: &buffer, max: model.MaxShellModuleBytes}, gzip.BestCompression)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -191,16 +194,56 @@ func writeDirectories(writer *tar.Writer, name string, written map[string]bool) 
 	return nil
 }
 
-// CollectionArchives packs collections for the shell, and keeps the last
-// archive of each until one of its files changes. Its zero value is ready.
-type CollectionArchives struct {
-	mutex    sync.Mutex
-	archives map[string]cachedArchive
+// boundedWriter refuses to grow past max bytes.
+type boundedWriter struct {
+	buffer *bytes.Buffer
+	max    int
 }
 
+func (w *boundedWriter) Write(p []byte) (int, error) {
+	if w.buffer.Len()+len(p) > w.max {
+		return 0, ErrCollectionArchiveTooLarge
+	}
+
+	return w.buffer.Write(p)
+}
+
+// DefaultArchiveRecheck is how long an archive is served without looking
+// at the files again: the sessions of every user list it, and a collection
+// holds up to MaxCollectionEntries files to stat.
+const DefaultArchiveRecheck = 5 * time.Second
+
+// CollectionArchives packs collections for the shell, and keeps the last
+// archive of each, or the reason it could not be packed, until one of its
+// files changes. Its zero value is ready.
+type CollectionArchives struct {
+	// Now defaults to time.Now.
+	Now func() time.Time
+	// Recheck defaults to DefaultArchiveRecheck. A negative value looks at
+	// the files on every call.
+	Recheck time.Duration
+
+	mutex   sync.Mutex
+	entries map[string]*cachedArchive
+}
+
+// cachedArchive is the state of one collection. Its mutex is held while
+// the collection is checked or packed, so that the requests that need it
+// at once pack it once.
 type cachedArchive struct {
+	mutex       sync.Mutex
 	fingerprint string
+	checkedAt   time.Time
 	archive     *CollectionArchive
+	err         error
+}
+
+func (c *CollectionArchives) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+
+	return time.Now()
 }
 
 // fingerprint names the files of a collection as they are now: their
@@ -209,7 +252,7 @@ func fingerprint(entries []archiveEntry) string {
 	var b strings.Builder
 
 	for _, entry := range entries {
-		fmt.Fprintf(&b, "%s\x00%d\x00%d\n", entry.name, entry.size, entry.modTime.UnixNano())
+		fmt.Fprintf(&b, "%s\x00%d\x00%d\x00%d\n", entry.name, entry.size, entry.modTime.UnixNano(), entry.changed)
 	}
 
 	sum := sha256.Sum256([]byte(b.String()))
@@ -217,37 +260,77 @@ func fingerprint(entries []archiveEntry) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Archive returns the archive of a collection of the directory root, packed
-// anew when one of its files changed.
+// entry returns the state of a collection, created on first use.
+func (c *CollectionArchives) entry(cacheKey string) *cachedArchive {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	if c.entries == nil {
+		c.entries = map[string]*cachedArchive{}
+	}
+
+	entry, ok := c.entries[cacheKey]
+	if !ok {
+		entry = &cachedArchive{}
+		c.entries[cacheKey] = entry
+	}
+
+	return entry
+}
+
+// forget drops the state of a collection that left the directory.
+func (c *CollectionArchives) forget(cacheKey string) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	delete(c.entries, cacheKey)
+}
+
+// Archive returns the archive of a collection of the directory root. The
+// files are looked at again past Recheck, and packed anew when one
+// changed. A collection that could not be packed is not tried again until
+// one of its files changes: the same error comes back.
 func (c *CollectionArchives) Archive(root, key string) (*CollectionArchive, error) {
+	cacheKey := root + "\x00" + key
+	state := c.entry(cacheKey)
+
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+
+	recheck := c.Recheck
+	if recheck == 0 {
+		recheck = DefaultArchiveRecheck
+	}
+
+	now := c.now()
+	if !state.checkedAt.IsZero() && now.Sub(state.checkedAt) < recheck {
+		return state.archive, state.err
+	}
+
 	entries, err := collectionEntries(root, key)
+	if errors.Is(err, ErrCollectionNotFound) {
+		c.forget(cacheKey)
+
+		return nil, err
+	}
+
 	if err != nil {
+		// A file that cannot be read now may be readable at the next
+		// look: nothing is remembered but the time.
+		state.checkedAt, state.archive, state.err, state.fingerprint = now, nil, err, ""
+
 		return nil, err
 	}
 
 	print := fingerprint(entries)
-	cacheKey := root + "\x00" + key
+	state.checkedAt = now
 
-	c.mutex.Lock()
-	cached, ok := c.archives[cacheKey]
-	c.mutex.Unlock()
-
-	if ok && cached.fingerprint == print {
-		return cached.archive, nil
+	if print == state.fingerprint {
+		return state.archive, state.err
 	}
 
-	archive, err := packCollection(root, key, entries)
-	if err != nil {
-		return nil, err
-	}
+	state.fingerprint = print
+	state.archive, state.err = packCollection(root, key, entries)
 
-	c.mutex.Lock()
-	if c.archives == nil {
-		c.archives = map[string]cachedArchive{}
-	}
-
-	c.archives[cacheKey] = cachedArchive{fingerprint: print, archive: archive}
-	c.mutex.Unlock()
-
-	return archive, nil
+	return state.archive, state.err
 }

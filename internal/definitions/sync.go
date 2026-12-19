@@ -37,6 +37,8 @@ type Syncer struct {
 	// directory must hold none.
 	Extensions *service.Extensions
 	Now        func() time.Time
+	// Archives packs the collections the shell mounts for a module.
+	Archives CollectionArchives
 }
 
 func (s *Syncer) now() time.Time {

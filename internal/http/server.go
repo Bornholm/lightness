@@ -87,8 +87,6 @@ type Server struct {
 
 	mux     *http.ServeMux
 	idps    map[string]port.IdentityProvider
-	// archives packs the collections the shell mounts for a module.
-	archives definitions.CollectionArchives
 	secure  bool
 	handler http.Handler
 }

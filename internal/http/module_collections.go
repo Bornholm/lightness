@@ -29,15 +29,10 @@ func (s *Server) mountModuleCollections() {
 // the principal may mount: turned on by an administrator, and allowed by the
 // policy in the family "Collections". Unlike the reading by an extension,
 // it needs no extension: the module is the reader.
-func (s *Server) mountableCollections(r *http.Request, set policy.Set, restriction policy.Restriction, kind string) ([]definitions.Collection, error) {
-	enabled, err := s.enabledCollections(r)
-	if err != nil {
-		return nil, err
-	}
-
-	return slices.DeleteFunc(enabled, func(collection definitions.Collection) bool {
+func mountableCollections(enabled []definitions.Collection, set policy.Set, restriction policy.Restriction, kind string) []definitions.Collection {
+	return slices.DeleteFunc(slices.Clone(enabled), func(collection definitions.Collection) bool {
 		return collection.Kind != kind || !set.Evaluate(model.ResourceCollection, collection.Key, restriction).Allowed
-	}), nil
+	})
 }
 
 // withModuleCollections lists, for each module of a session that reads
@@ -45,6 +40,18 @@ func (s *Server) mountableCollections(r *http.Request, set policy.Set, restricti
 // archive. A collection that cannot be packed is left out and logged: the
 // module runs without it.
 func (s *Server) withModuleCollections(r *http.Request, view *service.SessionView) {
+	if !slices.ContainsFunc(view.ShellModules, func(module service.ShellModuleView) bool { return module.CollectionsKind != "" }) {
+		return
+	}
+
+	// Read once for every module.
+	enabled, err := s.enabledCollections(r)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "collections of the modules unavailable", slog.Any("error", err))
+
+		return
+	}
+
 	set := PrincipalFrom(r.Context()).Policies
 	restriction := service.Restriction(view.Workspace)
 
@@ -54,15 +61,8 @@ func (s *Server) withModuleCollections(r *http.Request, view *service.SessionVie
 			continue
 		}
 
-		collections, err := s.mountableCollections(r, set, restriction, module.CollectionsKind)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "collections of a module unavailable", slog.String("module", module.Name), slog.Any("error", err))
-
-			continue
-		}
-
-		for _, collection := range collections {
-			archive, err := s.archives.Archive(s.Definitions.Dir, collection.Key)
+		for _, collection := range mountableCollections(enabled, set, restriction, module.CollectionsKind) {
+			archive, err := s.Definitions.Archives.Archive(s.Definitions.Dir, collection.Key)
 			if err != nil {
 				slog.WarnContext(r.Context(), "collection left out of the shell", slog.String("collection", collection.Key), slog.String("error", err.Error()))
 
@@ -105,6 +105,13 @@ func (s *Server) handleModuleCollection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	enabled, err := s.enabledCollections(r)
+	if err != nil {
+		s.WriteError(w, r, err)
+
+		return
+	}
+
 	restriction := service.Restriction(workspace)
 	mountable := false
 
@@ -113,13 +120,7 @@ func (s *Server) handleModuleCollection(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 
-		collections, err := s.mountableCollections(r, principal.Policies, restriction, module.CollectionsKind)
-		if err != nil {
-			s.WriteError(w, r, err)
-
-			return
-		}
-
+		collections := mountableCollections(enabled, principal.Policies, restriction, module.CollectionsKind)
 		if slices.ContainsFunc(collections, func(collection definitions.Collection) bool { return collection.Key == key }) {
 			mountable = true
 
@@ -134,7 +135,7 @@ func (s *Server) handleModuleCollection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	archive, err := s.archives.Archive(s.Definitions.Dir, key)
+	archive, err := s.Definitions.Archives.Archive(s.Definitions.Dir, key)
 	if err != nil {
 		if !errors.Is(err, definitions.ErrCollectionNotFound) {
 			slog.WarnContext(r.Context(), "collection archive failed", slog.String("collection", key), slog.String("error", err.Error()))

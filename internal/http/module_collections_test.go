@@ -22,7 +22,11 @@ import (
 // page fetches by its digest.
 func TestModuleCollections(t *testing.T) {
 	dir := t.TempDir()
-	a := newAgentApp(t, 8000, func(opts *httpserver.Options) { opts.Definitions.Dir = dir })
+	a := newAgentApp(t, 8000, func(opts *httpserver.Options) {
+		opts.Definitions.Dir = dir
+		// The files are looked at again on every session.
+		opts.Definitions.Archives.Recheck = -1
+	})
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
 
 	module := filepath.Join(dir, "modules", "amatl")

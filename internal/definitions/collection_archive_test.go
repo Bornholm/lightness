@@ -1,0 +1,124 @@
+package definitions
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/pkg/errors"
+
+	"github.com/bornholm/lightness/internal/core/model"
+)
+
+func writeFile(t *testing.T, name, content string) {
+	t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+		t.Fatalf("%+v", err)
+	}
+}
+
+// The archive of a collection follows its files: a change the size and the
+// date of the file hide is seen too, the files are looked at once in a
+// while, and a collection that cannot be packed is not packed again until
+// it changes.
+func TestCollectionArchives(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, CollectionsDir, "maison", "a.txt")
+	writeFile(t, file, "un")
+
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	archives := &CollectionArchives{Now: func() time.Time { return now }}
+
+	first, err := archives.Archive(root, "maison")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// Same size, same date: a copy that keeps the date of the file.
+	info, _ := os.Stat(file)
+	writeFile(t, file, "deux"[:2])
+
+	if err := os.Chtimes(file, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	// Within the recheck delay, the files are not looked at.
+	if again, _ := archives.Archive(root, "maison"); again.SHA256 != first.SHA256 {
+		t.Errorf("the files were looked at again before the delay")
+	}
+
+	now = now.Add(DefaultArchiveRecheck)
+
+	changed, err := archives.Archive(root, "maison")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if changed.SHA256 == first.SHA256 {
+		t.Errorf("a change hidden by the size and the date was not seen")
+	}
+
+	// Too large once packed: refused, and remembered until a file changes.
+	// Bytes gzip cannot shrink, from a xorshift generator.
+	big := make([]byte, model.MaxShellModuleBytes+1)
+	x := uint64(88172645463325252)
+
+	for i := range big {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+		big[i] = byte(x)
+	}
+
+	writeFile(t, filepath.Join(root, CollectionsDir, "lourde", "data.bin"), string(big))
+
+	if _, err := archives.Archive(root, "lourde"); !errors.Is(err, ErrCollectionArchiveTooLarge) {
+		t.Fatalf("a collection past the bound was packed: %v", err)
+	}
+
+	now = now.Add(DefaultArchiveRecheck)
+	state := archives.entry(root + "\x00lourde")
+
+	if state.fingerprint == "" || !errors.Is(state.err, ErrCollectionArchiveTooLarge) {
+		t.Errorf("the refusal is not remembered: %+v", state)
+	}
+
+	// A file that cannot be read fails the archive, rather than leaving
+	// the file out.
+	if os.Getuid() != 0 {
+		secret := filepath.Join(root, CollectionsDir, "maison", "cache")
+		writeFile(t, filepath.Join(secret, "b.txt"), "b")
+
+		if err := os.Chmod(secret, 0o000); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		t.Cleanup(func() { _ = os.Chmod(secret, 0o755) })
+		now = now.Add(DefaultArchiveRecheck)
+
+		if archive, err := archives.Archive(root, "maison"); err == nil {
+			t.Errorf("a directory that cannot be read was left out of the archive: %s", archive.SHA256)
+		}
+	}
+
+	// A collection that left the directory is forgotten.
+	if err := os.RemoveAll(filepath.Join(root, CollectionsDir, "lourde")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	now = now.Add(DefaultArchiveRecheck)
+
+	if _, err := archives.Archive(root, "lourde"); !errors.Is(err, ErrCollectionNotFound) {
+		t.Errorf("a removed collection answered %v", err)
+	}
+
+	if _, kept := archives.entries[root+"\x00lourde"]; kept {
+		t.Errorf("a removed collection is still kept")
+	}
+}
