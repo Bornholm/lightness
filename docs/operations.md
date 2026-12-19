@@ -474,7 +474,7 @@ Synchronize, enable the module under **Modules du shell** and the collection und
 
 ```sh
 amatl render --config /usr/share/amatl/maison/booklet.yml html -o rapport.html rapport.md
-render pdf --html - --wait-for body.paged-ready < rapport.html > rapport.pdf
+render pdf --html - --wait-for body.paged-done < rapport.html > rapport.pdf
 ```
 
 The layouts must hold their stylesheets, fonts and scripts, with the `resolve` function of amatl that embeds a file as a `data:` address: the page reaches no network when Gotenberg prints it. The module is 28 MB, which the page downloads the first time a script runs amatl.
@@ -629,7 +629,7 @@ Then set `LIGHTNESS_RENDER_URL=http://gotenberg:3000` and `LIGHTNESS_RENDER_CALL
 Once Gotenberg is configured, the instance has a server tool of its own, `render.pdf`, listed under **Outils serveur**. It prints a page the caller hands over, such as the HTML amatl made, and returns the PDF. A policy allows it by name, in `server_tools_shell` for the command `render pdf` of the shell, and in `server_tools_agent` for the agent. It needs no extension.
 
 ```sh
-render pdf --html - --paper A4 --wait-for body.paged-ready < page.html > page.pdf
+render pdf --html - --paper A4 --wait-for body.paged-done < page.html > page.pdf
 ```
 
 The page goes to Gotenberg by an address of the preview that serves this page alone, as `index.html`, and that the server revokes when the rendering ends. It gets the policy of every preview, so it reaches no network: a stylesheet, a font or a picture must be in the page, as a `data:` address. `--wait-for` takes a CSS selector, and Gotenberg prints once an element matches it: a page laid out by a script, as paged.js does, says so that way. The page weighs 4 MiB at most, the standard input a command of the shell hands over. It counts among the renderings of the person and of the instance, under the same timeout. No plugin or MCP server may take the namespace `render`.
