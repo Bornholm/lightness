@@ -906,6 +906,8 @@ templ Extensions(d ExtensionsData) {
 type ServerToolsData struct {
 	Page
 	Plugins []service.PluginStatus
+	// Instance are the tools of the instance itself, such as render.pdf.
+	Instance []service.RemoteTool
 }
 
 func pluginState(plugin service.PluginStatus) (string, string) {
@@ -943,6 +945,29 @@ templ ServerTools(d ServerToolsData) {
 		<div class="stack tight">
 			<h1>Outils serveur</h1>
 		</div>
+		if len(d.Instance) > 0 {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>Outils de l'instance</h2>
+						<span class="muted">Ils tournent dans le serveur. Les politiques les ouvrent comme ceux des plugins.</span>
+					</div>
+					<span class="tag">Prêt</span>
+				</div>
+				<table>
+					<thead><tr><th>Outil</th><th>Description</th><th>Effets déclarés</th></tr></thead>
+					<tbody>
+						for _, tool := range d.Instance {
+							<tr>
+								<td><code>{ tool.Name }</code></td>
+								<td>{ tool.Description }</td>
+								<td>{ effects(tool) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</section>
+		}
 		for _, plugin := range d.Plugins {
 			<section class="card">
 				<div class="row between">

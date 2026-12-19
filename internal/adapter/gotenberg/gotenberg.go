@@ -80,6 +80,10 @@ func (c *Client) Print(ctx context.Context, options port.PrintOptions) ([]byte, 
 		fields["landscape"] = "true"
 	}
 
+	if options.WaitForSelector != "" {
+		fields["waitForSelector"] = options.WaitForSelector
+	}
+
 	return c.post(ctx, "/forms/chromium/convert/url", fields)
 }
 

@@ -55,6 +55,10 @@ func (s *Server) handleServerTools(w http.ResponseWriter, r *http.Request) {
 		data.Plugins = s.Conversations.Remote.Plugins()
 	}
 
+	if s.Conversations.Instance != nil {
+		data.Instance = s.Conversations.Instance.Tools()
+	}
+
 	render(w, r, http.StatusOK, view.ServerTools(data))
 }
 

@@ -337,7 +337,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	// An MCP server cannot take the name of a command of the shell, nor
 	// the one of a plugin or of the namespace of its tools.
 	mcp.Taken = func(name string) bool {
-		if sandbox.CommandTaken(name) {
+		if sandbox.CommandTaken(name) || name == "render" {
 			return true
 		}
 
@@ -378,6 +378,9 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 			renders.CallbackURL = conf.HTTP.BaseURL
 		}
 	}
+
+	// render.pdf, offered once a rendering service is configured.
+	conversations.Instance = service.RenderTools{Renders: renders}
 
 	return httpserver.Options{
 		Conversations:     conversations,

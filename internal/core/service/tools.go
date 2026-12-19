@@ -342,7 +342,16 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 func (c *Conversations) remoteTools(ctx context.Context, principal *Principal) ([]RemoteTool, error) {
 	var tools []RemoteTool
 
-	namespaces := map[string]bool{}
+	namespaces, instance := map[string]bool{}, map[string]bool{}
+
+	if c.Instance != nil {
+		for _, tool := range c.Instance.Tools() {
+			tool.Source = SourceInstance
+			namespace, _, _ := strings.Cut(tool.Name, ".")
+			namespaces[namespace], instance[namespace] = true, true
+			tools = append(tools, tool)
+		}
+	}
 
 	if c.Remote != nil {
 		for _, tool := range c.Remote.Tools() {
@@ -351,6 +360,11 @@ func (c *Conversations) remoteTools(ctx context.Context, principal *Principal) (
 			}
 
 			namespace, _, _ := strings.Cut(tool.Name, ".")
+			if instance[namespace] {
+				// The instance has this namespace: its tools win.
+				continue
+			}
+
 			namespaces[namespace], namespaces[tool.Plugin] = true, true
 			tools = append(tools, tool)
 		}
@@ -414,6 +428,14 @@ func (c *Conversations) connectionsNeeded(ctx context.Context, principal *Princi
 
 // callRemote hands one call to the plugin or the MCP server of the tool.
 func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, arguments json.RawMessage, correlation string, principal *Principal, workspace *model.Workspace) (*RemoteResult, error) {
+	if remote.Source == SourceInstance {
+		if c.Instance == nil {
+			return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})
+		}
+
+		return c.Instance.Invoke(ctx, InstanceCall{Tool: remote.Name, Arguments: arguments, Principal: principal, Workspace: workspace})
+	}
+
 	if remote.Source == SourceMCP {
 		if c.MCP == nil {
 			return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})

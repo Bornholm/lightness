@@ -72,6 +72,11 @@ func newFakeGotenberg(t *testing.T) *fakeGotenberg {
 		defer res.Body.Close()
 
 		page, _ := io.ReadAll(res.Body)
+
+		f.mu.Lock()
+		form["csp"] = res.Header.Get("Content-Security-Policy")
+		f.mu.Unlock()
+
 		if res.StatusCode != http.StatusOK {
 			http.Error(w, "the page answered "+res.Status+" for "+form["url"], http.StatusBadRequest)
 
@@ -87,6 +92,13 @@ func newFakeGotenberg(t *testing.T) *fakeGotenberg {
 	t.Cleanup(f.server.Close)
 
 	return f
+}
+
+func (f *fakeGotenberg) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return len(f.forms)
 }
 
 func (f *fakeGotenberg) last() map[string]string {

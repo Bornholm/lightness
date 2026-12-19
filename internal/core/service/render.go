@@ -278,6 +278,73 @@ func (r *Renders) Render(ctx context.Context, principal *Principal, workspaceID 
 	return &RenderResult{MediaType: "application/pdf", Data: data}, nil
 }
 
+// PageRequest is a page no workspace holds, and how to print it.
+type PageRequest struct {
+	HTML []byte
+	// Paper and Landscape are those of RenderRequest.
+	Paper     string
+	Landscape bool
+	// WaitFor is a CSS selector the browser waits for before it prints.
+	WaitFor string
+}
+
+// MaxPageBytes bounds a page printed from memory: the standard input a
+// command of the shell hands over.
+const MaxPageBytes = 4 << 20
+
+// PrintPage prints to PDF a page the principal hands over, such as the
+// output of amatl. The browser loads it by an address of the preview that
+// serves this page alone, under the policy of every preview: its scripts
+// run, but reach no network. The right to the tool was checked by the
+// caller; the renderings of the person are bounded as the others.
+func (r *Renders) PrintPage(ctx context.Context, principal *Principal, req PageRequest) (*RenderResult, error) {
+	switch {
+	case !r.Available():
+		return nil, errors.WithStack(ErrRenderUnavailable)
+	case len(req.HTML) == 0:
+		return nil, errors.Wrap(ErrRenderInvalid, "the page is empty")
+	case len(req.HTML) > MaxPageBytes:
+		return nil, errors.Wrapf(ErrRenderInvalid, "the page is larger than %d MiB", MaxPageBytes>>20)
+	case len(req.WaitFor) > 256 || strings.ContainsAny(req.WaitFor, "\x00\n\r"):
+		return nil, errors.Wrap(ErrRenderInvalid, "the selector to wait for is a CSS selector of 256 characters at most, on one line")
+	}
+
+	size, sized := papers[strings.ToLower(req.Paper)]
+	if req.Paper != "" && !sized {
+		return nil, errors.Wrap(ErrRenderInvalid, "the paper is one of A3, A4, A5, Letter and Legal")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, r.timeout())
+	defer cancel()
+
+	release, err := r.acquire(ctx, principal.User.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	token, err := r.Previews.issuePage(req.HTML, r.timeout()+30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Previews.Revoke(token)
+
+	options := port.PrintOptions{
+		URL:       strings.TrimRight(r.CallbackURL, "/") + "/preview/" + token + "/index.html",
+		Landscape: req.Landscape, WaitForSelector: req.WaitFor,
+	}
+	if sized {
+		options.PaperWidth, options.PaperHeight = size[0], size[1]
+	}
+
+	data, err := r.Renderer.Print(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+
+	return &RenderResult{MediaType: "application/pdf", Data: data}, nil
+}
+
 // escapePath escapes each segment of a workspace path for an address.
 func escapePath(path string) string {
 	segments := strings.Split(path, "/")

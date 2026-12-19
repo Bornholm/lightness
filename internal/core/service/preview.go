@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"slices"
@@ -60,6 +61,9 @@ type Previews struct {
 	// grants is keyed by the hash of the token: the tokens themselves are
 	// not kept.
 	grants map[string]previewGrant
+	// pages are pages held in memory for one rendering each, by the hash
+	// of their token.
+	pages map[string]previewPage
 }
 
 func (p *Previews) now() time.Time {
@@ -161,12 +165,72 @@ func (p *Previews) issue(ctx context.Context, principal *Principal, workspace *m
 	return &PreviewGrant{Token: token, ExpiresAt: grant.expiresAt}, nil
 }
 
+// previewPage is a page the preview serves from memory, as the index.html
+// of its token and nothing else.
+type previewPage struct {
+	html      []byte
+	expiresAt time.Time
+}
+
+// issuePage gives a token that serves one page held in memory, for a
+// rendering of a page no workspace holds. The caller checked the rights of
+// the person and holds a slot of the renderings, which bounds the pages.
+func (p *Previews) issuePage(html []byte, ttl time.Duration) (string, error) {
+	token, err := randomToken()
+	if err != nil {
+		return "", err
+	}
+
+	now := p.now()
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.pages == nil {
+		p.pages = map[string]previewPage{}
+	}
+
+	for key, page := range p.pages {
+		if !page.expiresAt.After(now) {
+			delete(p.pages, key)
+		}
+	}
+
+	p.pages[hashToken(token)] = previewPage{html: html, expiresAt: now.Add(ttl)}
+
+	return token, nil
+}
+
+// openPage returns the page of a token of issuePage. found is false for
+// any other token.
+func (p *Previews) openPage(token, name string) (file *PreviewFile, found bool) {
+	key := hashToken(token)
+
+	p.mu.Lock()
+	page, found := p.pages[key]
+
+	if found && !page.expiresAt.After(p.now()) {
+		delete(p.pages, key)
+
+		found = false
+	}
+	p.mu.Unlock()
+
+	if !found || name != "index.html" {
+		return nil, found
+	}
+
+	return &PreviewFile{Path: name, Size: int64(len(page.html)), Content: io.NopCloser(bytes.NewReader(page.html))}, true
+}
+
 // Revoke forgets a token before it expires.
 func (p *Previews) Revoke(token string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	delete(p.grants, hashToken(token))
+	key := hashToken(token)
+	delete(p.grants, key)
+	delete(p.pages, key)
 }
 
 // purge forgets the expired grants. The caller holds the lock.
@@ -310,6 +374,16 @@ func (p *Previews) Open(ctx context.Context, token, name string) (*PreviewFile, 
 
 	if _, err := NormalizePath(name); err != nil {
 		return nil, notServed()
+	}
+
+	if token != "" {
+		if file, found := p.openPage(token, name); found {
+			if file == nil {
+				return nil, notServed()
+			}
+
+			return file, nil
+		}
 	}
 
 	principal, workspace, err := p.resolve(ctx, token)

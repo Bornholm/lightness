@@ -21,6 +21,10 @@ type PrintOptions struct {
 	PaperWidth  string
 	PaperHeight string
 	Landscape   bool
+	// WaitForSelector, a CSS selector, makes the browser print once an
+	// element matches it: a page that lays itself out with a script, as
+	// paged.js does, says so by adding the element at the end.
+	WaitForSelector string
 }
 
 // Renderer loads pages in a browser and returns what it made of them.

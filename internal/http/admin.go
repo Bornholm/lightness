@@ -556,7 +556,7 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ServerToolsAgent },
 		},
 		{
-			Key: "server_tools_shell", Kind: model.ResourceServerToolShell, Label: "Outils serveur exposés au shell", Hint: "Outils sans effet extérieur seulement, par exemple amx.search. Laissez vide pour ne rien exposer.",
+			Key: "server_tools_shell", Kind: model.ResourceServerToolShell, Label: "Outils serveur exposés au shell", Hint: "Outils sans effet extérieur seulement, par exemple amx.search ou render.pdf. Laissez vide pour ne rien exposer.",
 			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.ServerToolsShell },
 		},
 	}

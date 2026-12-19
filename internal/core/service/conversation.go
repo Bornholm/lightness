@@ -88,6 +88,10 @@ type Conversations struct {
 	// MCP servers. Remote and MCP may be nil.
 	ServerTools []ServerTool
 	Remote      RemoteTools
+	// Instance are the server tools of the instance itself, such as
+	// render.pdf. It may be nil. Their namespaces hide those of the
+	// plugins and MCP servers.
+	Instance InstanceTools
 	// Audit records the calls of the commands of the plugins. May be nil.
 	Audit port.AuditStore
 	MCP   *MCP

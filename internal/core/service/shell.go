@@ -80,6 +80,10 @@ func (c *Conversations) shellCommands(ctx context.Context, principal *Principal,
 }
 
 func sourceName(tool RemoteTool) string {
+	if tool.Source == SourceInstance {
+		return "the instance"
+	}
+
 	if tool.Source == SourceMCP {
 		if tool.Label != "" {
 			return "the MCP server " + tool.Label
