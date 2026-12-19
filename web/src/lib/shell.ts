@@ -6,6 +6,7 @@
 
 import { decodeBase64, type ShellSnapshot } from "./files";
 import { unloaded, type ModuleBases } from "./modules";
+import { HardnessInterrupted } from "../vendor/hardness/hardness.js";
 import type { Mutation, Origin } from "./types";
 
 /** The most a restore_write request carries: the 1 MiB of hardness. */
@@ -32,6 +33,8 @@ export class Shell {
   #running = false;
   #listeners = new Set<() => void>();
   #bases: ModuleBases | null;
+  /** Stops the bases loading for a request, which interrupt() cuts too. */
+  #loading: AbortController | null = null;
 
   /** What the agent had read after the last completed request. */
   reads: Record<string, string>;
@@ -60,7 +63,7 @@ export class Shell {
   }
 
   get busy(): boolean {
-    return this.#running;
+    return this.#running || this.#loading !== null;
   }
 
   /** Loads the reads saved with the workspace into the module. */
@@ -77,8 +80,17 @@ export class Shell {
     return this.#serial(async () => {
       const exec = request.op === "exec" && typeof request.script === "string";
       // The files a module reads come in before the first script that
-      // names it. One that cannot come stops the script before it runs.
-      if (exec) await this.#bases?.prepare(request.script as string, this.#addBase);
+      // names it. One that cannot come stops the script before it runs,
+      // and so does interrupt().
+      if (exec && this.#bases) {
+        try {
+          await this.#withLoading((signal) => this.#bases!.prepare(request.script as string, this.#addBase, signal));
+        } catch (err) {
+          this.#changed();
+          if (err instanceof Error && err.name === "AbortError") throw new HardnessInterrupted("the script was stopped while the files of its modules were loading");
+          throw err;
+        }
+      }
       this.#running = true;
       let response: any;
       try {
@@ -117,11 +129,26 @@ export class Shell {
     const commands: { args?: string[] }[] = response?.result?.commands ?? [];
     const late = waiting.filter((name) => commands.some((c) => c.args?.[0] === name));
     if (!late.length) return;
-    const failed = await this.#bases!.load(late, this.#addBase);
-    const note = failed.length
-      ? `${unloaded(failed)} : le script suivant qui le nomme essaiera de nouveau.`
-      : `Ce script construit le nom de ${late.join(", ")}, qui a tourné sans ses fichiers : ils sont chargés pour les scripts suivants.`;
+    let note: string;
+    try {
+      const failed = await this.#withLoading((signal) => this.#bases!.load(late, this.#addBase, signal));
+      note = failed.length
+        ? `${unloaded(failed)} : le script suivant qui le nomme essaiera de nouveau.`
+        : `Ce script construit le nom de ${late.join(", ")}, qui a tourné sans ses fichiers : ils sont chargés pour les scripts suivants.`;
+    } catch {
+      note = `Ce script construit le nom de ${late.join(", ")}, qui a tourné sans ses fichiers : le chargement a été arrêté, le script suivant qui le nomme essaiera de nouveau.`;
+    }
     response.result.stderr = (response.result.stderr ?? "") + `lightness: ${note}\n`;
+  }
+
+  async #withLoading<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const loading = new AbortController();
+    this.#loading = loading;
+    try {
+      return await fn(loading.signal);
+    } finally {
+      this.#loading = null;
+    }
   }
 
   /**
@@ -166,6 +193,11 @@ export class Shell {
    * remains to be published. Resolves to true when something was stopped.
    */
   async interrupt(): Promise<boolean> {
+    // Bases that load for a request stop: the script does not run.
+    if (this.#loading) {
+      this.#loading.abort();
+      return true;
+    }
     // Only a request of an actor is cut. The bookkeeping after it is short,
     // and cutting it would lose the mutations of a completed request.
     if (!this.#running) return false;

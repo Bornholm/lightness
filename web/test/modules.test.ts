@@ -5,7 +5,7 @@ import { tar } from "./tar";
 import { describe, expect, it } from "vitest";
 import { loadShellModules, mentions, shellTools } from "../src/lib/modules";
 import { Shell, type WorkerLike } from "../src/lib/shell";
-import { Hardness } from "../src/vendor/hardness/hardness.js";
+import { Hardness, HardnessInterrupted } from "../src/vendor/hardness/hardness.js";
 import { haveWasm, wasmPath } from "./nodeWorker";
 
 const probePath = fileURLToPath(new URL("./fixtures/probe.wasm", import.meta.url));
@@ -82,6 +82,46 @@ describe("modules of the catalogue", () => {
     expect(mentions("./python3", "python3")).toBe(true);
     expect(mentions("my-python3", "python3")).toBe(false);
     expect(mentions("python31", "python3")).toBe(false);
+  });
+
+  it("stops the script before it runs when a base does not load, and on interrupt while one downloads", async () => {
+    const execs: string[] = [];
+    const worker: WorkerLike = {
+      async call(request) {
+        if (request.op === "exec") execs.push(String(request.script));
+        if (request.op === "war_take") return { ok: true, mutations: {} };
+        if (request.op === "war_state") return { ok: true, reads: {} };
+        return { ok: true, cwd: "/home/user", result: { stdout: "", stderr: "", exit_code: 0, commands: [] } };
+      },
+      addBase: async () => {},
+      async interrupt() {},
+      snapshot: () => ({ cwd: "/home/user", entries: [] }),
+    };
+
+    let hang = false;
+    const loaded = loadShellModules([{ name: "langue", description: "", sha256: "code", base_path: "/usr/local/lib", base_sha256: "lib" }], (_url, signal) =>
+      hang
+        ? new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)))
+        : Promise.resolve(new Response("busy", { status: 502 })),
+    );
+    const shell = new Shell(worker, { addMutations() {} }, {}, "/home/user", loaded.bases);
+
+    await expect(shell.run({ op: "exec", script: "langue x" }, "agent")).rejects.toThrow(/« langue » \(HTTP 502\).*le script n'a pas été lancé/);
+    expect(execs).toEqual([]);
+
+    hang = true;
+    const running = shell.run({ op: "exec", script: "langue x" }, "human");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(shell.busy).toBe(true);
+    expect(await shell.interrupt()).toBe(true);
+    await expect(running).rejects.toBeInstanceOf(HardnessInterrupted);
+    expect(execs).toEqual([]);
+    expect(shell.busy).toBe(false);
+    expect(loaded.bases.waiting).toEqual(["langue"]);
+
+    // The shell goes on.
+    await shell.run({ op: "exec", script: "echo suite" }, "human");
+    expect(execs).toEqual(["echo suite"]);
   });
 
   it("starts with no module at all", () => {
@@ -169,6 +209,15 @@ describe.skipIf(!haveWasm || !existsSync(probePath))("modules run by the shell o
     expect(asked).toHaveLength(1);
     // Python must not write its compiled modules into the workspace.
     expect((await shell.run({ op: "exec", script: "sonde env PYTHONDONTWRITEBYTECODE" }, "human")).result.stdout).toBe("1\n");
+  });
+
+  it("names a module in a script exactly as hardness does", async () => {
+    const scripts = ["python3 -c 1", "x=1;python3", "cat python3.txt", "./python3", "my-python3", "python31", "echo 'python3'", "a|python3|b", "python3.x", "(python3)", "$python3", "#python3"];
+    for (const script of scripts) {
+      // prepare compiles the module once: each script gets a new shell.
+      const fresh = await Hardness.load(readFileSync(wasmPath), { modules: { python3: lazy() } as any });
+      expect([script, (await fresh.prepare(script)).length > 0]).toEqual([script, mentions(script, "python3")]);
+    }
   });
 
   it("fetches the base of a module the script names before running it", async () => {

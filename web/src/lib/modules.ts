@@ -26,9 +26,9 @@ export interface LoadedModules {
   bases: ModuleBases;
 }
 
-export type ModuleFetcher = (url: string) => Promise<Response>;
+export type ModuleFetcher = (url: string, signal?: AbortSignal) => Promise<Response>;
 
-const sameOrigin: ModuleFetcher = (url) => fetch(url, { credentials: "same-origin" });
+const sameOrigin: ModuleFetcher = (url, signal) => fetch(url, { credentials: "same-origin", signal });
 
 /**
  * The address of a module, absolute: the Worker resolves a relative one
@@ -51,8 +51,10 @@ export function loadShellModules(list: ShellModule[] | null | undefined, fetcher
 }
 
 /**
- * Whether a script holds a name as a word: the rule hardness follows to
- * fetch a module before a script.
+ * Whether a script holds a name as a word: the rule by which hardness
+ * fetches a module before a script (mentions in hardness.js, which it does
+ * not export). The base must come for exactly the scripts the code comes
+ * for: a test compares the two on the vendored hardness.
  */
 export function mentions(script: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -90,30 +92,48 @@ export class ModuleBases {
   /**
    * Adds to the shell the bases of the modules the script names. Throws,
    * naming each module, when one could not be loaded: the module would run
-   * without the files it reads, so the script does not run.
+   * without the files it reads, so the script does not run. signal stops
+   * the downloads; the bases not added yet stay waiting.
    */
-  async prepare(script: string, add: AddBase): Promise<void> {
-    const failed = await this.load(this.waiting.filter((name) => mentions(script, name)), add);
+  async prepare(script: string, add: AddBase, signal?: AbortSignal): Promise<void> {
+    const failed = await this.load(this.waiting.filter((name) => mentions(script, name)), add, signal);
     if (failed.length) throw new Error(`${unloaded(failed)} : le script n'a pas été lancé. Réessayez.`);
   }
 
   /**
    * Adds to the shell the bases of the named modules still waiting, and
-   * returns those that failed, each with its reason.
+   * returns those that failed, each with its reason. The archives download
+   * together and go into the shell one after the other. Throws the reason
+   * of signal once it is aborted.
    */
-  async load(names: string[], add: AddBase): Promise<string[]> {
-    const failed: string[] = [];
-    for (const name of names) {
+  async load(names: string[], add: AddBase, signal?: AbortSignal): Promise<string[]> {
+    const wanted = names.flatMap((name) => {
       const base = this.#waiting.get(name);
-      if (!base) continue;
-      try {
-        const response = await this.#fetcher(base.url);
+      return base ? [base] : [];
+    });
+    const archives = await Promise.allSettled(
+      wanted.map(async (base) => {
+        const response = await this.#fetcher(base.url, signal);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        await add(base.path, await response.arrayBuffer());
-        this.#waiting.delete(name);
-      } catch (err) {
-        failed.push(`« ${name} » (${err instanceof Error ? err.message : String(err)})`);
+        return await response.arrayBuffer();
+      }),
+    );
+    signal?.throwIfAborted();
+    const failed: string[] = [];
+    const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
+    for (const [i, base] of wanted.entries()) {
+      const archive = archives[i]!;
+      if (archive.status === "rejected") {
+        failed.push(`« ${base.name} » (${reason(archive.reason)})`);
+        continue;
       }
+      try {
+        await add(base.path, archive.value);
+        this.#waiting.delete(base.name);
+      } catch (err) {
+        failed.push(`« ${base.name} » (${reason(err)})`);
+      }
+      signal?.throwIfAborted();
     }
     return failed;
   }
