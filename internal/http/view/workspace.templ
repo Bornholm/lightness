@@ -611,7 +611,7 @@ templ Collections(d CollectionsData) {
 			<h1>Collections</h1>
 			<p class="hint">Une collection est un ensemble de fichiers que les extensions lisent : des design systems, des modèles de documents, des données de référence. Le serveur la sert telle quelle depuis le dossier des définitions, sans la copier : un fichier modifié dans le dossier l'est aussitôt pour les extensions.</p>
 			@definitionsNote(d.Definitions, "Les collections")
-			<p class="hint">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ».</p>
+			<p class="hint">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ». Un module du shell qui lit les collections d'un genre, comme amatl pour le genre <code>amatl</code>, trouve aussi dans son dossier chacune de ce genre que l'utilisateur peut lire.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		if len(d.Problems) > 0 {

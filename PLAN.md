@@ -778,6 +778,12 @@ amatl transforme du Markdown en HTML et en PDF selon un layout, et la charte Cad
 4. lightness : source d'outils `render` et outil `render.pdf`, page servie par un jeton de rendu.
 5. Script d'installation du module amatl, documentation, tests e2e (rendu HTML dans le terminal, PDF par un Gotenberg de test s'il est disponible).
 
+#### Avancement
+
+- Étapes 1 à 5 faites. amatl et cadoles-amatl-config ont leurs commits en local, sans push ni release : `misc/modules/amatl-module.sh VERSION` attend la release d'amatl qui publie `amatl.wasm`, et `--file` prend une construction locale en attendant.
+- Vérification de bout en bout, avec le serveur de développement et un vrai Gotenberg 8 dont la liste d'autorisation ne nomme que l'aperçu : le livre blanc de l'exemple Cadoles passe en HTML dans le terminal en 1,5 s, téléchargement du module de 28 Mo compris, puis en PDF de 7 pages A4 paginé par paged.js en 3,5 s.
+- `LIGHTNESS_DEV_RENDER_URL` fait utiliser un vrai Gotenberg au serveur de développement, à la place du faux.
+
 ## 5. Couverture des critères d'acceptation
 
 

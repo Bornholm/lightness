@@ -439,6 +439,46 @@ base:
 
 The directory is under `/usr` or `/opt`, so it never hides a file of the workspace. The archive weighs 32 MiB at most, and 128 MiB once unpacked. The shell reads the base and cannot change it: writing to one of its files makes a copy in the workspace, and nothing of the base is saved or published. The page fetches the base before the first script that names the module, a word of the script equal to its name, and unpacks it into the running shell, which keeps it when it restarts. A script that builds the name, as `t=pyth; ${t}on3`, runs the module without its base: the page then fetches it for the next scripts, and says so on the standard error. A base that cannot be fetched stops the script before it runs, with the reason; the next script that names the module tries again.
 
+#### The collections a module reads
+
+A module may also read [collections](#collections) of the definitions directory, such as the configurations of amatl. `module.yaml` names their kind and the directory where the shell mounts them, one directory per key:
+
+```yaml
+description: "Documents depuis du Markdown"
+file: amatl.wasm
+collections:
+  kind: amatl
+  path: /usr/share/amatl
+```
+
+Each collection of that kind that is on, and that the policy of the user allows in the family "Collections", is mounted in `<path>/<key>`, read-only like a base. The page fetches it before the first script that names the module, as a gzipped tar the server packs from the directory and keeps until a file changes. A file changed in the directory reaches the pages at their next load. A collection that does not fit a base, 32 MiB packed or 128 MiB unpacked, is left out, and the server logs it. No extension is needed: the module is the reader.
+
+#### amatl
+
+[amatl](https://github.com/Bornholm/amatl) makes HTML documents from Markdown, with layouts, templates and resources. Its WebAssembly build has no browser, so it renders HTML and not PDF: the server tool [`render.pdf`](#printing-a-page-from-the-shell) prints the page. `misc/modules/amatl-module.sh` downloads `amatl.wasm` from a release of amatl, checks it against the SHA-256 the release publishes, and writes the module:
+
+```sh
+misc/modules/amatl-module.sh "$LIGHTNESS_DEFINITIONS_DIR" v0.33.0
+# or a build of yours: make wasm in the repository of amatl
+misc/modules/amatl-module.sh --file amatl.wasm "$LIGHTNESS_DEFINITIONS_DIR"
+```
+
+The module reads the collections of kind `amatl` in `/usr/share/amatl/<key>`. A configuration of amatl, a repository of layouts and resources, becomes one by its clone, or a git submodule, and a manifest beside it:
+
+```sh
+git clone https://forge.example/org/amatl-config "$LIGHTNESS_DEFINITIONS_DIR/collections/maison"
+printf 'name: Maison\nkind: amatl\n' > "$LIGHTNESS_DEFINITIONS_DIR/collections/maison.yaml"
+```
+
+Synchronize, enable the module under **Modules du shell** and the collection under **Collections**, and allow `render.pdf` in `server_tools_shell`. A script then writes:
+
+```sh
+amatl render --config /usr/share/amatl/maison/booklet.yml html -o rapport.html rapport.md
+render pdf --html - --wait-for body.paged-ready < rapport.html > rapport.pdf
+```
+
+The layouts must hold their stylesheets, fonts and scripts, with the `resolve` function of amatl that embeds a file as a `data:` address: the page reaches no network when Gotenberg prints it. The module is 28 MB, which the page downloads the first time a script runs amatl.
+
 ### Execution limits
 
 | Field | Default | Effect |
@@ -560,7 +600,7 @@ kind: design
 
 `kind` is a label by which an extension recognizes the collections meant for it, written like a key. A collection differs from the other definitions on one point. The server does not copy it into the database: it reads the files from the directory when an extension asks. A file changed in the directory is changed at once for a collection that is on, without a synchronization. A synchronization only records a new collection, turned off, and forgets one that left. The server lists 50,000 files a collection and reads files of 4 MiB at most. It follows no link and hides `.git`.
 
-A collection that is on is read by the extensions that have the `collections.read` capability, for the roles whose policy allows it in the family "Collections".
+A collection that is on is read by the extensions that have the `collections.read` capability, for the roles whose policy allows it in the family "Collections". A module of the shell that reads the collections of its kind finds each one the user may read in its directory: see [the collections a module reads](#the-collections-a-module-reads).
 
 What an instance held before, made in the forms of an earlier version, stays in use and is marked "Hors dossier". It can only be removed. `lightness definitions export -o DIR` writes the templates, the skills and the modules of the database as a directory, to start the repository from them. A definition of the directory with the same key takes over the old one, still on.
 
@@ -583,6 +623,16 @@ docker run -d --name gotenberg --network lightness \
 ```
 
 Then set `LIGHTNESS_RENDER_URL=http://gotenberg:3000` and `LIGHTNESS_RENDER_CALLBACK_URL=http://lightness:3000` on lightness. Without `LIGHTNESS_RENDER_URL`, a rendering answers 503 `render_unavailable`, and the tools that need it say so.
+
+### Printing a page from the shell
+
+Once Gotenberg is configured, the instance has a server tool of its own, `render.pdf`, listed under **Outils serveur**. It prints a page the caller hands over, such as the HTML amatl made, and returns the PDF. A policy allows it by name, in `server_tools_shell` for the command `render pdf` of the shell, and in `server_tools_agent` for the agent. It needs no extension.
+
+```sh
+render pdf --html - --paper A4 --wait-for body.paged-ready < page.html > page.pdf
+```
+
+The page goes to Gotenberg by an address of the preview that serves this page alone, as `index.html`, and that the server revokes when the rendering ends. It gets the policy of every preview, so it reaches no network: a stylesheet, a font or a picture must be in the page, as a `data:` address. `--wait-for` takes a CSS selector, and Gotenberg prints once an element matches it: a page laid out by a script, as paged.js does, says so that way. The page weighs 4 MiB at most, the standard input a command of the shell hands over. It counts among the renderings of the person and of the instance, under the same timeout. No plugin or MCP server may take the namespace `render`.
 
 ## Where data goes
 

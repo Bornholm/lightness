@@ -2303,7 +2303,7 @@ func Collections(d CollectionsData) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 195, "<p class=\"hint\">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ».</p></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 195, "<p class=\"hint\">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ». Un module du shell qui lit les collections d'un genre, comme amatl pour le genre <code>amatl</code>, trouve aussi dans son dossier chacune de ce genre que l'utilisateur peut lire.</p></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -57,6 +57,7 @@ import (
 	"time"
 
 	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
+	"github.com/bornholm/lightness/internal/adapter/gotenberg"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
@@ -470,7 +471,10 @@ func TestServe(t *testing.T) {
 	// as LIGHTNESS_MCP_ALLOWED_HOSTS would.
 	crm := testkit.NewMCPServer(t)
 
-	var catalog *service.MCP
+	var (
+		catalog *service.MCP
+		renders *service.Renders
+	)
 
 	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) {
 		if plugins != nil {
@@ -489,7 +493,19 @@ func TestServe(t *testing.T) {
 		// one empty page.
 		opts.Renders.Renderer = fakeRenderer{}
 		opts.Renders.CallbackURL = "http://renderer.invalid"
+
+		// Or a real Gotenberg, which reaches the server by the callback
+		// address.
+		if address := os.Getenv("LIGHTNESS_DEV_RENDER_URL"); address != "" {
+			opts.Renders.Renderer = &gotenberg.Client{URL: address}
+			renders = opts.Renders
+		}
 	})
+	// A real Gotenberg reaches the server at its own address.
+	if renders != nil {
+		renders.CallbackURL = app.Server.URL
+	}
+
 	fake := testkit.NewLLM(t)
 	fake.Respond = respond
 
@@ -571,8 +587,8 @@ func TestServe(t *testing.T) {
 		Extensions:    model.ListRule{Allow: extensions},
 		// The examples of plugins that act outside stay out: the PDF tool
 		// only. The fake MCP server shows a tool to confirm.
-		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "crm.search", "crm.push"}},
-		ServerToolsShell: model.ListRule{Allow: []string{"crm.search", "crm.image", "crm.push"}},
+		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "crm.search", "crm.push", "render.pdf"}},
+		ServerToolsShell: model.ListRule{Allow: []string{"crm.search", "crm.image", "crm.push", "render.pdf"}},
 	}
 	app.PublishPolicy("analyst", analyst)
 

@@ -261,3 +261,85 @@ test("a module of the catalogue reads its base, which stays out of the workspace
 
   expect(errors).toEqual([]);
 });
+
+test("a module of the catalogue reads the collections of its kind, mounted in its directory", async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  const definitions = process.env.E2E_DEFINITIONS_DIR;
+  if (!definitions) throw new Error("E2E_DEFINITIONS_DIR is not set: the global setup did not start the server");
+  const module = join(definitions, "modules", "gabarit");
+  const collections = join(definitions, "collections");
+
+  const { context, page: admin } = await device(browser);
+  await signInNextAs(admin, "root@exemple.fr");
+  await signIn(admin);
+  await signInNextAs(admin);
+
+  const sync = async () => {
+    await admin.goto(base() + "/admin/definitions");
+    await admin.getByRole("button", { name: "Synchroniser maintenant" }).click();
+  };
+
+  try {
+    mkdirSync(module, { recursive: true });
+    writeFileSync(join(module, "module.yaml"), "description: Gabarits de démonstration\nfile: gabarit.wasm\ncollections:\n  kind: gabarit\n  path: /usr/share/gabarit\n");
+    writeFileSync(join(module, "gabarit.wasm"), probe());
+    mkdirSync(join(collections, "maison", "layouts"), { recursive: true });
+    writeFileSync(join(collections, "maison.yaml"), "name: Gabarits maison\nkind: gabarit\n");
+    writeFileSync(join(collections, "maison", "layouts", "lettre.html"), "gabarit de la lettre");
+    mkdirSync(join(collections, "autre"), { recursive: true });
+    writeFileSync(join(collections, "autre.yaml"), "name: Autre genre\nkind: design\n");
+    writeFileSync(join(collections, "autre", "charte.md"), "charte");
+    await sync();
+    await expect(admin.getByText("Définitions appliquées.")).toBeVisible();
+
+    await admin.goto(base() + "/admin/modules");
+    await expect(admin.getByText("/usr/share/gabarit/<clé>")).toBeVisible();
+    await admin.getByRole("button", { name: "Activer gabarit" }).click();
+    await expect(admin.getByText("Module « gabarit » activé.")).toBeVisible();
+    await admin.goto(base() + "/admin/collections");
+    for (const name of ["Gabarits maison", "Autre genre"]) await admin.getByRole("button", { name: `Activer ${name}` }).click();
+
+    const fetched: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.includes("/shell-collections/")) fetched.push(request.url());
+    });
+
+    await signIn(page);
+    const id = await createWorkspace(page, { name: `Gabarits ${Date.now()}` });
+    await expect(saveStatus(page)).toHaveText(/Enregistré/);
+
+    const command = page.getByRole("textbox", { name: /Commande/ });
+    const output = page.getByRole("log", { name: "Sortie du terminal" });
+    const run = async (script: string) => {
+      await command.fill(script);
+      await command.press("Enter");
+    };
+
+    await run("echo sans-module-$?");
+    await expect(output).toContainText("sans-module-0");
+    expect(fetched).toEqual([]);
+
+    // The collection of its kind is there, the other is not.
+    await run("gabarit cat /usr/share/gabarit/maison/layouts/lettre.html; echo; ls /usr/share/gabarit; echo fin-$?");
+    await expect(output).toContainText("gabarit de la lettre");
+    await expect(output).toContainText("fin-0");
+    await expect(output).not.toContainText("autre");
+    expect(fetched).toHaveLength(1);
+
+    // Nothing of it is a file of the workspace.
+    expect(Object.keys((await session(page, id)).manifest).filter((path) => path.includes("gabarit") || path.includes("usr"))).toEqual([]);
+  } finally {
+    rmSync(join(definitions, "modules"), { recursive: true, force: true });
+    for (const key of ["maison", "autre"]) {
+      rmSync(join(collections, key), { recursive: true, force: true });
+      rmSync(join(collections, `${key}.yaml`), { force: true });
+    }
+    await sync();
+    await context.close();
+  }
+
+  expect(errors).toEqual([]);
+});
