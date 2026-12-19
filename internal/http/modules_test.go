@@ -20,9 +20,14 @@ import (
 )
 
 // wasmModule assembles a small WebAssembly binary: a program that imports
-// one function from importFrom and, unless start is "", exports its entry
-// point under that name.
+// one function from importFrom, "module" or "module.function", and, unless
+// start is "", exports its entry point under that name.
 func wasmModule(importFrom, start string) []byte {
+	from, field, ok := strings.Cut(importFrom, ".")
+	if !ok {
+		field = "f"
+	}
+
 	name := func(s string) []byte { return append([]byte{byte(len(s))}, s...) }
 	section := func(id byte, payload ...[]byte) []byte {
 		body := bytes.Join(payload, nil)
@@ -31,9 +36,9 @@ func wasmModule(importFrom, start string) []byte {
 	}
 
 	out := []byte("\x00asm\x01\x00\x00\x00")
-	out = append(out, section(1, []byte{1, 0x60, 0, 0})...)                                // one type: () -> ()
-	out = append(out, section(2, []byte{1}, name(importFrom), name("f"), []byte{0, 0})...) // one imported function
-	out = append(out, section(3, []byte{1, 0})...)                                         // one function of that type
+	out = append(out, section(1, []byte{1, 0x60, 0, 0})...)                            // one type: () -> ()
+	out = append(out, section(2, []byte{1}, name(from), name(field), []byte{0, 0})...) // one imported function
+	out = append(out, section(3, []byte{1, 0})...)                                     // one function of that type
 
 	if start != "" {
 		out = append(out, section(7, []byte{1}, name(start), []byte{0, 1})...)
@@ -147,6 +152,7 @@ func TestShellModules(t *testing.T) {
 		"a name with a slash":            {"a/b", good},
 		"not WebAssembly":                {"sonde", []byte("#!/bin/sh\necho no\n")},
 		"an import outside WASI":         {"sonde", wasmModule("env", "_start")},
+		"another function of the loader": {"sonde", wasmModule("hardness_dl.open", "_start")},
 		"a library without _start":       {"sonde", wasmModule(wasi, "")},
 		"an entry point of another name": {"sonde", wasmModule(wasi, "main")},
 		"a truncated file":               {"sonde", good[:len(good)-3]},

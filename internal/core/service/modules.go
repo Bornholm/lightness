@@ -283,10 +283,18 @@ func (m *ShellModules) Usable(modules []model.ShellModule, set policy.Set, restr
 
 const wasiModule = "wasi_snapshot_preview1"
 
+// dlModule names the functions hardness gives a module to load libraries
+// with dlopen, as CPython loads numpy. They are the only imports besides
+// WASI that its shell lets a module start with.
+const dlModule = "hardness_dl"
+
+var dlFunctions = []string{"needed", "load", "sym", "error"}
+
 // checkWASI reads the structure of a WebAssembly binary and reports why the
-// shell could not run it: it must import from WASI preview 1 only, and
-// export its entry point _start. The browser validates the code itself; this
-// only refuses early what would never start.
+// shell could not run it: it must import from WASI preview 1 and the loader
+// of libraries of hardness only, and export its entry point _start. The
+// browser validates the code itself; this only refuses early what would
+// never start.
 func checkWASI(code []byte) error {
 	if len(code) < 8 || !bytes.Equal(code[:4], []byte("\x00asm")) {
 		return errors.New("ce n'est pas un fichier WebAssembly")
@@ -311,8 +319,8 @@ func checkWASI(code []byte) error {
 		case 2:
 			for n := section.u32(); n > 0 && section.err == nil; n-- {
 				from, field := section.name(), section.name()
-				if section.err == nil && from != wasiModule {
-					return errors.Errorf("il importe « %s.%s », hors de WASI preview 1", from, field)
+				if section.err == nil && from != wasiModule && (from != dlModule || !slices.Contains(dlFunctions, field)) {
+					return errors.Errorf("il importe « %s.%s », hors de WASI preview 1 et du chargeur de bibliothèques de hardness", from, field)
 				}
 
 				section.importDesc()

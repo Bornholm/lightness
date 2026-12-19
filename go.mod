@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/bornholm/genai v0.50.0
-	github.com/bornholm/hardness v0.11.0
+	github.com/bornholm/hardness v0.12.0
 	github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000000
 	github.com/caarlos0/env/v11 v11.3.1
 	github.com/coreos/go-oidc/v3 v3.22.0

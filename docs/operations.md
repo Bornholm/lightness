@@ -401,15 +401,23 @@ A module learns of a refused write as an error code, and reports it in its own w
 
 #### Python, SQLite and jq
 
-Each release of hardness carries three modules built for its shell: CPython 3.15 with its standard library, the `sqlite3` shell and jq. `misc/modules/hardness-modules.sh` downloads them at the version `go.mod` pins, checks each file against the SHA-256 the release publishes, and writes them into a directory of definitions:
+Each release of hardness carries three modules built for its shell: CPython 3.15 with its standard library, numpy and pandas, the `sqlite3` shell and jq. `misc/modules/hardness-modules.sh` downloads them at the version `go.mod` pins, checks each file against the SHA-256 the release publishes, and writes them into a directory of definitions:
 
 ```sh
 misc/modules/hardness-modules.sh "$LIGHTNESS_DEFINITIONS_DIR"
 ```
 
-It writes `modules/python3`, `modules/sqlite3` and `modules/jq`, each with its `module.yaml` and the licenses. They arrive disabled at the next synchronization. The page downloads the code of a module the first time a script runs it: 8 MB for Python, 1.9 MB for `sqlite3`, 1.5 MB for jq. The library of Python, 2.9 MB, is its base: the page fetches it when it starts the shell, for the roles allowed to run Python. The browser keeps them in its cache, under their digest.
+It writes `modules/python3`, `modules/sqlite3` and `modules/jq`, each with its `module.yaml` and the licenses. They arrive disabled at the next synchronization. The page downloads the code of a module the first time a script runs it: 10.3 MB for Python, 1.7 MB for `sqlite3`, 1.3 MB for jq. The browser keeps them in its cache, under their digest.
 
-Python runs scripts and `python3 -c`, with `json`, `csv`, `re`, `datetime` and the rest of the standard library. It has no network, so no `pip`, and no `sqlite3` module. Its first run in a page takes about 200 ms, the next ones less. The shell exports `PYTHONDONTWRITEBYTECODE=1`, so Python writes no compiled module into the workspace.
+The base of Python holds its standard library, each module compiled, and numpy 2.5 and pandas 3.1 with their C++ runtime, python-dateutil and tzdata. A release gives them as two archives; a module of lightness has one base, so the script unpacks both and packs them again into `python-base.tar.gz`, 22 MB, 87 MB unpacked. The page fetches it when it starts the shell, for the roles allowed to run Python, and it takes 87 MB of the memory of the shell. `--no-data` leaves numpy and pandas out: the base is then `python-lib.tar.gz`, the standard library alone, 2.9 MB and 13 MB unpacked.
+
+```sh
+misc/modules/hardness-modules.sh --no-data "$LIGHTNESS_DEFINITIONS_DIR"
+```
+
+Python runs scripts and `python3 -c`, with `json`, `csv`, `re`, `datetime`, `sqlite3`, `zlib` and the rest of the standard library. It has no network, so no `pip`. In Chromium and in Firefox, a script that imports numpy and pandas and reads a CSV takes about 0.8 s. numpy has no BLAS, no threads and no SIMD, so large matrices are slow; pandas cannot map files, and nothing that needs `ctypes` works. The shell exports `PYTHONDONTWRITEBYTECODE=1`, so Python writes no compiled module into the workspace.
+
+numpy and pandas are libraries that CPython loads with `dlopen`, through the four functions hardness gives a module for it, `hardness_dl`. A module may import them besides WASI preview 1, and nothing else. Their C++ code throws WebAssembly exceptions in the exnref format: a browser that lacks it fails on the import. Chromium and Firefox 162 have it.
 
 The `sqlite3` shell runs on databases held as files of the workspace, saved and versioned like the others. Queries, transactions, `.import --csv` and the `-json` and `-csv` outputs work, `.system` and `.shell` do not. A database is read and written whole at each save of the workspace, so this suits databases of a few megabytes.
 
