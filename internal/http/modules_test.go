@@ -247,6 +247,11 @@ func TestShellModules(t *testing.T) {
 		t.Errorf("the code answered %d, %q, %d bytes", res.StatusCode, res.Header.Get("Content-Type"), code.Len())
 	}
 
+	// It comes gzipped: the client of Go asks for it, and unzips it.
+	if !res.Uncompressed {
+		t.Errorf("the code did not come gzipped")
+	}
+
 	if status, _ := a.NewClient().Raw(http.MethodGet, path, nil); status == http.StatusOK {
 		t.Errorf("the code is served to a visitor who is not signed in")
 	}

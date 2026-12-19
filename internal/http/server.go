@@ -109,14 +109,14 @@ func New(opts Options) (*Server, error) {
 		return nil, errors.WithStack(err)
 	}
 
-	s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+	s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", newStaticFiles(assets)))
 
 	dist, err := fs.Sub(distFS, "dist")
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
-	s.mux.Handle("GET /app/", http.StripPrefix("/app/", http.FileServerFS(dist)))
+	s.mux.Handle("GET /app/", http.StripPrefix("/app/", newStaticFiles(dist)))
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 
 	s.mountAuth()

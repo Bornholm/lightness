@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"compress/gzip"
 	"net/http"
 	"strconv"
 
@@ -38,7 +39,8 @@ func (s *Server) handleShellModuleCode(w http.ResponseWriter, r *http.Request) {
 
 	h := w.Header()
 	// The archive of a base shares the address space of the code.
-	if bytes.HasPrefix(code, []byte("\x00asm")) {
+	wasm := bytes.HasPrefix(code, []byte("\x00asm"))
+	if wasm {
 		h.Set("Content-Type", "application/wasm")
 	} else {
 		h.Set("Content-Type", "application/octet-stream")
@@ -47,6 +49,26 @@ func (s *Server) handleShellModuleCode(w http.ResponseWriter, r *http.Request) {
 	// The address names the content. A disabled or replaced module stops
 	// being listed in the session, so a cached copy is never asked for.
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("Vary", "Accept-Encoding")
+
+	// WebAssembly shrinks to a quarter: 27 MB of amatl come as 7 MB, which a
+	// phone feels. The archive of a base is gzipped already. Compressed as it
+	// goes, at the fastest level: a module weighs up to 32 MB, and the browser
+	// keeps it once fetched.
+	if wasm && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		h.Set("Content-Encoding", "gzip")
+
+		writer, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		if err != nil {
+			return
+		}
+
+		_, _ = writer.Write(code)
+		_ = writer.Close()
+
+		return
+	}
+
 	h.Set("Content-Length", strconv.Itoa(len(code)))
 
 	_, _ = w.Write(code)
