@@ -70,8 +70,16 @@ export const CALL_TIMEOUT_MS = 30_000;
  * a minute by default on the server. The usual timeout applies otherwise.
  */
 export const RENDER_CALL_TIMEOUT_MS = 180_000;
-/** How long a shown frame has to say it rendered, before the kernel renders the block. */
+/**
+ * How long a shown frame has to say it rendered once its page loaded,
+ * before the kernel renders the block.
+ */
 export const READY_TIMEOUT_MS = 5_000;
+/**
+ * How long a shown frame may take to load its page: on a phone, the page of
+ * a frame waits behind what else downloads, such as a module of the shell.
+ */
+export const LOAD_TIMEOUT_MS = 60_000;
 /** How long the extension has to write a summary. */
 export const COMPACTION_TIMEOUT_MS = 20_000;
 /** Bounds of the height a frame may ask for. */
@@ -118,6 +126,13 @@ export interface FrameListeners {
    * the block itself. Given only for shown frames.
    */
   onTimeout?(): void;
+  /**
+   * The caller says when the page of the frame loaded, with
+   * FrameHandle.loaded: READY_TIMEOUT_MS counts from then, and the load
+   * itself has LOAD_TIMEOUT_MS. Otherwise READY_TIMEOUT_MS counts from the
+   * registration.
+   */
+  awaitsLoad?: boolean;
 }
 
 export interface DirEntry {
@@ -187,6 +202,8 @@ export interface FrameHandle {
   event(name: string, data: unknown): void;
   /** Replaces what the frame holds, for the next welcome and the checks. */
   update(context: Partial<FrameContext>): void;
+  /** The page of the frame loaded: it has READY_TIMEOUT_MS to say it rendered. */
+  loaded(): void;
   dispose(): void;
 }
 
@@ -320,11 +337,13 @@ export class ExtensionHost {
   #next = 0;
   readonly callTimeoutMs: number;
   readonly readyTimeoutMs: number;
+  readonly loadTimeoutMs: number;
 
-  constructor(services: HostServices, options: { callTimeoutMs?: number; readyTimeoutMs?: number } = {}) {
+  constructor(services: HostServices, options: { callTimeoutMs?: number; readyTimeoutMs?: number; loadTimeoutMs?: number } = {}) {
     this.#services = services;
     this.callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
     this.readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
+    this.loadTimeoutMs = options.loadTimeoutMs ?? LOAD_TIMEOUT_MS;
   }
 
   /** Listens to the messages of the window. Returns what stops listening. */
@@ -338,7 +357,9 @@ export class ExtensionHost {
   register(window: FrameWindow, extension: ExtensionInfo, context: FrameContext, listeners: FrameListeners = {}): FrameHandle {
     const record: FrameRecord = { window, extension, context, listeners, welcomed: false, ready: false, waiters: [], readyTimer: null, rendering: 0 };
     this.#frames.set(window, record);
-    if (listeners.onTimeout && context.mode !== "background") {
+    const watch = (ms: number) => {
+      if (!listeners.onTimeout || context.mode === "background") return;
+      if (record.readyTimer) clearTimeout(record.readyTimer);
       record.readyTimer = setTimeout(() => {
         record.readyTimer = null;
         if (!record.ready && this.#frames.get(window) === record) {
@@ -346,8 +367,9 @@ export class ExtensionHost {
           this.#frames.delete(window);
           listeners.onTimeout?.();
         }
-      }, this.readyTimeoutMs);
-    }
+      }, ms);
+    };
+    watch(listeners.awaitsLoad ? this.loadTimeoutMs : this.readyTimeoutMs);
     if (context.mode === "background") this.#background.set(extension.id, record);
     if (this.#early.has(window)) {
       this.#early.delete(window);
@@ -361,6 +383,9 @@ export class ExtensionHost {
       },
       update: (next) => {
         record.context = { ...record.context, ...next };
+      },
+      loaded: () => {
+        if (listeners.awaitsLoad && !record.ready && this.#frames.get(window) === record) watch(this.readyTimeoutMs);
       },
       dispose: () => {
         if (record.readyTimer) clearTimeout(record.readyTimer);

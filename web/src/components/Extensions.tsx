@@ -58,6 +58,7 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
         reveal.resized();
       },
       onTimeout,
+      awaitsLoad: true,
     });
     handle.current = registered;
     return () => {
@@ -107,6 +108,7 @@ export function ExtensionFrame({ extension, context, title, onTimeout, onReady, 
         ref={frame}
         class={className ?? (fill ? "ext-frame fill" : "ext-frame")}
         src={extension.url}
+        onLoad={() => handle.current?.loaded()}
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
         title={title}

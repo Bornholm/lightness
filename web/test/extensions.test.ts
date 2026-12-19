@@ -282,6 +282,38 @@ describe("ExtensionHost", () => {
     expect(frame.last("response")).toMatchObject({ ok: false, error: { code: "invalid_response", message: "Cette réponse ne correspond pas." } });
   });
 
+  it("counts the time of a frame to render from when its page loaded", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = new ExtensionHost(services(), { readyTimeoutMs: 1000, loadTimeoutMs: 10_000 });
+      const late = new FakeFrame();
+      const never = new FakeFrame();
+      const stuck = new FakeFrame();
+      const timeouts: string[] = [];
+      const lateHandle = host.register(late, ext("qcm", ["interactions"]), { mode: "panel" } as any, { onTimeout: () => timeouts.push("late"), awaitsLoad: true });
+      const neverHandle = host.register(never, ext("qcm", ["interactions"]), { mode: "panel" } as any, { onTimeout: () => timeouts.push("never"), awaitsLoad: true });
+      host.register(stuck, ext("qcm", ["interactions"]), { mode: "panel" } as any, { onTimeout: () => timeouts.push("stuck"), awaitsLoad: true });
+
+      // The pages take longer than the time to render to come.
+      vi.advanceTimersByTime(3000);
+      expect(timeouts).toEqual([]);
+      lateHandle.loaded();
+      neverHandle.loaded();
+      send(host, late, { type: "hello" });
+      send(host, late, { type: "ready" });
+
+      // Loaded, a frame still has the time to render, and no more.
+      vi.advanceTimersByTime(1001);
+      expect(timeouts).toEqual(["never"]);
+
+      // A page that never loads has a bound too.
+      vi.advanceTimersByTime(10_000);
+      expect(timeouts).toEqual(["never", "stuck"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("falls back on the kernel when a shown frame does not render in time", async () => {
     vi.useFakeTimers();
     try {
