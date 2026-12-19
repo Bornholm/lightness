@@ -758,6 +758,26 @@ La maquette « Refonte de l'administration lightness » (Claude Design, décembr
 
 Les étapes 1 à 4 sont livrées. Le test d'une demande montre le niveau qui refuse (instance ou rôle), pas la règle : la décision ne garde que la version. Le numéro d'un brouillon abandonné reste libre et sert au brouillon suivant, puisqu'il n'a jamais été publié.
 
+### Phase 15 : amatl dans le shell
+
+amatl transforme du Markdown en HTML et en PDF selon un layout, et la charte Cadoles en fournit plusieurs (cadoles-amatl-config : document, livre blanc, plaquette, présentation, slides). Cette phase en fait une commande du shell, pour l'agent comme pour le terminal, avec les configurations servies par l'instance.
+
+#### Choix
+
+- amatl tourne dans le navigateur, comme module WASI du catalogue, et non comme plugin serveur. Un plugin ne reçoit que ses arguments, sans réseau ni fichier : les `include` et les images du workspace lui manqueraient, et il ne pourrait pas lancer de Chromium. Dans le shell, amatl lit les fichiers du workspace comme `cat`. Un essai sous Node rend l'exemple du livre blanc en 0,2 s.
+- amatl gagne une construction pour `wasip1`, sans la sortie PDF (chromedp) ni le serveur MCP, qui ne peuvent pas y tourner. Sa release publie `amatl.wasm` et son empreinte. Le module complet pèse 34,5 Mo, au-dessus des 32 Mio d'un module ; sans chromedp, il doit passer dessous. Sa dépendance `go-json-experiment/json` ne compile plus avec Go 1.27 et passe à une version récente.
+- Une configuration amatl est une collection de genre `amatl` du dossier de définitions. `module.yaml` gagne un champ `collections` : le genre des collections que le module lit, et le dossier où le shell les monte. Avant le premier script qui nomme le module, la page monte en base chaque collection active que la politique du rôle autorise (famille « Collections »), sous `<dossier>/<clé>`. Le serveur sert une collection en archive tar gzip, par empreinte, dans les limites d'une base (32 Mio, 128 Mio décompressée). On écrit alors `amatl render --config /usr/share/amatl/cadoles/booklet.yml html -o doc.html doc.md`.
+- Le PDF vient de Gotenberg. lightness gagne une source d'outils serveur intégrée, `render`, dont l'outil `render.pdf` prend une page HTML autonome et rend le PDF. Il sert au shell (`render pdf --html - < doc.html > doc.pdf`) et à l'agent, sous les familles `server_tools_shell` et `server_tools_agent`. Le serveur sert la page à Gotenberg par l'adresse de la prévisualisation, avec un jeton qui ne vaut que pour ce rendu, sous la même politique de contenu. `--wait-for` donne un sélecteur CSS que Gotenberg attend avant d'imprimer (`waitForSelector`), par exemple `body.paged-ready` pour paged.js. L'outil n'a pas d'effet externe : Gotenberg fait partie de l'instance.
+- cadoles-amatl-config embarque paged.js (licence MIT) au lieu de le charger depuis unpkg.com : la prévisualisation refuse les scripts d'une autre origine. Le layout l'intègre en URL `data:` avec `resolve`, comme ses polices.
+
+#### Étapes
+
+1. amatl : dépendance à jour, construction `wasip1` sans PDF ni MCP, `amatl.wasm` dans la release.
+2. cadoles-amatl-config : paged.js embarqué, mode d'emploi pour lightness.
+3. lightness : collections montées en base d'un module (`module.yaml`, session, archive par empreinte, `ModuleBases` à plusieurs bases par module).
+4. lightness : source d'outils `render` et outil `render.pdf`, page servie par un jeton de rendu.
+5. Script d'installation du module amatl, documentation, tests e2e (rendu HTML dans le terminal, PDF par un Gotenberg de test s'il est disponible).
+
 ## 5. Couverture des critères d'acceptation
 
 
