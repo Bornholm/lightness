@@ -784,6 +784,50 @@ amatl transforme du Markdown en HTML et en PDF selon un layout, et la charte Cad
 - Vérification de bout en bout, avec le serveur de développement et un vrai Gotenberg 8 dont la liste d'autorisation ne nomme que l'aperçu : le livre blanc de l'exemple Cadoles passe en HTML dans le terminal en 1,5 s, téléchargement du module de 28 Mo compris, puis en PDF de 7 pages A4 paginé par paged.js en 3,5 s.
 - `LIGHTNESS_DEV_RENDER_URL` fait utiliser un vrai Gotenberg au serveur de développement, à la place du faux.
 
+### Phase 16 : plugins paramétrables et recherche sur Internet
+
+L'agent cherche sur Internet, puis lit les pages qu'il a trouvées, par un plugin `web-search`. Pour cela, un plugin gagne deux possibilités, qui serviront à d'autres : déclarer sa propre famille dans les politiques, avec des champs que l'administrateur édite par rôle depuis l'administration, et accéder au réseau quand son descripteur l'autorise. Le plugin applique lui-même les règles qu'il reçoit.
+
+#### Choix
+
+- Un plugin déclare, à côté de ses outils, une famille de réglages : un identifiant, un libellé et une description pour l'administration, et une liste de champs. Le contrat v1 s'étend sans casser les plugins existants, comme pour les commandes : un plugin construit avec un SDK plus ancien n'a pas de famille.
+- Un champ a un nom, un libellé, une aide, un type, une valeur par défaut et ses bornes. Les types se limitent à ce qu'un formulaire montre bien : booléen, entier (minimum, maximum, unité éventuelle : octets, millisecondes), texte, choix dans une liste, liste de textes, et règle de liste (autoriser et interdire, avec jokers, comme les familles existantes). Le serveur refuse un plugin dont la famille est mal formée, avec la raison.
+- Les valeurs vivent dans le document de politique, sous `plugins.<id du plugin>`, pour l'instance comme pour chaque rôle. Elles suivent le cycle existant : brouillon, publication, version. Une politique publiée s'applique dès l'appel suivant, sans redémarrage du serveur ni du plugin.
+- Chaque champ déclare comment la valeur de l'instance et celle du rôle se combinent : `override` (le rôle remplace la valeur de l'instance, qui sert de défaut), `min` et `max` (la plus stricte des deux l'emporte : la valeur de l'instance est un plafond ou un plancher), `union` (les deux listes s'additionnent, pour des interdictions), et, pour une règle de liste, les interdictions s'additionnent et une autorisation du rôle doit aussi être admise par l'instance quand celle-ci en nomme. Un champ absent des deux prend la valeur par défaut du plugin.
+- L'administration montre une section par plugin dans la page d'une politique, avec un contrôle par champ, l'aide du plugin et la valeur par défaut. Le serveur valide chaque valeur au type et aux bornes du champ avant d'enregistrer le brouillon. Une valeur qui ne correspond plus à la famille d'une nouvelle version du plugin est ignorée à l'appel, et la page de la politique la signale.
+- À chaque appel, le serveur calcule les réglages effectifs de l'appelant (instance et rôle combinés, défauts compris) et les envoie au plugin avec les arguments, en JSON, avec l'identifiant du tour. Le plugin ne reçoit ni le nom du rôle ni l'utilisateur : seulement ce que l'administrateur a réglé pour lui. Le tour sert aux compteurs que le plugin tient lui-même.
+- Le descripteur gagne `network: true`. Pour ce plugin seulement, le lanceur ne crée pas d'espace de noms réseau, seccomp ne bloque plus `connect` et Landlock ne refuse plus le TCP. Le reste de l'isolation demeure : système de fichiers restreint, limites de ressources, `no_new_privs`, environnement vidé, répertoire éphémère. La sonde vérifie ces contrôles, sans exiger l'absence de réseau. `/admin/tools` signale un plugin qui a le réseau. La documentation dit ce que ce choix confie au plugin : un plugin compromis atteindrait le réseau interne.
+- Le SDK fournit un client HTTP gardé, que le plugin utilise pour toute connexion : chaque adresse résolue doit être publique, la connexion va à l'adresse vérifiée, et les redirections sont revérifiées. Un plugin ne peut pas importer `netguard` : le SDK en porte une version autonome. Le descripteur peut admettre des hôtes internes précis (`network_allowed_hosts`), pour joindre SearXNG.
+- Le descripteur garde aussi des réglages d'exploitation que l'administrateur ne voit pas (`settings`), envoyés au plugin avec chaque appel, comme l'adresse de SearXNG.
+
+#### Le plugin `web-search`
+
+- Deux outils : `web.search` et `web.fetch`. On les autorise par rôle dans les familles `server_tools_agent` et `server_tools_shell`. Dans le shell : `web search "requête"`, et `web fetch URL > page.md`.
+- Ils déclarent l'effet `read`, comme `render.pdf`, et ne demandent pas de confirmation à chaque appel. La requête et l'adresse quittent l'instance : c'est en autorisant l'outil dans un rôle que l'administrateur l'accepte, et la documentation le dit.
+- La recherche passe par un SearXNG privé, déployé à côté de lightness comme Gotenberg, sans port publié, appelé par son API JSON. Sa configuration reprend celle de `goslyn/misc/web-search` : format `json`, limiteur coupé, recherche sûre modérée, délais de 6 et 12 secondes. Le serveur MCP de ce conteneur ne sert pas. Sans adresse de SearXNG, `web.search` répond qu'il n'est pas configuré.
+- La lecture utilise `imroc/req` en se présentant comme Chrome : empreinte TLS par uTLS, réglages HTTP/2 et ordre des en-têtes d'un vrai navigateur, ce que contrôlent les protections contre les robots. La connexion passe par le dialer gardé du SDK, ports 80 et 443, dix redirections au plus. `http://` est admis.
+- Une page HTML est réduite à son contenu avec `go-readability`, puis convertie en Markdown par `html-to-markdown`, avec son titre et son adresse finale. Le texte brut, le Markdown, le JSON et le CSV passent tels quels. Un autre type est refusé avec son type. Le jeu de caractères déclaré est converti en UTF-8. Le résultat est coupé au plafond, avec une note et l'offset de la suite (argument `offset`). Une page presque vide est signalée : son contenu demande sans doute JavaScript, qu'aucune bibliothèque n'exécute.
+- Sa famille, « Recherche sur Internet » :
+  - `search` (booléen, `min`) : la recherche est permise ; sans elle, seule la lecture d'adresses connues l'est ;
+  - `domains` (règle de liste) : les domaines lisibles, appliqués à l'adresse demandée, à chaque redirection et aux résultats de recherche, un résultat hors des domaines admis n'étant pas montré ;
+  - `max_page_bytes` (`min`, 2 Mio par défaut) : la taille lue au plus d'une page ;
+  - `max_result_chars` (`min`, 20 000 par défaut) : le texte rendu par lecture ;
+  - `max_results` (`min`, 10 par défaut, 20 au plus) : les résultats d'une recherche ;
+  - `max_searches_per_turn` et `max_fetches_per_turn` (`min`, 10 et 20 par défaut) ;
+  - `timeout_ms` (`min`, 15 secondes par défaut, 60 au plus) : la durée d'une lecture ;
+  - `safe_search` (choix, `max`) : le niveau de filtrage transmis à SearXNG.
+- Le plugin ne relit pas une même adresse plus d'une fois par seconde, et garde une page lue 5 minutes, pour le même tour seulement.
+- L'audit du serveur enregistre chaque appel sous `tool.invoke`, comme pour tout plugin. Le plugin ne journalise ni la requête ni l'adresse.
+
+#### Étapes
+
+1. Contrat et SDK : famille de réglages et ses champs dans `Describe`, réglages effectifs et identifiant du tour dans `Invoke`, validation de la famille par le SDK et par le superviseur, tests de compatibilité avec un plugin construit sans famille.
+2. Politiques : `plugins.<id>` dans le document, combinaison de l'instance et du rôle selon chaque champ, validation à l'enregistrement, valeurs devenues invalides, calcul des réglages effectifs à chaque appel, tests.
+3. Administration : section par plugin dans la page d'une politique, un contrôle par type de champ, aide et défauts, signalement des valeurs ignorées. Tests e2e avec un plugin d'exemple paramétrable.
+4. Réseau : `network` et `network_allowed_hosts` dans le descripteur, lanceur et sonde, mention dans `/admin/tools`, client HTTP gardé du SDK, `settings` d'exploitation.
+5. Plugin `web-search` : recherche SearXNG, lecture `imroc/req`, extraction et Markdown, application de la famille, compteurs par tour, tests sur un faux SearXNG et des pages de test.
+6. Serveur de développement (faux SearXNG, `LIGHTNESS_DEV_SEARCH_URL`), tests e2e (recherche puis lecture par l'agent, domaine refusé, plafond par tour, réglage changé et publié pris en compte à l'appel suivant), documentation (plugins, exploitation, administration), déploiement de SearXNG et du plugin à côté de l'instance, sur Dokku et dans le rôle `lightness` de cadoles-infra-ia.
+
 ## 5. Couverture des critères d'acceptation
 
 
