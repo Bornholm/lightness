@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"fmt"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"math"
 	"net/http"
 	"net/url"
@@ -658,6 +659,12 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		data.Changes = append(data.Changes, limitChanges(data.Limits)...)
 	}
 
+	families, order := s.pluginFamilies()
+	data.Plugins = view.PluginFamilies(scope, families, order, doc, base, published != nil)
+	if published != nil {
+		data.Changes = append(data.Changes, pluginChanges(data.Plugins)...)
+	}
+
 	if !data.HasDraft {
 		data.Changes = nil
 	}
@@ -742,6 +749,86 @@ func limitChanges(fields []view.LimitField) []view.PolicyChange {
 	}
 
 	return changes
+}
+
+func pluginChanges(families []view.PluginFamily) []view.PolicyChange {
+	var changes []view.PolicyChange
+	for _, family := range families {
+		for _, f := range family.Fields {
+			if f.Changed {
+				changes = append(changes, view.PolicyChange{Kind: "change", Family: family.Label, Text: f.Label + " : " + f.Was + " → " + f.Now})
+			}
+		}
+	}
+
+	return changes
+}
+
+// pluginFamilies returns the families of settings the plugins declare, by
+// plugin identifier, and the identifiers in order. A plugin unavailable for
+// now keeps the family of its last description.
+func (s *Server) pluginFamilies() (map[string]settings.Settings, []string) {
+	if s.Conversations.Remote == nil {
+		return nil, nil
+	}
+
+	families := map[string]settings.Settings{}
+
+	var order []string
+	for _, plugin := range s.Conversations.Remote.Plugins() {
+		if plugin.Settings != nil {
+			families[plugin.ID] = *plugin.Settings
+			order = append(order, plugin.ID)
+		}
+	}
+
+	return families, order
+}
+
+// pluginValues reads the values of the families of settings from the form.
+// The values of a plugin whose family is not known now, one that was removed
+// or failed to start, are kept as they were in previous.
+func (s *Server) pluginValues(r *http.Request, previous map[string]model.PluginValues) (map[string]model.PluginValues, []string) {
+	families, order := s.pluginFamilies()
+	out := map[string]model.PluginValues{}
+
+	for id, values := range previous {
+		if _, known := families[id]; !known && len(values) > 0 {
+			out[id] = values
+		}
+	}
+
+	var refused []string
+
+	for _, id := range order {
+		family := families[id]
+		values := model.PluginValues{}
+
+		for _, field := range family.Fields {
+			name := view.SettingName(id, field.Name)
+
+			raw, err := view.ParseSetting(field, r.PostFormValue(name), r.PostFormValue(name+".allow"), r.PostFormValue(name+".deny"))
+			if err != nil {
+				refused = append(refused, family.Label+", "+field.Label+" : "+err.Error())
+
+				continue
+			}
+
+			if raw != nil {
+				values[field.Name] = raw
+			}
+		}
+
+		if len(values) > 0 {
+			out[id] = values
+		}
+	}
+
+	if len(out) == 0 {
+		out = nil
+	}
+
+	return out, refused
 }
 
 // testPolicy evaluates one request against the draft and the published
@@ -901,6 +988,30 @@ func (s *Server) policyPage(scope model.PolicyScope, role string) string {
 	return "/admin/policies/instance"
 }
 
+// currentPolicy returns the document the form of a policy edits: the draft,
+// else the published version, else an empty document.
+func (s *Server) currentPolicy(ctx context.Context, scope model.PolicyScope, role string) (model.PolicyDocument, error) {
+	draft, err := s.Policies.DraftPolicy(ctx, scope, role)
+	if err == nil {
+		return draft.Document, nil
+	}
+
+	if !errors.Is(err, port.ErrNotFound) {
+		return model.PolicyDocument{}, errors.WithStack(err)
+	}
+
+	published, err := s.Policies.PublishedPolicy(ctx, scope, role)
+	if err == nil {
+		return published.Document, nil
+	}
+
+	if !errors.Is(err, port.ErrNotFound) {
+		return model.PolicyDocument{}, errors.WithStack(err)
+	}
+
+	return model.PolicyDocument{}, nil
+}
+
 func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 	scope, role, ok := s.policyTarget(r)
 	if !ok {
@@ -940,6 +1051,20 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	target := s.policyPage(scope, role)
+
+	previous, err := s.currentPolicy(r.Context(), scope, role)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	var refused []string
+	if doc.Plugins, refused = s.pluginValues(r, previous.Plugins); len(refused) > 0 {
+		flashRedirect(w, r, target, "danger", "Rien n'est enregistré. "+strings.Join(refused, " ; ")+".")
+
+		return
+	}
 
 	if _, err := s.Policies.SavePolicyDraft(r.Context(), scope, role, doc, time.Now()); err != nil {
 		s.pageError(w, r, err)

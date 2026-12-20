@@ -417,6 +417,7 @@ type PolicyData struct {
 	HasDraft         bool
 	Kinds            []PolicyKind
 	Limits           []LimitField
+	Plugins          []PluginFamily
 	Changes          []PolicyChange
 	Test             *PolicyTest
 	Grants           []Grant
@@ -614,6 +615,9 @@ templ Policy(d PolicyData) {
 						}
 					</div>
 				</section>
+				for _, family := range d.Plugins {
+					@pluginFamily(d, family)
+				}
 			</form>
 			<aside class="policy-aside stack" aria-label="À propos de cette politique">
 				<section class="card side-card" aria-labelledby="changes-title">
@@ -990,4 +994,64 @@ templ Users(d UsersData) {
 			</table>
 		</div>
 	}
+}
+
+templ pluginFamily(d PolicyData, family PluginFamily) {
+	<section class="stack tight" aria-labelledby={ "plugin-" + family.Plugin + "-title" } data-plugin={ family.Plugin }>
+		<div class="row between">
+			<h2 id={ "plugin-" + family.Plugin + "-title" }>{ family.Label }</h2>
+			<span class="hint">Plugin { family.Plugin }. Vide : la valeur par défaut, affichée en grisé.</span>
+		</div>
+		if family.Description != "" {
+			<p class="muted">{ family.Description }</p>
+		}
+		<div class="limits plugin-settings">
+			for _, f := range family.Fields {
+				@pluginSetting(d, f)
+			}
+		</div>
+	</section>
+}
+
+templ pluginSetting(d PolicyData, f PluginSetting) {
+	<div class={ "limit", "plugin-setting", templ.KV("wide", f.Control == "rule" || f.Control == "lines"), templ.KV("changed", f.Changed) }>
+		<label for={ f.Name } class="setting-label">{ f.Label }</label>
+		switch f.Control {
+			case "select":
+				<select id={ f.Name } name={ f.Name }>
+					for _, o := range f.Options {
+						<option value={ o.Value } selected?={ o.Selected }>{ o.Label }</option>
+					}
+				</select>
+			case "number":
+				<span class="limit-input">
+					<input type="number" id={ f.Name } name={ f.Name } value={ f.Value } placeholder={ f.Placeholder } step={ f.Step } min={ f.Min } max={ f.Max } inputmode="decimal"/>
+					if f.Unit != "" {
+						<span class="unit">{ f.Unit }</span>
+					}
+				</span>
+			case "text":
+				<input type="text" id={ f.Name } name={ f.Name } value={ f.Value } placeholder={ f.Placeholder } spellcheck="false"/>
+			case "lines":
+				<textarea id={ f.Name } name={ f.Name } placeholder={ f.Placeholder } spellcheck="false" rows="3">{ f.Value }</textarea>
+			case "rule":
+				<div class="setting-rule">
+					<label>
+						<span class="hint">Autorisé, un motif par ligne</span>
+						<textarea id={ f.Name } name={ f.Name + ".allow" } placeholder="*.gouv.fr" spellcheck="false" rows="3">{ f.Allow }</textarea>
+					</label>
+					<label>
+						<span class="hint">Interdit, un motif par ligne</span>
+						<textarea name={ f.Name + ".deny" } spellcheck="false" rows="3">{ f.Deny }</textarea>
+					</label>
+				</div>
+		}
+		if f.Help != "" {
+			<span class="hint">{ f.Help }</span>
+		}
+		<span class="hint">{ f.Rule }</span>
+		if f.Changed {
+			<span class="hint was">v{ strconv.Itoa(d.PublishedVersion) } : { f.Was }</span>
+		}
+	</div>
 }

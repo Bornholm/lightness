@@ -293,7 +293,13 @@ a.stat:hover { border-color: var(--line-strong); background: var(--hover); color
 .limit-input input[type="number"] { border: 0; background: none; outline: none; min-width: 0; }
 .limit-input .unit { padding: 0 10px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .limit.changed .limit-input { border-color: var(--warn-line); background: var(--warn-bg); }
-.limit.changed .hint { color: var(--warn-ink); }
+.limit.changed .hint.was, .limits:not(.plugin-settings) .limit.changed .hint { color: var(--warn-ink); }
+.plugin-setting { display: flex; flex-direction: column; font-weight: 400; }
+.plugin-setting .setting-label { font-weight: 500; }
+.plugin-setting.wide { grid-column: 1 / -1; }
+.plugin-setting.changed > select, .plugin-setting.changed > input, .plugin-setting.changed > textarea, .plugin-setting.changed textarea { border-color: var(--warn-line); background: var(--warn-bg); }
+.setting-rule { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.setting-rule label { display: flex; flex-direction: column; gap: 4px; }
 .side-card { padding: 16px; gap: 12px; }
 .side-card h2 { font-size: 14px; }
 .changes, .plain-list, .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
