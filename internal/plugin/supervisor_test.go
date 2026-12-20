@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sdksettings "github.com/bornholm/lightness/sdk/plugin/settings"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +37,7 @@ func runTests(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	cmd := exec.Command("go", "build", "-trimpath", "-o", dir+string(os.PathSeparator), "./render-pdf", "./examples/...")
+	cmd := exec.Command("go", "build", "-trimpath", "-o", dir+string(os.PathSeparator), "./render-pdf", "./web-search", "./examples/...")
 	cmd.Dir = filepath.Join("..", "..", "plugins")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -920,5 +923,70 @@ func TestNetworkDescriptor(t *testing.T) {
 	}
 	if fmt.Sprint(d.Network.Ports) != "[80 443]" || d.Network.AllowedHosts[2] != "fd00::1" {
 		t.Errorf("network = %+v", d.Network)
+	}
+}
+
+// The web-search plugin searches through the SearXNG instance its
+// descriptor names, an internal host the operator admits, with the settings
+// of the caller, and counts the searches of a turn.
+func TestWebSearchPlugin(t *testing.T) {
+	searx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("format") != "json" {
+			http.NotFound(w, r)
+
+			return
+		}
+
+		_, _ = fmt.Fprintf(w, `{"results": [{"url": "https://a.gouv.fr/x", "title": "A", "content": "safesearch=%s"}, {"url": "https://b.exemple.com/y", "title": "B"}]}`, r.URL.Query().Get("safesearch"))
+	}))
+	defer searx.Close()
+
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(searx.URL, "http://"))
+
+	e := start(t, Options{}, pluginSpec{
+		id: "web-search", binary: "web-search",
+		extra: fmt.Sprintf(`"network": {"ports": [443, %s], "allowed_hosts": ["127.0.0.1"]}, "settings": {"searxng_url": %q}`, port, searx.URL),
+	})
+
+	st := pluginStatus(t, e.sup, "web-search")
+	if st.State != StateReady || st.Settings == nil || st.Settings.Label != "Recherche sur Internet" {
+		t.Fatalf("web-search = %s (%s), settings %+v", st.State, st.Reason, st.Settings)
+	}
+
+	values, _, err := sdksettings.Effective(*st.Settings, map[string]json.RawMessage{
+		"domains": json.RawMessage(`{"allow": ["*.gouv.fr"]}`), "max_searches_per_turn": json.RawMessage(`1`),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	search := func() (*Result, error) {
+		return e.sup.Invoke(context.Background(), Call{
+			Tool: "web.search", Arguments: json.RawMessage(`{"query": "démarches"}`), Settings: values, TurnID: "turn-1",
+		})
+	}
+
+	res, err := search()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got struct {
+		Results []struct {
+			URL     string `json:"url"`
+			Snippet string `json:"snippet"`
+		} `json:"results"`
+		Hidden int `json:"hidden"`
+	}
+	if err := json.Unmarshal(res.JSON, &got); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got.Results) != 1 || got.Results[0].URL != "https://a.gouv.fr/x" || got.Results[0].Snippet != "safesearch=1" || got.Hidden != 1 {
+		t.Errorf("the plugin answered %s", res.JSON)
+	}
+
+	if _, err := search(); err == nil || !strings.Contains(err.Error(), "already made 1 searches") {
+		t.Errorf("a second search of the turn: %v", err)
 	}
 }

@@ -101,11 +101,11 @@ lint:
 # The server plugins, static binaries in dist/plugins with their checksums,
 # for the descriptors of LIGHTNESS_PLUGINS_DIR.
 PLUGINS_DIST := dist/plugins
-PLUGIN_BINARIES := render-pdf counter crash echo escape incompatible slow wordcount
+PLUGIN_BINARIES := render-pdf web-search counter crash echo escape incompatible netprobe settings slow wordcount
 
 plugins:
 	mkdir -p $(PLUGINS_DIST)
-	cd plugins && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(CURDIR)/$(PLUGINS_DIST)/ ./render-pdf ./examples/...
+	cd plugins && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(CURDIR)/$(PLUGINS_DIST)/ ./render-pdf ./web-search ./examples/...
 	cd $(PLUGINS_DIST) && sha256sum $(PLUGIN_BINARIES) > SHA256SUMS
 
 # The code of the lightness.plugin.v1 contract, committed in
