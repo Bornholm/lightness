@@ -1,11 +1,11 @@
-package plugin_test
+package settings_test
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
 
-	"github.com/bornholm/lightness/sdk/plugin"
+	plugin "github.com/bornholm/lightness/sdk/plugin/settings"
 )
 
 func ptr(v int64) *int64 { return new(v) }
@@ -28,7 +28,7 @@ func family() plugin.Settings {
 }
 
 func TestCheckSettings(t *testing.T) {
-	if err := plugin.CheckSettings(family()); err != nil {
+	if err := plugin.Check(family()); err != nil {
 		t.Fatalf("a valid family was refused: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestCheckSettings(t *testing.T) {
 			s.Fields = append([]plugin.Field{}, s.Fields...)
 			change(&s)
 
-			if err := plugin.CheckSettings(s); err == nil {
+			if err := plugin.Check(s); err == nil {
 				t.Errorf("the family was accepted")
 			}
 		})

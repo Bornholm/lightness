@@ -64,6 +64,20 @@ func (s Set) Filter(kind model.ResourceKind, ids []string, restriction Restricti
 	return allowed
 }
 
+// PluginValues returns the values the instance and the role set for the
+// family of settings of a plugin. Either may be nil.
+func (s Set) PluginValues(pluginID string) (instance, role model.PluginValues) {
+	if s.Instance != nil {
+		instance = s.Instance.Document.Plugins[pluginID]
+	}
+
+	if s.Role != nil {
+		role = s.Role.Document.Plugins[pluginID]
+	}
+
+	return instance, role
+}
+
 // Limits returns the effective execution limits: the role's values where it
 // sets them, the defaults elsewhere, each capped by the instance.
 func (s Set) Limits() model.Limits {

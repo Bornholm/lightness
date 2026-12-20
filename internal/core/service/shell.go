@@ -105,6 +105,18 @@ func (c *Conversations) ShellCommands(ctx context.Context, principal *Principal,
 	return c.shellCommands(ctx, principal, workspace)
 }
 
+// openTurnID returns the turn open on a workspace, if any: a script the agent
+// runs belongs to it. Empty for the terminal of a workspace with no turn
+// open.
+func (c *Conversations) openTurnID(ctx context.Context, workspaceID string) string {
+	turn, err := c.Store.LastTurn(ctx, workspaceID)
+	if err != nil || !turn.Status.Open() {
+		return ""
+	}
+
+	return turn.ID
+}
+
 // ShellCall is one run of a command of server tools, as the shell hands it.
 type ShellCall struct {
 	Command string
@@ -209,7 +221,7 @@ func (c *Conversations) RunShellCall(ctx context.Context, principal *Principal, 
 
 	outcome.Correlation = uuid.NewString()
 
-	result, err := c.callRemote(ctx, tool, arguments, outcome.Correlation, principal, workspace)
+	result, err := c.callRemote(ctx, tool, arguments, outcome.Correlation, c.openTurnID(ctx, workspace.ID), principal, workspace)
 	if err != nil {
 		var failure *RemoteFailure
 		if !errors.As(err, &failure) {

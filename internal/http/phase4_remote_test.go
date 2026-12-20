@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,9 +19,12 @@ import (
 // fakePlugins stands for the supervisor of the server plugins. It counts
 // what reaches the plugins.
 type fakePlugins struct {
-	mu      sync.Mutex
-	calls   map[string]int
-	started chan string
+	mu          sync.Mutex
+	calls       map[string]int
+	invocations []service.RemoteInvocation
+	started     chan string
+	// settings is the family of settings of render-pdf, if any.
+	settings *settings.Settings
 	// behave decides what a call does.
 	behave func(ctx context.Context, tool string, arguments json.RawMessage) (*service.RemoteResult, error)
 }
@@ -37,22 +41,37 @@ func (f *fakePlugins) Plugins() []service.PluginStatus {
 	tools := f.Tools()
 
 	return []service.PluginStatus{
-		{ID: "render-pdf", Version: "1.0.0", SHA256: strings.Repeat("ab", 32), State: service.PluginReady, Tools: tools[:1]},
+		{ID: "render-pdf", Version: "1.0.0", SHA256: strings.Repeat("ab", 32), State: service.PluginReady, Tools: tools[:1], Settings: f.settings},
 		{ID: "crm", Version: "0.3.0", SHA256: strings.Repeat("cd", 32), State: service.PluginReady, Insecure: true, Destinations: []string{"crm.exemple.fr"}, Tools: tools[1:2]},
 		{ID: "old", Version: "0.1.0", SHA256: strings.Repeat("ef", 32), State: service.PluginRefused, Reason: "contract version 0 is not supported"},
 	}
 }
 
-func (f *fakePlugins) Invoke(ctx context.Context, tool string, arguments json.RawMessage, _ string) (*service.RemoteResult, error) {
+func (f *fakePlugins) Invoke(ctx context.Context, call service.RemoteInvocation) (*service.RemoteResult, error) {
 	f.mu.Lock()
-	f.calls[tool]++
+	f.calls[call.Tool]++
+	f.invocations = append(f.invocations, call)
 	f.mu.Unlock()
 
 	if f.started != nil {
-		f.started <- tool
+		f.started <- call.Tool
 	}
 
-	return f.behave(ctx, tool, arguments)
+	return f.behave(ctx, call.Tool, call.Arguments)
+}
+
+// last returns the last invocation of a tool.
+func (f *fakePlugins) last(tool string) (service.RemoteInvocation, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for i := len(f.invocations) - 1; i >= 0; i-- {
+		if f.invocations[i].Tool == tool {
+			return f.invocations[i], true
+		}
+	}
+
+	return service.RemoteInvocation{}, false
 }
 
 func (f *fakePlugins) count(tool string) int {
@@ -375,5 +394,65 @@ func TestAdmin_ServerToolsPage(t *testing.T) {
 
 	if status, _ := a.client.Raw(http.MethodGet, "/admin/tools", nil); status != http.StatusNotFound {
 		t.Errorf("the page answered %d to an analyst", status)
+	}
+}
+
+// The values the administrator sets for the family of a plugin reach it,
+// combined for the role of the caller, with the turn of the call.
+func TestPluginSettingsReachThePlugin(t *testing.T) {
+	a, plugins := newRemoteApp(t)
+
+	ceiling := int64(1 << 30)
+	plugins.settings = &settings.Settings{Label: "Rendu", Fields: []settings.Field{
+		{Name: "max_bytes", Label: "Taille", Type: settings.FieldInteger, Default: 1 << 20, Max: &ceiling, Combine: settings.CombineMin},
+		{Name: "domains", Label: "Domaines", Type: settings.FieldListRule, Default: settings.ListRule{}},
+		{Name: "title", Label: "Titre", Type: settings.FieldString, Default: "Rapport"},
+	}}
+
+	a.PublishPolicy("", model.PolicyDocument{Plugins: map[string]model.PluginValues{"render-pdf": {
+		"max_bytes": json.RawMessage(`4096`),
+		"domains":   json.RawMessage(`{"allow":["*.fr"],"deny":["x.fr"]}`),
+	}}})
+	a.PublishPolicy("analyst", model.PolicyDocument{
+		Storages: model.ListRule{Allow: []string{a.storage.ID}}, Models: model.ListRule{Allow: []string{a.modelID}},
+		Tools: model.ListRule{Allow: allTools}, ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf"}},
+		Plugins: map[string]model.PluginValues{"render-pdf": {
+			"max_bytes": json.RawMessage(`65536`),
+			"domains":   json.RawMessage(`{"allow":["*.gouv.fr"]}`),
+			// A value of an earlier family: the default stands for it.
+			"title": json.RawMessage(`42`),
+		}},
+	})
+
+	turn := a.ask("documents_render_pdf", "c1")
+	if status, out := a.invoke(turn, "c1", false); status != http.StatusOK || out.Message.ToolStatus != "ok" {
+		t.Fatalf("the call answered %d %+v", status, out.Message)
+	}
+
+	call, ok := plugins.last("documents.render_pdf")
+	if !ok {
+		t.Fatal("the plugin was not reached")
+	}
+
+	if call.TurnID != turn {
+		t.Errorf("turn = %q, expected %q", call.TurnID, turn)
+	}
+
+	var got struct {
+		MaxBytes int               `json:"max_bytes"`
+		Domains  settings.ListRule `json:"domains"`
+		Title    string            `json:"title"`
+	}
+	if err := json.Unmarshal(call.Settings, &got); err != nil {
+		t.Fatalf("settings %s: %v", call.Settings, err)
+	}
+
+	// The role asks more than the instance allows: the instance caps it.
+	if got.MaxBytes != 4096 || got.Title != "Rapport" {
+		t.Errorf("settings = %s", call.Settings)
+	}
+
+	if !got.Domains.Allows("www.service-public.gouv.fr") || got.Domains.Allows("x.fr") || got.Domains.Allows("exemple.fr") {
+		t.Errorf("domains = %+v", got.Domains)
 	}
 }

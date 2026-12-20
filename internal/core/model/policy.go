@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -172,7 +173,15 @@ type PolicyDocument struct {
 	Templates        ListRule `json:"templates"`
 	Collections      ListRule `json:"collections"`
 	Limits           Limits   `json:"limits"`
+	// Plugins holds the values of the families of settings the plugins
+	// declare, by plugin identifier. A plugin left out takes its defaults.
+	Plugins map[string]PluginValues `json:"plugins,omitempty"`
 }
+
+// PluginValues are the values set for the family of one plugin, by field
+// name, each the JSON encoding of the value. A field left out is not set at
+// this level.
+type PluginValues map[string]json.RawMessage
 
 // Rule returns the list rule of a resource kind.
 func (d PolicyDocument) Rule(kind ResourceKind) ListRule {

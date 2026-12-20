@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"slices"
 	"strings"
 
@@ -427,7 +428,7 @@ func (c *Conversations) connectionsNeeded(ctx context.Context, principal *Princi
 }
 
 // callRemote hands one call to the plugin or the MCP server of the tool.
-func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, arguments json.RawMessage, correlation string, principal *Principal, workspace *model.Workspace) (*RemoteResult, error) {
+func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, arguments json.RawMessage, correlation, turnID string, principal *Principal, workspace *model.Workspace) (*RemoteResult, error) {
 	if remote.Source == SourceInstance {
 		if c.Instance == nil {
 			return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})
@@ -448,7 +449,38 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})
 	}
 
-	return c.Remote.Invoke(ctx, remote.Name, arguments, correlation)
+	values, err := c.pluginSettings(principal, remote.Plugin)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.Remote.Invoke(ctx, RemoteInvocation{
+		Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Settings: values, TurnID: turnID,
+	})
+}
+
+// pluginSettings computes the effective settings of the principal for the
+// family of a plugin: the values of the instance and of the role, combined
+// field by field, with the defaults of the plugin. Nil for a plugin that
+// declares no family. A value an earlier version of the family accepted and
+// this one does not is left out: the default stands for it.
+func (c *Conversations) pluginSettings(principal *Principal, pluginID string) (json.RawMessage, error) {
+	for _, plugin := range c.Remote.Plugins() {
+		if plugin.ID != pluginID || plugin.Settings == nil {
+			continue
+		}
+
+		instance, role := principal.Policies.PluginValues(pluginID)
+
+		values, _, err := settings.Effective(*plugin.Settings, instance, role)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		return values, nil
+	}
+
+	return nil, nil
 }
 
 func findTool(tools []Tool, name string) (Tool, bool) {

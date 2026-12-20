@@ -1,4 +1,8 @@
-package plugin
+// Package settings holds the families of settings of the plugins: their
+// declaration, the check of a value, and how the values of the instance and
+// of a role combine. It depends on nothing of the server nor of go-plugin, so
+// that both the SDK and the kernel of the server use it.
+package settings
 
 import (
 	"bytes"
@@ -187,10 +191,10 @@ const (
 
 var fieldName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
-// CheckSettings tells what is wrong with a family of settings, if anything.
+// Check tells what is wrong with a family of settings, if anything.
 // The server applies the same check, and refuses a plugin whose family is
 // not valid.
-func CheckSettings(settings Settings) error {
+func Check(settings Settings) error {
 	if strings.TrimSpace(settings.Label) == "" || utf8.RuneCountInString(settings.Label) > maxLabelRunes {
 		return errors.Errorf("settings: the label is required, %d characters at most", maxLabelRunes)
 	}

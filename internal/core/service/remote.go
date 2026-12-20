@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"slices"
 	"strings"
 
@@ -134,6 +135,9 @@ type PluginStatus struct {
 	Insecure     bool
 	Destinations []string
 	Tools        []RemoteTool
+	// Settings is the family of settings the plugin adds to the policies,
+	// nil when it declares none.
+	Settings *settings.Settings
 }
 
 // RemoteTools is the supervisor of the server plugins, as the kernel sees
@@ -143,9 +147,22 @@ type RemoteTools interface {
 	Plugins() []PluginStatus
 	// Tools lists the tools of the plugins that are ready.
 	Tools() []RemoteTool
-	// Invoke runs one bounded call. It gives the plugin the arguments and
-	// nothing else: no token, no user, no storage.
-	Invoke(ctx context.Context, tool string, arguments json.RawMessage, correlationID string) (*RemoteResult, error)
+	// Invoke runs one bounded call. It gives the plugin the arguments, the
+	// effective settings of the caller and the turn, and nothing else: no
+	// token, no user, no storage.
+	Invoke(ctx context.Context, call RemoteInvocation) (*RemoteResult, error)
+}
+
+// RemoteInvocation is one call of a tool of a plugin.
+type RemoteInvocation struct {
+	Tool          string
+	Arguments     json.RawMessage
+	CorrelationID string
+	// Settings are the effective settings of the caller for the family of
+	// the plugin, a JSON object. Empty for a plugin without a family.
+	Settings json.RawMessage
+	// TurnID is the turn the call belongs to, empty outside a turn.
+	TurnID string
 }
 
 // remoteName is the name of a server tool as the model sees it: providers
@@ -210,7 +227,7 @@ func (c *Conversations) invokeRemote(ctx context.Context, principal *Principal, 
 
 	correlation = id
 
-	result, err := c.callRemote(ctx, remote, arguments, id, principal, workspace)
+	result, err := c.callRemote(ctx, remote, arguments, id, turn.ID, principal, workspace)
 	if err != nil {
 		var failure *RemoteFailure
 		if !errors.As(err, &failure) {

@@ -5,7 +5,6 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/pkg/errors"
 
@@ -53,6 +52,7 @@ func (r *Remote) Plugins() []service.PluginStatus {
 		plugin := service.PluginStatus{
 			ID: status.ID, Version: status.Version, SHA256: status.SHA256, State: string(status.State),
 			Reason: status.Reason, IncidentID: status.IncidentID, Insecure: status.Insecure, Destinations: status.Destinations,
+			Settings: status.Settings,
 		}
 
 		for _, tool := range status.Tools {
@@ -78,10 +78,14 @@ func (r *Remote) Tools() []service.RemoteTool {
 	return tools
 }
 
-// Invoke implements service.RemoteTools. The plugin gets the arguments and
-// the correlation identifier, and nothing about who asks.
-func (r *Remote) Invoke(ctx context.Context, tool string, arguments json.RawMessage, correlationID string) (*service.RemoteResult, error) {
-	result, err := r.Supervisor.Invoke(ctx, supervisor.Call{Tool: tool, Arguments: arguments, CorrelationID: correlationID})
+// Invoke implements service.RemoteTools. The plugin gets the arguments, the
+// correlation identifier, the settings the administrator set for the caller
+// and the turn, and nothing about who asks.
+func (r *Remote) Invoke(ctx context.Context, call service.RemoteInvocation) (*service.RemoteResult, error) {
+	result, err := r.Supervisor.Invoke(ctx, supervisor.Call{
+		Tool: call.Tool, Arguments: call.Arguments, CorrelationID: call.CorrelationID,
+		Settings: call.Settings, TurnID: call.TurnID,
+	})
 	if err != nil {
 		return nil, translate(err)
 	}
