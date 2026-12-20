@@ -587,3 +587,71 @@ func TestModuleBase(t *testing.T) {
 		t.Errorf("reading the base changed the workspace: %v", mutations)
 	}
 }
+
+// A change the rule refuses is named in the standard error of the script,
+// with its reason: a WebAssembly module only gets an errno. A file read in
+// the same script says that the read counts from the next call.
+func TestRefusalsAreNamed(t *testing.T) {
+	b := newBox(t, nil)
+	b.write("human", "rapport.md", "version humaine\n")
+	b.write("human", "notes.md", "notes\n")
+
+	_, stderr := b.exec("agent", "cat rapport.md > /dev/null; echo agent > rapport.md; echo agent > notes.md; true")
+	for _, want := range []string{
+		"lightness: /home/user/rapport.md was not changed: it was read in this same call",
+		"lightness: /home/user/notes.md was not changed: this file has not been read",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("the standard error should say %q:\n%s", want, stderr)
+		}
+	}
+
+	// The read counted at the end of the call: the next one may write.
+	if code, stderr := b.exec("agent", "echo agent > rapport.md"); code != 0 || strings.Contains(stderr, "lightness:") {
+		t.Errorf("the write after a read in an earlier call failed: %d %s", code, stderr)
+	}
+
+	// Nothing refused, nothing added.
+	if _, stderr := b.exec("agent", "echo neuf > neuf.md"); stderr != "" {
+		t.Errorf("a script with no refusal got a note: %q", stderr)
+	}
+}
+
+// A refusal of another request, a write_file for one, says so in its own
+// answer: it never reaches the standard error of the next script.
+func TestRefusalsStayInTheirRequest(t *testing.T) {
+	b := newBox(t, nil)
+	b.write("human", "rapport.md", "version humaine\n")
+
+	if b.write("agent", "rapport.md", "écrasé").OK {
+		t.Fatalf("the write of a file never read was allowed")
+	}
+
+	if _, stderr := b.exec("agent", "echo neuf > neuf.md"); stderr != "" {
+		t.Errorf("the refusal of a write_file reached the next script: %q", stderr)
+	}
+
+	// A note after a standard error with no final newline starts a line.
+	_, stderr := b.exec("agent", "echo agent > rapport.md; printf partiel >&2")
+	if !strings.Contains(stderr, "partiel\nlightness: /home/user/rapport.md") {
+		t.Errorf("the note should start its own line: %q", stderr)
+	}
+}
+
+// A script that tries many files gets a bounded list.
+func TestRefusalsAreBounded(t *testing.T) {
+	b := newBox(t, nil)
+	script := ""
+	for i := 0; i < 30; i++ {
+		b.write("human", fmt.Sprintf("f%02d.md", i), "humain\n")
+		script += fmt.Sprintf("echo agent > f%02d.md; ", i)
+	}
+
+	_, stderr := b.exec("agent", script+"true")
+	if got := strings.Count(stderr, "was not changed:"); got != 20 {
+		t.Errorf("expected 20 files named, got %d", got)
+	}
+	if !strings.Contains(stderr, "lightness: 10 more files were not changed") {
+		t.Errorf("the others should be counted: %s", stderr)
+	}
+}

@@ -9,7 +9,7 @@ package war
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"io/fs"
 )
 
 // VersionOf returns the version of a file content: its SHA-256, in hex. Two
@@ -62,11 +62,22 @@ func (a Actor) Records() bool {
 
 var (
 	// ErrNotRead refuses a change to a file the agent never read.
-	ErrNotRead = errors.New("this file has not been read: read it before changing it")
+	ErrNotRead error = &refusal{"this file has not been read: read it before changing it"}
 	// ErrStale refuses a change to a file that changed after the agent
 	// read it.
-	ErrStale = errors.New("this file changed since it was read: read it again before changing it")
+	ErrStale error = &refusal{"this file changed since it was read: read it again before changing it"}
 )
+
+// refusal is an error of the rule. It is a permission error too: a
+// WebAssembly module sees it as EACCES, "permission denied", where an error
+// of no known kind would reach it as an I/O error. errors.Is with
+// fs.ErrPermission thus also holds for a refusal of the rule: compare with
+// ErrNotRead and ErrStale to tell it from a lack of rights.
+type refusal struct{ message string }
+
+func (r *refusal) Error() string { return r.message }
+
+func (r *refusal) Is(target error) bool { return target == fs.ErrPermission }
 
 // Reads remembers which version of each file the agent knows. It is plain
 // data: it is saved with the workspace state and does not depend on what the

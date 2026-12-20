@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"strings"
 
 	"github.com/bornholm/hardness/api"
 	"github.com/bornholm/hardness/hostcmd"
@@ -161,10 +162,55 @@ func (m *Module) HandleWithPayload(raw, payload []byte) ([]byte, []byte) {
 	}
 
 	out, answer := m.session.HandleJSONWithPayload(raw, payload)
+	if h.Op == "exec" {
+		out = withRefusals(out, m.guard.TakeRefusals())
+	}
 	// What this request read counts from the next one on.
 	m.guard.EndRequest()
 
 	return out, answer
+}
+
+// maxRefusalNotes bounds the files a script's standard error names: past it,
+// one line counts the others.
+const maxRefusalNotes = 20
+
+// withRefusals adds to the standard error of a script the files the rule
+// kept it from changing, and why. A WebAssembly module only gets an errno,
+// and prints "permission denied" at best.
+func withRefusals(out []byte, refusals []guardfs.Refusal) []byte {
+	if len(refusals) == 0 {
+		return out
+	}
+
+	var response api.Response
+	if err := json.Unmarshal(out, &response); err != nil || response.Result == nil {
+		return out
+	}
+
+	var notes strings.Builder
+	if stderr := response.Result.Stderr; stderr != "" && !strings.HasSuffix(stderr, "\n") {
+		notes.WriteString("\n")
+	}
+
+	for i, refusal := range refusals {
+		if i == maxRefusalNotes {
+			fmt.Fprintf(&notes, "lightness: %d more files were not changed, for the same reasons\n", len(refusals)-i)
+
+			break
+		}
+
+		reason := refusal.Err.Error()
+		if refusal.ReadHere {
+			reason = "it was read in this same call, and a read counts from the next call on, once its output reached you: change it in another call"
+		}
+
+		fmt.Fprintf(&notes, "lightness: %s was not changed: %s\n", refusal.Path, reason)
+	}
+
+	response.Result.Stderr += notes.String()
+
+	return encode(response)
 }
 
 // host hands a call of a host command to the page, within the bound of the

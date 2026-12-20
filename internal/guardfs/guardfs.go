@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,18 @@ type FS struct {
 	// changed it since: that version is then still the current one. It
 	// lasts as long as the tab, like what it protects against.
 	written map[string]string
+	// refused holds the changes the rule refused during the request in
+	// progress, see TakeRefusals.
+	refused map[string]Refusal
+}
+
+// Refusal is a change of a file the rule refused.
+type Refusal struct {
+	Path string
+	Err  error
+	// ReadHere tells the agent read the file in the same request: the read
+	// had not counted yet.
+	ReadHere bool
 }
 
 // New guards inner. Requests are the agent's until SetActor says otherwise.
@@ -64,6 +77,7 @@ func New(inner vfs.FileSystem) *FS {
 		versions:  map[string]string{},
 		mutations: map[string]Mutation{},
 		written:   map[string]string{},
+		refused:   map[string]Refusal{},
 	}
 }
 
@@ -95,6 +109,30 @@ func (g *FS) EndRequest() {
 	}
 
 	g.pending = map[string]string{}
+	// A refusal belongs to its request: one that nobody took, of a
+	// write_file for one, which says so itself, does not reach the next.
+	g.refused = map[string]Refusal{}
+}
+
+// TakeRefusals returns the changes the rule refused since the last call, by
+// path, and forgets them. Call it before EndRequest, which forgets what the
+// request read.
+//
+// A WebAssembly module tells its user only an errno: the reason, and the
+// file, reach the agent through them.
+func (g *FS) TakeRefusals() []Refusal {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	taken := make([]Refusal, 0, len(g.refused))
+	for _, refusal := range g.refused {
+		taken = append(taken, refusal)
+	}
+
+	sort.Slice(taken, func(i, j int) bool { return taken[i].Path < taken[j].Path })
+	g.refused = map[string]Refusal{}
+
+	return taken
 }
 
 // Reads returns a copy of what the agent has read.
@@ -178,6 +216,11 @@ func (g *FS) allow(op, p string, existed bool) error {
 		}
 
 		if err := g.reads.Check(p, current); err != nil && (g.actor != war.Plugin || g.written[p] != current) {
+			if g.actor == war.Agent {
+				_, here := g.pending[p]
+				g.refused[p] = Refusal{Path: p, Err: err, ReadHere: here}
+			}
+
 			return &fs.PathError{Op: op, Path: p, Err: err}
 		}
 
@@ -432,6 +475,7 @@ func (g *FS) ReplaceWith(other *vfs.Memory) error {
 	g.versions = map[string]string{}
 	g.pending = map[string]string{}
 	g.written = map[string]string{}
+	g.refused = map[string]Refusal{}
 	g.reads.Load(nil)
 
 	return nil
