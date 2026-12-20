@@ -42,6 +42,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -52,6 +53,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -125,6 +127,9 @@ var demos = []struct {
 	{"brief design", "design_use", map[string]any{"plugin": "dashboard", "brief": "Suivi des ventes", "inputs": map[string]any{"topic": "ventes"}}},
 	{"souvenir", "memory_recall", map[string]any{"query": "déploiement en production", "limit": 1}},
 	{"pdf", "documents_render_pdf", map[string]any{"markdown": "# Rapport\n\nCe document a été produit par le plugin de démonstration.\n"}},
+	{"cherche sur internet", "web_search", map[string]any{"query": "démarches en ligne"}},
+	// The address of the local site is known once it runs.
+	{"page web", "web_fetch", map[string]any{"url": "{{web}}/demarches"}},
 	{"cherche dans le crm", "crm_search", map[string]any{"query": "facture"}},
 	{"envoie au crm", "crm_push", map[string]any{"id": "42"}},
 }
@@ -205,6 +210,7 @@ func respond(call testkit.LLMCall) testkit.Reply {
 		}
 
 		raw, _ := json.Marshal(demo.arguments)
+		raw = []byte(strings.ReplaceAll(string(raw), "{{web}}", devWebURL))
 
 		return testkit.Reply{
 			Content:   "J'utilise " + demo.tool + ".",
@@ -596,8 +602,8 @@ func TestServe(t *testing.T) {
 		Extensions:    model.ListRule{Allow: extensions},
 		// The examples of plugins that act outside stay out: the PDF tool
 		// only. The fake MCP server shows a tool to confirm.
-		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "crm.search", "crm.push", "render.pdf"}},
-		ServerToolsShell: model.ListRule{Allow: []string{"crm.search", "crm.image", "crm.push", "render.pdf"}},
+		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "web.search", "web.fetch", "crm.search", "crm.push", "render.pdf"}},
+		ServerToolsShell: model.ListRule{Allow: []string{"web.search", "web.fetch", "crm.search", "crm.image", "crm.push", "render.pdf"}},
 	}
 	app.PublishPolicy("analyst", analyst)
 
@@ -836,28 +842,57 @@ func control(t *testing.T, app *testkit.App, user string, dav *testkit.WebDAV) s
 	return server.URL
 }
 
-// startPlugins runs the PDF plugin built by "make plugins", if it is there.
-// It is confined when the host allows it, and runs without isolation
+// startPlugins runs the plugins built by "make plugins" that are there: the
+// PDF plugin, and the web search plugin, on a fake SearXNG instance and a
+// small local site unless LIGHTNESS_DEV_SEARXNG_URL names a real instance.
+// They are confined when the host allows it, and run without isolation
 // otherwise: this server is for development.
 func startPlugins(t *testing.T) *supervisor.Supervisor {
 	t.Helper()
 
-	binary, err := filepath.Abs(filepath.Join("..", "..", "dist", "plugins", "render-pdf"))
-	if err != nil {
-		return nil
-	}
-
-	data, err := os.ReadFile(binary)
-	if err != nil {
-		return nil
-	}
-
-	sum := sha256.Sum256(data)
 	descriptors := t.TempDir()
-	descriptor := fmt.Sprintf(`{"id": "render-pdf", "path": %q, "sha256": %q, "version": "dev"}`, binary, hex.EncodeToString(sum[:]))
 
-	if err := os.WriteFile(filepath.Join(descriptors, "render-pdf.json"), []byte(descriptor), 0o600); err != nil {
-		t.Fatalf("%+v", err)
+	describe := func(id, extra string) bool {
+		binary, err := filepath.Abs(filepath.Join("..", "..", "dist", "plugins", id))
+		if err != nil {
+			return false
+		}
+
+		data, err := os.ReadFile(binary)
+		if err != nil {
+			return false
+		}
+
+		sum := sha256.Sum256(data)
+		descriptor := fmt.Sprintf(`{"id": %q, "path": %q, "sha256": %q, "version": "dev"%s}`, id, binary, hex.EncodeToString(sum[:]), extra)
+
+		if err := os.WriteFile(filepath.Join(descriptors, id+".json"), []byte(descriptor), 0o600); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		return true
+	}
+
+	found := describe("render-pdf", "")
+
+	searxng, ports := os.Getenv("LIGHTNESS_DEV_SEARXNG_URL"), []string{"80", "443"}
+	if searxng == "" {
+		searxng = fakeSearXNG(t)
+	}
+
+	if u, err := url.Parse(searxng); err == nil && u.Port() != "" {
+		ports = append(ports, u.Port())
+	}
+	if web := devWeb(t); web != "" {
+		_, port, _ := net.SplitHostPort(strings.TrimPrefix(web, "http://"))
+		ports = append(ports, port)
+	}
+
+	found = describe("web-search", fmt.Sprintf(`, "network": {"ports": [%s], "allowed_hosts": ["127.0.0.1", "localhost"]}, "settings": {"searxng_url": %q, "language": "fr"}`,
+		strings.Join(ports, ", "), searxng)) || found
+
+	if !found {
+		return nil
 	}
 
 	// The socket of a plugin needs a short path.
@@ -996,4 +1031,55 @@ func (fakeRenderer) Screenshot(_ context.Context, shot port.Screenshot) ([]byte,
 
 func (fakeRenderer) Print(context.Context, port.PrintOptions) ([]byte, error) {
 	return []byte("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 595 842]/Parent 2 0 R>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"), nil
+}
+
+var (
+	devWebOnce sync.Once
+	devWebURL  string
+)
+
+// devWeb serves the small site the fake search results point to, once per
+// process.
+func devWeb(t *testing.T) string {
+	devWebOnce.Do(func() {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/demarches", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><title>Les démarches en ligne</title></head><body><nav>Accueil</nav><article>
+<h1>Les démarches en ligne</h1>
+<p>Une démarche en ligne commence par la création d'un compte. Le formulaire demande ensuite les pièces justificatives, puis le dossier se suit depuis l'espace personnel.</p>
+<p>Un conseiller répond par téléphone aux heures d'ouverture. Les délais de traitement vont de quelques jours à quelques semaines selon la démarche.</p>
+</article></body></html>`))
+		})
+
+		server := httptest.NewServer(mux)
+		devWebURL = server.URL
+	})
+
+	return devWebURL
+}
+
+// fakeSearXNG answers searches in the JSON format of SearXNG, with results
+// on the local site.
+func fakeSearXNG(t *testing.T) string {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search" || r.URL.Query().Get("format") != "json" {
+			http.NotFound(w, r)
+
+			return
+		}
+
+		web := devWeb(t)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]string{
+				{"url": web + "/demarches", "title": "Les démarches en ligne", "content": "Une démarche en ligne commence par la création d'un compte."},
+				{"url": "https://www.service-public.gouv.fr/", "title": "Service public", "content": "Le site officiel de l'administration française."},
+			},
+			"suggestions": []string{r.URL.Query().Get("q") + " pas à pas"},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	return server.URL
 }

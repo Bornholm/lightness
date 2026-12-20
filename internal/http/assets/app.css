@@ -296,6 +296,7 @@ a.stat:hover { border-color: var(--line-strong); background: var(--hover); color
 .limit.changed .hint.was, .limits:not(.plugin-settings) .limit.changed .hint { color: var(--warn-ink); }
 .plugin-setting { display: flex; flex-direction: column; font-weight: 400; }
 .plugin-setting .setting-label { font-weight: 500; }
+.plugin-setting .hint.stale { color: var(--warn-ink); }
 .plugin-setting.wide { grid-column: 1 / -1; }
 .plugin-setting.changed > select, .plugin-setting.changed > input, .plugin-setting.changed > textarea, .plugin-setting.changed textarea { border-color: var(--warn-line); background: var(--warn-bg); }
 .setting-rule { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }

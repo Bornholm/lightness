@@ -640,7 +640,7 @@ Four destinations receive user data, and only these four.
 
 - The workspace's storage location receives the saved files. For a personal location, it is the service the user chose.
 - The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned. A provider with a session header also receives a digest that tells its workspaces apart.
-- A server plugin receives the arguments of its call. It receives no token, no user ID and no storage path.
+- A server plugin receives the arguments of its call, the settings the policies give the caller and an opaque turn ID. It receives no token, no user ID and no storage path. A plugin with network access, such as `web-search`, sends to the sites it reads what its arguments hold: a query to the SearXNG instance, which forwards it to search engines, and the address of each page it reads.
 - A remote MCP server receives the arguments of its calls and the headers its declaration sets. In the personal modes it also receives the key or the OAuth access token of the user the call is for, and never the one of another user. The page `/admin/mcp` and the page "Mes connexions" list what each server receives. See [mcp.md](mcp.md).
 
 The application database keeps the conversation and the metadata.

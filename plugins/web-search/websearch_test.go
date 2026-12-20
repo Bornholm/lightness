@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bornholm/lightness/sdk/plugin"
@@ -327,5 +328,61 @@ func TestCleanMarkdown(t *testing.T) {
 
 	if got := cleanMarkdown(in); got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// A turn reads a long text in parts from one read of the page, counted once.
+// Another turn reads it again.
+func TestFetchCacheOfTheTurn(t *testing.T) {
+	var hits atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+
+		if r.URL.Path == "/app" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><head><title>App</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>`))
+
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte(strings.Repeat("une ligne de texte\n", 500)))
+	}))
+	t.Cleanup(server.Close)
+
+	p := newPlugin()
+	values := map[string]any{"max_result_chars": 1000, "max_fetches_per_turn": 1}
+
+	start := 0
+	for part := range 3 {
+		var out FetchOutput
+		if err := run(t, p, call(t, "web.fetch", map[string]any{"url": server.URL + "/long", "start": start}, values, "turn-1", Deployment{}, "127.0.0.1"), &out); err != nil {
+			t.Fatalf("part %d: %v", part, err)
+		}
+
+		start = out.NextStart
+	}
+
+	if hits.Load() != 1 {
+		t.Errorf("the page was read %d times", hits.Load())
+	}
+
+	var out FetchOutput
+	if err := run(t, p, call(t, "web.fetch", map[string]any{"url": server.URL + "/long"}, values, "turn-2", Deployment{}, "127.0.0.1"), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	if hits.Load() != 2 {
+		t.Errorf("another turn read the page from the cache of the first")
+	}
+
+	// A page built by a script says so.
+	if err := run(t, p, call(t, "web.fetch", map[string]any{"url": server.URL + "/app"}, nil, "turn-3", Deployment{}, "127.0.0.1"), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(out.Note, "JavaScript") {
+		t.Errorf("note = %q", out.Note)
 	}
 }

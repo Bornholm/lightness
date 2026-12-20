@@ -45,6 +45,9 @@ type PluginSetting struct {
 	Was     string
 	// Now is the value of the draft as the page says it.
 	Now string
+	// Stale is a value saved for the field that the plugin no longer
+	// accepts, as JSON: it is ignored, and the next save drops it.
+	Stale string
 }
 
 // PluginOption is one option of a select.
@@ -135,6 +138,11 @@ func newPluginSetting(scope model.PolicyScope, plugin string, field settings.Fie
 	// A value an earlier family accepted and this one does not shows as
 	// not set: saving the form drops it.
 	if len(raw) > 0 && settings.ValidateValue(field, raw) != nil {
+		s.Stale = string(raw)
+		if len(s.Stale) > 80 {
+			s.Stale = s.Stale[:80] + "…"
+		}
+
 		raw = nil
 	}
 

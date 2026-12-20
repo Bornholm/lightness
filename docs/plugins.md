@@ -1,6 +1,6 @@
 # Server plugins
 
-A server plugin is a separate binary that declares tools and answers calls to them. The agent can call these tools. For example, `documents.render_pdf` turns Markdown into a PDF. The server launches each plugin with `hashicorp/go-plugin`, checks the SHA-256 checksum of the binary and the contract version, isolates it, then talks to it over gRPC on a Unix socket.
+A server plugin is a separate binary that declares tools and answers calls to them. The agent can call these tools. For example, `documents.render_pdf` turns Markdown into a PDF, and `web.search` searches the Internet. A plugin can also add a family of settings to the policies, which the administrator edits per role. The server launches each plugin with `hashicorp/go-plugin`, checks the SHA-256 checksum of the binary and the contract version, isolates it, then talks to it over gRPC on a Unix socket.
 
 The first part is for the operator who deploys plugins. The second part is for the developer who writes them.
 
@@ -40,6 +40,9 @@ A descriptor is a `.json`, `.yaml` or `.yml` file. Other files and subdirectorie
 | `limits.max_open_files` | no | File descriptors. Default 256. |
 | `limits.concurrency` | no | Concurrent calls to the plugin. Default 4. |
 | `destinations` | no | Approved outbound destinations for tools with an external effect. See [Known limitations](#known-limitations). |
+| `network.ports` | no | Gives the plugin network access. TCP ports it may connect to. Default 80 and 443 when `network` is present. See [Network access](#network-access). |
+| `network.allowed_hosts` | no | Internal host names or addresses the plugin may reach, such as a search service next to the server. No scheme, no port. |
+| `settings` | no | An object of values for the plugin, such as the address of a service. Each call carries it. The administration interface does not show it. 64 KiB at most. |
 
 ```yaml
 # /etc/lightness/plugins/wordcount.yaml
@@ -87,15 +90,75 @@ The supervisor never logs a plugin's output, because it could contain what the p
 
 On Linux, the supervisor does not launch the binary directly. It re-runs its own executable as a launcher, in new namespaces. The launcher applies the controls, then replaces itself with the verified binary. All limits are in place before the plugin's first instruction.
 
-- New network, PID, IPC and UTS namespaces. The network namespace has no interface. Killing the plugin kills everything it started.
+- New network, PID, IPC and UTS namespaces. The network namespace has no interface, unless the descriptor gives network access. Killing the plugin kills everything it started.
 - The descriptor's `rlimit` limits, plus `RLIMIT_CORE` set to zero.
 - `no_new_privs`.
 - Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
-- A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`.
+- A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`. A plugin with network access may connect, and may create IPv4 and IPv6 sockets besides its stream Unix sockets. Every other family stays closed.
 - An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`.
 - An ephemeral working directory, created under `TMPDIR` and deleted when the plugin stops.
 
 At startup, the supervisor launches a probe that applies these controls and checks from the inside that they hold. It checks the limits, the absence of a network interface, the failure of an outbound connection, the seccomp filter, the working directory and the environment. If a control is missing, the plugin is refused with the reason "isolation cannot be applied".
+
+### Network access
+
+A descriptor with a `network` block gives the plugin the network of the server. The other controls stay in place, with these changes.
+
+- The plugin keeps the network namespace of the server.
+- The seccomp filter lets it connect, and create IPv4 and IPv6 sockets. Netlink, raw and datagram Unix sockets stay closed.
+- Landlock lets it connect to the TCP ports of `network.ports` only, when the kernel has Landlock ABI 4 or later (Linux 6.7). On an older kernel, every port is open.
+- It may read what resolving names and checking certificates need: `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/gai.conf` and the certificate directories of the system.
+
+The server does not filter addresses. The plugin does, with the dialer of the SDK, `call.Dialer()`. It refuses loopback, private, link-local and other internal addresses, the cloud metadata service included, and admits only the hosts of `network.allowed_hosts`. A plugin is a binary whose checksum you pinned: the check runs in code you chose to trust.
+
+```yaml
+# /etc/lightness/plugins/web-search.yaml
+id: web-search
+path: /opt/lightness/plugins/web-search
+sha256: 0000000000000000000000000000000000000000000000000000000000000000
+version: 0.25.0
+network:
+  ports: [80, 443, 8080]
+  allowed_hosts: [searxng]
+settings:
+  searxng_url: http://searxng:8080
+  language: fr
+```
+
+Know these limits before you give a plugin network access.
+
+- A plugin that someone took over, through a flaw in the parsing of a page for instance, is no longer held by the dialer of the SDK. It reaches whatever the network of the server reaches on the allowed ports. Keep `network.ports` short, and run the server in a network where the internal services sit behind other ports or other rules.
+- A filter cannot tell the family of the socket `connect` is given. A plugin with network access can therefore connect to a named Unix socket of the host that its account may open. Landlock closes this when the kernel knows the `RESOLVE_UNIX` right. Elsewhere, rely on the account of the plugin and on the container: a lightness container usually exposes no such socket.
+
+### The web-search plugin
+
+`plugins/web-search` gives the agent two tools, both with the `read` effect.
+
+- `web.search` asks a SearXNG instance and returns the title, address and extract of each result.
+- `web.fetch` reads a page and returns its main content as Markdown, through go-readability and html-to-markdown. It also reads text, JSON and XML documents. A long text comes in parts.
+
+Its connections present themselves as Chrome does, down to the TLS handshake, so that sites that turn away other programs answer it. They go through the dialer of the SDK. HTTP/3 stays off, since it would open UDP connections out of reach of the dialer.
+
+It needs a SearXNG instance with the JSON format enabled. In `settings.yml` of SearXNG, add `json` to `search.formats`. Turn the limiter off, since only lightness asks it. Give the plugin its address in `settings.searxng_url`, and its host in `network.allowed_hosts` when it is internal. `settings.language` sets the language of searches when the agent gives none.
+
+The plugin adds the family "Recherche sur Internet" to the policies.
+
+| Field | Default | Combination |
+|---|---|---|
+| Recherche permise | yes | A role cannot turn on what the instance turns off. |
+| Lecture de pages permise | yes | Same. |
+| Domaines | all | A role narrows what the instance allows. Denials add up. Applies to the pages read, the redirects followed and the results shown. |
+| Taille d'une page | 2 MiB | The instance sets a ceiling. Past it, the page is read up to that size. |
+| Caractères rendus par lecture | 20,000 | Ceiling. |
+| Résultats par recherche | 10, at most 20 | Ceiling. |
+| Recherches par tour | 10 | Ceiling. |
+| Lectures par tour | 20 | Ceiling. |
+| Délai d'une requête | 15 s, at most 60 s | Ceiling. |
+| Filtrage des contenus | moderate | The instance sets a floor. |
+
+The counts per turn live in the plugin process. A restart of the plugin starts them again.
+
+`web.fetch` declares the `read` effect, so the user confirms nothing. The address it reads can carry data: a page that tricks the agent could make it put the content of a file in the address of the next page. Where this matters, restrict the domains.
 
 ### Host requirements
 
@@ -142,7 +205,7 @@ The server records each call before it runs it. An external-effect call that is 
 
 ### Known limitations
 
-- A plugin has no network access. A tool with an external effect can therefore transmit nothing in V1, even with an approved destination. The checks on destinations, confirmation and unknown state are in place, but they would need an egress relay to the approved destinations, which is not written yet.
+- The server does not hold the connections of a plugin with network access to the approved destinations of the descriptor. Without network access, a tool with an external effect can transmit nothing. The checks on destinations, confirmation and unknown state are in place, but they would need an egress relay to the approved destinations, which is not written yet.
 - A dedicated account is possible only as root, and that case was not tried.
 - The SDK provides for attachments on a call, but the server sends none for now. A plugin receives only its arguments.
 - Adding, removing or updating a plugin requires a restart.
@@ -289,11 +352,22 @@ The command is offered to the roles whose policy allows its tool in the `server_
 | `transmit` | `plugin.EffectTransmit` | The tool sends data outside the server. |
 | `modify_external` | `plugin.EffectModifyExternal` | The tool changes an external system. |
 
-A tool that declares no effect only computes on what it receives. The server knows nothing about the tool beyond what it declares. An undeclared effect is therefore an effect the tool must not have. `transmit` and `modify_external` trigger human confirmation and the requirement for an approved destination. Remember that in V1 a plugin has no network.
+A tool that declares no effect only computes on what it receives. The server knows nothing about the tool beyond what it declares. An undeclared effect is therefore an effect the tool must not have. `transmit` and `modify_external` trigger human confirmation and the requirement for an approved destination. Without a `network` block in its descriptor, a plugin has no network.
 
 ### Answer a call
 
 The `Handler` receives a `plugin.Call`. It holds the tool name, the arguments already validated against `Input`, and an opaque correlation identifier that links the call to the server logs. `call.Bind(&v)` decodes the arguments.
+
+A call also carries what the plugin needs to apply its own rules.
+
+| Field | Content |
+|---|---|
+| `Settings` | The effective settings of the caller, when the plugin declares a family. `call.BindSettings(&v)` decodes them. |
+| `TurnID` | The turn of the agent the call belongs to, empty outside a turn. A plugin that counts calls per turn keys on it. |
+| `Deployment` | The `settings` object of the descriptor. `call.BindDeployment(&v)` decodes it. |
+| `AllowedHosts` | The `network.allowed_hosts` of the descriptor. |
+
+`call.Dialer()` returns the dialer of a plugin with network access, from the package `sdk/plugin/netguard`. Open every connection with it. `plugins/web-search` gives it to `imroc/req` through `SetDial`.
 
 The result is a `plugin.Result`:
 
@@ -304,6 +378,44 @@ The result is a `plugin.Result`:
 An error returned by the `Handler` is shown to the model as the tool's failure. It must contain nothing the model should not read. The context is cancelled when the user stops the turn or the time budget runs out. A long computation must watch it, as `plugins/render-pdf/main.go` does.
 
 The plugin receives no token, no user identifier, no storage path and not the server's environment. It writes only to its ephemeral working directory, which is also `TMPDIR`.
+
+### Declare a family of settings
+
+A plugin can add a family of settings to the policies. The administrator edits its fields on the page of the instance policy and of each role, with the draft and publication of the other families. A published change applies from the next call on, without a restart. `plugin.ServePlugin` takes the tools and the family.
+
+```go
+plugin.ServePlugin(plugin.Plugin{
+	Settings: &plugin.Settings{
+		Label: "Recherche sur Internet",
+		Fields: []plugin.Field{
+			{Name: "max_results", Label: "Résultats par recherche", Type: plugin.FieldInteger,
+				Default: 10, Min: new(int64(1)), Max: new(int64(20)), Combine: plugin.CombineMin},
+			{Name: "domains", Label: "Domaines", Type: plugin.FieldListRule, Default: plugin.ListRule{}},
+		},
+	},
+	Tools: tools,
+})
+```
+
+| Type | Value | Control |
+|---|---|---|
+| `boolean` | `bool` | A choice between yes, no and the default. |
+| `integer` | an integer, between `Min` and `Max` | A number. `Unit` `bytes` shows it in Kio or Mio, `milliseconds` in seconds. |
+| `string` | one line of text | A text field. |
+| `choice` | the `Value` of one of `Choices`, ordered from the most open to the most strict | A list. |
+| `strings` | a list of lines | One line per value. |
+| `list_rule` | `plugin.ListRule`, allow and deny patterns with `*` | Two lists of patterns. `rule.Allows(v)` checks a value. |
+
+`Combine` says how the value of the instance and the value of a role make the effective value.
+
+- `override`, the default. The role replaces the instance, which stands for the roles that set nothing.
+- `min`. The smaller wins: the value of the instance is a ceiling. For a boolean, false is smaller. For a choice, the first.
+- `max`. The larger wins: the value of the instance is a floor.
+- `union`. For `strings`, the lists add up.
+
+A `list_rule` always combines the same way. The role's allow replaces the instance's, within what the instance allows, and the denials of both add up.
+
+A field neither level sets takes its default. The server checks the family when the plugin starts, and refuses a plugin whose family does not hold, with the reason. It checks each value the administrator saves. A value an earlier version of the family accepted, and the current one refuses, is ignored: the default stands for it. A plugin built with an earlier SDK has no family and keeps working.
 
 ### Output files
 
@@ -321,9 +433,11 @@ return result, nil
 
 The file does not go straight into the workspace. It goes back to the tab that started the turn, which offers it to the user. If the user saves it, the write goes through the WebAssembly module's guard with the `plugin` actor. An existing file is replaced only if the agent has read its current version. Until the user saves it, the file exists only in the tab. The model receives only a mention of the file, with its name, type and size.
 
-### The reference tool
+### The reference tools
 
 `plugins/render-pdf` provides `documents.render_pdf`. It takes Markdown (headings, paragraphs, lists, bold, italic, code, simple tables), an optional title and a page size, and returns a PDF. It is written in pure Go, reads no file, opens no connection and declares no effect. Its budget is 30 seconds, about 1 MiB of input and 32 MiB of output.
+
+`plugins/web-search` shows a plugin with network access and a family of settings. See [The web-search plugin](#the-web-search-plugin).
 
 ### Regenerate the contract
 

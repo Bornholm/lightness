@@ -33,9 +33,11 @@ func TestAdmin_PluginSettings(t *testing.T) {
 	a, plugins := newRemoteApp(t)
 	plugins.settings = renderFamily()
 
-	// A plugin that is gone keeps its values through a save.
+	// A plugin that is gone keeps its values through a save. A value the
+	// family no longer accepts is said, then dropped.
 	a.PublishPolicy("", model.PolicyDocument{Plugins: map[string]model.PluginValues{
-		"gone": {"limit": json.RawMessage(`3`)},
+		"gone":       {"limit": json.RawMessage(`3`)},
+		"render-pdf": {"title": json.RawMessage(`42`)},
 	}})
 
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
@@ -47,6 +49,7 @@ func TestAdmin_PluginSettings(t *testing.T) {
 		`name="plugin.render-pdf.max_bytes"`, `placeholder="2"`, `>Mio<`, `max="64"`,
 		"Défaut : oui", "Défaut : Modéré", `name="plugin.render-pdf.domains.allow"`,
 		"Plafond de tous les rôles.", "Non ici l&#39;interdit à tous les rôles.",
+		"La valeur enregistrée, <code>42</code>, ne convient plus à cette version du plugin.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

@@ -1050,6 +1050,9 @@ templ pluginSetting(d PolicyData, f PluginSetting) {
 			<span class="hint">{ f.Help }</span>
 		}
 		<span class="hint">{ f.Rule }</span>
+		if f.Stale != "" {
+			<span class="hint stale">La valeur enregistrée, <code>{ f.Stale }</code>, ne convient plus à cette version du plugin. Elle est ignorée, et le prochain enregistrement la retire.</span>
+		}
 		if f.Changed {
 			<span class="hint was">v{ strconv.Itoa(d.PublishedVersion) } : { f.Was }</span>
 		}
