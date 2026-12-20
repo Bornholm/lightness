@@ -4,6 +4,7 @@
 
 - Go 1.27.4 or later (the `go` directive of `go.mod`).
 - Node.js and npm, for the workspace application, the extension SDK and the browser tests.
+- TinyGo 0.43.0, which builds `hardness-tools.wasm` as hardness does. The CI installs it with `.github/actions/setup-tinygo`, and `make TINYGO=/path/to/tinygo` names another one.
 - `zip`, to package the extensions (`make extensions`), and `sha256sum`, for the plugins (`make plugins`).
 - Network access on the first build. `make generate` installs `templ` in `tools/templ/bin`, and `make web` runs `npm ci`.
 - `protoc`, only to regenerate the code of the plugin contract (`make proto`). That code is committed in `sdk/plugin/pluginv1`.

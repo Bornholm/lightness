@@ -423,7 +423,7 @@ The `sqlite3` shell runs on databases held as files of the workspace, saved and 
 
 #### The tools of hardness
 
-The shell also has `unzip`, `zip`, `tar`, `gzip`, `gunzip`, `zcat`, `file`, `od`, `xxd` and `base64`. They are one WASI program of hardness, `hardness-tools.wasm`, which `make wasm` builds at the version `go.mod` pins and the binary embeds: 4.7 MB, 1.3 MB compressed. The page fetches it from `/api/shell-tools/<sha256>` the first time a script runs one of them, once for all ten, and the browser keeps it in its cache. They are commands like `grep`: a policy allows or denies them by name in `shell_commands`, `help` lists them, and neither a module of the catalogue nor a server tool can take their names.
+The shell also has `unzip`, `zip`, `tar`, `gzip`, `gunzip`, `zcat`, `file`, `od`, `xxd` and `base64`. They are one WASI program of hardness, `hardness-tools.wasm`, which `make wasm` builds with TinyGo at the version `go.mod` pins and the binary embeds: 1.1 MB, 0.4 MB compressed. The page fetches it from `/api/shell-tools/<sha256>` the first time a script runs one of them, once for all ten, and the browser keeps it in its cache. They are commands like `grep`: a policy allows or denies them by name in `shell_commands`, `help` lists them, and neither a module of the catalogue nor a server tool can take their names.
 
 #### The base of a module
 
