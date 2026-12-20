@@ -11,6 +11,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -105,6 +106,10 @@ type Status struct {
 	// in insecure development mode.
 	Insecure bool
 	Tools    []Tool
+	// Settings is the family of settings the plugin adds to the policies,
+	// nil when it declares none. It stays known while the plugin is
+	// unavailable, from its last description.
+	Settings *sdk.Settings
 }
 
 // File is a file attached to a call or produced by it.
@@ -121,6 +126,12 @@ type Call struct {
 	Arguments     json.RawMessage
 	Attachments   []File
 	CorrelationID string
+	// Settings are the effective settings of the caller, a JSON object, for
+	// a plugin that declares a family. Empty otherwise.
+	Settings json.RawMessage
+	// TurnID identifies the turn of the agent the call belongs to. Empty
+	// outside a turn.
+	TurnID string
 }
 
 // Result is the answer of a call: Text or JSON for the model, and the files
@@ -216,6 +227,7 @@ type proc struct {
 	insecure bool
 	tools    map[string]*toolEntry
 	order    []string
+	settings *sdk.Settings
 	client   *goplugin.Client
 	rpc      pluginv1.PluginClient
 	workDir  string
@@ -301,6 +313,7 @@ func (s *Supervisor) Plugins() []Status {
 			Reason:     p.reason,
 			IncidentID: p.incident,
 			Insecure:   p.insecure,
+			Settings:   p.settings,
 		}
 		for _, name := range p.order {
 			st.Tools = append(st.Tools, p.tools[name].Tool)
@@ -564,6 +577,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	settings, err := checkSettings(res.GetSettings())
+	if err != nil {
+		fail(err, true)
+		return
+	}
+
 	if conflict := s.claimTools(p, order); conflict != "" {
 		fail(errors.Errorf("tool %s is already declared by the plugin %s", conflict, s.ownerOf(conflict)), true)
 		return
@@ -571,11 +590,33 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 
 	p.mu.Lock()
 	p.state, p.reason, p.insecure = StateReady, "", insecure
-	p.tools, p.order = tools, order
+	p.tools, p.order, p.settings = tools, order, settings
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
 
 	log.Info("plugin ready", "tools", strings.Join(order, ","), "insecure", insecure)
+}
+
+// checkSettings decodes and checks the family of settings a plugin
+// declares. Empty means the plugin has none, as a plugin of an earlier SDK.
+func checkSettings(raw []byte) (*sdk.Settings, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+
+	var settings sdk.Settings
+	if err := decoder.Decode(&settings); err != nil {
+		return nil, errors.Wrap(err, "invalid settings")
+	}
+
+	if err := sdk.CheckSettings(settings); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return &settings, nil
 }
 
 func readReport(r *os.File) string {
@@ -802,7 +843,10 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		return nil, fail(ErrInvalidArguments, err.Error())
 	}
 
-	req := &pluginv1.InvokeRequest{Tool: call.Tool, Arguments: args, CorrelationId: call.CorrelationID}
+	req := &pluginv1.InvokeRequest{
+		Tool: call.Tool, Arguments: args, CorrelationId: call.CorrelationID,
+		Settings: call.Settings, TurnId: call.TurnID,
+	}
 	for _, f := range call.Attachments {
 		req.Attachments = append(req.Attachments, &pluginv1.File{Name: f.Name, MediaType: f.MediaType, Content: f.Content})
 	}

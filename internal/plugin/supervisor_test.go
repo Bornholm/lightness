@@ -700,3 +700,63 @@ func TestSecondTool(t *testing.T) {
 		t.Errorf("result = %s", res.JSON)
 	}
 }
+
+// A plugin declares a family of settings: the supervisor knows it, and a call
+// carries the settings and the turn to the plugin.
+func TestSettings(t *testing.T) {
+	e := start(t, Options{}, pluginSpec{id: "settings", binary: "settings"}, pluginSpec{id: "render-pdf", binary: "render-pdf"})
+
+	st := pluginStatus(t, e.sup, "settings")
+	if st.State != StateReady {
+		t.Fatalf("settings = %s (%s)", st.State, st.Reason)
+	}
+
+	if st.Settings == nil || st.Settings.Label != "Réglages d'essai" || len(st.Settings.Fields) != 6 {
+		t.Fatalf("settings = %+v", st.Settings)
+	}
+
+	// A plugin that declares none has none.
+	if other := pluginStatus(t, e.sup, "render-pdf"); other.Settings != nil {
+		t.Errorf("render-pdf has settings: %+v", other.Settings)
+	}
+
+	res, err := e.sup.Invoke(context.Background(), Call{
+		Tool: "test.settings", Arguments: json.RawMessage(`{}`), CorrelationID: "s-1",
+		Settings: json.RawMessage(`{"max_bytes":42}`), TurnID: "tour-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got struct {
+		Settings map[string]any `json:"settings"`
+		Turn     string         `json:"turn"`
+	}
+	if err := json.Unmarshal(res.JSON, &got); err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Turn != "tour-1" || got.Settings["max_bytes"] != float64(42) {
+		t.Errorf("the plugin received %s", res.JSON)
+	}
+}
+
+// A family that does not hold makes the server refuse the plugin.
+func TestInvalidSettingsAreRefused(t *testing.T) {
+	cases := map[string]string{
+		"not json":      `{`,
+		"unknown field": `{"label":"x","fields":[{"name":"a","label":"A","type":"boolean","default":true}],"extra":1}`,
+		"no field":      `{"label":"x","fields":[]}`,
+		"bad default":   `{"label":"x","fields":[{"name":"a","label":"A","type":"integer","default":"un"}]}`,
+	}
+
+	for name, raw := range cases {
+		if _, err := checkSettings([]byte(raw)); err == nil {
+			t.Errorf("%s: the family was accepted", name)
+		}
+	}
+
+	if settings, err := checkSettings(nil); err != nil || settings != nil {
+		t.Errorf("no family: %v %v", settings, err)
+	}
+}

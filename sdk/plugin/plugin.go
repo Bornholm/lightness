@@ -202,6 +202,36 @@ type Call struct {
 	Attachments []File
 	// CorrelationID ties the call to the logs of the server. It is opaque.
 	CorrelationID string
+	// Settings are the effective settings of the caller, a JSON object with
+	// one value per field of the family the plugin declares, defaults
+	// included. Empty when the plugin declares none.
+	Settings json.RawMessage
+	// TurnID identifies the turn of the agent the call belongs to, for a
+	// plugin that counts calls per turn. It is opaque, and empty outside a
+	// turn.
+	TurnID string
+	// Deployment holds the settings of the descriptor of the plugin, a JSON
+	// object the operator writes, such as the address of a service. Empty
+	// when the descriptor has none.
+	Deployment json.RawMessage
+}
+
+// BindSettings decodes the effective settings of the caller into v.
+func (c Call) BindSettings(v any) error {
+	if len(c.Settings) == 0 {
+		return nil
+	}
+
+	return errors.Wrap(json.Unmarshal(c.Settings, v), "decode settings")
+}
+
+// BindDeployment decodes the settings of the descriptor into v.
+func (c Call) BindDeployment(v any) error {
+	if len(c.Deployment) == 0 {
+		return nil
+	}
+
+	return errors.Wrap(json.Unmarshal(c.Deployment, v), "decode deployment settings")
 }
 
 // Bind decodes the arguments into v.
@@ -297,24 +327,45 @@ func normalize(tools []Tool) ([]Tool, error) {
 	return out, nil
 }
 
+// Plugin declares a whole plugin: its tools and, optionally, the family of
+// settings it adds to the policies.
+type Plugin struct {
+	Tools []Tool
+	// Settings, when set, adds a family to the policies: the administrator
+	// sets its fields for the instance and each role, and each call
+	// receives the effective values of its caller.
+	Settings *Settings
+}
+
 // Serve serves the tools to the lightness server and returns when the server
 // stops the plugin. A binary launched by hand prints a short notice and exits.
 // An invalid declaration is reported on the standard error and ends the
 // process, since the server could not use the plugin anyway.
 func Serve(tools ...Tool) {
-	tools, err := normalize(tools)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "lightness plugin: %v\n", err)
-		os.Exit(1)
+	ServePlugin(Plugin{Tools: tools})
+}
+
+// ServePlugin serves a plugin with its family of settings, as Serve does for
+// tools alone.
+func ServePlugin(p Plugin) {
+	if p.Settings != nil {
+		if err := CheckSettings(*p.Settings); err != nil {
+			fmt.Fprintf(os.Stderr, "lightness plugin: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
-	ServeConfig(Handshake, tools)
+	serve(Handshake, p.Tools, p.Settings)
 }
 
 // ServeConfig serves the tools with an explicit handshake. It exists for
 // tests that need a plugin speaking another contract version; a plugin calls
 // Serve.
 func ServeConfig(handshake goplugin.HandshakeConfig, tools []Tool) {
+	serve(handshake, tools, nil)
+}
+
+func serve(handshake goplugin.HandshakeConfig, tools []Tool, settings *Settings) {
 	tools, err := normalize(tools)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lightness plugin: %v\n", err)
@@ -329,7 +380,7 @@ func ServeConfig(handshake goplugin.HandshakeConfig, tools []Tool) {
 
 	goplugin.Serve(&goplugin.ServeConfig{
 		HandshakeConfig: handshake,
-		Plugins:         PluginSet(tools),
+		Plugins:         goplugin.PluginSet{PluginName: &GRPCPlugin{Tools: tools, Settings: settings}},
 		GRPCServer: func(opts []grpc.ServerOption) *grpc.Server {
 			opts = append(opts,
 				grpc.MaxRecvMsgSize(int(limit)),

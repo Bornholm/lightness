@@ -30,6 +30,11 @@ message DescribeResponse {
   // The contract version the plugin was built against.
   uint32 contract_version = 1;
   repeated Tool tools = 2;
+  // The family of settings the plugin adds to the policies, as the JSON
+  // encoding of the Settings type of the SDK: what an administrator sets,
+  // per role, for this plugin. Empty when the plugin has none, as for a
+  // plugin of an earlier version.
+  bytes settings = 3;
 }
 
 // Effect is what a tool may do outside of computing its answer.
@@ -94,6 +99,18 @@ message InvokeRequest {
   repeated File attachments = 3;
   // Opaque identifier the host uses to correlate the call with its logs.
   string correlation_id = 4;
+  // The effective settings of the caller, as a JSON object: the values of
+  // the instance and of the role of the caller, combined field by field,
+  // with the defaults of the plugin for the fields neither sets. Empty when
+  // the plugin declares no settings.
+  bytes settings = 5;
+  // Opaque identifier of the turn of the agent the call belongs to, for a
+  // plugin that counts its calls per turn. Empty outside a turn.
+  string turn_id = 6;
+  // The settings of the descriptor of the plugin, as a JSON object, for the
+  // operator: the address of a service, for instance. The administrator
+  // does not see them. Empty when the descriptor has none.
+  bytes deployment = 7;
 }
 
 message InvokeResponse {

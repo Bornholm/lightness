@@ -129,8 +129,13 @@ type DescribeResponse struct {
 	// The contract version the plugin was built against.
 	ContractVersion uint32  `protobuf:"varint,1,opt,name=contract_version,json=contractVersion,proto3" json:"contract_version,omitempty"`
 	Tools           []*Tool `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The family of settings the plugin adds to the policies, as the JSON
+	// encoding of the Settings type of the SDK: what an administrator sets,
+	// per role, for this plugin. Empty when the plugin has none, as for a
+	// plugin of an earlier version.
+	Settings      []byte `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DescribeResponse) Reset() {
@@ -173,6 +178,13 @@ func (x *DescribeResponse) GetContractVersion() uint32 {
 func (x *DescribeResponse) GetTools() []*Tool {
 	if x != nil {
 		return x.Tools
+	}
+	return nil
+}
+
+func (x *DescribeResponse) GetSettings() []byte {
+	if x != nil {
+		return x.Settings
 	}
 	return nil
 }
@@ -447,6 +459,18 @@ type InvokeRequest struct {
 	Attachments []*File `protobuf:"bytes,3,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	// Opaque identifier the host uses to correlate the call with its logs.
 	CorrelationId string `protobuf:"bytes,4,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	// The effective settings of the caller, as a JSON object: the values of
+	// the instance and of the role of the caller, combined field by field,
+	// with the defaults of the plugin for the fields neither sets. Empty when
+	// the plugin declares no settings.
+	Settings []byte `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
+	// Opaque identifier of the turn of the agent the call belongs to, for a
+	// plugin that counts its calls per turn. Empty outside a turn.
+	TurnId string `protobuf:"bytes,6,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	// The settings of the descriptor of the plugin, as a JSON object, for the
+	// operator: the address of a service, for instance. The administrator
+	// does not see them. Empty when the descriptor has none.
+	Deployment    []byte `protobuf:"bytes,7,opt,name=deployment,proto3" json:"deployment,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -507,6 +531,27 @@ func (x *InvokeRequest) GetCorrelationId() string {
 		return x.CorrelationId
 	}
 	return ""
+}
+
+func (x *InvokeRequest) GetSettings() []byte {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *InvokeRequest) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *InvokeRequest) GetDeployment() []byte {
+	if x != nil {
+		return x.Deployment
+	}
+	return nil
 }
 
 type InvokeResponse struct {
@@ -617,10 +662,11 @@ var File_lightness_plugin_v1_plugin_proto protoreflect.FileDescriptor
 const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\n" +
 	" lightness/plugin/v1/plugin.proto\x12\x13lightness.plugin.v1\"\x11\n" +
-	"\x0fDescribeRequest\"n\n" +
+	"\x0fDescribeRequest\"\x8a\x01\n" +
 	"\x10DescribeResponse\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\rR\x0fcontractVersion\x12/\n" +
-	"\x05tools\x18\x02 \x03(\v2\x19.lightness.plugin.v1.ToolR\x05tools\"\xe4\x02\n" +
+	"\x05tools\x18\x02 \x03(\v2\x19.lightness.plugin.v1.ToolR\x05tools\x12\x1a\n" +
+	"\bsettings\x18\x03 \x01(\fR\bsettings\"\xe4\x02\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12!\n" +
@@ -642,12 +688,17 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\fR\acontent\"\xa5\x01\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\"\xfa\x01\n" +
 	"\rInvokeRequest\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x1c\n" +
 	"\targuments\x18\x02 \x01(\fR\targuments\x12;\n" +
 	"\vattachments\x18\x03 \x03(\v2\x19.lightness.plugin.v1.FileR\vattachments\x12%\n" +
-	"\x0ecorrelation_id\x18\x04 \x01(\tR\rcorrelationId\"\x8e\x01\n" +
+	"\x0ecorrelation_id\x18\x04 \x01(\tR\rcorrelationId\x12\x1a\n" +
+	"\bsettings\x18\x05 \x01(\fR\bsettings\x12\x17\n" +
+	"\aturn_id\x18\x06 \x01(\tR\x06turnId\x12\x1e\n" +
+	"\n" +
+	"deployment\x18\a \x01(\fR\n" +
+	"deployment\"\x8e\x01\n" +
 	"\x0eInvokeResponse\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x14\n" +
 	"\x04json\x18\x02 \x01(\fH\x00R\x04json\x12/\n" +

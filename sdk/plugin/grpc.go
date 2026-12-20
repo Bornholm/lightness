@@ -17,11 +17,14 @@ type GRPCPlugin struct {
 	goplugin.NetRPCUnsupportedPlugin
 
 	Tools []Tool
+	// Settings is the family of settings of the plugin, nil when it has
+	// none.
+	Settings *Settings
 }
 
 // GRPCServer registers the tools on the gRPC server of the plugin.
 func (p *GRPCPlugin) GRPCServer(_ *goplugin.GRPCBroker, s *grpc.Server) error {
-	srv := &server{tools: make(map[string]Tool, len(p.Tools))}
+	srv := &server{tools: make(map[string]Tool, len(p.Tools)), settings: p.Settings}
 	for _, tool := range p.Tools {
 		srv.tools[tool.Name] = tool
 		srv.order = append(srv.order, tool.Name)
@@ -58,12 +61,22 @@ func EffectFromProto(e pluginv1.Effect) (Effect, bool) {
 type server struct {
 	pluginv1.UnimplementedPluginServer
 
-	tools map[string]Tool
-	order []string
+	tools    map[string]Tool
+	order    []string
+	settings *Settings
 }
 
 func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
 	res := &pluginv1.DescribeResponse{ContractVersion: ContractVersion}
+
+	if s.settings != nil {
+		settings, err := json.Marshal(s.settings)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "encode settings: %v", err)
+		}
+
+		res.Settings = settings
+	}
 
 	for _, name := range s.order {
 		tool := s.tools[name]
@@ -123,6 +136,9 @@ func (s *server) Invoke(ctx context.Context, req *pluginv1.InvokeRequest) (*plug
 		Tool:          req.GetTool(),
 		Arguments:     json.RawMessage(req.GetArguments()),
 		CorrelationID: req.GetCorrelationId(),
+		Settings:      json.RawMessage(req.GetSettings()),
+		TurnID:        req.GetTurnId(),
+		Deployment:    json.RawMessage(req.GetDeployment()),
 	}
 	for _, f := range req.GetAttachments() {
 		call.Attachments = append(call.Attachments, File{Name: f.GetName(), MediaType: f.GetMediaType(), Content: f.GetContent()})
