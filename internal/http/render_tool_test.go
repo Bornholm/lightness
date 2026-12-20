@@ -72,6 +72,11 @@ func TestRenderPDFTool(t *testing.T) {
 		t.Errorf("an empty page was accepted: %+v", out)
 	}
 
+	// A page of "-" is a call meant for the shell: the agent has no standard input.
+	if out := shell(t, a.client, a.ws, "render", "-\n", "pdf", "--html", "-"); out.ExitCode == 0 || !strings.Contains(out.Stderr, "standard input only in the shell") {
+		t.Errorf("a page of - was accepted: %+v", out)
+	}
+
 	if fake.count() != count {
 		t.Errorf("a refused page reached the renderer")
 	}

@@ -53,7 +53,7 @@ func (t RenderTools) Tools() []RemoteTool {
 			"The page must hold its stylesheets, fonts and pictures, as data: addresses for instance: it reaches no network. " +
 			"In the shell: amatl render html doc.md | render pdf --html - > doc.pdf",
 		Input: object(map[string]any{
-			"html":      str("The HTML page. In the shell, - reads it from the standard input."),
+			"html":      str("The HTML page itself, not a path: this tool does not read the files of the workspace. In the shell, --html - reads the page from the standard input."),
 			"paper":     map[string]any{"type": "string", "enum": []string{"A3", "A4", "A5", "Letter", "Legal"}, "description": "The paper. Left out, the page decides with its CSS @page size, A4 when it says nothing."},
 			"landscape": map[string]any{"type": "boolean", "description": "Print in landscape."},
 			"wait_for":  str("A CSS selector: the browser prints once an element matches it, for a page that lays itself out with a script."),
@@ -78,6 +78,12 @@ func (t RenderTools) Invoke(ctx context.Context, call InstanceCall) (*RemoteResu
 
 	if err := json.Unmarshal(call.Arguments, &args); err != nil {
 		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteInvalid, Detail: "the arguments are not a JSON object of the schema"})
+	}
+
+	// The agent that calls the tool, unlike the shell, has no standard input:
+	// a page of "-" is a call meant for the shell.
+	if strings.TrimSpace(args.HTML) == "-" {
+		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteInvalid, Detail: "html is the page itself, and - stands for the standard input only in the shell: print a file of the workspace from the shell, render pdf --html - < page.html > page.pdf"})
 	}
 
 	name := strings.TrimSpace(args.Name)
