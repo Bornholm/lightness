@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -309,6 +310,7 @@ func TestCommit_ManifestCopyDoesNotDecide(t *testing.T) {
 	if _, err := f.service.Commit(ctx, f.alice, workspace.ID, batch); err != nil {
 		t.Fatalf("%+v", err)
 	}
+	f.service.WaitFolders()
 
 	if current, _ := f.service.Get(ctx, f.alice, workspace.ID); current.Revision != 2 {
 		t.Errorf("expected revision 2, got %d", current.Revision)
@@ -328,6 +330,7 @@ func TestCommit_ManifestCopyDoesNotDecide(t *testing.T) {
 	if _, err := f.service.Commit(ctx, f.alice, workspace.ID, stale); commitCode(err) != service.CommitRevisionConflict {
 		t.Fatalf("expected revision_conflict, got %v", err)
 	}
+	f.service.WaitFolders()
 
 	if keys, _ := f.faulty.List(ctx, workspace.StoragePrefix()+model.DataFolder+"/revisions/"); len(keys) != 1 {
 		t.Errorf("a refused batch left a manifest copy: %v", keys)
@@ -698,5 +701,32 @@ func TestStorage_WithdrawnOrDisabled(t *testing.T) {
 	var forbidden *service.ForbiddenError
 	if _, err := f.service.Get(ctx, denied, workspace.ID); !errors.As(err, &forbidden) {
 		t.Errorf("expected a forbidden error, got %v", err)
+	}
+}
+
+// The copy of a revision is written in the background: a workspace deleted
+// meanwhile keeps none, whichever of the copy and the cleanup comes first.
+func TestCommit_ManifestCopyOfADeletedWorkspace(t *testing.T) {
+	f := newWorkspaces(t)
+	ctx := context.Background()
+
+	for i := 0; i < 20; i++ {
+		workspace := f.create(f.alice, fmt.Sprintf("Ventes %d", i))
+		lease := f.lease(f.alice, workspace.ID, "tab", false)
+		a := f.upload(f.alice, workspace.ID, "a.txt", "aaa", model.OriginHuman)
+
+		batch := model.Batch{OperationID: "op1", BaseRevision: 1, LeaseEpoch: lease.Epoch, Upserts: []model.Upsert{a}}
+		if _, err := f.service.Commit(ctx, f.alice, workspace.ID, batch); err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		if err := f.service.Delete(ctx, f.alice, workspace.ID, workspace.Name); err != nil {
+			t.Fatalf("%+v", err)
+		}
+		f.service.WaitFolders()
+
+		if keys, _ := f.faulty.List(ctx, workspace.StoragePrefix()); len(keys) != 0 {
+			t.Fatalf("a deleted workspace kept objects: %v", keys)
+		}
 	}
 }

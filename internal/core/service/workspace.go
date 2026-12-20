@@ -556,8 +556,10 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	// is published: before, a batch that loses the race would leave the
 	// copy of a revision that never existed. The database is the
 	// authority, so a copy that cannot be written does not undo the
-	// publication; lightness verify and a restore write it again.
-	w.writeManifestCopy(context.WithoutCancel(ctx), connector, workspace, revision)
+	// publication; lightness verify and a restore write it again. It is
+	// written after the answer: on a remote location it takes two round
+	// trips, which every call of the agent that writes would wait for.
+	w.scheduleManifestCopy(connector, workspace, revision)
 
 	if workspace.LeaseHolder != "" {
 		_ = w.Store.TouchLease(ctx, workspace.ID, workspace.LeaseHolder, w.now())
@@ -570,7 +572,86 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	return &Committed{Revision: revision}, nil
 }
 
-func (w *Workspaces) writeManifestCopy(ctx context.Context, connector port.Connector, workspace *model.Workspace, revision *model.Revision) {
+// scheduleManifestCopy writes the manifest copy of a revision in the
+// background. WaitFolders and StopFolders wait for it too, and it shares the
+// bound of the writes to the folders. Each revision has its copy: they are
+// not merged.
+//
+// It holds no lock while it writes, so the deletion of a workspace never
+// waits for it. A copy that lands once the workspace is deleted would outlive
+// its objects: the status is read again after the write, and such a copy is
+// removed. The status is set before the cleanup starts, so either the cleanup
+// removes the copy or the copy sees the status.
+func (w *Workspaces) scheduleManifestCopy(connector port.Connector, workspace *model.Workspace, revision *model.Revision) {
+	r := &w.folders
+
+	r.mu.Lock()
+	if r.running == nil {
+		r.running, r.again = map[string]bool{}, map[string]bool{}
+		r.slots = make(chan struct{}, maxConcurrentPushes)
+	}
+	// The decision is taken under the lock StopFolders sets closed with: a
+	// copy it waits for counts before it waits.
+	closed := r.closed
+	if !closed {
+		r.wg.Add(1)
+	}
+	r.mu.Unlock()
+
+	write := func() {
+		if w.workspaceGone(workspace.ID) {
+			return
+		}
+
+		key := workspace.RevisionKey(revision.Number)
+		w.writeManifestCopy(connector, workspace, revision)
+
+		if w.workspaceGone(workspace.ID) {
+			ctx, cancel := context.WithTimeout(context.Background(), manifestCopyTimeout)
+			defer cancel()
+
+			_ = connector.Delete(ctx, key)
+		}
+	}
+
+	// The server is stopping: the copy is written before the answer, which
+	// the server waits for, as nothing would start it later.
+	if closed {
+		write()
+		return
+	}
+
+	go func() {
+		defer r.wg.Done()
+
+		r.slots <- struct{}{}
+		defer func() { <-r.slots }()
+
+		write()
+	}()
+}
+
+// workspaceGone tells whether a workspace is deleted. One that could not be
+// read is not: its copy is written, and kept.
+func (w *Workspaces) workspaceGone(workspaceID string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), manifestCopyTimeout)
+	defer cancel()
+
+	current, err := w.Store.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read a workspace to write the manifest copy of a revision",
+			slog.String("workspace", workspaceID), slog.String("error", err.Error()))
+
+		return false
+	}
+
+	return current.Status == model.WorkspaceDeleted || current.Status == model.WorkspaceCleanupFailed
+}
+
+// manifestCopyTimeout bounds each step of the write of one manifest copy.
+const manifestCopyTimeout = 2 * time.Minute
+
+func (w *Workspaces) writeManifestCopy(connector port.Connector, workspace *model.Workspace, revision *model.Revision) {
 	encoded, err := json.Marshal(revision.Manifest)
 	if err != nil {
 		return
@@ -578,15 +659,22 @@ func (w *Workspaces) writeManifestCopy(ctx context.Context, connector port.Conne
 
 	key := workspace.RevisionKey(revision.Number)
 
+	ctx, cancel := context.WithTimeout(context.Background(), manifestCopyTimeout)
+	defer cancel()
+
 	err = connector.WriteProvisional(ctx, key+".tmp", bytes.NewReader(encoded))
 	if err == nil {
 		err = connector.Commit(ctx, key+".tmp", key)
 	}
 
 	if err != nil {
-		_ = connector.Delete(ctx, key+".tmp")
+		// A fresh context: the one of the write may be what ran out.
+		cleanup, cancelCleanup := context.WithTimeout(context.Background(), manifestCopyTimeout)
+		defer cancelCleanup()
 
-		slog.WarnContext(ctx, "could not write the manifest copy of a revision",
+		_ = connector.Delete(cleanup, key+".tmp")
+
+		slog.Warn("could not write the manifest copy of a revision",
 			slog.String("workspace", revision.WorkspaceID), slog.Int("revision", revision.Number), slog.String("error", err.Error()))
 	}
 }
