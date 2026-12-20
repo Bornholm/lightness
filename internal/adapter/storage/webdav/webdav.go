@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -482,15 +483,40 @@ func (c *Connector) mkcol(ctx context.Context, segments []string) error {
 	}
 }
 
+// mkcolOne creates one collection. A server answers 423 while another
+// request creates the same collection, as the copy of a manifest written in
+// the background does next to the upload of a file: it is asked again, a
+// little later.
 func (c *Connector) mkcolOne(ctx context.Context, segments []string) (int, error) {
-	res, err := c.do(ctx, "MKCOL", c.target(segments, true), nil, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer discard(res)
+	delay := mkcolLockedDelay
 
-	return res.StatusCode, nil
+	for attempt := 0; ; attempt++ {
+		res, err := c.do(ctx, "MKCOL", c.target(segments, true), nil, nil)
+		if err != nil {
+			return 0, err
+		}
+		discard(res)
+
+		if res.StatusCode != http.StatusLocked || attempt == mkcolLockedAttempts {
+			return res.StatusCode, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return 0, errors.WithStack(ctx.Err())
+		case <-time.After(delay):
+		}
+
+		delay *= 2
+	}
 }
+
+// mkcolLockedAttempts and mkcolLockedDelay bound how a locked collection is
+// asked again: five more times, from 50 ms on, doubling, 1.5 s in all.
+const (
+	mkcolLockedAttempts = 5
+	mkcolLockedDelay    = 50 * time.Millisecond
+)
 
 type resource struct {
 	// key is relative to the root of the connector, without a trailing slash.

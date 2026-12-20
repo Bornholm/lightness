@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bornholm/lightness/internal/adapter/storage/storagetest"
@@ -282,5 +283,34 @@ func TestCommitOntoACollection(t *testing.T) {
 
 	if info, err := os.Stat(filepath.Join(dir, "notes", "doc")); err != nil || !info.IsDir() {
 		t.Errorf("the collection is gone: %v", err)
+	}
+}
+
+// A collection another request is creating answers 423: it is asked again.
+func TestMkcolWhileLocked(t *testing.T) {
+	var locked atomic.Int32
+	serverURL, _ := newServer(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "MKCOL" && locked.Add(1) <= 2 {
+				w.WriteHeader(http.StatusLocked)
+
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := connector.WriteProvisional(context.Background(), "dossier/a.md", strings.NewReader("a")); err != nil {
+		t.Fatalf("the write failed on a collection locked a moment: %+v", err)
+	}
+
+	if locked.Load() < 3 {
+		t.Errorf("the locked collection was not asked again: %d MKCOL", locked.Load())
 	}
 }
