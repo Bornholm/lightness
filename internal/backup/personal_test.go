@@ -78,6 +78,7 @@ func TestPersonalLocation(t *testing.T) {
 	}
 
 	workspaces := &service.Workspaces{Store: src, Connectors: same}
+	t.Cleanup(workspaces.WaitFolders)
 
 	created, err := workspaces.Create(ctx, alice, service.CreateRequest{Name: "Perso", StorageID: location.ID})
 	if err != nil {

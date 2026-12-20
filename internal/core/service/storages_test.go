@@ -74,9 +74,12 @@ func newPersonal(t *testing.T) *personalFixture {
 		t.Fatalf("%+v", err)
 	}
 
+	workspaces := &service.Workspaces{Store: store, Connectors: factory}
+	t.Cleanup(workspaces.WaitFolders)
+
 	return &personalFixture{
 		t: t, store: store, factory: factory, dav: dav, shared: shared,
-		workspaces: &service.Workspaces{Store: store, Connectors: factory},
+		workspaces: workspaces,
 		storages: &service.PersonalStorages{
 			Store: store, Connectors: factory, Sealer: factory.Sealer, Kinds: personalKinds(factory),
 		},

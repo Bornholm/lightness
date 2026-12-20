@@ -90,6 +90,7 @@ func newSource(t *testing.T) *source {
 	}}}
 
 	s.workspaces = &service.Workspaces{Store: s.store, Connectors: s.factory}
+	t.Cleanup(s.workspaces.WaitFolders)
 
 	principal := func(name string) *service.Principal {
 		user, err := s.store.UpsertUser(ctx, model.Identity{Issuer: "test", Subject: name, Email: name + "@exemple.fr"}, time.Now())

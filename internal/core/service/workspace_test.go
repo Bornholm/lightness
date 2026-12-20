@@ -76,6 +76,10 @@ func newWorkspaces(t *testing.T) *wsFixture {
 	f.alice = f.principal("alice")
 	f.bob = f.principal("bob")
 
+	// The copies of manifests written in the background end before the
+	// store and the directories of the test go.
+	t.Cleanup(f.service.WaitFolders)
+
 	return f
 }
 

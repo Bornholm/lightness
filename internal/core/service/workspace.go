@@ -558,8 +558,14 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 	// authority, so a copy that cannot be written does not undo the
 	// publication; lightness verify and a restore write it again. It is
 	// written after the answer: on a remote location it takes two round
-	// trips, which every call of the agent that writes would wait for.
-	w.scheduleManifestCopy(connector, workspace, revision)
+	// trips, which every call of the agent that writes would wait for. The
+	// first one, of a workspace being created, comes before the answer: the
+	// workspace then has its objects as soon as it exists.
+	if activate {
+		w.copyManifest(connector, workspace, revision)
+	} else {
+		w.scheduleManifestCopy(connector, workspace, revision)
+	}
 
 	if workspace.LeaseHolder != "" {
 		_ = w.Store.TouchLease(ctx, workspace.ID, workspace.LeaseHolder, w.now())
@@ -576,48 +582,26 @@ func (w *Workspaces) commit(ctx context.Context, workspace *model.Workspace, bat
 // background. WaitFolders and StopFolders wait for it too, and it shares the
 // bound of the writes to the folders. Each revision has its copy: they are
 // not merged.
-//
-// It holds no lock while it writes, so the deletion of a workspace never
-// waits for it. A copy that lands once the workspace is deleted would outlive
-// its objects: the status is read again after the write, and such a copy is
-// removed. The status is set before the cleanup starts, so either the cleanup
-// removes the copy or the copy sees the status.
 func (w *Workspaces) scheduleManifestCopy(connector port.Connector, workspace *model.Workspace, revision *model.Revision) {
 	r := &w.folders
 
+	// The decision is taken under the lock StopFolders sets closed with: a
+	// copy it waits for counts before it waits.
 	r.mu.Lock()
 	if r.running == nil {
 		r.running, r.again = map[string]bool{}, map[string]bool{}
 		r.slots = make(chan struct{}, maxConcurrentPushes)
 	}
-	// The decision is taken under the lock StopFolders sets closed with: a
-	// copy it waits for counts before it waits.
 	closed := r.closed
 	if !closed {
 		r.wg.Add(1)
 	}
 	r.mu.Unlock()
 
-	write := func() {
-		if w.workspaceGone(workspace.ID) {
-			return
-		}
-
-		key := workspace.RevisionKey(revision.Number)
-		w.writeManifestCopy(connector, workspace, revision)
-
-		if w.workspaceGone(workspace.ID) {
-			ctx, cancel := context.WithTimeout(context.Background(), manifestCopyTimeout)
-			defer cancel()
-
-			_ = connector.Delete(ctx, key)
-		}
-	}
-
 	// The server is stopping: the copy is written before the answer, which
 	// the server waits for, as nothing would start it later.
 	if closed {
-		write()
+		w.copyManifest(connector, workspace, revision)
 		return
 	}
 
@@ -627,8 +611,25 @@ func (w *Workspaces) scheduleManifestCopy(connector port.Connector, workspace *m
 		r.slots <- struct{}{}
 		defer func() { <-r.slots }()
 
-		write()
+		w.copyManifest(connector, workspace, revision)
 	}()
+}
+
+// copyManifest writes the manifest copy of a revision unless the workspace
+// is deleted, under the lock the cleanup of a deleted workspace takes: the
+// cleanup waits for a copy under way, which would otherwise land in the
+// folder it empties, and a copy that comes after it sees the workspace
+// deleted and writes nothing.
+func (w *Workspaces) copyManifest(connector port.Connector, workspace *model.Workspace, revision *model.Revision) {
+	lock := w.folders.lock(workspace.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	if w.workspaceGone(workspace.ID) {
+		return
+	}
+
+	w.writeManifestCopy(connector, workspace, revision)
 }
 
 // workspaceGone tells whether a workspace is deleted. One that could not be
