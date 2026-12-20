@@ -153,3 +153,39 @@ describe("commands of the conversation", () => {
     expect(suggest(all, "bonjour")).toEqual([]);
   });
 });
+
+describe("callHint", async () => {
+  const { callHint } = await import("../src/components/Chat");
+  const call = (name: string, args: unknown) => ({ id: "c", name, arguments: typeof args === "string" ? args : JSON.stringify(args), side: "local" as const });
+
+  it("names what a call does on one line", () => {
+    expect(callHint(call("shell_exec", { script: "\n  ls -la\necho fin" }))).toBe("ls -la");
+    expect(callHint(call("write_file", { content: "texte", path: "notes.md" }))).toBe("notes.md");
+    expect(callHint(call("load_skill", { id: "admin:amatl@1" }))).toBe("admin:amatl@1");
+  });
+
+  it("says nothing when no argument fits", () => {
+    expect(callHint(call("list_dir", {}))).toBe("");
+    expect(callHint(call("shell_exec", "{not json"))).toBe("");
+    expect(callHint(call("render_pdf", { html: "<p>", page: 2 }))).toBe("");
+  });
+});
+
+describe("itemsOf", async () => {
+  const { itemsOf } = await import("../src/components/Chat");
+  let seq = 0;
+  const call = (id: string) => ({ id, name: "shell_exec", arguments: "{}", side: "local" as const });
+  const msg = (role: string, content: string, calls: string[] = []): any => ({ id: `m${++seq}`, seq, turn_id: "t", role, content, tool_calls: calls.map(call) });
+  const kinds = (items: ReturnType<typeof itemsOf>) => items.map((i) => (i.kind === "calls" ? `calls:${i.entries.map((e) => e.call.id).join(",")}` : i.kind));
+
+  it("puts the calls made in a row, with no words between them, in one group", () => {
+    const messages = [msg("user", "fais"), msg("assistant", "Je regarde.", ["a", "b"]), msg("tool", "ok"), msg("assistant", "", ["c"]), msg("tool", "ok"), msg("assistant", "Voilà.", ["d"])];
+    expect(kinds(itemsOf(messages, [], () => null))).toEqual(["user", "text", "calls:a,b,c", "text", "calls:d"]);
+  });
+
+  it("lets a call that brings something, a message of the user or a mark break the group", () => {
+    const messages = [msg("assistant", "", ["a", "b", "c"]), msg("user", "encore"), msg("assistant", "", ["d"])];
+    const marks = [{ kind: "reset", after_seq: messages[2].seq, at: "" }] as any;
+    expect(kinds(itemsOf(messages, marks, ({ call }) => (call.id === "b" ? "call" : null)))).toEqual(["calls:a", "call", "calls:c", "user", "calls:d", "mark"]);
+  });
+});

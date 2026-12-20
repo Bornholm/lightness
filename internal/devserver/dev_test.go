@@ -172,6 +172,15 @@ func respond(call testkit.LLMCall) testkit.Reply {
 		return tool("list_dir", map[string]string{"path": "."})
 	case strings.HasPrefix(lower, "shell:"):
 		return tool("shell_exec", map[string]string{"script": strings.TrimSpace(content[len("shell:"):])})
+	case strings.HasPrefix(lower, "enchaîne:"):
+		// Several scripts in one answer, without a word: "enchaîne: ls ; date".
+		// Each ; ends a script, so a script of a scenario holds none.
+		var calls []testkit.ReplyToolCall
+		for i, script := range strings.Split(content[len("enchaîne:"):], ";") {
+			raw, _ := json.Marshal(map[string]string{"script": strings.TrimSpace(script)})
+			calls = append(calls, testkit.ReplyToolCall{ID: fmt.Sprintf("call_%d_%d", len(messages), i), Name: "shell_exec", Arguments: string(raw)})
+		}
+		return testkit.Reply{ToolCalls: calls}
 	case strings.HasPrefix(lower, "contexte"):
 		// What the extensions added to the instructions of this request.
 		first, _ := messages[0].(map[string]any)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useController } from "../app/hooks";
 import { Icon } from "./Icon";
+import { useAutoGrow } from "./autogrow";
 
 export function Terminal({ narrow = false }: { narrow?: boolean }) {
   const c = useController();
@@ -8,14 +9,16 @@ export function Terminal({ narrow = false }: { narrow?: boolean }) {
   const history = useRef<string[]>([]);
   const position = useRef(0);
   const output = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(field, command);
 
   useEffect(() => {
     const el = output.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [c.terminal.length]);
 
-  const submit = async (event: Event) => {
-    event.preventDefault();
+  const submit = async (event?: Event) => {
+    event?.preventDefault();
     const script = command;
     if (!script.trim() || c.terminalBusy) return;
     history.current.push(script);
@@ -34,11 +37,17 @@ export function Terminal({ narrow = false }: { narrow?: boolean }) {
     return true;
   };
 
+  // Enter runs the command, Shift+Enter starts a new line of it. The arrows
+  // move in the history from the first and the last line of the field, and
+  // between its lines elsewhere.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "ArrowUp") {
-      if (recall(-1)) event.preventDefault();
+    const area = event.currentTarget as HTMLTextAreaElement;
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      void submit(event);
+    } else if (event.key === "ArrowUp") {
+      if (!area.value.slice(0, area.selectionStart).includes("\n") && recall(-1)) event.preventDefault();
     } else if (event.key === "ArrowDown") {
-      if (recall(1)) event.preventDefault();
+      if (!area.value.slice(area.selectionEnd).includes("\n") && recall(1)) event.preventDefault();
     } else if (event.key === "c" && event.ctrlKey && c.terminalBusy) {
       event.preventDefault();
       void c.interruptCommand();
@@ -62,34 +71,35 @@ export function Terminal({ narrow = false }: { narrow?: boolean }) {
           <span class="sr-only">Commande, dans </span>
           {c.prompt()}
         </label>
-        <input
+        <textarea
+          ref={field}
           id="term-input"
-          type="text"
+          rows={1}
           value={command}
           spellcheck={false}
           autocomplete="off"
           autocapitalize="off"
           disabled={!c.writer}
-          onInput={(e) => setCommand((e.target as HTMLInputElement).value)}
+          onInput={(e) => setCommand((e.target as HTMLTextAreaElement).value)}
           onKeyDown={onKeyDown}
         />
         {narrow && (
           <>
-            <button type="button" class="btn icon" aria-label="Commande précédente" title="Commande précédente" disabled={!c.writer} onClick={() => recall(-1)}>
+            <button type="button" class="btn ghost icon" aria-label="Commande précédente" title="Commande précédente" disabled={!c.writer} onClick={() => recall(-1)}>
               <Icon name="up" />
             </button>
-            <button type="button" class="btn icon" aria-label="Commande suivante" title="Commande suivante" disabled={!c.writer} onClick={() => recall(1)}>
+            <button type="button" class="btn ghost icon" aria-label="Commande suivante" title="Commande suivante" disabled={!c.writer} onClick={() => recall(1)}>
               <Icon name="down" />
             </button>
           </>
         )}
         {c.terminalBusy ? (
-          <button type="button" class="btn danger small" onClick={() => void c.interruptCommand()}>
-            Interrompre
+          <button type="button" class="btn stop icon" aria-label="Interrompre" title="Interrompre (Ctrl+C)" onClick={() => void c.interruptCommand()}>
+            <Icon name="stop" />
           </button>
         ) : (
-          <button type="submit" class="btn small" disabled={!c.writer || !command.trim()}>
-            Exécuter
+          <button type="submit" class="btn primary icon" aria-label="Exécuter" title="Exécuter" disabled={!c.writer || !command.trim()}>
+            <Icon name="enter" />
           </button>
         )}
       </form>

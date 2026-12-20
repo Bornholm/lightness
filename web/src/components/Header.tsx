@@ -77,20 +77,58 @@ export function ThemeToggle() {
   );
 }
 
+type Controller = ReturnType<typeof useController>;
+
+/** What the agent does, in a few words. */
+function agentLabel(c: Controller): string {
+  if (!c.writer) return "Lecture seule";
+  if (c.waiting) return "L'agent attend votre réponse";
+  if (c.sending) return "L'agent travaille";
+  return "Agent prêt";
+}
+
+/** What is saved, in a few words: the status bar says it in full. */
+function saveLabel(c: Controller): string {
+  switch (c.save.kind) {
+    case "saved":
+      return `Enregistré · révision ${c.save.revision}`;
+    case "saving":
+      return c.save.upload ? `Envoi : ${uploadPercent(c.save.upload)} %` : "Enregistrement…";
+    case "unsaved":
+      return "Non enregistré";
+    case "readonly":
+      return "Lecture seule";
+  }
+}
+
 export function Header() {
   const c = useController();
   return (
     <header class="titlebar ws-header">
-      <a class="brand" href="/">
-        lightness
-      </a>
-      <span class="sep" aria-hidden="true">
-        /
-      </span>
-      <h1 class="ws-title">{c.workspace.name}</h1>
+      <div class="ws-heading">
+        <div class="ws-heading-line">
+          <a class="brand" href="/">
+            lightness
+          </a>
+          <span class="sep" aria-hidden="true">
+            /
+          </span>
+          <h1 class="ws-title">{c.workspace.name}</h1>
+        </div>
+        {/* The narrow view has no room for the status bar while all goes
+            well: this line repeats it, and the bar keeps the words for a
+            screen reader. */}
+        <p class="ws-sub" aria-hidden="true" data-state={c.save.kind} data-busy={c.sending ? "" : undefined}>
+          <span class="dot" />
+          <span class="ws-sub-text">
+            {saveLabel(c)}
+            {c.writer ? ` · ${agentLabel(c)}` : ""}
+          </span>
+        </p>
+      </div>
       <div class="spacer" />
-      <a class="btn quiet small" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`}>
-        Paramètres
+      <a class="btn ghost icon" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label="Paramètres" title="Paramètres du workspace">
+        <Icon name="sliders" />
       </a>
       <ThemeToggle />
       <a class="account" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label={`Paramètres du workspace, compte de ${c.config.user}`} title="Paramètres du workspace">
@@ -103,18 +141,15 @@ export function Header() {
 /** The bar under the page: what is saved, what the agent does, the model. */
 export function StatusBar({ file }: { file: string | null }) {
   const c = useController();
-  let agent = "Agent prêt";
-  if (!c.writer) agent = "Lecture seule";
-  else if (c.waiting) agent = "L'agent attend votre réponse";
-  else if (c.sending) agent = "L'agent travaille";
+  const agent = agentLabel(c);
   const model = c.currentModel;
   return (
     <footer class="statusbar" data-state={c.save.kind}>
       <SaveStatus />
-      <span>{agent}</span>
+      <span class="status-agent">{agent}</span>
       <div class="spacer" />
       {file && <span class="mono status-file">{file}</span>}
-      <span>{model ? model.label : "Aucun modèle"}</span>
+      <span class="status-model">{model ? model.label : "Aucun modèle"}</span>
     </footer>
   );
 }

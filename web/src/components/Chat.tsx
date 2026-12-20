@@ -1,4 +1,4 @@
-import { Fragment, type ComponentChildren } from "preact";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
@@ -8,6 +8,7 @@ import type { Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../l
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
+import { useAutoGrow } from "./autogrow";
 
 const STATUS_LABEL: Record<ToolStatus, string> = {
   ok: "ok",
@@ -49,6 +50,23 @@ function CallArguments({ call }: { call: ToolCall }) {
     );
   }
   return <pre class="tool-pre">{JSON.stringify(args, null, 2)}</pre>;
+}
+
+// The argument that says what a call does, shown on its folded line: the
+// script of the shell, the path of a file, the name of a skill.
+const HINT_KEYS = ["script", "path", "command", "query", "url", "name", "id", "output"];
+
+/** callHint is the first line of that argument, or "" when there is none. */
+export function callHint(call: ToolCall): string {
+  const args = parseArgs(call.arguments);
+  if (!args) return "";
+  for (const key of HINT_KEYS) {
+    const value = args[key];
+    if (typeof value !== "string") continue;
+    const line = value.split("\n").find((l) => l.trim()) ?? "";
+    if (line.trim()) return line.trim();
+  }
+  return "";
 }
 
 const EFFECT_LABEL: Record<string, string> = {
@@ -176,52 +194,61 @@ function OfferedFileCard({ offered }: { offered: OfferedFile }) {
   );
 }
 
+// The tone of a call: the icon it shows, and whether its status is said in
+// words too. ok, error and running are told by the icon alone; the words
+// stay for a screen reader.
+const TONE_ICON: Record<string, "check" | "close" | "spinner" | null> = { ok: "check", error: "close", running: "spinner" };
+
+function callState(result: Message | undefined, turn: Turn | null, running: boolean, confirming: boolean): { status: string; tone: string } {
+  if (result?.tool_status) return { status: STATUS_LABEL[result.tool_status] ?? result.tool_status, tone: result.tool_status };
+  if (running) return { status: "en cours…", tone: "running" };
+  if (turn?.status === "running" || turn?.status === "waiting_interaction") return { status: confirming ? "à confirmer" : "en attente", tone: "pending" };
+  // The turn closed before the call got a result.
+  return { status: "interrompu", tone: "interrupted" };
+}
+
 function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?: Message; turn: Turn | null; running: boolean }) {
   const c = useController();
-  let status: string;
-  let tone: string;
-  if (result?.tool_status) {
-    status = STATUS_LABEL[result.tool_status] ?? result.tool_status;
-    tone = result.tool_status;
-  } else if (running) {
-    status = "en cours…";
-    tone = "running";
-  } else if (turn?.status === "running" || turn?.status === "waiting_interaction") {
-    status = c.confirmations[call.id] ? "à confirmer" : "en attente";
-    tone = "running";
-  } else {
-    // The turn closed before the call got a result.
-    status = "interrompu";
-    tone = "interrupted";
-  }
+  const { status, tone } = callState(result, turn, running, !!c.confirmations[call.id]);
+  const icon = TONE_ICON[tone] ?? null;
+  const hint = callHint(call);
 
   return (
     <Fold
       class={`tool tool-${tone}`}
       summary={
         <>
-        <span class={call.side === "server" ? "tag server" : call.extension ? "tag ext" : "tag"}>
-          {call.side === "server" ? "Serveur" : call.extension ? "Extension" : "Local"}
-        </span>
-        <span class="tool-name">{call.name}</span>
-        <span class="tool-status">{status}</span>
+          {icon && (
+            <span class={`tool-icon${icon === "spinner" ? " spin" : ""}`}>
+              <Icon name={icon} />
+            </span>
+          )}
+          <span class="tool-name">{call.name}</span>
+          <span class="tool-hint">{hint}</span>
+          {call.side === "server" && <span class="tag server">serveur</span>}
+          {call.extension && <span class="tag ext">extension</span>}
+          <span class={icon ? "tool-status sr-only" : "tool-status"}>{status}</span>
+          <span class="tool-chevron">
+            <Icon name="down" />
+          </span>
         </>
       }
     >
       <div class="tool-body">
+        <p class="tool-label">Arguments</p>
         <CallArguments call={call} />
         {result?.tool_status === "unknown" && (
           <p class="tool-line">L'action a pu avoir lieu ou non. Elle n'a pas été relancée.</p>
         )}
         {result && (
           <>
-            <p class="tool-line muted">Résultat</p>
+            <p class="tool-label">Résultat</p>
             <Rendered
               extension={rendererFor(c.extensions, { tool: call.name })}
               context={{ mode: "renderer", renderer: { kind: "tool", name: call.name, data: { call, result: { content: result.content, status: result.tool_status } } } }}
               title={`Rendu du résultat de ${call.name}`}
             >
-              <pre class="tool-pre">{result.content}</pre>
+              <pre class="tool-pre tool-result">{result.content}</pre>
             </Rendered>
           </>
         )}
@@ -230,42 +257,144 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
   );
 }
 
-function AssistantMessage({ message, results, turn, runningCall }: { message: Message; results: Map<string, Message>; turn: Turn | null; runningCall: string | null }) {
+/** A call of the agent and the message that made it. */
+interface CallEntry {
+  call: ToolCall;
+  message: Message;
+}
+
+/** Past this many calls in a row, the older ones fold into one line. */
+const GROUP_FOLD_AFTER = 3;
+/** The calls a folded group still shows, the latest. */
+const GROUP_KEEP = 2;
+
+/**
+ * The calls the agent made one after the other, with no words between
+ * them, in one list. The older ones of a long run fold into one line, unless
+ * one of them has not ended.
+ */
+function CallGroup({ entries, results, turn, runningCall }: { entries: CallEntry[]; results: Map<string, Message>; turn: Turn | null; runningCall: string | null }) {
+  const c = useController();
+  const [unfolded, setUnfolded] = useState(false);
+  const state = (e: CallEntry) => callState(results.get(`${e.message.turn_id}/${e.call.id}`), turn && turn.id === e.message.turn_id ? turn : null, runningCall === e.call.id, !!c.confirmations[e.call.id]);
+  const older = entries.length > GROUP_FOLD_AFTER ? entries.slice(0, entries.length - GROUP_KEEP) : [];
+  const ended = older.every((e) => ["ok", "error", "refused", "interrupted", "unknown"].includes(state(e).tone));
+  const foldable = older.length > 0 && ended;
+  const fold = foldable && !unfolded;
+  const shown = fold ? entries.slice(entries.length - GROUP_KEEP) : entries;
+  const failed = older.filter((e) => state(e).tone !== "ok").length;
+
+  return (
+    <div class="calls" role="group" aria-label={entries.length === 1 ? "Appel d'outil" : `${entries.length} appels d'outils`}>
+      {/* The button stays once the group is unfolded: it keeps the focus,
+          and folds the group again. */}
+      {foldable && (
+        <button type="button" class="calls-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+          <span class={failed ? "tool-icon calls-fold-bad" : "tool-icon calls-fold-ok"}>
+            <Icon name={failed ? "close" : "check"} />
+          </span>
+          <span class="calls-fold-label">
+            {older.length} appels précédents{failed ? `, dont ${failed} sans succès` : ", réussis"}
+          </span>
+          <span class="tool-chevron">
+            <Icon name="down" />
+          </span>
+        </button>
+      )}
+      {shown.map((e) => (
+        <ToolCallCard
+          key={`${e.message.turn_id}/${e.call.id}`}
+          call={e.call}
+          result={results.get(`${e.message.turn_id}/${e.call.id}`)}
+          turn={turn && turn.id === e.message.turn_id ? turn : null}
+          running={runningCall === e.call.id}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** What the conversation shows, in order: calls in a row make one group. */
+type Item =
+  | { kind: "user"; message: Message }
+  | { kind: "text"; message: Message }
+  | { kind: "calls"; entries: CallEntry[] }
+  | { kind: "interaction"; entry: CallEntry }
+  | { kind: "call"; entry: CallEntry }
+  | { kind: "mark"; mark: Mark };
+
+/**
+ * itemsOf lays the messages out. A call that waits on a confirmation or
+ * offers a file stands alone, with what it brings under it; a request to
+ * the user stands in place of its call.
+ */
+export function itemsOf(messages: Message[], marks: Mark[], alone: (entry: CallEntry) => "interaction" | "call" | null): Item[] {
+  const after = new Map<number, Mark[]>();
+  for (const mark of marks) after.set(mark.after_seq, [...(after.get(mark.after_seq) ?? []), mark]);
+  const items: Item[] = [];
+  let group: CallEntry[] | null = null;
+  for (const m of messages) {
+    if (m.role === "user") {
+      items.push({ kind: "user", message: m });
+      group = null;
+    } else if (m.role === "assistant") {
+      if (m.content) {
+        items.push({ kind: "text", message: m });
+        group = null;
+      }
+      for (const call of m.tool_calls ?? []) {
+        const entry = { call, message: m };
+        const kind = alone(entry);
+        if (kind) {
+          items.push(kind === "interaction" ? { kind: "interaction", entry } : { kind: "call", entry });
+          group = null;
+        } else if (group) {
+          group.push(entry);
+        } else {
+          group = [entry];
+          items.push({ kind: "calls", entries: group });
+        }
+      }
+    }
+    const marked = after.get(m.seq);
+    if (marked) {
+      for (const mark of marked) items.push({ kind: "mark", mark });
+      group = null;
+    }
+  }
+  return items;
+}
+
+function AssistantText({ message }: { message: Message }) {
   const c = useController();
   return (
     <article class="msg msg-assistant" aria-label="Réponse de l'agent">
-      {message.content && (
-        <Rendered
-          extension={rendererFor(c.extensions, { role: "assistant" })}
-          context={{ mode: "renderer", renderer: { kind: "message", name: "assistant", data: { content: message.content } } }}
-          title="Rendu de la réponse de l'agent"
-        >
-          <Markdown source={message.content} />
-        </Rendered>
-      )}
-      {(message.tool_calls ?? []).map((call) => {
-        const interaction = call.side === "interaction" ? c.interactionFor(message.turn_id, call.id) : undefined;
-        // A request is shown in place of the result of its call.
-        if (interaction) return <InteractionBlock key={call.id} interaction={interaction} />;
-        const confirmation = c.confirmations[call.id];
-        return (
-          <div key={call.id} class="call">
-            <ToolCallCard
-              call={call}
-              result={results.get(`${message.turn_id}/${call.id}`)}
-              turn={turn && turn.id === message.turn_id ? turn : null}
-              running={runningCall === call.id}
-            />
-            {confirmation && <ConfirmCard pending={confirmation} />}
-            {c.offered
-              .filter((o) => o.turnID === message.turn_id && o.callID === call.id)
-              .map((o) => (
-                <OfferedFileCard key={o.key} offered={o} />
-              ))}
-          </div>
-        );
-      })}
+      <Rendered
+        extension={rendererFor(c.extensions, { role: "assistant" })}
+        context={{ mode: "renderer", renderer: { kind: "message", name: "assistant", data: { content: message.content } } }}
+        title="Rendu de la réponse de l'agent"
+      >
+        <Markdown source={message.content} />
+      </Rendered>
     </article>
+  );
+}
+
+/** A call that brings something with it: a confirmation, files offered. */
+function LoneCall({ entry, results, turn, runningCall }: { entry: CallEntry; results: Map<string, Message>; turn: Turn | null; runningCall: string | null }) {
+  const c = useController();
+  const { call, message } = entry;
+  const confirmation = c.confirmations[call.id];
+  return (
+    <div class="call">
+      <CallGroup entries={[entry]} results={results} turn={turn} runningCall={runningCall} />
+      {confirmation && <ConfirmCard pending={confirmation} />}
+      {c.offered
+        .filter((o) => o.turnID === message.turn_id && o.callID === call.id)
+        .map((o) => (
+          <OfferedFileCard key={o.key} offered={o} />
+        ))}
+    </div>
   );
 }
 
@@ -305,27 +434,30 @@ export function Messages() {
   }, [c.messages.length, c.draft, c.activity?.tool, c.interactions.length, Object.keys(c.confirmations).length, c.offered.length, c.marks.length]);
 
   const lastTurn = c.turn;
-  const marksAfter = new Map<number, Mark[]>();
-  for (const mark of c.marks) marksAfter.set(mark.after_seq, [...(marksAfter.get(mark.after_seq) ?? []), mark]);
+  const items = itemsOf(c.messages, c.marks, ({ call, message }) => {
+    if (call.side === "interaction" && c.interactionFor(message.turn_id, call.id)) return "interaction";
+    if (c.confirmations[call.id] || c.offered.some((o) => o.turnID === message.turn_id && o.callID === call.id)) return "call";
+    return null;
+  });
 
   return (
     <div class="messages" role="region" aria-label="Fil de la conversation" tabIndex={0}>
       <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation" class="messages-log">
-        {c.messages.map((m) => {
-          const after = marksAfter.get(m.seq) ?? [];
-          let item = null;
-          if (m.role === "user")
-            item = <UserMessage key={m.id} message={m} />;
-          else if (m.role === "assistant") item = <AssistantMessage key={m.id} message={m} results={results} turn={lastTurn} runningCall={c.runningCall} />;
-          if (after.length === 0) return item;
-          return (
-            <Fragment key={m.id}>
-              {item}
-              {after.map((mark, i) => (
-                <ConversationMark key={`${mark.at}-${i}`} mark={mark} />
-              ))}
-            </Fragment>
-          );
+        {items.map((item, i) => {
+          switch (item.kind) {
+            case "user":
+              return <UserMessage key={item.message.id} message={item.message} />;
+            case "text":
+              return <AssistantText key={item.message.id} message={item.message} />;
+            case "calls":
+              return <CallGroup key={`${item.entries[0]!.message.turn_id}/${item.entries[0]!.call.id}`} entries={item.entries} results={results} turn={lastTurn} runningCall={c.runningCall} />;
+            case "call":
+              return <LoneCall key={`${item.entry.message.turn_id}/${item.entry.call.id}`} entry={item.entry} results={results} turn={lastTurn} runningCall={c.runningCall} />;
+            case "interaction":
+              return <InteractionBlock key={`${item.entry.message.turn_id}/${item.entry.call.id}`} interaction={c.interactionFor(item.entry.message.turn_id, item.entry.call.id)!} />;
+            case "mark":
+              return <ConversationMark key={`mark-${i}-${item.mark.at}`} mark={item.mark} />;
+          }
         })}
       </div>
       {c.draft !== null && (
@@ -338,8 +470,13 @@ export function Messages() {
           ) : null}
           {c.draft ? <Markdown source={c.draft} /> : null}
           {c.activity?.tool ? (
-            <p class="muted tool-progress">
-              Prépare <code>{c.activity.tool}</code> ({formatChars(c.activity.toolChars)})…
+            <p class="tool-progress">
+              <span class="tool-icon spin">
+                <Icon name="spinner" />
+              </span>
+              <span class="sr-only">Prépare </span>
+              <span class="tool-name">{c.activity.tool}</span>
+              <span class="tool-progress-size">{formatChars(c.activity.toolChars)}</span>
             </p>
           ) : null}
           {c.activity?.retry ? (
@@ -389,6 +526,7 @@ export function Composer() {
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(area, text);
   const disabled = !c.writer || c.sending || c.waiting || c.commanding;
   const command = parseCommand(text);
   const suggestions = dismissed === text ? [] : suggest(c.commands, text);
@@ -432,11 +570,10 @@ export function Composer() {
     <div class="composer-zone">
       <ExtensionActions />
       <form class="composer" onSubmit={submit} id="composer">
-        <label class="composer-field">
-          <span class="sr-only">Message</span>
-          <textarea
+        <textarea
+            aria-label="Message"
             ref={area}
-            rows={2}
+            rows={1}
             value={text}
             aria-autocomplete="list"
             aria-controls="command-list"
@@ -473,7 +610,6 @@ export function Composer() {
             readOnly={!c.writer}
             placeholder="Demandez quelque chose à l'agent"
           />
-        </label>
         <ul id="command-list" role="listbox" aria-label="Commandes" class="command-list" hidden={!open}>
           {open &&
             suggestions.map((s, i) => (
@@ -601,8 +737,8 @@ function UserMessage({ message: m }: { message: Message }) {
         <p>{m.content}</p>
       )}
       {c.canSend && (
-        <button type="button" class="msg-edit btn quiet small" onClick={() => setEditing(typed)} aria-label="Modifier ce message et le renvoyer" title="Modifier et renvoyer">
-          Modifier
+        <button type="button" class="msg-edit btn ghost icon" onClick={() => setEditing(typed)} aria-label="Modifier ce message et le renvoyer" title="Modifier et renvoyer">
+          <Icon name="pencil" />
         </button>
       )}
     </article>
