@@ -105,11 +105,12 @@ func lookupAccount(account string) (int, int, error) {
 }
 
 // sysProcAttr returns the process attributes of a launch: a network
-// namespace with no interface, a PID namespace so that killing the plugin
+// namespace with no interface unless the plugin has network access, a PID
+// namespace so that killing the plugin
 // kills everything it started, and the identity of the plugin. A server that
 // is not root gets these namespaces from a user namespace that maps only its
 // own uid and gid.
-func (iso isolation) sysProcAttr() *syscall.SysProcAttr {
+func (iso isolation) sysProcAttr(network bool) *syscall.SysProcAttr {
 	attr := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 
 	if iso.hasUser {
@@ -120,7 +121,10 @@ func (iso isolation) sysProcAttr() *syscall.SysProcAttr {
 		return attr
 	}
 
-	attr.Cloneflags = syscall.CLONE_NEWNET | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS
+	attr.Cloneflags = syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS
+	if !network {
+		attr.Cloneflags |= syscall.CLONE_NEWNET
+	}
 
 	if !iso.hasUser {
 		uid, gid := os.Getuid(), os.Getgid()
@@ -166,10 +170,21 @@ func (iso isolation) chown(path string) error {
 // static Go binary needs none of it.
 var systemReadOnly = []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache"}
 
+// networkReadOnly lists what resolving names and checking certificates read,
+// for a plugin with network access.
+var networkReadOnly = []string{
+	"/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/gai.conf",
+	"/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/usr/share/ca-certificates",
+	"/usr/local/share/ca-certificates",
+}
+
 // launcherCmd builds the command that runs the launcher.
 func (iso isolation) launcherCmd(spec launchSpec, env []string, report, binary *os.File) (*exec.Cmd, error) {
 	spec.Strict = iso.secure
 	spec.ReadOnly = systemReadOnly
+	if spec.Network {
+		spec.ReadOnly = append(append([]string(nil), systemReadOnly...), networkReadOnly...)
+	}
 
 	data, err := json.Marshal(spec)
 	if err != nil {
@@ -182,7 +197,7 @@ func (iso isolation) launcherCmd(spec launchSpec, env []string, report, binary *
 	cmd.Args[0] = launcherArg0
 	cmd.Env = env
 	cmd.Dir = spec.WorkDir
-	cmd.SysProcAttr = iso.sysProcAttr()
+	cmd.SysProcAttr = iso.sysProcAttr(spec.Network)
 	cmd.ExtraFiles = []*os.File{report, binary}
 
 	return cmd, nil
@@ -306,7 +321,7 @@ func runLauncher(arg string) int {
 		return 125
 	}
 
-	if !check("filter sockets with seccomp", filterSockets()) {
+	if !check("filter sockets with seccomp", filterSockets(spec.Network)) {
 		return 125
 	}
 

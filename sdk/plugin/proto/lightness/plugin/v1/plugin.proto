@@ -111,6 +111,10 @@ message InvokeRequest {
   // operator: the address of a service, for instance. The administrator
   // does not see them. Empty when the descriptor has none.
   bytes deployment = 7;
+  // The host names a plugin with network access may reach even though they
+  // resolve to an internal address, as the operator admitted them in the
+  // descriptor. Every other host must be on the public Internet.
+  repeated string network_allowed_hosts = 8;
 }
 
 message InvokeResponse {

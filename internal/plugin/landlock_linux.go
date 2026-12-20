@@ -15,6 +15,15 @@ import (
 const landlockFileAccess = unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
 	unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE | unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
 
+// landlockRuleNetPort and landlockNetPortAttr are the rule on a TCP port of
+// Landlock ABI 4, struct landlock_net_port_attr, which x/sys lacks.
+const landlockRuleNetPort = 2
+
+type landlockNetPortAttr struct {
+	AllowedAccess uint64
+	Port          uint64
+}
+
 // landlockFS returns the filesystem rights a given Landlock ABI knows.
 func landlockFS(abi int) uint64 {
 	rights := uint64(unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
@@ -40,7 +49,8 @@ func landlockFS(abi int) uint64 {
 // restrictFilesystem confines the process, and the plugin it becomes, with
 // Landlock: it may read and run its own binary and the shared libraries of
 // the system, read and write its work directory and a few devices, and
-// nothing else. When the ABI allows it, outgoing and incoming TCP, abstract
+// nothing else. When the ABI allows it, outgoing TCP but to the ports of a
+// plugin with network access, incoming TCP, abstract
 // Unix sockets out of the domain, signals out of the domain and connections
 // to named Unix sockets are denied as well. It returns the ABI version, zero
 // when the kernel has no Landlock.
@@ -87,6 +97,15 @@ func restrictFilesystem(spec launchSpec) (int, error) {
 	for _, path := range []string{"/dev/null", "/dev/zero", "/dev/urandom"} {
 		if err := addRule(ruleset, path, device); err != nil && !os.IsNotExist(err) {
 			return abi, errors.Wrapf(err, "allow %s", path)
+		}
+	}
+	if spec.Network && attr.Handled_access_net != 0 {
+		for _, port := range spec.Ports {
+			rule := landlockNetPortAttr{AllowedAccess: unix.LANDLOCK_ACCESS_NET_CONNECT_TCP, Port: uint64(port)}
+			if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(ruleset),
+				landlockRuleNetPort, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
+				return abi, errors.Wrapf(errno, "allow the TCP port %d", port)
+			}
 		}
 	}
 	if !spec.Probe {

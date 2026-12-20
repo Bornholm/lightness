@@ -990,6 +990,19 @@ templ ServerTools(d ServerToolsData) {
 				if len(plugin.Destinations) > 0 {
 					<p>Destinations approuvées par l'opérateur : <code>{ strings.Join(plugin.Destinations, ", ") }</code></p>
 				}
+				if n := plugin.Network; n != nil {
+					<p>
+						Accès au réseau, ports TCP <code>{ joinPorts(n.Ports) }</code>.
+						if len(n.AllowedHosts) > 0 {
+							Hôtes internes admis : <code>{ strings.Join(n.AllowedHosts, ", ") }</code>.
+						} else {
+							Adresses publiques seulement.
+						}
+					</p>
+				}
+				if plugin.Settings != nil {
+					<p>Réglages dans les politiques : { plugin.Settings.Label }.</p>
+				}
 				if len(plugin.Tools) > 0 {
 					<table>
 						<thead><tr><th>Outil</th><th>Description</th><th>Effets déclarés</th></tr></thead>
@@ -1020,6 +1033,15 @@ templ ServerTools(d ServerToolsData) {
 			<p class="muted">Aucun plugin n'est déployé. L'opérateur dépose un descripteur par plugin dans le dossier <code>LIGHTNESS_PLUGINS_DIR</code>.</p>
 		}
 	}
+}
+
+func joinPorts(ports []int) string {
+	parts := make([]string, 0, len(ports))
+	for _, port := range ports {
+		parts = append(parts, strconv.Itoa(port))
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 func shortDigest(digest string) string {

@@ -139,6 +139,7 @@ func (s *server) Invoke(ctx context.Context, req *pluginv1.InvokeRequest) (*plug
 		Settings:      json.RawMessage(req.GetSettings()),
 		TurnID:        req.GetTurnId(),
 		Deployment:    json.RawMessage(req.GetDeployment()),
+		AllowedHosts:  req.GetNetworkAllowedHosts(),
 	}
 	for _, f := range req.GetAttachments() {
 		call.Attachments = append(call.Attachments, File{Name: f.GetName(), MediaType: f.GetMediaType(), Content: f.GetContent()})

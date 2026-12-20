@@ -138,6 +138,17 @@ type PluginStatus struct {
 	// Settings is the family of settings the plugin adds to the policies,
 	// nil when it declares none.
 	Settings *settings.Settings
+	// Network is the access to the network the operator gave the plugin,
+	// nil when it has none.
+	Network *PluginNetwork
+}
+
+// PluginNetwork is the access to the network of a plugin.
+type PluginNetwork struct {
+	// Ports are the TCP ports it may connect to.
+	Ports []int
+	// AllowedHosts are the internal hosts it may reach.
+	AllowedHosts []string
 }
 
 // RemoteTools is the supervisor of the server plugins, as the kernel sees

@@ -37,6 +37,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/bornholm/lightness/sdk/plugin/netguard"
 	"os"
 	"regexp"
 	"strings"
@@ -214,6 +215,17 @@ type Call struct {
 	// object the operator writes, such as the address of a service. Empty
 	// when the descriptor has none.
 	Deployment json.RawMessage
+	// AllowedHosts are the internal hosts the operator lets the plugin
+	// reach, for a plugin with network access. See Dialer.
+	AllowedHosts []string
+}
+
+// Dialer returns the dialer a plugin with network access opens its
+// connections with: public addresses only, and the internal hosts the
+// operator admitted. A plugin that dials otherwise may reach the network of
+// the server.
+func (c Call) Dialer() *netguard.Dialer {
+	return &netguard.Dialer{AllowedHosts: append([]string(nil), c.AllowedHosts...)}
 }
 
 // BindSettings decodes the effective settings of the caller into v.

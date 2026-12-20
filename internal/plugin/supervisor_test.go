@@ -102,6 +102,8 @@ type pluginSpec struct {
 	sha256     string
 	user       string
 	limits     string
+	// extra holds more fields of the descriptor, as JSON members.
+	extra string
 }
 
 type env struct {
@@ -143,7 +145,11 @@ func start(t *testing.T, opts Options, specs ...pluginSpec) *env {
 		if s.user != "" {
 			user = fmt.Sprintf(`"user": %q,`, s.user)
 		}
-		desc := fmt.Sprintf(`{"id": %q, "path": %q, "sha256": %q, "version": "test", %s "limits": %s}`, s.id, path, sum, user, limits)
+		extra := s.extra
+		if extra != "" {
+			extra += ","
+		}
+		desc := fmt.Sprintf(`{"id": %q, "path": %q, "sha256": %q, "version": "test", %s %s "limits": %s}`, s.id, path, sum, user, extra, limits)
 		if err := os.WriteFile(filepath.Join(dir, s.id+".json"), []byte(desc), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -758,5 +764,161 @@ func TestInvalidSettingsAreRefused(t *testing.T) {
 
 	if settings, err := checkSettings(nil); err != nil || settings != nil {
 		t.Errorf("no family: %v %v", settings, err)
+	}
+}
+
+// A plugin with network access reaches the network of the server, on the
+// ports its descriptor lists, and dials through the guard of the SDK, which
+// refuses internal addresses but the hosts the descriptor admits. The other
+// families of sockets stay closed.
+func TestNetworkAccess(t *testing.T) {
+	listen := func() (net.Listener, string) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+
+		go func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.Close()
+			}
+		}()
+
+		return l, l.Addr().String()
+	}
+
+	_, allowed := listen()
+	_, other := listen()
+	_, port, _ := net.SplitHostPort(allowed)
+
+	hostFile := filepath.Join(t.TempDir(), "host-secret.txt")
+	if err := os.WriteFile(hostFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e := start(t, Options{}, pluginSpec{
+		id: "netprobe", binary: "netprobe",
+		extra: fmt.Sprintf(`"network": {"ports": [%s], "allowed_hosts": ["localhost"]}, "settings": {"searxng_url": "http://searxng:8080", "engines": ["a", "b"]}`, port),
+	})
+
+	st := pluginStatus(t, e.sup, "netprobe")
+	if st.State != StateReady {
+		t.Fatalf("netprobe = %s (%s)", st.State, st.Reason)
+	}
+	if st.Network == nil || len(st.Network.Ports) != 1 || st.Network.AllowedHosts[0] != "localhost" {
+		t.Fatalf("network = %+v", st.Network)
+	}
+
+	socketPath := filepath.Join(shortTempDir(t), "host.sock")
+	unixListener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unixListener.Close() }()
+
+	args, _ := json.Marshal(map[string]any{
+		"allowed": allowed, "other": other, "socket": socketPath, "host_file": hostFile,
+		"guarded": []string{allowed, "localhost:" + port, "169.254.169.254:80"},
+	})
+	res, err := e.sup.Invoke(context.Background(), Call{Tool: "test.netprobe", Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got struct {
+		AllowedError  string            `json:"allowed_error"`
+		OtherError    string            `json:"other_error"`
+		Guarded       map[string]string `json:"guarded"`
+		AllowedHosts  []string          `json:"allowed_hosts"`
+		Deployment    map[string]any    `json:"deployment"`
+		DatagramError string            `json:"datagram_error"`
+		NetlinkError  string            `json:"netlink_error"`
+		UnixError     string            `json:"unix_error"`
+		ResolvError   string            `json:"resolv_error"`
+		FileError     string            `json:"file_error"`
+	}
+	if err := json.Unmarshal(res.JSON, &got); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("netprobe: %s", res.JSON)
+
+	if got.AllowedError != "" {
+		t.Errorf("the plugin could not reach its port: %s", got.AllowedError)
+	}
+
+	// The guard of the SDK refuses an internal address, but the host the
+	// operator admitted.
+	if !strings.Contains(got.Guarded[allowed], "not reachable from lightness") {
+		t.Errorf("the guard let %s through: %q", allowed, got.Guarded[allowed])
+	}
+	if got.Guarded["localhost:"+port] != "" {
+		t.Errorf("the guard refused the admitted host: %s", got.Guarded["localhost:"+port])
+	}
+	if got.Guarded["169.254.169.254:80"] == "" {
+		t.Error("the guard let the metadata service through")
+	}
+
+	if len(got.AllowedHosts) != 1 || got.Deployment["searxng_url"] != "http://searxng:8080" {
+		t.Errorf("the plugin received hosts %v and deployment %v", got.AllowedHosts, got.Deployment)
+	}
+
+	if err := isolationAvailable(t); err != nil {
+		t.Logf("no isolation here, the rest is not checked: %v", err)
+
+		return
+	}
+
+	if st.Insecure {
+		t.Fatal("the plugin runs without isolation")
+	}
+
+	if got.DatagramError == "" || got.NetlinkError == "" {
+		t.Errorf("the plugin created a socket of another family: datagram %q, netlink %q", got.DatagramError, got.NetlinkError)
+	}
+
+	if got.ResolvError != "" {
+		t.Errorf("the plugin cannot read the configuration of the resolver: %s", got.ResolvError)
+	}
+
+	if landlockABI() > 0 && got.FileError == "" {
+		t.Error("the plugin read a file of the host despite Landlock")
+	}
+
+	if landlockABI() >= 4 && got.OtherError == "" {
+		t.Error("the plugin reached a TCP port its descriptor does not list")
+	}
+
+	t.Logf("Landlock ABI %d; other port: %q; Unix socket of the host: %q", landlockABI(), got.OtherError, got.UnixError)
+}
+
+// A descriptor with a bad network block is refused.
+func TestNetworkDescriptor(t *testing.T) {
+	for name, network := range map[string]string{
+		"port zero":    `{"ports": [0]}`,
+		"port too big": `{"ports": [70000]}`,
+		"url as host":  `{"allowed_hosts": ["http://searxng"]}`,
+		"host:port":    `{"allowed_hosts": ["searxng:8080"]}`,
+	} {
+		d := Descriptor{ID: "x", Path: "/bin/true", SHA256: strings.Repeat("a", 64)}
+		if err := json.Unmarshal([]byte(network), &d.Network); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := d.validate("/"); err == nil {
+			t.Errorf("%s: the descriptor was accepted", name)
+		}
+	}
+
+	d := Descriptor{ID: "x", Path: "/bin/true", SHA256: strings.Repeat("a", 64), Network: &Network{AllowedHosts: []string{"searxng", "10.0.0.2", "[fd00::1]"}}}
+	if err := d.validate("/"); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(d.Network.Ports) != "[80 443]" || d.Network.AllowedHosts[2] != "fd00::1" {
+		t.Errorf("network = %+v", d.Network)
 	}
 }

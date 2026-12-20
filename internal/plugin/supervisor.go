@@ -484,6 +484,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		WorkDir:      workDir,
 		BinaryPath:   p.desc.Path,
 	}
+	if network := p.desc.Network; network != nil {
+		spec.Network = true
+		for _, port := range network.Ports {
+			spec.Ports = append(spec.Ports, uint16(port))
+		}
+	}
 	if !iso.boundsProcesses() {
 		spec.MaxProcesses = 0
 	}
@@ -845,7 +851,10 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 
 	req := &pluginv1.InvokeRequest{
 		Tool: call.Tool, Arguments: args, CorrelationId: call.CorrelationID,
-		Settings: call.Settings, TurnId: call.TurnID,
+		Settings: call.Settings, TurnId: call.TurnID, Deployment: p.desc.deployment,
+	}
+	if p.desc.Network != nil {
+		req.NetworkAllowedHosts = p.desc.Network.AllowedHosts
 	}
 	for _, f := range call.Attachments {
 		req.Attachments = append(req.Attachments, &pluginv1.File{Name: f.Name, MediaType: f.MediaType, Content: f.Content})

@@ -470,9 +470,13 @@ type InvokeRequest struct {
 	// The settings of the descriptor of the plugin, as a JSON object, for the
 	// operator: the address of a service, for instance. The administrator
 	// does not see them. Empty when the descriptor has none.
-	Deployment    []byte `protobuf:"bytes,7,opt,name=deployment,proto3" json:"deployment,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Deployment []byte `protobuf:"bytes,7,opt,name=deployment,proto3" json:"deployment,omitempty"`
+	// The host names a plugin with network access may reach even though they
+	// resolve to an internal address, as the operator admitted them in the
+	// descriptor. Every other host must be on the public Internet.
+	NetworkAllowedHosts []string `protobuf:"bytes,8,rep,name=network_allowed_hosts,json=networkAllowedHosts,proto3" json:"network_allowed_hosts,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *InvokeRequest) Reset() {
@@ -550,6 +554,13 @@ func (x *InvokeRequest) GetTurnId() string {
 func (x *InvokeRequest) GetDeployment() []byte {
 	if x != nil {
 		return x.Deployment
+	}
+	return nil
+}
+
+func (x *InvokeRequest) GetNetworkAllowedHosts() []string {
+	if x != nil {
+		return x.NetworkAllowedHosts
 	}
 	return nil
 }
@@ -688,7 +699,7 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\fR\acontent\"\xfa\x01\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\"\xae\x02\n" +
 	"\rInvokeRequest\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x1c\n" +
 	"\targuments\x18\x02 \x01(\fR\targuments\x12;\n" +
@@ -698,7 +709,8 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\aturn_id\x18\x06 \x01(\tR\x06turnId\x12\x1e\n" +
 	"\n" +
 	"deployment\x18\a \x01(\fR\n" +
-	"deployment\"\x8e\x01\n" +
+	"deployment\x122\n" +
+	"\x15network_allowed_hosts\x18\b \x03(\tR\x13networkAllowedHosts\"\x8e\x01\n" +
 	"\x0eInvokeResponse\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x14\n" +
 	"\x04json\x18\x02 \x01(\fH\x00R\x04json\x12/\n" +

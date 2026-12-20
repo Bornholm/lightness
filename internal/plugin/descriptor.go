@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,9 +37,42 @@ type Descriptor struct {
 	Limits Limits `json:"limits" yaml:"limits"`
 	// Destinations lists the outgoing destinations the operator approved for
 	// tools that transmit or modify external state. The supervisor carries
-	// them for the authorization of calls; the process itself has no network.
+	// them for the authorization of calls.
 	Destinations []string `json:"destinations,omitempty" yaml:"destinations,omitempty"`
+	// Network, when set, lets the plugin reach the network. Without it the
+	// process has none.
+	Network *Network `json:"network,omitempty" yaml:"network,omitempty"`
+	// Settings are values for the plugin from the operator, such as the
+	// address of a service. Each call carries them, as a JSON object. The
+	// administration does not show them.
+	Settings map[string]any `json:"settings,omitempty" yaml:"settings,omitempty"`
+
+	// deployment is Settings as JSON, computed by validate.
+	deployment []byte
 }
+
+// Network is the access to the network the operator gives a plugin.
+//
+// The process shares the network of the server. Connections go to the TCP
+// ports listed only, when the kernel lets Landlock filter them (Linux 6.7
+// and later). The plugin dials through the dialer of the SDK, which refuses
+// internal addresses except the hosts listed in AllowedHosts: that check
+// runs in the plugin, whose binary the operator pinned.
+type Network struct {
+	// Ports are the TCP ports the plugin may connect to. Empty means 80 and
+	// 443.
+	Ports []int `json:"ports,omitempty" yaml:"ports,omitempty"`
+	// AllowedHosts are internal host names or addresses the plugin may
+	// reach, such as a search service next to the server.
+	AllowedHosts []string `json:"allowed_hosts,omitempty" yaml:"allowed_hosts,omitempty"`
+}
+
+// DefaultNetworkPorts are the TCP ports of a plugin with network access
+// whose descriptor lists none.
+var DefaultNetworkPorts = []int{80, 443}
+
+// maxDeploymentBytes bounds the settings of a descriptor.
+const maxDeploymentBytes = 64 << 10
 
 // Limits bounds the resources of a plugin process. A zero field takes its
 // default.
@@ -88,6 +122,8 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
+var hostName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.?$`)
+
 var pluginID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // validate checks the descriptor and resolves its path against dir.
@@ -113,6 +149,40 @@ func (d *Descriptor) validate(dir string) error {
 		return errors.New("limits must not be negative")
 	}
 	d.Limits = d.Limits.withDefaults()
+
+	if d.Network != nil {
+		if len(d.Network.Ports) == 0 {
+			d.Network.Ports = append([]int(nil), DefaultNetworkPorts...)
+		}
+
+		for _, port := range d.Network.Ports {
+			if port < 1 || port > 65535 {
+				return errors.Errorf("network: port %d is not a TCP port", port)
+			}
+		}
+
+		for i, host := range d.Network.AllowedHosts {
+			host = strings.Trim(strings.TrimSpace(host), "[]")
+			if _, err := netip.ParseAddr(host); err != nil && !hostName.MatchString(host) {
+				return errors.Errorf("network: allowed host %q: a host name or an address, without scheme nor port", host)
+			}
+
+			d.Network.AllowedHosts[i] = host
+		}
+	}
+
+	if len(d.Settings) > 0 {
+		data, err := json.Marshal(d.Settings)
+		if err != nil {
+			return errors.Wrap(err, "settings: not a JSON object")
+		}
+
+		if len(data) > maxDeploymentBytes {
+			return errors.Errorf("settings: %d bytes at most", maxDeploymentBytes)
+		}
+
+		d.deployment = data
+	}
 
 	return nil
 }

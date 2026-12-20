@@ -14,6 +14,13 @@ type launchSpec struct {
 	MaxOpenFiles uint64   `json:"nofile"`
 	WorkDir      string   `json:"workdir"`
 	ReadOnly     []string `json:"ro,omitempty"`
+	// Network lets the plugin reach the network: it keeps the network of
+	// the server, may connect sockets, and may read what resolving names
+	// and checking certificates need.
+	Network bool `json:"net,omitempty"`
+	// Ports are the TCP ports a plugin with network access may connect to,
+	// when Landlock can filter them.
+	Ports []uint16 `json:"ports,omitempty"`
 	// BinaryPath is the plugin binary, for the platforms that exec it by
 	// path. On Linux the launcher receives it as a file descriptor.
 	BinaryPath string `json:"-"`

@@ -55,6 +55,12 @@ func (r *Remote) Plugins() []service.PluginStatus {
 			Settings: status.Settings,
 		}
 
+		if network := status.Network; network != nil {
+			plugin.Network = &service.PluginNetwork{
+				Ports: append([]int(nil), network.Ports...), AllowedHosts: append([]string(nil), network.AllowedHosts...),
+			}
+		}
+
 		for _, tool := range status.Tools {
 			plugin.Tools = append(plugin.Tools, toTool(tool, status.Destinations))
 		}
