@@ -2,7 +2,7 @@
 // in, creating a workspace, reading what the server recorded, and switching
 // the account the fake identity provider signs in.
 
-import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 export const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -25,11 +25,22 @@ export interface Creation {
   model?: string;
 }
 
+/**
+ * Picks an entry of a typeahead field, the model picker of the composer or
+ * of the creation form: types the start of its name, then clicks it.
+ */
+export async function pickModel(page: Page, field: Locator, label: string) {
+  await field.click();
+  await field.fill(label.split(" · ")[0]!);
+  await page.getByRole("option", { name: label, exact: true }).click();
+  await expect(field).toHaveValue(label);
+}
+
 /** Fills the creation form of the home page and returns the new workspace. */
 export async function createWorkspace(page: Page, creation: Creation): Promise<string> {
   await page.getByLabel("Nom", { exact: true }).fill(creation.name);
   if (creation.template) await page.getByLabel("Modèle de workspace").selectOption({ label: creation.template });
-  await page.getByLabel("Modèle LLM").selectOption({ label: creation.model ?? DEMO_MODEL });
+  await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), creation.model ?? DEMO_MODEL);
   await page.getByRole("button", { name: "Créer le workspace" }).click();
   await page.waitForURL(/\/w\/[0-9a-f-]+/);
   await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);

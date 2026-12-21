@@ -104,7 +104,7 @@ templ Home(d HomeData) {
 					</label>
 					<label>
 						Modèle LLM
-						<select name="model_id">
+						<select name="model_id" data-typeahead>
 							<option value="">Choisir plus tard</option>
 							for _, m := range d.Models {
 								<option value={ m.ModelID }>{ m.Label } · { m.ProviderName }</option>

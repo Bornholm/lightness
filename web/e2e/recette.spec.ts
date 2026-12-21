@@ -10,6 +10,7 @@ import { expect, test } from "@playwright/test";
 import {
   DEMO_MODEL,
   SPARE_MODEL,
+  pickModel,
   base,
   block,
   conversation,
@@ -139,9 +140,7 @@ test("AC-13: analysis of a CSV, then the same workspace on a second device", asy
   expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
 
   // The model chosen on the first device.
-  await expect(other.getByRole("combobox", { name: "Modèle" })).toHaveText(new RegExp(DEMO_MODEL.split(" · ")[0]!));
-  const selected = await other.getByRole("combobox", { name: "Modèle" }).evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent);
-  expect(selected).toBe(DEMO_MODEL);
+  await expect(other.getByRole("combobox", { name: "Modèle", exact: true })).toHaveValue(DEMO_MODEL);
 
   // Read only until it takes the writing over; then the first device is.
   await expect(saveStatus(other)).toHaveText(/Lecture seule/);
@@ -176,7 +175,7 @@ test("a withdrawn model: the conversation stays readable and the next send asks 
 
     // The open page: the send is refused and points at the picker.
     await send(page, "encore");
-    const picker = page.getByRole("combobox", { name: "Modèle" });
+    const picker = page.getByRole("combobox", { name: "Modèle", exact: true });
     await expect(page.getByText("Ce modèle n'est plus disponible pour vous. Choisissez-en un autre.")).toBeVisible();
     await expect(picker).toHaveAttribute("aria-invalid", "true");
     await expect(conversation(page).getByText("Vous avez dit : bonjour")).toBeVisible();
@@ -184,12 +183,13 @@ test("a withdrawn model: the conversation stays readable and the next send asks 
     // After a reload too, the conversation is there and the picker asks.
     await page.reload();
     await expect(conversation(page).getByText("Vous avez dit : bonjour")).toBeVisible();
-    await expect(picker.locator("option:checked")).toHaveText("Modèle indisponible, choisissez-en un");
+    await expect(picker).toHaveValue("");
+    await expect(picker).toHaveAttribute("placeholder", "Modèle indisponible, choisissez-en un");
     await send(page, "encore");
     await expect(page.getByText("Ce modèle n'est plus disponible pour vous. Choisissez-en un autre.")).toBeVisible();
 
     // Another model, and the conversation goes on.
-    await picker.selectOption({ label: DEMO_MODEL });
+    await pickModel(page, picker, DEMO_MODEL);
     await expect(picker).not.toHaveAttribute("aria-invalid", "true");
     await send(page, "encore");
     await expect(conversation(page).getByText("Vous avez dit : encore")).toBeVisible();

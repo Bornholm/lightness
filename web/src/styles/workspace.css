@@ -269,10 +269,20 @@ h3.md-h { font-size: 15px; }
 .command-help > div { display: flex; gap: 12px; }
 .command-help dt { flex: none; font-family: var(--mono); font-weight: 600; }
 .command-help dd { margin: 0; }
-.model-pick { flex: 0 1 auto; min-width: 0; }
-.model-pick select { width: auto; max-width: min(320px, 100%); padding-left: 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; }
-.model-pick select:hover { color: var(--ink); background: var(--hover); }
-.model-pick select[aria-invalid="true"] { border-color: var(--danger); }
+/* The model picker: a field that reads as quiet text until it is used, and
+   a list that opens upward, the composer being at the foot of the page. */
+.model-pick { position: relative; flex: 0 1 auto; min-width: 0; }
+.model-pick input { width: 240px; field-sizing: content; min-width: 16ch; max-width: min(320px, 100%); padding: 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
+.model-pick input:hover { color: var(--ink); background: var(--hover); }
+.model-pick input:focus { color: var(--ink); background: var(--ground); border-color: var(--line-strong); }
+.model-pick input[aria-invalid="true"] { border-color: var(--danger); }
+.model-list { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; width: max-content; min-width: 260px; max-width: min(480px, 90vw); max-height: 280px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--ground); box-shadow: 0 4px 16px var(--shadow); font-size: 12px; }
+.model-list li { display: flex; align-items: baseline; gap: 4px; padding: 4px 8px; border-radius: var(--r-md); cursor: pointer; white-space: nowrap; }
+.model-list li.active, .model-list li:hover { background: var(--hover); }
+.model-list .model-name { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.model-list .model-detail { flex: 1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.model-list li svg { flex: none; align-self: center; width: 14px; height: 14px; color: var(--accent); }
+.model-empty { padding: 8px; color: var(--muted); }
 .ext-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Extensions */
@@ -322,7 +332,7 @@ h3.md-h { font-size: 15px; }
   .ws-side-terminal { flex: 1 1 0; max-height: none; border-top: 0; }
   .msg { font-size: 15px; }
   .composer > .hint { display: none; }
-  .model-pick select { max-width: 100%; }
+  .model-pick input { max-width: 100%; }
   .status-file { display: none; }
   .file-name { font-size: 15px; }
   /* The title bar says the status under the name. The status bar shows

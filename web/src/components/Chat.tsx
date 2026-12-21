@@ -4,7 +4,8 @@ import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
 import { parseCommand, suggest, unescapeSlash } from "../lib/commands";
-import type { Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
+import { filterModels, modelDetail, modelText } from "../lib/models";
+import type { CatalogEntry, Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
@@ -493,30 +494,114 @@ export function Messages() {
   );
 }
 
-/** The model of the workspace, picked under the message. */
+/**
+ * The model of the workspace, picked under the message. The field filters
+ * the models on their name, provider and identifier as one types; the
+ * arrows move in the list, Enter picks, Escape leaves it as it was.
+ */
 function ModelPick() {
   const c = useController();
   const models = c.models;
-  const selected = c.workspace.model_id;
-  const known = models.some((m) => m.id === selected);
+  const selected = models.find((m) => m.id === c.workspace.model_id);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+  const shown = open ? filterModels(models, query) : [];
+  const current = Math.min(active, shown.length - 1);
+
+  useEffect(() => {
+    if (open) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [open, current]);
+
+  const start = () => {
+    if (open) return;
+    setQuery("");
+    setActive(Math.max(selected ? models.indexOf(selected) : 0, 0));
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+  };
+  const pick = (m: CatalogEntry) => {
+    close();
+    if (m.id !== c.workspace.model_id) void c.selectModel(m.id);
+  };
+
+  const text = selected ? modelText(selected) : "";
+  const prompt = c.workspace.model_id ? "Modèle indisponible, choisissez-en un" : "Choisir un modèle";
+
   return (
-    <label class="model-pick">
-      <span class="sr-only">Modèle</span>
-      <select
+    <div class="model-pick">
+      <input
         id="model-select"
-        value={known ? selected : ""}
+        type="text"
+        role="combobox"
+        aria-label="Modèle"
+        aria-expanded={open}
+        aria-controls="model-list"
+        aria-autocomplete="list"
+        aria-activedescendant={open && current >= 0 ? `model-option-${current}` : undefined}
         aria-invalid={c.notice?.pickModel ? "true" : undefined}
-        onChange={(e) => void c.selectModel((e.target as HTMLSelectElement).value)}
-      >
-        {!known && <option value="">{selected ? "Modèle indisponible, choisissez-en un" : "Choisir un modèle"}</option>}
-        {models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label} · {m.provider_name}
-            {m.auth_mode === "user_token" ? (m.linked ? " (mon compte)" : " (compte à relier)") : ""}
-          </option>
+        autocomplete="off"
+        spellcheck={false}
+        value={open ? query : text}
+        placeholder={open ? text || "Filtrer les modèles" : prompt}
+        title={text || undefined}
+        onFocus={start}
+        onClick={start}
+        onBlur={close}
+        onInput={(e) => {
+          setQuery((e.target as HTMLInputElement).value);
+          setActive(0);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!open) return start();
+            if (shown.length === 0) return;
+            const step = e.key === "ArrowDown" ? 1 : -1;
+            setActive((current + step + shown.length) % shown.length);
+          } else if (e.key === "Enter") {
+            // The field sits in the form of the message: Enter never sends it.
+            e.preventDefault();
+            if (open && shown[current]) pick(shown[current]);
+            else start();
+          } else if (e.key === "Escape" && open) {
+            e.preventDefault();
+            close();
+          } else if (e.key === "Tab") {
+            close();
+          }
+        }}
+      />
+      <ul id="model-list" role="listbox" aria-label="Modèles" class="model-list" ref={list} hidden={!open || shown.length === 0}>
+        {shown.map((m, i) => (
+          <li
+            key={m.id}
+            id={`model-option-${i}`}
+            role="option"
+            aria-selected={i === current}
+            class={i === current ? "active" : ""}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              pick(m);
+            }}
+          >
+            <span class="model-name">{m.label}</span>
+            <span class="model-detail">{` · ${modelDetail(m)}`}</span>
+            {m.id === c.workspace.model_id ? <Icon name="check" /> : null}
+          </li>
         ))}
-      </select>
-    </label>
+      </ul>
+      {open && shown.length === 0 ? (
+        <p class="model-list model-empty" role="status">
+          Aucun modèle ne correspond à « {query.trim()} ».
+        </p>
+      ) : null}
+    </div>
   );
 }
 

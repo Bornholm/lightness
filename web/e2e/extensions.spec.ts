@@ -4,6 +4,7 @@
 // "formulaire", "diagramme", "sonde").
 
 import { expect, test, type Page } from "@playwright/test";
+import { DEMO_MODEL, pickModel } from "./helpers";
 
 const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -16,7 +17,7 @@ async function open(page: Page, name: string): Promise<string> {
   await page.getByRole("link", { name: /Continuer avec/ }).click();
   await expect(page.getByRole("heading", { name: "Mes workspaces" })).toBeVisible();
   await page.getByLabel("Nom", { exact: true }).fill(`${name} ${Date.now()}`);
-  await page.getByLabel("Modèle LLM").selectOption({ label: "Modèle de démonstration · Fournisseur de démonstration" });
+  await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
   await page.getByRole("button", { name: "Créer le workspace" }).click();
   await page.waitForURL(/\/w\/[0-9a-f-]+/);
   await expect(page.locator("[data-save]")).toHaveText(/Enregistré · révision 1/);
