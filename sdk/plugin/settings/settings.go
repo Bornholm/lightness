@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -444,7 +445,9 @@ func choiceIndex(field Field, value string) int {
 // Effective combines the values of the instance and of a role into the
 // effective values of every field, as one JSON object. A value missing from
 // both takes the default of the field. A value that does not validate, left
-// by an earlier version of the family, is ignored and named in ignored.
+// by an earlier version of the family, is ignored and named in ignored, as
+// is a key that names no field. A caller that finds an instance value in
+// ignored should refuse to go on: that value may have been a ceiling.
 //
 // For CombineMin and CombineMax, the value of the role, or the default, is
 // bounded by the value of the instance, as the limits of the policies are.
@@ -483,6 +486,22 @@ func Effective(settings Settings, instance, role map[string]json.RawMessage) (js
 		}
 
 		out[field.Name] = combined
+	}
+
+	// A key of no field is a field this version removed or renamed: it may
+	// have been a ceiling, so it is named too, in a stable order.
+	for _, scope := range []struct {
+		name   string
+		values map[string]json.RawMessage
+	}{{"instance", instance}, {"role", role}} {
+		var stale []string
+		for name, raw := range scope.values {
+			if _, known := out[name]; !known && len(raw) > 0 && string(raw) != "null" {
+				stale = append(stale, scope.name+"."+name)
+			}
+		}
+		sort.Strings(stale)
+		ignored = append(ignored, stale...)
 	}
 
 	encoded, err := json.Marshal(out)

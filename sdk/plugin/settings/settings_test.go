@@ -230,14 +230,15 @@ func TestEffective(t *testing.T) {
 
 	t.Run("a stale value is ignored and named", func(t *testing.T) {
 		_, ignored, err := plugin.Effective(family(),
-			map[string]json.RawMessage{"max_page_bytes": json.RawMessage(`1`)},
+			map[string]json.RawMessage{"max_page_bytes": json.RawMessage(`1`), "renamed": json.RawMessage(`4096`)},
 			map[string]json.RawMessage{"safe_search": json.RawMessage(`"total"`), "gone": json.RawMessage(`1`)},
 		)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if strings.Join(ignored, ",") != "instance.max_page_bytes,role.safe_search" {
+		// A key of no field is named too: it may be a ceiling renamed.
+		if strings.Join(ignored, ",") != "instance.max_page_bytes,role.safe_search,instance.renamed,role.gone" {
 			t.Errorf("ignored: %v", ignored)
 		}
 	})

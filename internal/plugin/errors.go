@@ -33,6 +33,9 @@ var (
 	// ErrToolFailed means the tool reported its own failure. Message holds
 	// what the tool said, meant for the model.
 	ErrToolFailed = errors.New("tool failed")
+	// ErrRefused means the supervisor refused the call before reaching the
+	// plugin, for a reason Message gives an administrator to fix.
+	ErrRefused = errors.New("call refused")
 )
 
 // CallError is the failure of a call.

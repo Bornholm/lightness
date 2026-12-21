@@ -482,7 +482,7 @@ func (c *Conversations) pluginSettings(principal *Principal, pluginID string) (j
 		for _, name := range ignored {
 			if strings.HasPrefix(name, "instance.") {
 				return nil, errors.WithStack(&RemoteFailure{
-					Kind:   RemoteFailed,
+					Kind:   RemoteRefused,
 					Detail: "the instance policy holds settings for this tool that its plugin no longer accepts: an administrator must save the instance policy again",
 				})
 			}

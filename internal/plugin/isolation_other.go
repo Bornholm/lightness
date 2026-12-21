@@ -26,6 +26,8 @@ func (isolation) probe(context.Context, string) error {
 
 func (isolation) chown(string) error { return nil }
 
+func (isolation) boundsPorts() bool { return false }
+
 func (isolation) boundsProcesses() bool { return false }
 
 func (isolation) degraded() isolation { return isolation{} }

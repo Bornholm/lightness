@@ -121,6 +121,14 @@ func restrictFilesystem(spec launchSpec) (int, error) {
 	return abi, nil
 }
 
+// boundsPorts tells whether Landlock can bound the TCP ports a plugin with
+// network access connects to: ABI 4, Linux 6.7.
+func (isolation) boundsPorts() bool {
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+
+	return errno == 0 && abi >= 4
+}
+
 func createRuleset(attr *unix.LandlockRulesetAttr) (int, error) {
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET,
 		uintptr(unsafe.Pointer(attr)), unsafe.Sizeof(*attr), 0)

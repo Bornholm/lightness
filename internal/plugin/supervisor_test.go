@@ -841,6 +841,9 @@ func TestNetworkAccess(t *testing.T) {
 		Deployment    map[string]any    `json:"deployment"`
 		DatagramError string            `json:"datagram_error"`
 		UDPError      string            `json:"udp_error"`
+		MPTCPError    string            `json:"mptcp_error"`
+		SCTPError     string            `json:"sctp_error"`
+		TCPError      string            `json:"tcp_error"`
 		NetlinkError  string            `json:"netlink_error"`
 		UnixError     string            `json:"unix_error"`
 		ResolvError   string            `json:"resolv_error"`
@@ -881,6 +884,9 @@ func TestNetworkAccess(t *testing.T) {
 		t.Fatal("the plugin runs without isolation")
 	}
 
+	if !strings.Contains(got.MPTCPError, "not permitted") || !strings.Contains(got.SCTPError, "not permitted") || got.TCPError != "" {
+		t.Errorf("the protocols are not checked: mptcp %q, sctp %q, tcp %q", got.MPTCPError, got.SCTPError, got.TCPError)
+	}
 	if got.DatagramError == "" || got.NetlinkError == "" || got.UDPError == "" {
 		t.Errorf("the plugin created a socket it must not: datagram %q, netlink %q, udp %q", got.DatagramError, got.NetlinkError, got.UDPError)
 	}

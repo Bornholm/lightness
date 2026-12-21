@@ -86,6 +86,9 @@ const (
 	// reached. With the other kinds it may have started to act.
 	RemoteUnavailable RemoteFailureKind = "unavailable"
 	RemoteInvalid     RemoteFailureKind = "invalid_arguments"
+	// RemoteRefused means the server refused the call for its settings,
+	// which an administrator must fix. Detail says what.
+	RemoteRefused RemoteFailureKind = "refused"
 	RemoteBudget      RemoteFailureKind = "budget_exceeded"
 	RemoteCancelled   RemoteFailureKind = "cancelled"
 	RemoteCrashed     RemoteFailureKind = "crashed"
@@ -110,7 +113,7 @@ func (e *RemoteFailure) Error() string {
 
 // Reached tells whether the plugin may have started to act.
 func (e *RemoteFailure) Reached() bool {
-	return e.Kind != RemoteUnavailable && e.Kind != RemoteInvalid && e.Kind != RemoteReauth
+	return e.Kind != RemoteUnavailable && e.Kind != RemoteInvalid && e.Kind != RemoteReauth && e.Kind != RemoteRefused
 }
 
 // Plugin states, as the administration shows them.
@@ -252,6 +255,8 @@ func (c *Conversations) invokeRemote(ctx context.Context, principal *Principal, 
 		switch {
 		case failure.Kind == RemoteReauth:
 			return record("The tool was not run: "+failure.Detail+" Tell the user.", model.ToolError)
+		case failure.Kind == RemoteRefused:
+			return record("The tool was not run: "+failure.Detail+". Tell the user.", model.ToolError)
 		case remote.External() && failure.Reached() && failure.Kind != RemoteFailed:
 			return record(unknownExternal, model.ToolUnknown)
 		case failure.Kind == RemoteCancelled:

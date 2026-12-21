@@ -283,7 +283,7 @@ func shellFailure(label string, failure *RemoteFailure) string {
 		return label + ": the tool ran out of time or its answer was too large"
 	case RemoteCancelled:
 		return label + ": cancelled"
-	case RemoteReauth:
+	case RemoteReauth, RemoteRefused:
 		return label + ": " + failure.Detail
 	case RemoteUnavailable:
 		if failure.IncidentID != "" {

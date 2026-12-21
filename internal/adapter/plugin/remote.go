@@ -119,6 +119,8 @@ func translate(err error) error {
 	switch {
 	case errors.Is(err, supervisor.ErrInvalidArguments):
 		failure.Kind, failure.Detail = service.RemoteInvalid, call.Message
+	case errors.Is(err, supervisor.ErrRefused):
+		failure.Kind, failure.Detail = service.RemoteRefused, call.Message
 	case errors.Is(err, supervisor.ErrUnknownTool), errors.Is(err, supervisor.ErrUnavailable):
 		failure.Kind = service.RemoteUnavailable
 	case errors.Is(err, supervisor.ErrCanceled):

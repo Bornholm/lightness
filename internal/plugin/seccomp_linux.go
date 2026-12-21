@@ -61,6 +61,7 @@ func socketFilter(arch uint32, network bool) []unix.SockFilter {
 		offArch = 4
 		offArg0 = 16 // low 32 bits of args[0], little endian
 		offArg1 = 24 // low 32 bits of args[1]
+		offArg2 = 32 // low 32 bits of args[2]
 
 		allow = unix.SECCOMP_RET_ALLOW
 		deny  = unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)
@@ -103,17 +104,22 @@ func socketFilter(arch uint32, network bool) []unix.SockFilter {
 		/* 1 */ jeq(arch, 1, 0),
 		/* 2 */ ret(kill),
 		/* 3 */ load(offNr),
-		/* 4 */ {Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: x32SyscallBit, Jt: 10, Jf: 0}, // -> 15 deny
-		/* 5 */ jeq(uint32(unix.SYS_IO_URING_SETUP), 9, 0), // -> 15 deny
-		/* 6 */ jeq(uint32(unix.SYS_SOCKET), 0, 7), // -> 14 allow
-		/* 7 */ load(offArg0),
-		/* 8 */ jeq(unix.AF_INET, 2, 0), // -> 11 type
-		/* 9 */ jeq(unix.AF_INET6, 1, 0), // -> 11 type
-		/* 10 */ jeq(unix.AF_UNIX, 0, 4), // -> 15 deny
-		/* 11 */ load(offArg1),
-		/* 12 */ {Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xf}, // the socket type, without its flags
-		/* 13 */ jeq(unix.SOCK_STREAM, 0, 1), // -> 15 deny
-		/* 14 */ ret(allow),
-		/* 15 */ ret(deny),
+		/* 4 */ {Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: x32SyscallBit, Jt: 13, Jf: 0}, // -> 18 deny
+		/* 5 */ jeq(uint32(unix.SYS_IO_URING_SETUP), 12, 0), // -> 18 deny
+		/* 6 */ jeq(uint32(unix.SYS_SOCKET), 0, 10), // -> 17 allow
+		// The protocol: the default of the type, or TCP. MPTCP and SCTP
+		// are streams too, and Landlock bounds the ports of TCP only.
+		/* 7 */ load(offArg2),
+		/* 8 */ jeq(0, 1, 0), // -> 10 family
+		/* 9 */ jeq(unix.IPPROTO_TCP, 0, 8), // -> 18 deny
+		/* 10 */ load(offArg0),
+		/* 11 */ jeq(unix.AF_INET, 2, 0), // -> 14 type
+		/* 12 */ jeq(unix.AF_INET6, 1, 0), // -> 14 type
+		/* 13 */ jeq(unix.AF_UNIX, 0, 4), // -> 18 deny
+		/* 14 */ load(offArg1),
+		/* 15 */ {Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xf}, // the socket type, without its flags
+		/* 16 */ jeq(unix.SOCK_STREAM, 0, 1), // -> 18 deny
+		/* 17 */ ret(allow),
+		/* 18 */ ret(deny),
 	}
 }

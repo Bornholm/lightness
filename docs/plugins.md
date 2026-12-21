@@ -105,8 +105,8 @@ At startup, the supervisor launches a probe that applies these controls and chec
 A descriptor with a `network` block gives the plugin the network of the server. The other controls stay in place, with these changes.
 
 - The plugin keeps the network namespace of the server.
-- The seccomp filter lets it connect, and create stream IPv4 and IPv6 sockets, that is TCP. UDP, netlink, raw and datagram Unix sockets stay closed: Landlock bounds TCP only, and nothing would bound UDP.
-- Landlock lets it connect to the TCP ports of `network.ports` only, plus port 53 for name resolution, when the kernel has Landlock ABI 4 or later (Linux 6.7). On an older kernel, every port is open.
+- The seccomp filter lets it connect, and create stream IPv4 and IPv6 sockets with the TCP protocol. UDP, MPTCP, SCTP, netlink, raw and datagram Unix sockets stay closed: Landlock bounds TCP only, and nothing would bound the others.
+- Landlock lets it connect to the TCP ports of `network.ports` only, plus port 53 for name resolution, when the kernel has Landlock ABI 4 or later (Linux 6.7). On an older kernel, every port is open, and the log says so at each launch: `plugin network ports not bounded`.
 - The dialer of the SDK resolves names over TCP, to the servers of `/etc/resolv.conf`. Those servers must answer over TCP, as Docker's internal DNS and most resolvers do.
 - It may read what resolving names and checking certificates need: `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/gai.conf` and the certificate directories of the system.
 
@@ -416,7 +416,7 @@ plugin.ServePlugin(plugin.Plugin{
 
 A `list_rule` always combines the same way. The role's allow replaces the instance's, within what the instance allows, and the denials of both add up.
 
-A field neither level sets takes its default. The server checks the family when the plugin starts, and refuses a plugin whose family does not hold, with the reason. It checks each value the administrator saves. A value of a role that an earlier version of the family accepted, and the current one refuses, is ignored: the value of the instance, or the default, stands for it. Such a value of the instance refuses every call of the plugin until an administrator saves the instance policy again, since it may be a ceiling the default would lift. The administration page flags these values. A plugin built with an earlier SDK has no family and keeps working.
+A field neither level sets takes its default. The server checks the family when the plugin starts, and refuses a plugin whose family does not hold, with the reason. It checks each value the administrator saves. A value of a role that an earlier version of the family accepted, and the current one refuses, is ignored: the value of the instance, or the default, stands for it. So does a key of a field the plugin removed or renamed. Such a value of the instance refuses every call of the plugin, without reaching it, until an administrator saves the instance policy again, since it may be a ceiling the default would lift. The administration page flags these values. A plugin built with an earlier SDK has no family and keeps working.
 
 The settings of a call, those of the descriptor and the allowed hosts travel besides the arguments, in a budget of 1 MiB of their own (`plugin.MaxContextBytes`). Past it, the call is refused with a message that asks an administrator to reduce them.
 

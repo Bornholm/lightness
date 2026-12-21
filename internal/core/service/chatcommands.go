@@ -280,7 +280,7 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 		detail := "le plugin est indisponible."
 
 		switch {
-		case errors.As(err, &failure) && failure.Detail != "" && (failure.Kind == RemoteFailed || failure.Kind == RemoteInvalid):
+		case errors.As(err, &failure) && failure.Detail != "" && (failure.Kind == RemoteFailed || failure.Kind == RemoteInvalid || failure.Kind == RemoteRefused):
 			detail = failure.Detail
 		case errors.As(err, &failure) && failure.Reached() && entry.remote.External():
 			detail = "l'outil a pu agir avant de s'interrompre. Vérifiez avant de relancer."

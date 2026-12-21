@@ -89,6 +89,22 @@ func main() {
 				_ = unix.Close(fd)
 			}
 
+			// MPTCP and SCTP are streams, out of reach of the ports of
+			// Landlock. 262 is IPPROTO_MPTCP.
+			for name, protocol := range map[string]int{"mptcp_error": 262, "sctp_error": unix.IPPROTO_SCTP} {
+				if fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, protocol); err != nil {
+					out[name] = err.Error()
+				} else {
+					_ = unix.Close(fd)
+				}
+			}
+
+			if fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP); err != nil {
+				out["tcp_error"] = err.Error()
+			} else {
+				_ = unix.Close(fd)
+			}
+
 			if fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW, unix.NETLINK_ROUTE); err != nil {
 				out["netlink_error"] = err.Error()
 			} else {

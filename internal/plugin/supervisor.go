@@ -493,6 +493,10 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 				spec.Ports = append(spec.Ports, uint16(port))
 			}
 		}
+
+		if !iso.boundsPorts() {
+			log.Warn("plugin network ports not bounded", "reason", "the kernel has no Landlock network rules (ABI 4, Linux 6.7): the plugin may connect to any TCP port")
+		}
 	}
 	if !iso.boundsProcesses() {
 		spec.MaxProcesses = 0
@@ -860,7 +864,7 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 	}
 	if contextBytes > sdk.MaxContextBytes {
 		log.Warn("plugin call refused", "kind", "settings_too_large", "bytes", contextBytes)
-		return nil, fail(ErrToolFailed, "the settings of this tool are too large to send to its plugin: an administrator must reduce them")
+		return nil, fail(ErrRefused, "the settings of this tool are too large to send to its plugin: an administrator must reduce them")
 	}
 
 	if err := validateJSON(entry.input, args); err != nil {
