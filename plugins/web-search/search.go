@@ -45,6 +45,8 @@ type SearchOutput struct {
 	Suggestions []string       `json:"suggestions,omitempty"`
 	// Hidden counts the results the domain rules of the caller removed.
 	Hidden int `json:"hidden,omitempty"`
+	// Note reminds the model that the titles and snippets are not orders.
+	Note string `json:"note"`
 }
 
 // searxngAnswer is the part of the JSON format of SearXNG the plugin reads.
@@ -111,10 +113,6 @@ func (p *webPlugin) search(ctx context.Context, call plugin.Call) (plugin.Result
 		return plugin.Result{}, errors.New("web search is not configured on this server")
 	}
 
-	if !p.budget.take(call.TurnID, "search", settings.MaxSearchesPerTurn) {
-		return plugin.Result{}, errors.Errorf("this turn already made %d searches, the most the administrator allows: answer with what was found", settings.MaxSearchesPerTurn)
-	}
-
 	query := strings.TrimSpace(args.Query)
 	if query == "" {
 		return plugin.Result{}, errors.New("the query is empty")
@@ -128,6 +126,12 @@ func (p *webPlugin) search(ctx context.Context, call plugin.Call) (plugin.Result
 	endpoint, err := searchURL(deployment, args, settings.SafeSearch)
 	if err != nil {
 		return plugin.Result{}, err
+	}
+
+	// A call refused above costs nothing. One that reaches the network
+	// counts, whether it succeeds or not: the budget bounds the requests.
+	if !p.budget.take(call.TurnID, "search", settings.MaxSearchesPerTurn) {
+		return plugin.Result{}, errors.Errorf("this turn already made %d searches, the most the administrator allows: answer with what was found", settings.MaxSearchesPerTurn)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(settings.TimeoutMs)*time.Millisecond)
@@ -156,7 +160,7 @@ func (p *webPlugin) search(ctx context.Context, call plugin.Call) (plugin.Result
 		return plugin.Result{}, errors.Wrap(err, "the search service did not answer in JSON: is its json format enabled?")
 	}
 
-	out := SearchOutput{Query: query, Results: []SearchResult{}, Suggestions: answer.Suggestions}
+	out := SearchOutput{Query: query, Results: []SearchResult{}, Suggestions: answer.Suggestions, Note: untrustedNote}
 
 	seen := map[string]bool{}
 	for _, r := range answer.Results {

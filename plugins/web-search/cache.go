@@ -73,6 +73,7 @@ func (c *pageCache) put(key cacheKey, p page) {
 
 	if old, ok := c.pages[key]; ok {
 		c.size -= old.size
+		delete(c.pages, key)
 	}
 
 	// The oldest pages leave first, until the new one fits.
@@ -134,6 +135,7 @@ func (p *pace) wait(ctx context.Context, address string) error {
 		next = at.Add(paceInterval)
 	}
 
+	previous, had := p.last[address]
 	p.last[address] = next
 	p.mu.Unlock()
 
@@ -149,6 +151,17 @@ func (p *pace) wait(ctx context.Context, address string) error {
 	case <-timer.C:
 		return nil
 	case <-ctx.Done():
+		// The slot goes back, unless a later caller took the next one.
+		p.mu.Lock()
+		if p.last[address].Equal(next) {
+			if had {
+				p.last[address] = previous
+			} else {
+				delete(p.last, address)
+			}
+		}
+		p.mu.Unlock()
+
 		return context.Cause(ctx)
 	}
 }

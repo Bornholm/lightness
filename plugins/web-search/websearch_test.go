@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/sdk/plugin"
 	"github.com/bornholm/lightness/sdk/plugin/settings"
@@ -119,6 +120,9 @@ func TestSearch(t *testing.T) {
 
 	// The blog is denied; the duplicate and the javascript: address are
 	// dropped without being counted.
+	if out.Note != untrustedNote {
+		t.Errorf("the results carry no warning: %q", out.Note)
+	}
 	if out.Hidden != 1 || strings.Join(out.Answers, "|") != "42|Une réponse" || len(out.Suggestions) != 1 {
 		t.Errorf("out = %+v", out)
 	}
@@ -384,5 +388,53 @@ func TestFetchCacheOfTheTurn(t *testing.T) {
 
 	if !strings.Contains(out.Note, "JavaScript") {
 		t.Errorf("note = %q", out.Note)
+	}
+}
+
+// Writing a page again while the cache is full evicts others, and keeps the
+// count of the bytes right.
+func TestCacheRewrite(t *testing.T) {
+	c := newPageCache()
+	now := time.Unix(1000, 0)
+	c.now = func() time.Time { return now }
+
+	half := strings.Repeat("x", maxCachedBytes/2-16)
+	a, b := cacheKey{turn: "t", url: "a"}, cacheKey{turn: "t", url: "b"}
+
+	c.put(a, page{Content: half})
+	now = now.Add(time.Second)
+	c.put(b, page{Content: half})
+	now = now.Add(time.Second)
+	c.put(a, page{Content: half + "y"})
+
+	total := 0
+	for _, v := range c.pages {
+		total += v.size
+	}
+	if c.size != total || c.size > maxCachedBytes {
+		t.Errorf("size %d, pages hold %d", c.size, total)
+	}
+	if _, ok := c.get(a); !ok {
+		t.Error("the page written last left the cache")
+	}
+}
+
+// A caller cancelled while it waits gives its slot back.
+func TestPaceGivesBackACancelledSlot(t *testing.T) {
+	p := newPace()
+
+	if err := p.wait(context.Background(), "https://a.fr/"); err != nil {
+		t.Fatal(err)
+	}
+	first := p.last["https://a.fr/"]
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.wait(ctx, "https://a.fr/"); err == nil {
+		t.Fatal("a cancelled wait succeeded")
+	}
+
+	if !p.last["https://a.fr/"].Equal(first) {
+		t.Errorf("the cancelled call kept its slot: %v, want %v", p.last["https://a.fr/"], first)
 	}
 }

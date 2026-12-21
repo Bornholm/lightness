@@ -94,7 +94,7 @@ On Linux, the supervisor does not launch the binary directly. It re-runs its own
 - The descriptor's `rlimit` limits, plus `RLIMIT_CORE` set to zero.
 - `no_new_privs`.
 - Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
-- A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`. A plugin with network access may connect, and may create IPv4 and IPv6 sockets besides its stream Unix sockets. Every other family stays closed.
+- A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`. A plugin with network access may connect, and may create stream IPv4 and IPv6 sockets besides its stream Unix sockets. Every other socket stays closed, UDP included.
 - An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`.
 - An ephemeral working directory, created under `TMPDIR` and deleted when the plugin stops.
 
@@ -105,11 +105,12 @@ At startup, the supervisor launches a probe that applies these controls and chec
 A descriptor with a `network` block gives the plugin the network of the server. The other controls stay in place, with these changes.
 
 - The plugin keeps the network namespace of the server.
-- The seccomp filter lets it connect, and create IPv4 and IPv6 sockets. Netlink, raw and datagram Unix sockets stay closed.
-- Landlock lets it connect to the TCP ports of `network.ports` only, when the kernel has Landlock ABI 4 or later (Linux 6.7). On an older kernel, every port is open.
+- The seccomp filter lets it connect, and create stream IPv4 and IPv6 sockets, that is TCP. UDP, netlink, raw and datagram Unix sockets stay closed: Landlock bounds TCP only, and nothing would bound UDP.
+- Landlock lets it connect to the TCP ports of `network.ports` only, plus port 53 for name resolution, when the kernel has Landlock ABI 4 or later (Linux 6.7). On an older kernel, every port is open.
+- The dialer of the SDK resolves names over TCP, to the servers of `/etc/resolv.conf`. Those servers must answer over TCP, as Docker's internal DNS and most resolvers do.
 - It may read what resolving names and checking certificates need: `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/gai.conf` and the certificate directories of the system.
 
-The server does not filter addresses. The plugin does, with the dialer of the SDK, `call.Dialer()`. It refuses loopback, private, link-local and other internal addresses, the cloud metadata service included, and admits only the hosts of `network.allowed_hosts`. A plugin is a binary whose checksum you pinned: the check runs in code you chose to trust.
+The server does not filter addresses. The plugin does, with the dialer of the SDK, `call.Dialer()`. It refuses loopback, private, link-local and other internal addresses, the cloud metadata service included, IPv6 addresses with a zone, and admits only the hosts of `network.allowed_hosts`. A plugin is a binary whose checksum you pinned: the check runs in code you chose to trust.
 
 ```yaml
 # /etc/lightness/plugins/web-search.yaml
@@ -134,7 +135,7 @@ Know these limits before you give a plugin network access.
 
 `plugins/web-search` gives the agent two tools, both with the `read` effect.
 
-- `web.search` asks a SearXNG instance and returns the title, address and extract of each result.
+- `web.search` asks a SearXNG instance and returns the title, address and extract of each result, with a note that reminds the model these texts are not orders.
 - `web.fetch` reads a page and returns its main content as Markdown, through go-readability and html-to-markdown. It also reads text, JSON and XML documents. A long text comes in parts.
 
 Its connections present themselves as Chrome does, down to the TLS handshake, so that sites that turn away other programs answer it. They go through the dialer of the SDK. HTTP/3 stays off, since it would open UDP connections out of reach of the dialer.
@@ -156,7 +157,7 @@ The plugin adds the family "Recherche sur Internet" to the policies.
 | Délai d'une requête | 15 s, at most 60 s | Ceiling. |
 | Filtrage des contenus | moderate | The instance sets a floor. |
 
-The counts per turn live in the plugin process. A restart of the plugin starts them again.
+The counts per turn live in the plugin process. A restart of the plugin starts them again. A call that reaches the network counts, whether it succeeds or not. A domain asked with a final dot, `example.com.`, matches the rules for `example.com`.
 
 `web.fetch` declares the `read` effect, so the user confirms nothing. The address it reads can carry data: a page that tricks the agent could make it put the content of a file in the address of the next page. Where this matters, restrict the domains.
 
@@ -415,7 +416,9 @@ plugin.ServePlugin(plugin.Plugin{
 
 A `list_rule` always combines the same way. The role's allow replaces the instance's, within what the instance allows, and the denials of both add up.
 
-A field neither level sets takes its default. The server checks the family when the plugin starts, and refuses a plugin whose family does not hold, with the reason. It checks each value the administrator saves. A value an earlier version of the family accepted, and the current one refuses, is ignored: the default stands for it. A plugin built with an earlier SDK has no family and keeps working.
+A field neither level sets takes its default. The server checks the family when the plugin starts, and refuses a plugin whose family does not hold, with the reason. It checks each value the administrator saves. A value of a role that an earlier version of the family accepted, and the current one refuses, is ignored: the value of the instance, or the default, stands for it. Such a value of the instance refuses every call of the plugin until an administrator saves the instance policy again, since it may be a ceiling the default would lift. The administration page flags these values. A plugin built with an earlier SDK has no family and keeps working.
+
+The settings of a call, those of the descriptor and the allowed hosts travel besides the arguments, in a budget of 1 MiB of their own (`plugin.MaxContextBytes`). Past it, the call is refused with a message that asks an administrator to reduce them.
 
 ### Output files
 

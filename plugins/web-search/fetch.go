@@ -262,6 +262,8 @@ func (p *webPlugin) page(ctx context.Context, call plugin.Call, settings Setting
 		}
 	}
 
+	// A read that reaches the network counts, whether it succeeds or not:
+	// the budget bounds the requests, failed ones included.
 	if !p.budget.take(call.TurnID, "fetch", settings.MaxFetchesPerTurn) {
 		return page{}, errors.Errorf("this turn already read %d pages, the most the administrator allows: answer with what was read", settings.MaxFetchesPerTurn)
 	}
