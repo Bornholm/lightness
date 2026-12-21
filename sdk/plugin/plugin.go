@@ -97,6 +97,11 @@ const (
 // framing of the fields.
 const grpcOverhead = 64 << 10
 
+// MaxContextBytes bounds what a call carries besides its arguments: the
+// settings of the caller, the settings of the descriptor and the allowed
+// hosts. It does not count in the input budget of a tool.
+const MaxContextBytes = 1 << 20
+
 // Tool declares one tool of the plugin.
 type Tool struct {
 	// Name is the qualified identifier of the tool, such as
@@ -222,10 +227,11 @@ type Call struct {
 
 // Dialer returns the dialer a plugin with network access opens its
 // connections with: public addresses only, and the internal hosts the
-// operator admitted. A plugin that dials otherwise may reach the network of
-// the server.
+// operator admitted. It resolves names over TCP: the isolation of a plugin
+// with network access closes UDP. A plugin that dials otherwise may reach
+// the network of the server.
 func (c Call) Dialer() *netguard.Dialer {
-	return &netguard.Dialer{AllowedHosts: append([]string(nil), c.AllowedHosts...)}
+	return &netguard.Dialer{AllowedHosts: append([]string(nil), c.AllowedHosts...), Resolver: netguard.TCPResolver}
 }
 
 // BindSettings decodes the effective settings of the caller into v.
@@ -388,7 +394,7 @@ func serve(handshake goplugin.HandshakeConfig, tools []Tool, settings *Settings)
 	for _, tool := range tools {
 		limit = max(limit, tool.MaxInputBytes, tool.MaxOutputBytes)
 	}
-	limit += grpcOverhead
+	limit += grpcOverhead + MaxContextBytes
 
 	goplugin.Serve(&goplugin.ServeConfig{
 		HandshakeConfig: handshake,

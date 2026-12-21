@@ -58,7 +58,9 @@ var (
 func Check(addr netip.Addr) error {
 	addr = addr.Unmap()
 
-	if !addr.IsValid() {
+	// A prefix never contains an address with a zone: such an address would
+	// pass every check below. A zone only makes sense on a local link.
+	if !addr.IsValid() || addr.Zone() != "" {
 		return errors.WithStack(ErrForbiddenAddress)
 	}
 
@@ -97,6 +99,17 @@ type Dialer struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Timeout bounds the opening of a connection. Zero means 30 seconds.
 	Timeout time.Duration
+	// Resolver resolves host names when Lookup is nil. Nil means the
+	// resolver of the system. A plugin uses TCPResolver.
+	Resolver *net.Resolver
+}
+
+func (d *Dialer) resolver() *net.Resolver {
+	if d.Resolver != nil {
+		return d.Resolver
+	}
+
+	return net.DefaultResolver
 }
 
 // Allowed tells whether the operator admitted host.
@@ -121,9 +134,21 @@ func (d *Dialer) lookup(ctx context.Context, host string) ([]netip.Addr, error) 
 		return d.Lookup(ctx, host)
 	}
 
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	addrs, err := d.resolver().LookupNetIP(ctx, "ip", host)
 
 	return addrs, errors.WithStack(err)
+}
+
+// TCPResolver resolves names over TCP, to the servers of /etc/resolv.conf. A
+// plugin with network access may open TCP sockets only: UDP would reach any
+// port of any host, out of reach of the ports its descriptor lists.
+var TCPResolver = &net.Resolver{
+	PreferGo: true,
+	Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
+		var d net.Dialer
+
+		return d.DialContext(ctx, "tcp", address)
+	},
 }
 
 // control checks the address the socket is about to connect to. It is the
@@ -150,7 +175,7 @@ func (d *Dialer) DialContext(ctx context.Context, network, addr string) (net.Con
 		timeout = 30 * time.Second
 	}
 
-	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Resolver: d.resolver()}
 
 	if d.Allowed(host) {
 		conn, err := dialer.DialContext(ctx, network, addr)

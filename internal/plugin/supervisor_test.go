@@ -840,6 +840,7 @@ func TestNetworkAccess(t *testing.T) {
 		AllowedHosts  []string          `json:"allowed_hosts"`
 		Deployment    map[string]any    `json:"deployment"`
 		DatagramError string            `json:"datagram_error"`
+		UDPError      string            `json:"udp_error"`
 		NetlinkError  string            `json:"netlink_error"`
 		UnixError     string            `json:"unix_error"`
 		ResolvError   string            `json:"resolv_error"`
@@ -880,8 +881,8 @@ func TestNetworkAccess(t *testing.T) {
 		t.Fatal("the plugin runs without isolation")
 	}
 
-	if got.DatagramError == "" || got.NetlinkError == "" {
-		t.Errorf("the plugin created a socket of another family: datagram %q, netlink %q", got.DatagramError, got.NetlinkError)
+	if got.DatagramError == "" || got.NetlinkError == "" || got.UDPError == "" {
+		t.Errorf("the plugin created a socket it must not: datagram %q, netlink %q, udp %q", got.DatagramError, got.NetlinkError, got.UDPError)
 	}
 
 	if got.ResolvError != "" {

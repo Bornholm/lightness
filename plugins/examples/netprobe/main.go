@@ -83,6 +83,12 @@ func main() {
 				_ = unix.Close(fd)
 			}
 
+			if fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0); err != nil {
+				out["udp_error"] = err.Error()
+			} else {
+				_ = unix.Close(fd)
+			}
+
 			if fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW, unix.NETLINK_ROUTE); err != nil {
 				out["netlink_error"] = err.Error()
 			} else {

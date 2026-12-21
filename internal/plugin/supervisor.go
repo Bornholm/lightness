@@ -486,8 +486,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	}
 	if network := p.desc.Network; network != nil {
 		spec.Network = true
+		// The dialer of the SDK resolves names over TCP, on port 53.
+		spec.Ports = append(spec.Ports, 53)
 		for _, port := range network.Ports {
-			spec.Ports = append(spec.Ports, uint16(port))
+			if port != 53 {
+				spec.Ports = append(spec.Ports, uint16(port))
+			}
 		}
 	}
 	if !iso.boundsProcesses() {
@@ -610,6 +614,9 @@ func checkSettings(raw []byte) (*sdk.Settings, error) {
 		return nil, nil
 	}
 
+	// An unknown key may carry a constraint, a bound for one, that this
+	// server would drop without a word: a plugin built on a later SDK is
+	// refused rather than half understood.
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 
@@ -844,6 +851,18 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		return nil, fail(ErrBudgetExceeded, "the arguments and attachments exceed the size budget of the tool")
 	}
 
+	// The settings travel besides the arguments, in a budget of their own.
+	contextBytes := len(call.Settings) + len(p.desc.deployment)
+	if p.desc.Network != nil {
+		for _, host := range p.desc.Network.AllowedHosts {
+			contextBytes += len(host) + 8
+		}
+	}
+	if contextBytes > sdk.MaxContextBytes {
+		log.Warn("plugin call refused", "kind", "settings_too_large", "bytes", contextBytes)
+		return nil, fail(ErrToolFailed, "the settings of this tool are too large to send to its plugin: an administrator must reduce them")
+	}
+
 	if err := validateJSON(entry.input, args); err != nil {
 		log.Info("plugin call refused", "kind", "invalid_arguments")
 		return nil, fail(ErrInvalidArguments, err.Error())
@@ -883,7 +902,7 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		defer func() { <-p.sem }()
 
 		res, err := pc.Invoke(callCtx, req,
-			grpc.MaxCallSendMsgSize(int(entry.MaxInputBytes)+grpcOverhead),
+			grpc.MaxCallSendMsgSize(int(entry.MaxInputBytes)+grpcOverhead+contextBytes),
 			grpc.MaxCallRecvMsgSize(int(entry.MaxOutputBytes)+grpcOverhead),
 		)
 		answers <- answer{res: res, err: err}

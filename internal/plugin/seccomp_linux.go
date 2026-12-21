@@ -30,8 +30,10 @@ const x32SyscallBit = 0x40000000
 // without connecting, and may not use io_uring, which would perform the same
 // operations out of reach of the filter.
 //
-// A plugin with network access may connect, and create IPv4 and IPv6
-// sockets besides its stream Unix sockets; no other family. A filter cannot
+// A plugin with network access may connect, and create stream IPv4 and IPv6
+// sockets besides its stream Unix sockets: TCP only, which Landlock bounds to
+// the ports of the descriptor. No UDP, which nothing would bound: the SDK
+// resolves names over TCP. A filter cannot
 // tell the family of the socket connect is given: Landlock keeps the named
 // Unix sockets of the host out of reach when the kernel can, the account of
 // the plugin otherwise.
@@ -105,8 +107,8 @@ func socketFilter(arch uint32, network bool) []unix.SockFilter {
 		/* 5 */ jeq(uint32(unix.SYS_IO_URING_SETUP), 9, 0), // -> 15 deny
 		/* 6 */ jeq(uint32(unix.SYS_SOCKET), 0, 7), // -> 14 allow
 		/* 7 */ load(offArg0),
-		/* 8 */ jeq(unix.AF_INET, 5, 0), // -> 14 allow
-		/* 9 */ jeq(unix.AF_INET6, 4, 0), // -> 14 allow
+		/* 8 */ jeq(unix.AF_INET, 2, 0), // -> 11 type
+		/* 9 */ jeq(unix.AF_INET6, 1, 0), // -> 11 type
 		/* 10 */ jeq(unix.AF_UNIX, 0, 4), // -> 15 deny
 		/* 11 */ load(offArg1),
 		/* 12 */ {Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xf}, // the socket type, without its flags
