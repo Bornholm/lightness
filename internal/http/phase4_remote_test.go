@@ -459,4 +459,23 @@ func TestPluginSettingsReachThePlugin(t *testing.T) {
 	if !got.Domains.Allows("www.service-public.gouv.fr") || got.Domains.Allows("x.fr") || got.Domains.Allows("exemple.fr") {
 		t.Errorf("domains = %+v", got.Domains)
 	}
+
+	// A ceiling of the instance the plugin no longer accepts does not fall
+	// back to the larger default: the call is refused.
+	a.PublishPolicy("", model.PolicyDocument{Plugins: map[string]model.PluginValues{"render-pdf": {
+		"max_bytes": json.RawMessage(`"4096"`),
+	}}})
+
+	a.llm.Script(testkit.Reply{Content: "Fait."})
+	a.step(turn)
+
+	before := plugins.count("documents.render_pdf")
+	turn = a.ask("documents_render_pdf", "c2")
+	status, out := a.invoke(turn, "c2", false)
+	if status != http.StatusOK || out.Message.ToolStatus == "ok" || plugins.count("documents.render_pdf") != before {
+		t.Errorf("a stale ceiling let the call through: %d %+v", status, out.Message)
+	}
+	if !strings.Contains(out.Message.Content, "save the instance policy again") {
+		t.Errorf("the model reads %q", out.Message.Content)
+	}
 }

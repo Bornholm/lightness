@@ -85,6 +85,7 @@ func TestValidateValue(t *testing.T) {
 		{"max_page_bytes", `4096`, true},
 		{"max_page_bytes", `10`, false},
 		{"max_page_bytes", `1.5`, false},
+		{"max_page_bytes", `"4096"`, false},
 		{"safe_search", `"strict"`, true},
 		{"safe_search", `"total"`, false},
 		{"engine", `"une ligne"`, true},
@@ -205,11 +206,13 @@ func TestEffective(t *testing.T) {
 		}
 
 		for host, want := range map[string]bool{
-			"www.service-public.gouv.fr": true,
-			"X.gouv.fr":                  false, // denied by the instance
-			"y.gouv.fr":                  false, // denied by the role
-			"exemple.com":                false, // allowed by the role, not by the instance
-			"exemple.fr":                 false, // allowed by the instance, not by the role
+			"www.service-public.gouv.fr":  true,
+			"X.gouv.fr":                   false, // denied by the instance
+			"y.gouv.fr":                   false, // denied by the role
+			"exemple.com":                 false, // allowed by the role, not by the instance
+			"exemple.fr":                  false, // allowed by the instance, not by the role
+			"x.gouv.fr.":                  false, // a trailing dot changes nothing
+			"www.service-public.gouv.fr.": true,
 		} {
 			if got := rule.Allows(host); got != want {
 				t.Errorf("%s: %v, expected %v (%s)", host, got, want, raw)

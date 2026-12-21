@@ -124,7 +124,11 @@ type ListRule struct {
 
 // Allows tells whether the rule allows value. Patterns and values compare
 // without case.
+// A trailing dot, the root of a fully qualified name, is not part of the
+// comparison: "a.fr." is "a.fr".
 func (r ListRule) Allows(value string) bool {
+	value = strings.TrimSuffix(value, ".")
+
 	if matchAny(r.Deny, value) {
 		return false
 	}
@@ -150,7 +154,8 @@ func matchAny(patterns []string, value string) bool {
 // sequence of characters, the empty one included: "*.gouv.fr" matches
 // "www.service-public.gouv.fr" but not "gouv.fr".
 func Match(pattern, value string) bool {
-	pattern, value = strings.ToLower(pattern), strings.ToLower(value)
+	pattern = strings.ToLower(strings.TrimSuffix(pattern, "."))
+	value = strings.ToLower(strings.TrimSuffix(value, "."))
 
 	// Iterative wildcard matching, with backtracking to the last star.
 	p, v, star, mark := 0, 0, -1, 0
@@ -324,8 +329,9 @@ func ValidateValue(field Field, raw json.RawMessage) error {
 		}
 
 	case FieldInteger:
+		// A json.Number decodes from a string too: "4096" is not an integer.
 		var n json.Number
-		if err := decoder.Decode(&n); err != nil {
+		if bytes.HasPrefix(bytes.TrimSpace(raw), []byte(`"`)) || decoder.Decode(&n) != nil {
 			return errors.New("an integer is expected")
 		}
 

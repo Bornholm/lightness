@@ -462,8 +462,10 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 // pluginSettings computes the effective settings of the principal for the
 // family of a plugin: the values of the instance and of the role, combined
 // field by field, with the defaults of the plugin. Nil for a plugin that
-// declares no family. A value an earlier version of the family accepted and
-// this one does not is left out: the default stands for it.
+// declares no family. A value of a role that an earlier version of the
+// family accepted and this one does not is left out: the value of the
+// instance, or the default, stands for it. Such a value of the instance
+// refuses the call: it may be a ceiling, which the default would lift.
 func (c *Conversations) pluginSettings(principal *Principal, pluginID string) (json.RawMessage, error) {
 	for _, plugin := range c.Remote.Plugins() {
 		if plugin.ID != pluginID || plugin.Settings == nil {
@@ -472,9 +474,18 @@ func (c *Conversations) pluginSettings(principal *Principal, pluginID string) (j
 
 		instance, role := principal.Policies.PluginValues(pluginID)
 
-		values, _, err := settings.Effective(*plugin.Settings, instance, role)
+		values, ignored, err := settings.Effective(*plugin.Settings, instance, role)
 		if err != nil {
 			return nil, errors.WithStack(err)
+		}
+
+		for _, name := range ignored {
+			if strings.HasPrefix(name, "instance.") {
+				return nil, errors.WithStack(&RemoteFailure{
+					Kind:   RemoteFailed,
+					Detail: "the instance policy holds settings for this tool that its plugin no longer accepts: an administrator must save the instance policy again",
+				})
+			}
 		}
 
 		return values, nil

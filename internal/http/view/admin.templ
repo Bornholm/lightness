@@ -1005,6 +1005,7 @@ templ pluginFamily(d PolicyData, family PluginFamily) {
 		if family.Description != "" {
 			<p class="muted">{ family.Description }</p>
 		}
+		<input type="hidden" name={ FamilyMarker(family.Plugin) } value="1"/>
 		<div class="limits plugin-settings">
 			for _, f := range family.Fields {
 				@pluginSetting(d, f)

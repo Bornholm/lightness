@@ -46,7 +46,7 @@ func TestAdmin_PluginSettings(t *testing.T) {
 	body := adminPage(t, admin, path)
 	for _, want := range []string{
 		"Rendu des documents", "Ce que le rendu peut lire.", "Plugin render-pdf",
-		`name="plugin.render-pdf.max_bytes"`, `placeholder="2"`, `>Mio<`, `max="64"`,
+		`name="plugin.render-pdf" value="1"`, `name="plugin.render-pdf.max_bytes"`, `placeholder="2"`, `>Mio<`, `max="64"`,
 		"Défaut : oui", "Défaut : Modéré", `name="plugin.render-pdf.domains.allow"`,
 		"Plafond de tous les rôles.", "Non ici l&#39;interdit à tous les rôles.",
 		"La valeur enregistrée, <code>42</code>, ne convient plus à cette version du plugin.",
@@ -58,6 +58,7 @@ func TestAdmin_PluginSettings(t *testing.T) {
 
 	form := url.Values{
 		"action":                          {"save"},
+		"plugin.render-pdf":               {"1"},
 		"plugin.render-pdf.enabled":       {"false"},
 		"plugin.render-pdf.max_bytes":     {"0,5"},
 		"plugin.render-pdf.level":         {"strict"},
@@ -105,5 +106,18 @@ func TestAdmin_PluginSettings(t *testing.T) {
 	draft, _ = a.Store.DraftPolicy(t.Context(), model.ScopeInstance, "")
 	if string(draft.Document.Plugins["render-pdf"]["level"]) != `"strict"` {
 		t.Errorf("a refused form changed the draft: %s", draft.Document.Plugins["render-pdf"])
+	}
+
+	// A form drawn before the family was known does not show it: saving it
+	// keeps the stored values of the family.
+	form.Del("plugin.render-pdf")
+	form.Set("plugin.render-pdf.max_bytes", "")
+	if res := admin.Form(path, form); res.StatusCode != http.StatusOK {
+		t.Fatalf("save: %d", res.StatusCode)
+	}
+
+	draft, _ = a.Store.DraftPolicy(t.Context(), model.ScopeInstance, "")
+	if string(draft.Document.Plugins["render-pdf"]["max_bytes"]) != `524288` {
+		t.Errorf("a form without the family lost its values: %s", draft.Document.Plugins["render-pdf"])
 	}
 }

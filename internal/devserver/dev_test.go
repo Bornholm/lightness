@@ -880,16 +880,22 @@ func startPlugins(t *testing.T) *supervisor.Supervisor {
 		searxng = fakeSearXNG(t)
 	}
 
-	if u, err := url.Parse(searxng); err == nil && u.Port() != "" {
-		ports = append(ports, u.Port())
+	hosts := []string{`"127.0.0.1"`, `"localhost"`}
+	if u, err := url.Parse(searxng); err == nil {
+		if u.Port() != "" {
+			ports = append(ports, u.Port())
+		}
+		if host := u.Hostname(); host != "" && host != "127.0.0.1" && host != "localhost" {
+			hosts = append(hosts, fmt.Sprintf("%q", host))
+		}
 	}
 	if web := devWeb(t); web != "" {
 		_, port, _ := net.SplitHostPort(strings.TrimPrefix(web, "http://"))
 		ports = append(ports, port)
 	}
 
-	found = describe("web-search", fmt.Sprintf(`, "network": {"ports": [%s], "allowed_hosts": ["127.0.0.1", "localhost"]}, "settings": {"searxng_url": %q, "language": "fr"}`,
-		strings.Join(ports, ", "), searxng)) || found
+	found = describe("web-search", fmt.Sprintf(`, "network": {"ports": [%s], "allowed_hosts": [%s]}, "settings": {"searxng_url": %q, "language": "fr"}`,
+		strings.Join(ports, ", "), strings.Join(hosts, ", "), searxng)) || found
 
 	if !found {
 		return nil

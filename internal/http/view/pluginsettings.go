@@ -62,6 +62,13 @@ func SettingName(plugin, field string) string {
 	return "plugin." + plugin + "." + field
 }
 
+// FamilyMarker is the name of the hidden field that says the form showed
+// the family of plugin. A form posted without it keeps the stored values:
+// the family was not known yet when the form was drawn.
+func FamilyMarker(plugin string) string {
+	return "plugin." + plugin
+}
+
 // IntegerScale returns the unit an integer field is typed in, and how many
 // of its base unit one of it holds.
 func IntegerScale(field settings.Field) (string, float64) {

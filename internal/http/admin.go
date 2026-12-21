@@ -804,6 +804,14 @@ func (s *Server) pluginValues(r *http.Request, previous map[string]model.PluginV
 		family := families[id]
 		values := model.PluginValues{}
 
+		if r.PostFormValue(view.FamilyMarker(id)) == "" {
+			if len(previous[id]) > 0 {
+				out[id] = previous[id]
+			}
+
+			continue
+		}
+
 		for _, field := range family.Fields {
 			name := view.SettingName(id, field.Name)
 
