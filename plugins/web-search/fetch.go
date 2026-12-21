@@ -323,8 +323,10 @@ func (p *webPlugin) load(ctx context.Context, call plugin.Call, settings Setting
 	contentType := res.Header.Get("Content-Type")
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	if mediaType == "" {
-		contentType = http.DetectContentType(data)
-		mediaType, _, _ = mime.ParseMediaType(contentType)
+		// The sniffed type says utf-8 for any HTML: the charset is left to
+		// the meta tag of the page.
+		mediaType, _, _ = mime.ParseMediaType(http.DetectContentType(data))
+		contentType = mediaType
 	}
 	out.ContentType = mediaType
 

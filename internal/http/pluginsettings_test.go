@@ -37,7 +37,7 @@ func TestAdmin_PluginSettings(t *testing.T) {
 	// family no longer accepts is said, then dropped.
 	a.PublishPolicy("", model.PolicyDocument{Plugins: map[string]model.PluginValues{
 		"gone":       {"limit": json.RawMessage(`3`)},
-		"render-pdf": {"title": json.RawMessage(`42`)},
+		"render-pdf": {"title": json.RawMessage(`42`), "renamed": json.RawMessage(`4096`)},
 	}})
 
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
@@ -50,6 +50,7 @@ func TestAdmin_PluginSettings(t *testing.T) {
 		"Défaut : oui", "Défaut : Modéré", `name="plugin.render-pdf.domains.allow"`,
 		"Plafond de tous les rôles.", "Non ici l&#39;interdit à tous les rôles.",
 		"La valeur enregistrée, <code>42</code>, ne convient plus à cette version du plugin.",
+		"ses appels sont refusés tant qu'elle reste", "Valeurs de champs que le plugin ne déclare plus :", "<code>renamed</code>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -85,6 +86,9 @@ func TestAdmin_PluginSettings(t *testing.T) {
 
 	// The page shows the draft, and what changed since the published version.
 	body = adminPage(t, admin, path)
+	if strings.Contains(body, "ne déclare plus") || strings.Contains(body, "refusés tant") {
+		t.Error("the page still flags the values the save dropped")
+	}
 	for _, want := range []string{`value="0.5"`, `<option value="strict" selected>`, "confidentiel", "Taille d&#39;une page : défaut → 0.5 Mio"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

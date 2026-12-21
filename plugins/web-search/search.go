@@ -171,13 +171,14 @@ func (p *webPlugin) search(ctx context.Context, call plugin.Call) (plugin.Result
 
 		seen[r.URL] = true
 
+		// Past the limit, a result would not be shown, denied or not.
+		if len(out.Results) >= limit {
+			break
+		}
+
 		if !settings.Domains.Allows(u.Hostname()) {
 			out.Hidden++
 
-			continue
-		}
-
-		if len(out.Results) >= limit {
 			continue
 		}
 

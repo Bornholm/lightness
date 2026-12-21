@@ -3,6 +3,7 @@ package view
 import (
 	"encoding/json"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,12 @@ type PluginFamily struct {
 	Label       string
 	Description string
 	Fields      []PluginSetting
+	// Removed are the keys saved for fields the plugin no longer declares,
+	// in order: the next save drops them.
+	Removed []string
+	// Blocks tells that a stale or removed value of the instance refuses
+	// every call of the plugin until the policy is saved again.
+	Blocks bool
 }
 
 // PluginSetting is one field of a family, in the control that edits it.
@@ -128,6 +135,23 @@ func PluginFamilies(scope model.PolicyScope, families map[string]settings.Settin
 			}
 
 			f.Fields = append(f.Fields, setting)
+			if setting.Stale != "" && scope == model.ScopeInstance {
+				f.Blocks = true
+			}
+		}
+
+		declared := map[string]bool{}
+		for _, field := range family.Fields {
+			declared[field.Name] = true
+		}
+		for name, raw := range now.Plugins[id] {
+			if !declared[name] && len(raw) > 0 && string(raw) != "null" {
+				f.Removed = append(f.Removed, name)
+			}
+		}
+		sort.Strings(f.Removed)
+		if len(f.Removed) > 0 && scope == model.ScopeInstance {
+			f.Blocks = true
 		}
 
 		out = append(out, f)

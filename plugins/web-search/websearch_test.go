@@ -103,7 +103,7 @@ func TestSearch(t *testing.T) {
 	p := newPlugin()
 
 	var out SearchOutput
-	err := run(t, p, call(t, "web.search", map[string]any{"query": " démarche a ", "max_results": 1},
+	err := run(t, p, call(t, "web.search", map[string]any{"query": " démarche a ", "max_results": 2},
 		map[string]any{"domains": plugin.ListRule{Deny: []string{"*.exemple.com"}}, "safe_search": "strict"},
 		"turn-1", deployment, "127.0.0.1"), &out)
 	if err != nil {
@@ -114,7 +114,7 @@ func TestSearch(t *testing.T) {
 		t.Errorf("SearXNG received %v", seen)
 	}
 
-	if len(out.Results) != 1 || out.Results[0].Title != "Démarche A" || out.Results[0].Published != "2026-01-02" {
+	if len(out.Results) != 2 || out.Results[0].Title != "Démarche A" || out.Results[0].Published != "2026-01-02" || out.Results[1].Title != "Texte C" {
 		t.Errorf("results = %+v", out.Results)
 	}
 
@@ -125,6 +125,15 @@ func TestSearch(t *testing.T) {
 	}
 	if out.Hidden != 1 || strings.Join(out.Answers, "|") != "42|Une réponse" || len(out.Suggestions) != 1 {
 		t.Errorf("out = %+v", out)
+	}
+
+	// Past the limit, a denied result is not counted: it would not have
+	// been shown anyway.
+	out = SearchOutput{}
+	err = run(t, p, call(t, "web.search", map[string]any{"query": "démarche a", "max_results": 1},
+		map[string]any{"domains": plugin.ListRule{Deny: []string{"*.exemple.com"}}}, "", deployment, "127.0.0.1"), &out)
+	if err != nil || len(out.Results) != 1 || out.Hidden != 0 {
+		t.Errorf("hidden past the limit: %+v, %v", out, err)
 	}
 }
 
@@ -191,6 +200,11 @@ func pages(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "text/plain; charset=iso-8859-1")
 		_, _ = w.Write([]byte("caf\xe9 cr\xe8me"))
 	})
+	mux.HandleFunc("/untyped", func(w http.ResponseWriter, _ *http.Request) {
+		// No Content-Type at all: the server would sniff one otherwise.
+		w.Header()["Content-Type"] = nil
+		_, _ = w.Write([]byte(strings.ReplaceAll(strings.Replace(article, "<head>", `<head><meta charset="iso-8859-1">`, 1), "é", "\xe9")))
+	})
 	mux.HandleFunc("/long", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		for i := range 4000 {
@@ -240,6 +254,11 @@ func TestFetch(t *testing.T) {
 
 	if out, err := fetch(map[string]any{"url": site.URL + "/latin1"}, nil); err != nil || out.Content != "café crème" {
 		t.Errorf("latin1 = %q, %v", out.Content, err)
+	}
+
+	// A page served without a type keeps the charset of its meta tag.
+	if out, err := fetch(map[string]any{"url": site.URL + "/untyped"}, nil); err != nil || out.ContentType != "text/html" || !strings.Contains(out.Content, "é") || strings.Contains(out.Content, "\uFFFD") {
+		t.Errorf("untyped = %q %q, %v", out.ContentType, out.Content, err)
 	}
 
 	// A long text comes in parts, cut at a line.

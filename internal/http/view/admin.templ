@@ -1005,6 +1005,21 @@ templ pluginFamily(d PolicyData, family PluginFamily) {
 		if family.Description != "" {
 			<p class="muted">{ family.Description }</p>
 		}
+		if family.Blocks {
+			<p class="notice danger" role="alert">Une valeur enregistrée ne convient plus à cette version du plugin, et ses appels sont refusés tant qu'elle reste. Enregistrez cette politique pour la retirer.</p>
+		}
+		if len(family.Removed) > 0 {
+			<p class="hint stale">
+				Valeurs de champs que le plugin ne déclare plus :
+				for i, name := range family.Removed {
+					if i > 0 {
+						{ ", " }
+					}
+					<code>{ name }</code>
+				}
+				. Le prochain enregistrement les retire.
+			</p>
+		}
 		<input type="hidden" name={ FamilyMarker(family.Plugin) } value="1"/>
 		<div class="limits plugin-settings">
 			for _, f := range family.Fields {
