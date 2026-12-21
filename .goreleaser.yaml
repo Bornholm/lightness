@@ -31,8 +31,44 @@ builds:
     ldflags:
       - -s -w
 
+  # The server plugins the image carries. They live in a module of their
+  # own, and run on Linux only.
+  - id: render-pdf
+    dir: plugins
+    main: ./render-pdf
+    binary: render-pdf
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+
+  - id: web-search
+    dir: plugins
+    main: ./web-search
+    binary: web-search
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+
 archives:
-  - formats:
+  - ids:
+      - lightness
+    formats:
       - tar.gz
     files:
       - LICENSE
@@ -63,6 +99,8 @@ dockers_v2:
     platforms:
       - linux/amd64
       - linux/arm64
+    build_args:
+      VERSION: "{{ .Version }}"
     annotations:
       "org.opencontainers.image.title": "{{ .ProjectName }}"
       "org.opencontainers.image.description": "Espace de travail conversationnel auto-hébergeable"

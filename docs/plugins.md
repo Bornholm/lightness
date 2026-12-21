@@ -174,6 +174,21 @@ cat /sys/kernel/security/lsm
 unshare --user --net --map-current-user true && echo "espaces de noms utilisateur disponibles"
 ```
 
+### In the container image
+
+The image carries `render-pdf` and `web-search` under `/usr/local/lib/lightness/plugins`, and a descriptor for each in `/etc/lightness/plugins`, with the checksums pinned when the image was built. They start once `LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins`. The `web-search` descriptor expects SearXNG at `http://searxng:8080`, on the ports 80, 443 and 8080. For another address, mount a directory of your own descriptors and point `LIGHTNESS_PLUGINS_DIR` at it: the checksums are in the descriptors of the image.
+
+Docker's default seccomp profile refuses user namespaces to a process without `CAP_SYS_ADMIN`, so the probe fails with `fork/exec /proc/self/exe: operation not permitted`. `misc/docker/seccomp.json` is Docker's default profile with `clone`, `clone3` and `unshare` allowed without conditions. Give it to the container of lightness, and nothing else:
+
+```sh
+docker run --security-opt seccomp=/etc/lightness/seccomp.json \
+  -e LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins ghcr.io/bornholm/lightness
+```
+
+Prefer it to `seccomp=unconfined`, which would lift every rule of Docker's profile for the server. The host still needs Landlock and unprivileged user namespaces.
+
+For SearXNG, the official image `searxng/searxng` listens on port 8080. Its `settings.yml` must list `json` in `search.formats` and set `server.limiter: false`. Give it the network alias `searxng` on the network of lightness, and publish no port: only lightness asks it.
+
 ### Plugin account
 
 - lightness without root privileges cannot switch accounts. A descriptor with `user` is then refused. Without `user`, the plugin keeps the server's account and groups, inside a user namespace. Isolation relies on namespaces, seccomp and Landlock.

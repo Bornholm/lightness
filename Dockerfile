@@ -1,8 +1,9 @@
-# The image of lightness, built by GoReleaser: the binary of each platform
-# is already compiled and sits in the build context under $TARGETPLATFORM.
+# The image of lightness, built by GoReleaser: the binaries of each platform
+# are already compiled and sit in the build context under $TARGETPLATFORM.
 FROM alpine:3
 
 ARG TARGETPLATFORM
+ARG VERSION=dev
 
 # Certificates for the identity providers, the model providers and the
 # storages. An unprivileged user owns the data directory.
@@ -12,6 +13,22 @@ RUN apk add --no-cache ca-certificates tzdata \
     && chown lightness:lightness /data
 
 COPY $TARGETPLATFORM/lightness /usr/local/bin/lightness
+
+# The server plugins, and a descriptor for each, their checksums pinned at
+# build time. They start only when LIGHTNESS_PLUGINS_DIR names
+# /etc/lightness/plugins, or a directory of your own descriptors. web-search
+# expects a SearXNG instance reachable as http://searxng:8080: write your
+# own descriptor for another address. See docs/plugins.md.
+COPY $TARGETPLATFORM/render-pdf $TARGETPLATFORM/web-search /usr/local/lib/lightness/plugins/
+RUN mkdir -p /etc/lightness/plugins \
+    && cd /usr/local/lib/lightness/plugins \
+    && for plugin in render-pdf web-search; do \
+         printf 'id: %s\npath: /usr/local/lib/lightness/plugins/%s\nsha256: %s\nversion: "%s"\n' \
+           "$plugin" "$plugin" "$(sha256sum "$plugin" | cut -d' ' -f1)" "$VERSION" \
+           > "/etc/lightness/plugins/$plugin.yaml"; \
+       done \
+    && printf 'network:\n  ports: [80, 443, 8080]\n  allowed_hosts: [searxng]\nsettings:\n  searxng_url: http://searxng:8080\n  language: fr\n' \
+         >> /etc/lightness/plugins/web-search.yaml
 
 USER lightness
 WORKDIR /data

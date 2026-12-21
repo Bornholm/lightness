@@ -821,7 +821,7 @@ L'agent cherche sur Internet, puis lit les pages qu'il a trouvées, par un plugi
 
 #### Étapes
 
-Les étapes 1 à 5 sont faites, ainsi que le serveur de développement, le test e2e et la documentation de l'étape 6. Restent le déploiement, et la vérification que l'isolation tient dans le conteneur de l'instance.
+Les étapes 1 à 5 sont faites, ainsi que le serveur de développement, le test e2e et la documentation de l'étape 6. L'image porte les deux plugins et leurs descripteurs. Dans Docker, l'isolation tient avec `misc/docker/seccomp.json`, le profil par défaut de Docker qui permet en plus `clone`, `clone3` et `unshare`. Le profil par défaut fait échouer la sonde. Éprouvé en local avec un vrai SearXNG : la recherche, la lecture d'une page et la résolution des noms en TCP par le DNS de Docker. Reste le déploiement dans le rôle `lightness` de cadoles-infra-ia. Sur Dokku, les plugins restent éteints tant que `LIGHTNESS_PLUGINS_DIR` n'y est pas défini.
 
 1. Contrat et SDK : famille de réglages et ses champs dans `Describe`, réglages effectifs et identifiant du tour dans `Invoke`, validation de la famille par le SDK et par le superviseur, tests de compatibilité avec un plugin construit sans famille.
 2. Politiques : `plugins.<id>` dans le document, combinaison de l'instance et du rôle selon chaque champ, validation à l'enregistrement, valeurs devenues invalides, calcul des réglages effectifs à chaque appel, tests.
