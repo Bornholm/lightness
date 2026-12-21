@@ -272,10 +272,13 @@ h3.md-h { font-size: 15px; }
 /* The model picker: a field that reads as quiet text until it is used, and
    a list that opens upward, the composer being at the foot of the page. */
 .model-pick { position: relative; flex: 0 1 auto; min-width: 0; }
-.model-pick input { width: 240px; field-sizing: content; min-width: 16ch; max-width: min(320px, 100%); padding: 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
+.model-pick input { field-sizing: content; min-width: 16ch; max-width: 360px; padding: 4px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
 .model-pick input:hover { color: var(--ink); background: var(--hover); }
 .model-pick input:focus { color: var(--ink); background: var(--ground); border-color: var(--line-strong); }
 .model-pick input[aria-invalid="true"] { border-color: var(--danger); }
+/* Open, the field makes room for the model in use, shown as its placeholder. */
+.model-pick:has(input[aria-expanded="true"]) { flex: 0 1 440px; }
+.model-pick input[aria-expanded="true"] { field-sizing: fixed; width: 100%; max-width: 100%; }
 .model-list { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; width: max-content; min-width: 260px; max-width: min(480px, 90vw); max-height: 280px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--ground); box-shadow: 0 4px 16px var(--shadow); font-size: 12px; }
 .model-list li { display: flex; align-items: baseline; gap: 4px; padding: 4px 8px; border-radius: var(--r-md); cursor: pointer; white-space: nowrap; }
 .model-list li.active, .model-list li:hover { background: var(--hover); }
