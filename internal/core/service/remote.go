@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"slices"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 )
 
 // Effects a server tool may declare. An effect that is not declared is not
@@ -88,10 +88,10 @@ const (
 	RemoteInvalid     RemoteFailureKind = "invalid_arguments"
 	// RemoteRefused means the server refused the call for its settings,
 	// which an administrator must fix. Detail says what.
-	RemoteRefused RemoteFailureKind = "refused"
-	RemoteBudget      RemoteFailureKind = "budget_exceeded"
-	RemoteCancelled   RemoteFailureKind = "cancelled"
-	RemoteCrashed     RemoteFailureKind = "crashed"
+	RemoteRefused   RemoteFailureKind = "refused"
+	RemoteBudget    RemoteFailureKind = "budget_exceeded"
+	RemoteCancelled RemoteFailureKind = "cancelled"
+	RemoteCrashed   RemoteFailureKind = "crashed"
 	// RemoteFailed means the tool ran to its end and reported an error.
 	RemoteFailed RemoteFailureKind = "tool_failed"
 	// RemoteReauth means the MCP server needs a credential of the user that

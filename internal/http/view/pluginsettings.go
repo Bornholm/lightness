@@ -435,6 +435,12 @@ func ParseSetting(field settings.Field, value, allow, deny string) (json.RawMess
 			return nil, settingError("un nombre est attendu")
 		}
 
+		// A decimal makes sense in a larger unit, 0.5 Mio, not in the base
+		// one: 1.5 results is refused, not rounded.
+		if scale == 1 && number != math.Trunc(number) {
+			return nil, settingError("un nombre entier est attendu")
+		}
+
 		n := int64(math.Round(number * scale))
 
 		bound := func(b int64) string {

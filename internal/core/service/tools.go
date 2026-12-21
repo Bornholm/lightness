@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"slices"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/bornholm/lightness/internal/core/chat"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/policy"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 )
 
 // Tool is a tool the model may call, and where it runs.
