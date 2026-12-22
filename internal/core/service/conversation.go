@@ -377,6 +377,8 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		return nil, nil, errors.WithStack(err)
 	}
 
+	c.Workspaces.Onboarding.Did(ctx, principal.User.ID, model.OnboardingMessage)
+
 	return turn, message, nil
 }
 

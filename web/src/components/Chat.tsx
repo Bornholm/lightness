@@ -461,6 +461,20 @@ export function Messages() {
           }
         })}
       </div>
+      {c.messages.length === 0 && c.draft === null && c.writer && c.starters.length > 0 && (
+        <section class="starters" aria-labelledby="starters-title">
+          <h2 id="starters-title">Pour commencer</h2>
+          <ul>
+            {c.starters.map((text) => (
+              <li key={text}>
+                <button type="button" onClick={() => c.suggestMessage(text)}>
+                  {text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {c.draft !== null && (
         <div class="msg msg-assistant msg-draft" aria-busy="true" aria-label="Réponse en cours">
           {c.activity?.reasoning ? (
@@ -540,7 +554,7 @@ function ModelPick() {
   const prompt = c.workspace.model_id ? "Modèle indisponible, choisissez-en un" : "Choisir un modèle";
 
   return (
-    <div class="model-pick">
+    <div class="model-pick" data-tour="model">
       <input
         id="model-select"
         ref={field}
@@ -620,6 +634,12 @@ export function Composer() {
   const [dismissed, setDismissed] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(area, text);
+  // A suggested message waits in the field: the user reads it, then sends it.
+  useEffect(() => {
+    if (!c.prefill) return;
+    setText(c.prefill.text);
+    area.current?.focus();
+  }, [c.prefill?.n]);
   const disabled = !c.writer || c.sending || c.waiting || c.commanding;
   const command = parseCommand(text);
   const suggestions = dismissed === text ? [] : suggest(c.commands, text);
@@ -662,7 +682,7 @@ export function Composer() {
   return (
     <div class="composer-zone">
       <ExtensionActions />
-      <form class="composer" onSubmit={submit} id="composer">
+      <form class="composer" onSubmit={submit} id="composer" data-tour="message">
         <textarea
             aria-label="Message"
             ref={area}

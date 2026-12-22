@@ -967,6 +967,13 @@ templ Users(d UsersData) {
 								}
 							</td>
 							<td>
+								<div class="stack tight">
+								<form method="post" action="/admin/users/first-steps">
+									@csrf(d.Page)
+									<input type="hidden" name="id" value={ u.User.ID }/>
+									<input type="hidden" name="q" value={ d.Query }/>
+									<button class="btn" aria-label={ "Relancer l'accueil de " + userName(u.User) } title="La liste « Premiers pas » et la visite du workspace reviennent, comme à la première connexion">Relancer l'accueil</button>
+								</form>
 								if u.User.Blocked() {
 									<form method="post" action="/admin/users/unblock">
 										@csrf(d.Page)
@@ -984,6 +991,7 @@ templ Users(d UsersData) {
 								} else if u.Protected && !u.Self {
 									<span class="muted" title="Administrateur d'amorçage de la configuration">Protégé</span>
 								}
+								</div>
 							</td>
 						</tr>
 					}

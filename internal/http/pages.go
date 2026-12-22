@@ -115,17 +115,29 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	data.FlashKind, data.Flash = flash(r)
 
+	if data.FirstSteps, err = s.firstSteps(r, &data); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	render(w, r, http.StatusOK, view.Home(data))
 }
 
 func (s *Server) handleHomeCreate(w http.ResponseWriter, r *http.Request) {
-	created, err := s.Workspaces.Create(r.Context(), PrincipalFrom(r.Context()), service.CreateRequest{
+	s.createAndOpen(w, r, service.CreateRequest{
 		Name:        r.PostFormValue("name"),
 		StorageID:   r.PostFormValue("storage_id"),
 		TemplateKey: r.PostFormValue("template_key"),
 		ModelID:     r.PostFormValue("model_id"),
 		Folder:      r.PostFormValue("folder"),
 	})
+}
+
+// createAndOpen creates a workspace and sends the browser to it, or back to
+// the home page with the reason.
+func (s *Server) createAndOpen(w http.ResponseWriter, r *http.Request, req service.CreateRequest) {
+	created, err := s.Workspaces.Create(r.Context(), PrincipalFrom(r.Context()), req)
 	if err != nil {
 		message, ok := userMessage(err)
 		if !ok {
@@ -183,7 +195,7 @@ func (s *Server) handleWorkspaceApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	render(w, r, http.StatusOK, view.WorkspaceApp(s.Page(r, workspace.Name, ""), workspace.ID))
+	render(w, r, http.StatusOK, view.WorkspaceApp(s.Page(r, workspace.Name, ""), workspace.ID, s.onboardingPending(r)))
 }
 
 func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
@@ -478,7 +490,14 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := view.TemplatesData{Page: s.Page(r, "Modèles de workspace", "templates"), Templates: templates, States: states, Definitions: banner}
+	example, err := s.Onboarding.ExampleTemplate(r.Context())
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	data := view.TemplatesData{Page: s.Page(r, "Modèles de workspace", "templates"), Templates: templates, States: states, Definitions: banner, Example: example}
 	data.FlashKind, data.Flash = flash(r)
 
 	render(w, r, http.StatusOK, view.Templates(data))

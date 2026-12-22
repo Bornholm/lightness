@@ -47,6 +47,8 @@ type Options struct {
 
 	Workspaces    *service.Workspaces
 	Conversations *service.Conversations
+	// Onboarding follows the first steps of the users.
+	Onboarding *service.Onboarding
 	// MCP is the catalog of the remote MCP servers.
 	MCP        *service.MCP
 	Extensions *service.Extensions
@@ -137,6 +139,7 @@ func New(opts Options) (*Server, error) {
 	s.mountCollections()
 	s.mountMCP()
 	s.mountConnections()
+	s.mountOnboarding()
 
 	for _, mount := range opts.Extra {
 		mount(s)

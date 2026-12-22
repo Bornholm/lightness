@@ -56,6 +56,10 @@ const (
 	MaxTemplateFiles = 500
 	MaxSkillBytes    = 64 << 10
 	MaxDescription   = 600
+	// MaxStarters bounds the first messages a template suggests, and
+	// MaxStarter the length of each.
+	MaxStarters      = 3
+	MaxStarter       = 300
 	maxManifestBytes = 256 << 10
 )
 
@@ -118,6 +122,7 @@ type templateManifest struct {
 		Required bool   `yaml:"required"`
 	} `yaml:"dependencies,omitempty"`
 	Restrictions map[string][]string `yaml:"restrictions,omitempty"`
+	Starters     []string            `yaml:"starters,omitempty"`
 }
 
 type skillManifest struct {
@@ -350,6 +355,22 @@ func (l *loader) template(key string) (Template, bool) {
 
 		// An empty list is a restriction too: it allows nothing.
 		template.Spec.Restrictions[kind] = append([]string{}, ids...)
+	}
+
+	if len(manifest.Starters) > MaxStarters {
+		l.problem(where, "%d questions proposées (starters), le maximum est %d", len(manifest.Starters), MaxStarters)
+	}
+
+	for _, starter := range manifest.Starters {
+		starter = strings.TrimSpace(starter)
+
+		if starter == "" || utf8.RuneCountInString(starter) > MaxStarter {
+			l.problem(where, "une question proposée (starters) est vide ou dépasse %d caractères", MaxStarter)
+
+			continue
+		}
+
+		template.Spec.Starters = append(template.Spec.Starters, starter)
 	}
 
 	template.Spec.Files = l.templateFiles(path.Join(dir, TemplateFiles))

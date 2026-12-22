@@ -286,6 +286,9 @@ type TemplateSpec struct {
 	// Restrictions narrow the role's rights in workspaces created from
 	// the template. They can never widen them.
 	Restrictions map[ResourceKind][]string `json:"restrictions,omitempty"`
+	// Starters are the first messages a workspace made from the template
+	// suggests while its conversation is empty.
+	Starters []string `json:"starters,omitempty"`
 }
 
 // WorkspaceTemplate is one immutable version of a workspace template.

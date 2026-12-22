@@ -432,3 +432,39 @@ func baseArchive() []byte {
 
 	return buf.Bytes()
 }
+
+// A template suggests up to three first messages, which an export keeps.
+func TestTemplate_Starters(t *testing.T) {
+	syncer, store, dir := setup(t)
+	write(t, dir, "templates/csv/template.yaml", "name: Analyse CSV\nstarters:\n  - \" Résume data.csv \"\n  - Trace un diagramme\n")
+
+	if _, err := syncer.Sync(t.Context()); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	template, err := store.PublishedTemplate(t.Context(), "csv")
+	if err != nil || !slices.Equal(template.Spec.Starters, []string{"Résume data.csv", "Trace un diagramme"}) {
+		t.Fatalf("starters: %+v, %+v", template, err)
+	}
+
+	out := filepath.Join(t.TempDir(), "export")
+	if _, err := definitions.Export(t.Context(), store, out); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	raw, _ := os.ReadFile(filepath.Join(out, "templates", "csv", "template.yaml"))
+	if !strings.Contains(string(raw), "- Résume data.csv") {
+		t.Errorf("the export lost the starters: %s", raw)
+	}
+
+	for name, starters := range map[string]string{
+		"four": "[a, b, c, d]", "an empty one": "[\" \"]", "a long one": "[\"" + strings.Repeat("a", definitions.MaxStarter+1) + "\"]",
+	} {
+		write(t, dir, "templates/csv/template.yaml", "name: Analyse CSV\nstarters: "+starters+"\n")
+
+		_, problems, err := definitions.Load(dir, nil, nil)
+		if err != nil || len(problems) != 1 || !strings.Contains(problems[0], "starters") {
+			t.Errorf("%s: %q, %+v", name, problems, err)
+		}
+	}
+}

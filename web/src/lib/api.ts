@@ -358,6 +358,11 @@ export class Api {
     await this.#json("PUT", `${this.base}/agent-state`, { reads, cwd }, undefined, true);
   }
 
+  /** Records a first step only the browser sees. */
+  async onboardingStep(step: string): Promise<void> {
+    await this.#json("POST", "/api/onboarding/steps", { step });
+  }
+
   async patchWorkspace(patch: { name?: string; model_id?: string }): Promise<Workspace> {
     return (await this.#json<{ workspace: Workspace }>("PATCH", this.base, patch)).workspace;
   }

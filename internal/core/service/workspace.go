@@ -86,7 +86,9 @@ type Workspaces struct {
 	// OnDelete removes what else belongs to a workspace, its conversation
 	// first of all, once the workspace is hidden.
 	OnDelete func(ctx context.Context, workspaceID string) error
-	Now      func() time.Time
+	// Onboarding records the first steps of the users. It may be nil.
+	Onboarding *Onboarding
+	Now        func() time.Time
 
 	folders folderRunner
 }
@@ -974,6 +976,11 @@ func (w *Workspaces) Create(ctx context.Context, principal *Principal, req Creat
 	workspace.Status = model.WorkspaceActive
 	workspace.Revision = 1
 
+	w.Onboarding.Did(ctx, principal.User.ID, model.OnboardingWorkspace)
+	if workspace.ModelID != "" {
+		w.Onboarding.Did(ctx, principal.User.ID, model.OnboardingModel)
+	}
+
 	return created, nil
 }
 
@@ -1125,7 +1132,13 @@ func (w *Workspaces) SelectModel(ctx context.Context, principal *Principal, work
 	workspace.ModelID = modelID
 	workspace.UpdatedAt = w.now()
 
-	return workspace, errors.WithStack(w.Store.UpdateWorkspace(ctx, workspace))
+	if err := w.Store.UpdateWorkspace(ctx, workspace); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	w.Onboarding.Did(ctx, principal.User.ID, model.OnboardingModel)
+
+	return workspace, nil
 }
 
 // CleanupPendingError means a workspace was deleted for its owner but its

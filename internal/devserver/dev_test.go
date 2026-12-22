@@ -627,6 +627,8 @@ func TestServe(t *testing.T) {
 
 	// Before the URL file, which tells that the server is ready.
 	if file := os.Getenv("LIGHTNESS_DEV_CONTROL_FILE"); file != "" {
+		knowsTheTool(t, app, user)
+
 		if err := os.WriteFile(file, []byte(control(t, app, user, dav)), 0o600); err != nil {
 			t.Fatalf("%+v", err)
 		}
@@ -783,6 +785,10 @@ func publishTemplate(t *testing.T, app *testkit.App, modelID string) {
 		Spec: model.TemplateSpec{
 			Description:  "Analyse de fichiers CSV : agrégations dans le terminal, diagramme et rapport.",
 			DefaultModel: modelID,
+			Starters: []string{
+				"Écris un fichier data/ventes.csv avec dix ventes inventées.",
+				"Que contient ce workspace ?",
+			},
 			Files: []model.TemplateFile{
 				{Path: "AGENTS.md", Content: "# Analyse CSV\n\n" +
 					"Les fichiers à analyser sont des CSV séparés par des virgules, avec une ligne d'en-tête.\n" +
@@ -795,6 +801,39 @@ func publishTemplate(t *testing.T, app *testkit.App, modelID string) {
 
 	if err := app.Store.PublishTemplate(t.Context(), template); err != nil {
 		t.Fatalf("%+v", err)
+	}
+
+	// The first steps offer it as an example.
+	if err := app.Store.SaveInstanceSetting(t.Context(), model.SettingExampleTemplate, template.Key); err != nil {
+		t.Fatalf("%+v", err)
+	}
+}
+
+// knowsTheTool makes an account one that is past its first steps: the
+// browser tests use the pages without the tour over them. The accounts whose
+// address starts with "nouveau" keep theirs.
+func knowsTheTool(t *testing.T, app *testkit.App, address string) {
+	t.Helper()
+
+	if strings.HasPrefix(address, "nouveau") {
+		return
+	}
+
+	account := testkit.Verified(address)
+
+	user, err := app.Store.UpsertUser(t.Context(), model.Identity{
+		Issuer: app.IdP.Issuer(), Subject: account.Subject, Email: account.Email, EmailVerified: true, DisplayName: account.Name,
+	}, time.Now())
+	if err != nil {
+		t.Errorf("%+v", err)
+
+		return
+	}
+
+	for _, step := range []model.OnboardingStep{model.OnboardingTour, model.OnboardingHidden} {
+		if err := app.Store.AddOnboardingStep(t.Context(), user.ID, step, time.Now()); err != nil {
+			t.Errorf("%+v", err)
+		}
 	}
 }
 
@@ -832,6 +871,7 @@ func control(t *testing.T, app *testkit.App, user string, dav *testkit.WebDAV) s
 			return
 		}
 
+		knowsTheTool(t, app, address)
 		app.IdP.SignInAs(testkit.Verified(address))
 		w.WriteHeader(http.StatusNoContent)
 	})

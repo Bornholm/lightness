@@ -11,6 +11,8 @@ import { MarkdownFilesContext } from "./Markdown";
 import { ImageCache } from "../lib/imagecache";
 import { Splitter } from "./Splitter";
 import { Terminal } from "./Terminal";
+import { Tour } from "./Tour";
+import type { TourView } from "../lib/tour";
 
 type View = "chat" | "files" | "terminal" | "extensions";
 
@@ -85,7 +87,7 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
     document.getElementById(`tab-${VIEWS[next].id}`)?.focus();
   };
   return (
-    <div class="activity ws-tabs" role="tablist" aria-label="Vues du workspace" onKeyDown={move}>
+    <div class="activity ws-tabs" data-tour="views" role="tablist" aria-label="Vues du workspace" onKeyDown={move}>
       {VIEWS.map((v) => (
         <button
           key={v.id}
@@ -163,7 +165,7 @@ function Activity({ shown, toggle }: { shown: Shown; toggle: (view: View) => voi
   const pressed = (view: View) => (view === "chat" ? shown.chat : view === "terminal" ? shown.terminal : shown.side === view);
   return (
     <nav class="activity ws-activity" aria-label="Vues du workspace">
-      <div class="activity-group">
+      <div class="activity-group" data-tour="views">
         {VIEWS.map((v) => (
           <button key={v.id} type="button" class="activity-item" aria-pressed={pressed(v.id)} title={v.label} onClick={() => toggle(v.id)}>
             <Icon name={v.icon} size={22} />
@@ -259,6 +261,34 @@ export function App() {
   // Counts the requests: openFile resets the anchor, not this.
   const anchorSeq = useRef(0);
 
+  // The tour opens on its own the first time the user enters a workspace.
+  // It shows the parts it speaks of, and puts the page back when it ends.
+  const [touring, setTouring] = useState(false);
+  const beforeTour = useRef<{ shown: Shown; view: View } | null>(null);
+  const startTour = () => {
+    if (touring) return;
+    beforeTour.current = { shown, view };
+    setTouring(true);
+  };
+  useEffect(() => {
+    if (c.phase === "ready" && c.stepLeft("tour")) startTour();
+  }, [c.phase]);
+  const showForTour = (part: TourView) => {
+    setView(part);
+    setShown((s) => {
+      if (part === "chat") return { ...s, chat: true };
+      return part === "files" ? { ...s, side: "files" } : { ...s, terminal: true };
+    });
+  };
+  const endTour = () => {
+    setTouring(false);
+    c.stepDone("tour");
+    if (beforeTour.current) {
+      setShown(beforeTour.current.shown);
+      setView(beforeTour.current.view);
+    }
+  };
+
   if (c.phase === "loading") {
     return (
       <div class="ws-loading" role="status" aria-live="polite">
@@ -282,6 +312,7 @@ export function App() {
   const openFile = (path: string) => {
     setOpen((list) => (list.includes(path) ? list : [...list, path]));
     setActive(path);
+    c.stepDone("file");
     // A request of a link is for the link only.
     setAnchor(null);
   };
@@ -357,7 +388,7 @@ export function App() {
       <a class="skip" href="#composer">
         Aller au message
       </a>
-      <Header />
+      <Header onTour={startTour} />
       {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={{ ...shown, chat: chatShown }} toggle={toggle} />}
       <div class="ws-body" ref={bodyRef}>
         {/* Focusable with the extensions: the bar scrolls, and their panels are
@@ -369,7 +400,7 @@ export function App() {
           style={sized.side && layout.side ? { width: `${layout.side}px` } : undefined}
           hidden={hide.files && hide.extensions && hide.terminal}
         >
-          <div class="ws-side-files" {...panel("files")} hidden={hide.files}>
+          <div class="ws-side-files" data-tour="files" {...panel("files")} hidden={hide.files}>
             {slot("files", <Files active={file} onOpen={openFile} />)}
           </div>
           {/* Focusable: the panels of the extensions are frames the keyboard
@@ -379,6 +410,7 @@ export function App() {
           </div>
           <div
             class="ws-side-terminal"
+            data-tour="terminal"
             ref={terminalRef}
             data-open={hide.terminalBody ? undefined : "true"}
             style={sized.terminal && layout.terminal ? { flex: `0 0 ${layout.terminal}px` } : undefined}
@@ -424,6 +456,7 @@ export function App() {
       </div>
       <StatusBar file={file} />
       <BackgroundFrames />
+      {touring && <Tour narrow={narrow} show={showForTour} onEnd={endTour} />}
     </div>
     </MarkdownFilesContext.Provider>
   );

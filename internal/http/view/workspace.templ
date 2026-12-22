@@ -32,12 +32,113 @@ type HomeData struct {
 	Models     []model.CatalogEntry
 	FlashKind  string
 	Flash      string
+	// FirstSteps is nil when the list is not shown.
+	FirstSteps *FirstSteps
+}
+
+// FirstSteps is the list that leads a new user to a first answer of the
+// agent.
+type FirstSteps struct {
+	Steps []FirstStep
+	Done  int
+	// Example offers to create the example workspace.
+	Example bool
+}
+
+// FirstStep is one entry of the list. URL is empty when there is nowhere to
+// go yet.
+type FirstStep struct {
+	Label  string
+	Hint   string
+	Action string
+	URL    string
+	Done   bool
+	// Current is the first step left.
+	Current bool
+}
+
+// canStart tells the user has, or can get, a place for a workspace: without
+// one the first steps lead nowhere.
+func (d HomeData) canStart() bool {
+	return d.PersonalAllowed || len(d.Storages)+len(d.MyStorages)+len(d.Workspaces) > 0
+}
+
+func firstStepsProgress(d *FirstSteps) string {
+	return strconv.Itoa(d.Done) + " sur " + strconv.Itoa(len(d.Steps))
+}
+
+templ firstSteps(p Page, d *FirstSteps) {
+	<section class="card first-steps" aria-labelledby="premiers-pas">
+		<div class="row between">
+			<div class="row tight">
+				<h2 id="premiers-pas">Premiers pas</h2>
+				<span class="muted">{ firstStepsProgress(d) }</span>
+			</div>
+			<form method="post" action="/onboarding/hide">
+				@csrf(p)
+				<button class="btn ghost icon" aria-label="Masquer les premiers pas" title="Masquer les premiers pas">
+					@icon("close", "16", "")
+				</button>
+			</form>
+		</div>
+		<ol class="step-list">
+			for _, step := range d.Steps {
+				<li
+					class={ "step", templ.KV("done", step.Done), templ.KV("current", step.Current) }
+					if step.Current {
+						aria-current="step"
+					}
+				>
+					<span class="step-mark" aria-hidden="true">
+						if step.Done {
+							@icon("check", "14", "")
+						}
+					</span>
+					<div class="step-body">
+						<span class="step-label">
+							{ step.Label }
+							if step.Done {
+								<span class="sr-only">, fait</span>
+							}
+						</span>
+						if step.Current {
+							<span class="muted">{ step.Hint }</span>
+							<div class="row tight">
+								if d.Example && step.URL == "#nouveau-workspace" {
+									<form method="post" action="/onboarding/example">
+										@csrf(p)
+										<button class="btn primary">Créer un workspace d'exemple</button>
+									</form>
+								}
+								if step.URL != "" {
+									<a class="btn" href={ templ.SafeURL(step.URL) }>{ step.Action }</a>
+								}
+							</div>
+						}
+					</div>
+				</li>
+			}
+		</ol>
+	</section>
 }
 
 templ Home(d HomeData) {
 	@Main(d.Page) {
-		<h1>Mes workspaces</h1>
+		<div class="row between">
+			<h1>Mes workspaces</h1>
+			if d.FirstSteps == nil && d.canStart() {
+				<form method="post" action="/onboarding/recall">
+					@csrf(d.Page)
+					<button class="btn ghost icon" aria-label="Revoir les premiers pas" title="Revoir les premiers pas">
+						@icon("help", "16", "")
+					</button>
+				</form>
+			}
+		</div>
 		@Flash(d.FlashKind, d.Flash)
+		if d.FirstSteps != nil {
+			@firstSteps(d.Page, d.FirstSteps)
+		}
 		if len(d.Workspaces) == 0 {
 			<p class="lead">Vous n'avez pas encore de workspace.</p>
 		}
@@ -57,7 +158,7 @@ templ Home(d HomeData) {
 				<div class="notice warn" role="status">Votre rôle n'a accès à aucun emplacement de stockage. Vous ne pouvez pas créer de workspace. Adressez-vous à un administrateur.</div>
 			}
 		} else {
-			<form method="post" action="/workspaces" class="card">
+			<form method="post" action="/workspaces" class="card" id="nouveau-workspace">
 				@csrf(d.Page)
 				<h2>Nouveau workspace</h2>
 				<div class="grid">
@@ -136,7 +237,9 @@ type WorkspaceData struct {
 
 // WorkspaceApp is the page of the workspace application. The script reads
 // the workspace and the CSRF token from the root element.
-templ WorkspaceApp(p Page, workspaceID string) {
+// The attribute data-onboarding names the first steps the application has to
+// report, among tour and file.
+templ WorkspaceApp(p Page, workspaceID string, onboarding string) {
 	<!DOCTYPE html>
 	<html lang="fr">
 		<head>
@@ -156,6 +259,7 @@ templ WorkspaceApp(p Page, workspaceID string) {
 				data-user={ p.UserName }
 				data-role={ p.Role }
 				data-admin?={ p.Admin }
+				data-onboarding={ onboarding }
 			>
 				<noscript>L'espace de travail a besoin de JavaScript.</noscript>
 			</div>
@@ -465,8 +569,10 @@ type TemplatesData struct {
 	Templates   []model.WorkspaceTemplate
 	States      map[string]DefinitionState
 	Definitions DefinitionsBanner
-	FlashKind   string
-	Flash       string
+	// Example is the key of the template the first steps offer.
+	Example   string
+	FlashKind string
+	Flash     string
 }
 
 templ Templates(d TemplatesData) {
@@ -474,7 +580,7 @@ templ Templates(d TemplatesData) {
 		<div class="stack tight">
 			<h1>Modèles de workspace</h1>
 			@definitionsNote(d.Definitions, "Les modèles de workspace")
-			<p class="hint">Un modèle activé se propose aux rôles dont la politique l'autorise, dans la famille « Modèles de workspace ».</p>
+			<p class="hint">Un modèle activé se propose aux rôles dont la politique l'autorise, dans la famille « Modèles de workspace ». Un nouvel utilisateur peut créer un workspace en un clic à partir du modèle choisi comme exemple, si son rôle y a droit.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, t := range d.Templates {
@@ -484,13 +590,28 @@ templ Templates(d TemplatesData) {
 						<h2>{ t.Name }</h2>
 						<span class="muted"><code>{ t.Key }</code> · version { strconv.Itoa(t.Version) } · { strconv.Itoa(len(t.Spec.Files)) } fichier(s) · { strconv.Itoa(len(t.Spec.Dependencies)) } dépendance(s)</span>
 					</div>
-					@definitionTag(d.States[t.Key])
+					<div class="row tight">
+						if t.Key == d.Example {
+							<span class="tag ok">Exemple</span>
+						}
+						@definitionTag(d.States[t.Key])
+					</div>
 				</div>
 				if t.Spec.Description != "" {
 					<p>{ t.Spec.Description }</p>
 				}
 				<div class="row">
 					@definitionActions(d.Page, "template", t.Key, t.Name, d.States[t.Key])
+					<form method="post" action="/admin/templates/example">
+						@csrf(d.Page)
+						if t.Key == d.Example {
+							<input type="hidden" name="key" value=""/>
+							<button class="btn" aria-label={ "Ne plus utiliser " + t.Name + " comme exemple" }>Ne plus utiliser comme exemple</button>
+						} else {
+							<input type="hidden" name="key" value={ t.Key }/>
+							<button class="btn" aria-label={ "Utiliser " + t.Name + " comme exemple" }>Utiliser comme exemple</button>
+						}
+					</form>
 				</div>
 			</section>
 		}

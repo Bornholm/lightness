@@ -48,7 +48,7 @@ func Export(ctx context.Context, store ExportStore, dir string) (int, error) {
 	}
 
 	for _, template := range templates {
-		manifest := templateManifest{Name: template.Name, Description: template.Spec.Description, DefaultModel: template.Spec.DefaultModel}
+		manifest := templateManifest{Name: template.Name, Description: template.Spec.Description, DefaultModel: template.Spec.DefaultModel, Starters: template.Spec.Starters}
 
 		for _, dependency := range template.Spec.Dependencies {
 			if dependency.Kind == model.RetiredKnowledge {

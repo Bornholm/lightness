@@ -101,7 +101,7 @@ function saveLabel(c: Controller): string {
   }
 }
 
-export function Header() {
+export function Header({ onTour }: { onTour: () => void }) {
   const c = useController();
   return (
     <header class="titlebar ws-header">
@@ -127,6 +127,9 @@ export function Header() {
         </p>
       </div>
       <div class="spacer" />
+      <button type="button" class="btn ghost icon" onClick={onTour} aria-label="Visite du workspace" title="Visite du workspace">
+        <Icon name="help" />
+      </button>
       <a class="btn ghost icon" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label="Paramètres" title="Paramètres du workspace">
         <Icon name="sliders" />
       </a>

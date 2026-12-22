@@ -67,6 +67,15 @@ func Open(dsn string) (*Store, error) {
 }
 
 func (s *Store) migrate() error {
+	// The workspaces come first: the first steps start from them.
+	if err := s.db.AutoMigrate(&model.Workspace{}); err != nil {
+		return errors.WithStack(err)
+	}
+
+	if err := migrateOnboarding(s.db); err != nil {
+		return err
+	}
+
 	return errors.WithStack(s.db.AutoMigrate(models...))
 }
 
@@ -103,6 +112,8 @@ var models = []any{
 	&model.ShellModuleCode{},
 	&model.Definition{},
 	&model.DefinitionSync{},
+	&model.UserOnboarding{},
+	&model.InstanceSetting{},
 }
 
 // Close releases the database.

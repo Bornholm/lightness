@@ -390,3 +390,13 @@ tr.selected td { background: var(--accent-soft); }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .facts pre { margin: 0; padding: 6px 8px; border-radius: var(--r-sm); background: var(--code-bg); font-size: 12px; }
+
+/* The first steps of a new user, on the home page. */
+.first-steps .step-list { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.step { display: flex; gap: 12px; align-items: flex-start; }
+.step-mark { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--line-strong); border-radius: 50%; }
+.step.done .step-mark { border-color: var(--ok); color: var(--ok); }
+.step.current .step-mark { border: 2px solid var(--accent); }
+.step-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.step.done .step-label { color: var(--muted); }
+.step.current .step-label { font-weight: 600; }

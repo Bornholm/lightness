@@ -17,6 +17,7 @@ if (root) {
     user: data.user ?? "",
     role: data.role ?? "",
     admin: data.admin !== undefined,
+    onboarding: (data.onboarding ?? "").split(" ").filter(Boolean),
   });
   root.textContent = "";
   render(

@@ -300,6 +300,9 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	workspaces.OnDelete = store.DeleteConversation
 
+	onboarding := &service.Onboarding{Store: store}
+	workspaces.Onboarding = onboarding
+
 	skills := &service.Skills{Store: store, Workspaces: workspaces}
 
 	extensions := &service.Extensions{Store: store}
@@ -389,6 +392,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Previews:          previews,
 		Renders:           renders,
 		Workspaces:        workspaces,
+		Onboarding:        onboarding,
 		WorkspaceStore:    store,
 		Storages:          storages,
 		PersonalStorages:  personal,

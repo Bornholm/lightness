@@ -108,6 +108,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"mcp_connections": view.Connections,
 		"marks":           toMarksJSON(view.Marks),
 		"commands":        commandsJSON(view.Commands),
+		"starters":        s.starters(r, view),
 	})
 }
 

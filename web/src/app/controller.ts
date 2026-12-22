@@ -54,6 +54,8 @@ export interface PageConfig {
   user: string;
   role: string;
   admin: boolean;
+  /** The first steps the page has to report, among "tour" and "file". */
+  onboarding?: string[];
 }
 
 /** A server action waiting for the user's decision (SRV-04). */
@@ -134,6 +136,11 @@ export class Controller {
   #syncAsked = false;
   terminal: TerminalLine[] = [];
   terminalBusy = false;
+  /** First messages the template suggests, with an empty conversation. */
+  starters: string[] = [];
+  /** A text to put in the message field. n tells two requests apart. */
+  prefill: { text: string; n: number } | null = null;
+  #stepsLeft: Set<string>;
 
   /** The Web extensions this tab runs, highest priority first. */
   extensions: ExtensionInfo[] = [];
@@ -163,6 +170,7 @@ export class Controller {
 
   constructor(config: PageConfig) {
     this.config = config;
+    this.#stepsLeft = new Set(config.onboarding ?? []);
     this.api = new Api(config.workspace, config.csrf);
     this.api.onUnauthenticated = () => {
       window.location.assign("/login");
@@ -284,6 +292,7 @@ export class Controller {
       this.messages = session.messages ?? [];
       this.marks = session.marks ?? [];
       this.serverCommands = session.commands ?? [];
+      this.starters = session.starters ?? [];
       this.turn = session.turn;
       this.extensions = session.extensions ?? [];
       this.interactions = session.interactions ?? [];
@@ -949,6 +958,24 @@ export class Controller {
       default:
         this.notice = { kind: "danger", text: err.message };
     }
+    this.emit();
+  }
+
+  /** The user has yet to do this first step. */
+  stepLeft(step: "tour" | "file"): boolean {
+    return this.#stepsLeft.has(step);
+  }
+
+  /** Tells the server a first step is done, once. */
+  stepDone(step: "tour" | "file") {
+    if (!this.#stepsLeft.delete(step)) return;
+    // Lost, it comes back at the next page: nothing to say to the user.
+    this.api.onboardingStep(step).catch((err) => console.warn("could not record a first step", err));
+  }
+
+  /** Puts a suggested message in the field, for the user to send. */
+  suggestMessage(text: string) {
+    this.prefill = { text, n: (this.prefill?.n ?? 0) + 1 };
     this.emit();
   }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/pkg/errors"
 
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/http/view"
@@ -16,6 +17,7 @@ const usersPage = "/admin/users"
 
 func (s *Server) mountUsers() {
 	s.mux.Handle("GET "+usersPage, s.Admin(s.handleUsers))
+	s.mux.Handle("POST "+usersPage+"/first-steps", s.Admin(s.handleUserFirstSteps))
 	s.mux.Handle("POST "+usersPage+"/{action}", s.Admin(s.handleUserAction))
 }
 
@@ -59,12 +61,7 @@ func (s *Server) handleUserAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The list comes back as it was filtered.
-	back := usersPage
-	if query := r.PostFormValue("q"); query != "" {
-		back += "?q=" + url.QueryEscape(query)
-	}
-
+	back := usersBack(r)
 	id := r.PostFormValue("id")
 
 	user, err := s.Access.SetBlocked(r.Context(), PrincipalFrom(r.Context()), id, action == "block")
@@ -89,10 +86,7 @@ func (s *Server) handleUserAction(w http.ResponseWriter, r *http.Request) {
 	// The audit log names accounts by their identifier, as for the actor.
 	s.audit(r, "user."+action, user.ID, "ok")
 
-	name := user.Email
-	if name == "" {
-		name = user.DisplayName
-	}
+	name := accountName(user)
 
 	if action == "block" {
 		flashRedirect(w, r, back, "ok", "Le compte "+name+" est bloqué. Ses sessions sont fermées.")
@@ -101,4 +95,47 @@ func (s *Server) handleUserAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	flashRedirect(w, r, back, "ok", "Le compte "+name+" est débloqué.")
+}
+
+// usersBack is the list of the users, as it was filtered.
+func usersBack(r *http.Request) string {
+	if query := r.PostFormValue("q"); query != "" {
+		return usersPage + "?q=" + url.QueryEscape(query)
+	}
+
+	return usersPage
+}
+
+func accountName(user *model.User) string {
+	if user.Email != "" {
+		return user.Email
+	}
+
+	return user.DisplayName
+}
+
+// handleUserFirstSteps makes a user start over: the list of the first steps
+// and the tour of the workspace come back as on their first sign-in.
+func (s *Server) handleUserFirstSteps(w http.ResponseWriter, r *http.Request) {
+	user, err := s.Access.Identities.GetUser(r.Context(), r.PostFormValue("id"))
+	if errors.Is(err, port.ErrNotFound) {
+		flashRedirect(w, r, usersBack(r), "danger", "Ce compte n'existe pas.")
+
+		return
+	}
+
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	if err := s.Onboarding.Reset(r.Context(), user.ID); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "user.first_steps_reset", user.ID, "ok")
+	flashRedirect(w, r, usersBack(r), "ok", "« Premiers pas » et la visite reviendront pour "+accountName(user)+".")
 }

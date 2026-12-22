@@ -239,6 +239,8 @@ export interface Session {
   marks?: Mark[] | null;
   /** The commands of the conversation the server expands. */
   commands?: ChatCommand[] | null;
+  /** First messages the template suggests, with an empty conversation. */
+  starters?: string[] | null;
 }
 
 /** A /reset or a /compact, shown after the message after_seq. */
