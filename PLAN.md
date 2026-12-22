@@ -821,7 +821,7 @@ L'agent cherche sur Internet, puis lit les pages qu'il a trouvées, par un plugi
 
 #### Étapes
 
-Les étapes 1 à 5 sont faites, ainsi que le serveur de développement, le test e2e et la documentation de l'étape 6. L'image porte les deux plugins et leurs descripteurs. Dans Docker, l'isolation tient avec `misc/docker/seccomp.json`, le profil par défaut de Docker qui permet en plus `clone`, `clone3` et `unshare`. Le profil par défaut fait échouer la sonde. Éprouvé en local avec un vrai SearXNG : la recherche, la lecture d'une page et la résolution des noms en TCP par le DNS de Docker. Reste le déploiement dans le rôle `lightness` de cadoles-infra-ia. Sur Dokku, les plugins restent éteints tant que `LIGHTNESS_PLUGINS_DIR` n'y est pas défini.
+Les six étapes sont faites. L'image porte les deux plugins et leurs descripteurs. Dans Docker, l'isolation tient avec `misc/docker/seccomp.json`, le profil par défaut de Docker qui permet en plus `clone`, `clone3` et `unshare`. Le profil par défaut fait échouer la sonde. La version 0.25.0 tourne sur l'instance de test avec SearXNG à côté, déployée par le rôle `lightness` de cadoles-infra-ia. Sur Dokku, les plugins restent éteints tant que `LIGHTNESS_PLUGINS_DIR` n'y est pas défini.
 
 1. Contrat et SDK : famille de réglages et ses champs dans `Describe`, réglages effectifs et identifiant du tour dans `Invoke`, validation de la famille par le SDK et par le superviseur, tests de compatibilité avec un plugin construit sans famille.
 2. Politiques : `plugins.<id>` dans le document, combinaison de l'instance et du rôle selon chaque champ, validation à l'enregistrement, valeurs devenues invalides, calcul des réglages effectifs à chaque appel, tests.
@@ -829,6 +829,28 @@ Les étapes 1 à 5 sont faites, ainsi que le serveur de développement, le test 
 4. Réseau : `network` et `network_allowed_hosts` dans le descripteur, lanceur et sonde, mention dans `/admin/tools`, client HTTP gardé du SDK, `settings` d'exploitation.
 5. Plugin `web-search` : recherche SearXNG, lecture `imroc/req`, extraction et Markdown, application de la famille, compteurs par tour, tests sur un faux SearXNG et des pages de test.
 6. Serveur de développement (faux SearXNG et petit site local, `LIGHTNESS_DEV_SEARXNG_URL` pour une vraie instance), test e2e (recherche puis lecture par l'agent ; le domaine refusé, le plafond par tour et le réglage publié pris en compte à l'appel suivant sont éprouvés par les tests Go, sous le superviseur et par l'administration), documentation (plugins, exploitation, administration), déploiement de SearXNG et du plugin à côté de l'instance, sur Dokku et dans le rôle `lightness` de cadoles-infra-ia.
+
+### Phase 17 : premiers pas
+
+Un nouvel utilisateur arrive aujourd'hui sur une page « Mes workspaces » vide, avec un formulaire de cinq champs, puis sur un workspace qui montre d'un coup la conversation, les fichiers, le terminal et les extensions. Cette phase le guide jusqu'à sa première réponse de l'agent : une liste « Premiers pas » sur l'accueil, un workspace d'exemple créé en un clic, et une courte visite du workspace à sa première ouverture.
+
+#### Choix
+
+- L'avancement est tenu par le serveur, par utilisateur, dans une table `user_onboarding` : les étapes faites et leur date, la fin ou l'abandon de la visite, et le masquage de la liste. Il suit l'utilisateur d'un appareil à l'autre.
+- Le serveur coche lui-même les étapes qu'il voit passer : workspace créé, modèle choisi (à la création ou dans le workspace), premier message envoyé. Le navigateur signale celles que seul lui connaît : un fichier ouvert, la visite terminée ou passée. Cocher une étape déjà faite ne change rien, et le serveur garde en mémoire ce qui est fait pour ne pas écrire à chaque message.
+- La liste a quatre étapes : créer un workspace, choisir un modèle, poser une première question, ouvrir un fichier. Deux étapes s'ajoutent en tête quand elles bloquent la suite : ajouter un emplacement de stockage, quand le rôle n'en propose aucun et permet les emplacements personnels, et relier son compte, quand tous les modèles permis demandent un compte personnel. Chaque étape mène à l'endroit où la faire, et la liste dit où l'on en est (« 2 sur 4 »).
+- La liste est rendue par le serveur, au-dessus des workspaces, et marche sans JavaScript. Elle disparaît quand tout est fait, ou quand l'utilisateur la masque. Un utilisateur qui avait déjà un workspace quand la version arrive ne la voit pas.
+- Le workspace d'exemple : l'administrateur désigne un modèle de workspace comme exemple dans `/admin/templates`, réglage de l'instance gardé à part des politiques. Le bouton « Créer un workspace d'exemple » de la liste n'apparaît que si ce modèle est permis au rôle et qu'un emplacement l'est aussi. Le workspace prend le nom « Mon premier workspace » (numéroté s'il existe déjà), le premier emplacement permis (ceux de l'administrateur d'abord), le modèle par défaut du modèle de workspace s'il est permis, sinon le premier modèle permis qui ne demande pas de compte personnel.
+- Un modèle de workspace gagne `starters` dans `template.yaml` : trois questions au plus, montrées dans la conversation vide d'un workspace créé à partir de lui. Un clic met la question dans le champ de saisie, sans l'envoyer.
+- La visite s'ouvre à la première entrée dans un workspace : cinq bulles posées sur la conversation, le choix du modèle, les fichiers, le terminal et la barre d'activité. Elle se suit avec « Suivant » et « Précédent », se ferme par « Passer » ou Échap, et ne revient pas d'elle-même. Elle est écrite dans l'application, sans bibliothèque : une bulle non modale qui reçoit le focus et le rend à la fin, ancrée aux éléments marqués `data-tour`, en bas d'écran sur mobile, sans animation si l'utilisateur les réduit. Une étape dont l'élément est caché (terminal replié, panneau fermé) l'ouvre ou est sautée.
+- Un bouton d'aide en icône seule, dans l'en-tête, relance la visite ou fait revenir la liste « Premiers pas ». L'administrateur peut remettre à zéro l'accueil d'un utilisateur depuis `/admin/users`.
+
+#### Étapes
+
+1. Modèle et service : table `user_onboarding`, service qui coche les étapes, appels depuis la création du workspace, le choix du modèle et le début d'un tour, API `GET /api/onboarding`, `POST /api/onboarding/steps`, `POST /api/onboarding/dismiss` et `POST /api/onboarding/reset`, règle des utilisateurs déjà installés, tests.
+2. Accueil : liste « Premiers pas » et ses étapes conditionnelles, masquage, réglage du workspace d'exemple dans `/admin/templates`, création en un clic, `starters` dans les définitions, remise à zéro dans `/admin/users`, tests.
+3. Workspace : visite et ses ancres `data-tour`, questions proposées dans la conversation vide, bouton d'aide, étapes signalées par le navigateur, tests vitest.
+4. Modèle de workspace d'exemple dans le serveur de développement et dans la documentation, test e2e (un nouvel utilisateur crée l'exemple, suit la visite, voit les étapes se cocher, retrouve son avancement dans un autre navigateur, masque la liste et la fait revenir), audit axe de la visite, documentation (administration, répertoire des définitions).
 
 ## 5. Couverture des critères d'acceptation
 
