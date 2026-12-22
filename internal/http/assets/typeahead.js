@@ -10,8 +10,25 @@
     return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   }
 
+  var count = 0;
+
+  // The name of the field: its aria-label, or the text of its label without
+  // the options, since the list then sits inside that label.
+  function labelOf(select) {
+    if (select.getAttribute("aria-label")) return select.getAttribute("aria-label");
+    var label = select.labels && select.labels[0];
+    if (!label) return "";
+    var copy = label.cloneNode(true);
+    Array.prototype.forEach.call(copy.querySelectorAll("select"), function (node) {
+      node.remove();
+    });
+    return copy.textContent.replace(/\s+/g, " ").trim();
+  }
+
   function enhance(select) {
-    var name = select.name || "typeahead";
+    count += 1;
+    var name = "typeahead-" + count;
+    var label = labelOf(select);
     var options = Array.prototype.map.call(select.options, function (option) {
       return { value: option.value, text: option.textContent.trim(), key: fold(option.textContent + " " + option.value) };
     });
@@ -21,6 +38,7 @@
     var input = document.createElement("input");
     input.type = "text";
     input.setAttribute("role", "combobox");
+    if (label) input.setAttribute("aria-label", label);
     input.setAttribute("aria-expanded", "false");
     input.setAttribute("aria-controls", name + "-list");
     input.setAttribute("aria-autocomplete", "list");
@@ -133,7 +151,10 @@
     input.addEventListener("focus", start);
     input.addEventListener("click", start);
     input.addEventListener("blur", close);
-    input.addEventListener("input", function () {
+    input.addEventListener("input", function (event) {
+      // Closed, the field shows the choice: what one types then starts a new
+      // filter instead of adding to that text.
+      if (!open) input.value = event.data || "";
       open = true;
       active = 0;
       filter();
@@ -146,7 +167,7 @@
         if (!shown.length) return;
         active = (active + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
         render();
-      } else if (event.key === "Enter") {
+      } else if (event.key === "Enter" && !event.isComposing) {
         // Enter picks: it does not send the form.
         event.preventDefault();
         if (open && shown[active]) pick(shown[active]);

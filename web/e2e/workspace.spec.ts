@@ -340,6 +340,13 @@ test("the model picker filters the models as one types, and the keyboard picks o
   await picker.press("Escape");
   await expect(picker).toHaveValue(SPARE_MODEL);
 
+  // Typed after Escape, a letter starts a new filter.
+  await picker.pressSequentially("app");
+  await expect(picker).toHaveValue("app");
+  await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await picker.press("Escape");
+  await expect(picker).toHaveValue(SPARE_MODEL);
+
   // The arrows move in the list; the choice is the workspace's.
   await picker.press("ArrowDown");
   await picker.fill("demonstration");
@@ -350,4 +357,20 @@ test("the model picker filters the models as one types, and the keyboard picks o
   await expect(picker).toHaveValue(chosen);
   await page.reload();
   await expect(picker).toHaveValue(chosen);
+});
+
+test("the model field of the creation form starts a new filter when one types after Escape", async ({ page }) => {
+  await signIn(page);
+  const field = page.getByRole("combobox", { name: "Modèle LLM" });
+  await field.click();
+  await field.fill("appoint");
+  await field.press("Escape");
+  await expect(field).toHaveValue("Choisir plus tard");
+  await field.pressSequentially("appoint");
+  await expect(field).toHaveValue("appoint");
+  const list = page.locator(`#${await field.getAttribute("aria-controls")}`);
+  await expect(list.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await field.press("Enter");
+  await expect(field).toHaveValue(SPARE_MODEL);
+  await expect(page.locator('select[name="model_id"]')).toHaveValue(/.+/);
 });

@@ -553,7 +553,10 @@ function ModelPick() {
         onClick={start}
         onBlur={close}
         onInput={(e) => {
-          setQuery((e.target as HTMLInputElement).value);
+          // Closed, the field shows the model in use: what one types then
+          // starts a new filter instead of adding to that name.
+          const typed = open ? (e.target as HTMLInputElement).value : ((e as InputEvent).data ?? "");
+          setQuery(typed);
           setActive(0);
           setOpen(true);
         }}
@@ -564,7 +567,7 @@ function ModelPick() {
             if (shown.length === 0) return;
             const step = e.key === "ArrowDown" ? 1 : -1;
             setActive((current + step + shown.length) % shown.length);
-          } else if (e.key === "Enter") {
+          } else if (e.key === "Enter" && !e.isComposing) {
             // The field sits in the form of the message: Enter never sends it.
             e.preventDefault();
             if (open && shown[current]) pick(shown[current]);
