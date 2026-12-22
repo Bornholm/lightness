@@ -6,6 +6,7 @@
 (function () {
   "use strict";
 
+  // The same rule as filterModels in web/src/lib/models.ts: change both.
   function fold(text) {
     return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   }
@@ -30,7 +31,7 @@
     var name = "typeahead-" + count;
     var label = labelOf(select);
     var options = Array.prototype.map.call(select.options, function (option) {
-      return { value: option.value, text: option.textContent.trim(), key: fold(option.textContent + " " + option.value) };
+      return { value: option.value, text: option.textContent.trim(), key: fold(option.textContent.replace(" · ", " ") + " " + option.value) };
     });
 
     var wrap = document.createElement("span");
@@ -140,6 +141,9 @@
       open = false;
       rest();
       render();
+      // Still focused, after Escape or a pick, the field selects the choice it
+      // shows: what one types or pastes then replaces it.
+      if (document.activeElement === input) input.select();
     }
 
     function pick(option) {
@@ -151,10 +155,7 @@
     input.addEventListener("focus", start);
     input.addEventListener("click", start);
     input.addEventListener("blur", close);
-    input.addEventListener("input", function (event) {
-      // Closed, the field shows the choice: what one types then starts a new
-      // filter instead of adding to that text.
-      if (!open) input.value = event.data || "";
+    input.addEventListener("input", function () {
       open = true;
       active = 0;
       filter();

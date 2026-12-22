@@ -507,12 +507,19 @@ function ModelPick() {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const list = useRef<HTMLUListElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const shown = open ? filterModels(models, query) : [];
   const current = Math.min(active, shown.length - 1);
 
   useEffect(() => {
     if (open) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [open, current]);
+
+  // Closed while it keeps the focus, after Escape or a pick, the field selects
+  // the name it shows: what one types or pastes then replaces it.
+  useEffect(() => {
+    if (!open && field.current && document.activeElement === field.current) field.current.select();
+  }, [open]);
 
   const start = () => {
     if (open) return;
@@ -536,6 +543,7 @@ function ModelPick() {
     <div class="model-pick">
       <input
         id="model-select"
+        ref={field}
         type="text"
         role="combobox"
         aria-label="Modèle"
@@ -553,10 +561,7 @@ function ModelPick() {
         onClick={start}
         onBlur={close}
         onInput={(e) => {
-          // Closed, the field shows the model in use: what one types then
-          // starts a new filter instead of adding to that name.
-          const typed = open ? (e.target as HTMLInputElement).value : ((e as InputEvent).data ?? "");
-          setQuery(typed);
+          setQuery((e.target as HTMLInputElement).value);
           setActive(0);
           setOpen(true);
         }}

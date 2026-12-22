@@ -11,7 +11,10 @@ export function modelText(m: CatalogEntry): string {
   return `${m.label} · ${modelDetail(m)}`;
 }
 
-/** Lower case, without accents: « Modèle » matches « modele ». */
+/**
+ * Lower case, without accents: « Modèle » matches « modele ». The server
+ * field, internal/http/assets/typeahead.js, keeps a copy of this rule.
+ */
 export function fold(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }

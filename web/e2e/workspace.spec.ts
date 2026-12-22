@@ -340,9 +340,21 @@ test("the model picker filters the models as one types, and the keyboard picks o
   await picker.press("Escape");
   await expect(picker).toHaveValue(SPARE_MODEL);
 
-  // Typed after Escape, a letter starts a new filter.
+  // Typed after Escape, a letter starts a new filter; Backspace empties the
+  // field and lists every model; a paste replaces the name too.
   await picker.pressSequentially("app");
   await expect(picker).toHaveValue("app");
+  await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await picker.press("Escape");
+  await expect(picker).toHaveValue(SPARE_MODEL);
+  await picker.press("Backspace");
+  await expect(picker).toHaveValue("");
+  await expect(page.getByRole("option")).toHaveCount(2);
+  await picker.press("Escape");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("appoint"));
+  await picker.press("ControlOrMeta+V");
+  await expect(picker).toHaveValue("appoint");
   await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
   await picker.press("Escape");
   await expect(picker).toHaveValue(SPARE_MODEL);
@@ -372,5 +384,5 @@ test("the model field of the creation form starts a new filter when one types af
   await expect(list.getByRole("option")).toHaveText([SPARE_MODEL]);
   await field.press("Enter");
   await expect(field).toHaveValue(SPARE_MODEL);
-  await expect(page.locator('select[name="model_id"]')).toHaveValue(/.+/);
+  await expect(page.locator('select[name="model_id"] option:checked')).toHaveText(SPARE_MODEL);
 });
