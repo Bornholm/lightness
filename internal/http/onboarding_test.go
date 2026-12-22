@@ -186,3 +186,44 @@ func TestOnboarding_NoStorage(t *testing.T) {
 	bob := a.Login(testkit.Verified("bob@exemple.fr"))
 	expectPage(t, "no storage", homePage(t, bob), []string{"aucun emplacement de stockage"}, "premiers pas", "Premiers pas")
 }
+
+// Two steps come first when nothing else is possible before them: a storage
+// location of one's own, and an account to link. They tick once done.
+func TestOnboarding_WhatBlocksComesFirst(t *testing.T) {
+	a := newPersonalApp(t)
+	alice := a.Login(testkit.Verified("alice@exemple.fr"))
+
+	users, err := a.Store.ListUsers(t.Context())
+	if err != nil || len(users) != 1 {
+		t.Fatalf("users: %d, %+v", len(users), err)
+	}
+
+	provider := &model.LLMProvider{Name: "Forge", Kind: "openai", BaseURL: "http://127.0.0.1:1", AuthMode: model.AuthUserToken, Enabled: true}
+	if err := a.Store.SaveProvider(t.Context(), provider); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	m := &model.LLMModel{ProviderID: provider.ID, Name: "m1", Label: "m1", ContextWindow: 32000, MaxOutputTokens: 4000, Enabled: true}
+	if err := a.Store.SaveModel(t.Context(), m); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	a.PublishPolicy("analyst", model.PolicyDocument{
+		Storages: model.ListRule{Allow: []string{model.PersonalStorages}}, Models: model.ListRule{Allow: []string{m.ID}},
+	})
+
+	expectPage(t, "nothing yet", homePage(t, alice), []string{"0 sur 6", "Vos workspaces y rangent leurs fichiers", "Relier votre compte"}, "/llm/"+provider.ID+"/link")
+
+	location := &model.StorageLocation{Name: "Mon disque", Kind: "webdav", OwnerID: users[0].ID, Enabled: true}
+	if err := a.Store.SaveStorage(t.Context(), location); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	expectPage(t, "a storage", homePage(t, alice), []string{"1 sur 6", "/llm/" + provider.ID + "/link", "votre compte chez « Forge »"}, "Vos workspaces y rangent leurs fichiers")
+
+	if err := a.Store.SaveUserToken(t.Context(), &model.UserProviderToken{UserID: users[0].ID, ProviderID: provider.ID, AccessToken: []byte("x")}); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	expectPage(t, "an account", homePage(t, alice), []string{"2 sur 6", "Remplir le formulaire"}, "/llm/"+provider.ID+"/link")
+}

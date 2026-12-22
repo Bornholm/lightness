@@ -14,6 +14,8 @@ type OnboardingStore interface {
 	OnboardingSteps(ctx context.Context, userID string) (map[model.OnboardingStep]time.Time, error)
 	// AddOnboardingStep records a step. A step already there keeps its date.
 	AddOnboardingStep(ctx context.Context, userID string, step model.OnboardingStep, at time.Time) error
+	// SwapOnboardingStep records a step and forgets another, together.
+	SwapOnboardingStep(ctx context.Context, userID string, add, remove model.OnboardingStep, at time.Time) error
 	// RemoveOnboardingSteps forgets the given steps of a user, or all of
 	// them when none is given.
 	RemoveOnboardingSteps(ctx context.Context, userID string, steps ...model.OnboardingStep) error

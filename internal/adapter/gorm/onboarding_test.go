@@ -108,6 +108,15 @@ func TestOnboardingSteps(t *testing.T) {
 		t.Errorf("after one is removed: %v", steps)
 	}
 
+	if err := store.SwapOnboardingStep(ctx, "alice", model.OnboardingHidden, model.OnboardingModel, first); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	steps, _ = store.OnboardingSteps(ctx, "alice")
+	if _, kept := steps[model.OnboardingModel]; kept || len(steps) != 2 || steps[model.OnboardingHidden].IsZero() {
+		t.Errorf("after a swap: %v", steps)
+	}
+
 	if err := store.RemoveOnboardingSteps(ctx, "alice"); err != nil {
 		t.Fatalf("%+v", err)
 	}

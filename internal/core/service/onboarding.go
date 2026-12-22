@@ -57,20 +57,12 @@ func (o *Onboarding) Steps(ctx context.Context, userID string) (map[model.Onboar
 
 // Hide puts the list away until the user asks for it.
 func (o *Onboarding) Hide(ctx context.Context, userID string) error {
-	if err := o.Store.AddOnboardingStep(ctx, userID, model.OnboardingHidden, o.now()); err != nil {
-		return errors.WithStack(err)
-	}
-
-	return errors.WithStack(o.Store.RemoveOnboardingSteps(ctx, userID, model.OnboardingRecalled))
+	return errors.WithStack(o.Store.SwapOnboardingStep(ctx, userID, model.OnboardingHidden, model.OnboardingRecalled, o.now()))
 }
 
 // Recall brings the list back, even when all is done.
 func (o *Onboarding) Recall(ctx context.Context, userID string) error {
-	if err := o.Store.AddOnboardingStep(ctx, userID, model.OnboardingRecalled, o.now()); err != nil {
-		return errors.WithStack(err)
-	}
-
-	return errors.WithStack(o.Store.RemoveOnboardingSteps(ctx, userID, model.OnboardingHidden))
+	return errors.WithStack(o.Store.SwapOnboardingStep(ctx, userID, model.OnboardingRecalled, model.OnboardingHidden, o.now()))
 }
 
 // Reset forgets everything: the user starts over as on their first sign-in.

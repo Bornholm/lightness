@@ -28,6 +28,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -366,6 +367,12 @@ func (l *loader) template(key string) (Template, bool) {
 
 		if starter == "" || utf8.RuneCountInString(starter) > MaxStarter {
 			l.problem(where, "une question proposée (starters) est vide ou dépasse %d caractères", MaxStarter)
+
+			continue
+		}
+
+		if slices.Contains(template.Spec.Starters, starter) {
+			l.problem(where, "une question proposée (starters) est en double")
 
 			continue
 		}

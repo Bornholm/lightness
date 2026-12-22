@@ -47,7 +47,7 @@ type Options struct {
 
 	Workspaces    *service.Workspaces
 	Conversations *service.Conversations
-	// Onboarding follows the first steps of the users.
+	// Onboarding follows the first steps of the users. It is required.
 	Onboarding *service.Onboarding
 	// MCP is the catalog of the remote MCP servers.
 	MCP        *service.MCP

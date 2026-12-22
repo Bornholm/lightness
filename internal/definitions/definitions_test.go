@@ -458,7 +458,7 @@ func TestTemplate_Starters(t *testing.T) {
 	}
 
 	for name, starters := range map[string]string{
-		"four": "[a, b, c, d]", "an empty one": "[\" \"]", "a long one": "[\"" + strings.Repeat("a", definitions.MaxStarter+1) + "\"]",
+		"four": "[a, b, c, d]", "an empty one": "[\" \"]", "twice the same": "[a, a]", "a long one": "[\"" + strings.Repeat("a", definitions.MaxStarter+1) + "\"]",
 	} {
 		write(t, dir, "templates/csv/template.yaml", "name: Analyse CSV\nstarters: "+starters+"\n")
 

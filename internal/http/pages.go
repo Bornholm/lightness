@@ -1,6 +1,7 @@
 package http
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -115,10 +116,9 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	data.FlashKind, data.Flash = flash(r)
 
+	// The page works without the list: a failure there hides it, no more.
 	if data.FirstSteps, err = s.firstSteps(r, &data); err != nil {
-		s.pageError(w, r, err)
-
-		return
+		slog.WarnContext(r.Context(), "could not build the first steps", slog.Any("error", err))
 	}
 
 	render(w, r, http.StatusOK, view.Home(data))

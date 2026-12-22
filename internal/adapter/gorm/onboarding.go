@@ -26,9 +26,23 @@ func (s *Store) OnboardingSteps(ctx context.Context, userID string) (map[model.O
 }
 
 func (s *Store) AddOnboardingStep(ctx context.Context, userID string, step model.OnboardingStep, at time.Time) error {
+	return translate(addOnboardingStep(s.db.WithContext(ctx), userID, step, at))
+}
+
+func addOnboardingStep(db *gorm.DB, userID string, step model.OnboardingStep, at time.Time) error {
 	row := &model.UserOnboarding{UserID: userID, Step: step, At: at}
 
-	return translate(s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error)
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error
+}
+
+func (s *Store) SwapOnboardingStep(ctx context.Context, userID string, add, remove model.OnboardingStep, at time.Time) error {
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := addOnboardingStep(tx, userID, add, at); err != nil {
+			return err
+		}
+
+		return tx.Delete(&model.UserOnboarding{}, "user_id = ? AND step = ?", userID, remove).Error
+	}))
 }
 
 func (s *Store) RemoveOnboardingSteps(ctx context.Context, userID string, steps ...model.OnboardingStep) error {
@@ -54,7 +68,7 @@ func (s *Store) InstanceSetting(ctx context.Context, key string) (string, error)
 }
 
 func (s *Store) SaveInstanceSetting(ctx context.Context, key, value string) error {
-	return translate(s.db.WithContext(ctx).Save(&model.InstanceSetting{Key: key, Value: value}).Error)
+	return translate(s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&model.InstanceSetting{Key: key, Value: value}).Error)
 }
 
 // migrateOnboarding creates the table of the first steps. Whoever already has
@@ -91,7 +105,8 @@ func migrateOnboarding(db *gorm.DB) error {
 			return nil
 		}
 
-		return errors.WithStack(tx.CreateInBatches(rows, 200).Error)
+		// Another process that starts at the same time may do the same.
+		return errors.WithStack(tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 200).Error)
 	}))
 }
 

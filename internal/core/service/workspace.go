@@ -1136,7 +1136,9 @@ func (w *Workspaces) SelectModel(ctx context.Context, principal *Principal, work
 		return nil, errors.WithStack(err)
 	}
 
-	w.Onboarding.Did(ctx, principal.User.ID, model.OnboardingModel)
+	if modelID != "" {
+		w.Onboarding.Did(ctx, principal.User.ID, model.OnboardingModel)
+	}
 
 	return workspace, nil
 }
