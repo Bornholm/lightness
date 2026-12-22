@@ -506,12 +506,22 @@ A workspace template is a directory of the [definitions directory](#definitions-
 
 A skill is a `SKILL.md` file of the same directory. The agent sees it under the ID `admin:<key>@<version>` and loads it on demand with the `load_skill` tool.
 
+## First steps of a new user
+
+The home page shows a new user the list "Premiers pas", with what they have left to do up to a first answer of the agent. The server ticks a step when the user does it. The list asks for a storage location first when the role offers none and allows personal ones, and for an account to link when every allowed model needs one. It goes away once complete, or when the user hides it. The help button of the home page brings it back.
+
+The first workspace a user opens starts a tour of five stops. It does not come back on its own. The help button of the workspace opens it again.
+
+- To offer a workspace made in one click, choose "Utiliser comme exemple" on a template in `/admin/templates`. The button appears for the roles whose policy allows the template and a storage location, when its required dependencies are there. The workspace takes the first allowed location, and the default model of the template or the first model that needs no personal account.
+- "Relancer l'accueil" in `/admin/users` makes a user start over, list and tour.
+- After the upgrade to the version that brings the first steps, the users who already have a workspace see neither. The help buttons work for them too.
+
 ## Definitions directory
 
 The workspace templates, the administered skills, the modules of the shell and the collections are files of one directory of the server, which `LIGHTNESS_DEFINITIONS_DIR` names. The administration has no form to write them. The directory is meant to be the clone of a git repository: people propose a template or a skill as a change to review, and a `git pull` on the server brings it in. lightness only reads the directory. Cloning and pulling are yours to set up, with a cron job or your deployment.
 
 ```text
-templates/<key>/template.yaml   name, description, default_model, dependencies, restrictions
+templates/<key>/template.yaml   name, description, default_model, dependencies, restrictions, starters
 templates/<key>/files/...       the files a new workspace starts with, as text
 skills/<key>/SKILL.md           a YAML front matter (name, description), then the skill
 modules/<name>/module.yaml      description, and file when the directory holds several .wasm
@@ -536,7 +546,11 @@ dependencies:
     required: true
 restrictions:
   shell_command: [cat, ls, sqlite3]
+starters:
+  - Résume les ventes de data.csv par mois.
 ```
+
+`starters` holds up to three first messages, 300 characters each. A workspace made from the template shows them while its conversation is empty. A click puts the message in the field, and the user sends it.
 
 ```markdown
 ---
