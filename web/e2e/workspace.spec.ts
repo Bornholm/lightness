@@ -3,7 +3,7 @@
 // "écris <fichier>: <texte>" with a write_file call.
 
 import { expect, test, type Page } from "@playwright/test";
-import { openTerminal } from "./helpers";
+import { DEMO_MODEL, SPARE_MODEL, openTerminal, pickModel } from "./helpers";
 
 const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -19,7 +19,7 @@ async function signIn(page: Page) {
 
 async function createWorkspace(page: Page, name: string): Promise<string> {
   await page.getByLabel("Nom", { exact: true }).fill(name);
-  await page.getByLabel("Modèle LLM").selectOption({ label: "Modèle de démonstration · Fournisseur de démonstration" });
+  await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
   await page.getByRole("button", { name: "Créer le workspace" }).click();
   await page.waitForURL(/\/w\/[0-9a-f-]+/);
   return new URL(page.url()).pathname.split("/")[2];
@@ -314,4 +314,75 @@ test("the parts of the workspace are resized, and come back at their size", asyn
   // A double click gives a size back to the page.
   await handle("Largeur de la colonne des fichiers").dblclick();
   expect((await box(".ws-side")).width).toBe(side.width);
+});
+
+test("the model picker filters the models as one types, and the keyboard picks one", async ({ page }) => {
+  await signIn(page);
+  await createWorkspace(page, `Filtre ${Date.now()}`);
+  const picker = page.getByRole("combobox", { name: "Modèle", exact: true });
+  await expect(picker).toHaveValue(DEMO_MODEL);
+
+  // Typing filters, without accents; Enter picks and sends nothing.
+  await picker.click();
+  await expect(picker).toHaveAttribute("aria-expanded", "true");
+  await expect(picker).toHaveValue("");
+  await picker.fill("modele appoint");
+  await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await picker.press("Enter");
+  await expect(picker).toHaveValue(SPARE_MODEL);
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await expect(conversation(page).getByText("Vous avez dit")).toHaveCount(0);
+
+  // Escape leaves the model as it was, and nothing matching says so.
+  await picker.click();
+  await picker.fill("introuvable");
+  await expect(page.getByRole("status").filter({ hasText: "Aucun modèle ne correspond à « introuvable »." })).toBeVisible();
+  await picker.press("Escape");
+  await expect(picker).toHaveValue(SPARE_MODEL);
+
+  // Typed after Escape, a letter starts a new filter; Backspace empties the
+  // field and lists every model; a paste replaces the name too.
+  await picker.pressSequentially("app");
+  await expect(picker).toHaveValue("app");
+  await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await picker.press("Escape");
+  await expect(picker).toHaveValue(SPARE_MODEL);
+  await picker.press("Backspace");
+  await expect(picker).toHaveValue("");
+  await expect(page.getByRole("option")).toHaveCount(2);
+  await picker.press("Escape");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("appoint"));
+  await picker.press("ControlOrMeta+V");
+  await expect(picker).toHaveValue("appoint");
+  await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await picker.press("Escape");
+  await expect(picker).toHaveValue(SPARE_MODEL);
+
+  // The arrows move in the list; the choice is the workspace's.
+  await picker.press("ArrowDown");
+  await picker.fill("demonstration");
+  await picker.press("ArrowDown");
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
+  const chosen = (await page.getByRole("option", { selected: true }).textContent())!;
+  await picker.press("Enter");
+  await expect(picker).toHaveValue(chosen);
+  await page.reload();
+  await expect(picker).toHaveValue(chosen);
+});
+
+test("the model field of the creation form starts a new filter when one types after Escape", async ({ page }) => {
+  await signIn(page);
+  const field = page.getByRole("combobox", { name: "Modèle LLM" });
+  await field.click();
+  await field.fill("appoint");
+  await field.press("Escape");
+  await expect(field).toHaveValue("Choisir plus tard");
+  await field.pressSequentially("appoint");
+  await expect(field).toHaveValue("appoint");
+  const list = page.locator(`#${await field.getAttribute("aria-controls")}`);
+  await expect(list.getByRole("option")).toHaveText([SPARE_MODEL]);
+  await field.press("Enter");
+  await expect(field).toHaveValue(SPARE_MODEL);
+  await expect(page.locator('select[name="model_id"] option:checked')).toHaveText(SPARE_MODEL);
 });

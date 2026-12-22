@@ -9,7 +9,7 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { block, conversation, createWorkspace, send, session, signIn, signInNextAs, base } from "./helpers";
+import { block, conversation, createWorkspace, pickModel, send, session, signIn, signInNextAs, base } from "./helpers";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const BLOCKING = ["serious", "critical"];
@@ -70,7 +70,7 @@ test("axe: home, creation and the states of the workspace page", async ({ page }
 test("axe: an error shown in the workspace page", async ({ page }) => {
   await signIn(page);
   await page.getByLabel("Nom", { exact: true }).fill(`Sans modèle ${Date.now()}`);
-  await page.getByLabel("Modèle LLM").selectOption({ label: "Choisir plus tard" });
+  await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), "Choisir plus tard");
   await page.getByRole("button", { name: "Créer le workspace" }).click();
   await page.waitForURL(/\/w\/[0-9a-f-]+/);
   await send(page, "bonjour");

@@ -4,7 +4,7 @@
 // admits that address, as LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS would.
 
 import { expect, test } from "@playwright/test";
-import { DEMO_MODEL, published, saveStatus, send, signIn, signInNextAs } from "./helpers";
+import { DEMO_MODEL, pickModel, published, saveStatus, send, signIn, signInNextAs } from "./helpers";
 
 interface WebDAV {
   url: string;
@@ -51,7 +51,7 @@ test("a user keeps their own WebDAV location and works on it", async ({ page }) 
 
     await page.getByLabel("Nom", { exact: true }).fill("Sur mon WebDAV");
     await page.getByLabel("Emplacement de stockage").selectOption({ label: name });
-    await page.getByLabel("Modèle LLM").selectOption({ label: DEMO_MODEL });
+    await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
     await page.getByRole("button", { name: "Créer le workspace" }).click();
     await page.waitForURL(/\/w\/[0-9a-f-]+/);
     await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);

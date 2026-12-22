@@ -4,7 +4,7 @@
 // development server stands in for Nextcloud.
 
 import { expect, request as playwrightRequest, test } from "@playwright/test";
-import { DEMO_MODEL, openTerminal, published, saveStatus, signIn, signInNextAs } from "./helpers";
+import { DEMO_MODEL, openTerminal, pickModel, published, saveStatus, signIn, signInNextAs } from "./helpers";
 
 interface WebDAV {
   url: string;
@@ -46,7 +46,7 @@ test("the files of a workspace live in its folder and come back from it", async 
     await page.getByLabel("Nom", { exact: true }).fill("Rapport final");
     await page.getByLabel("Emplacement de stockage").selectOption({ label: location });
     await page.getByLabel("Dossier").fill("Projets/Été 2026");
-    await page.getByLabel("Modèle LLM").selectOption({ label: DEMO_MODEL });
+    await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
     await page.getByRole("button", { name: "Créer le workspace" }).click();
     await page.waitForURL(/\/w\/[0-9a-f-]+/);
     await expect(saveStatus(page)).toHaveText(/Enregistré · révision 1/);
