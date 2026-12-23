@@ -854,6 +854,97 @@ Les quatre étapes sont faites.
 3. Workspace : visite et ses ancres `data-tour`, questions proposées dans la conversation vide, bouton d'aide, étapes signalées par le navigateur, tests vitest.
 4. Modèle de workspace d'exemple dans le serveur de développement et dans la documentation, test e2e (un nouvel utilisateur crée l'exemple, suit la visite, voit les étapes se cocher, retrouve son avancement dans un autre navigateur, masque la liste et la fait revenir), audit axe de la visite, documentation (administration, répertoire des définitions).
 
+### Phase 18 : collections de documents
+
+Un utilisateur désigne des dossiers à indexer, sur un disque du serveur, un S3 ou un WebDAV, et range leurs fichiers dans des collections par des règles. L'agent cherche dans ces collections et cite ses sources. L'administrateur fait de même pour l'instance, et ouvre ses collections par rôle, en lecture seule. L'indexation et la recherche vivent dans un plugin serveur, bâti sur amoxtli et indecis.
+
+La phase 11 avait mis ce moteur dans le serveur, la phase 13 l'a retiré : il indexait dans le processus qui sert les pages, et amoxtli demande une version de `ncruces/go-sqlite3` incompatible avec celle de lightness, ce qui interdisait la recherche par le sens. Un plugin est un binaire à part, avec ses propres dépendances et ses propres limites. Les deux raisons tombent.
+
+#### Partage des rôles
+
+- lightness garde les emplacements, les collections, les règles, les droits, le suivi des fichiers et la file d'indexation. Il lit les fichiers par ses connecteurs et les envoie au plugin.
+- Le plugin convertit, découpe, indexe et cherche. Il ne connaît ni utilisateur, ni emplacement, ni secret, et n'a pas besoin du réseau.
+- Le contrat reste donc à sens unique : le plugin n'appelle jamais le serveur, et la règle « ni jeton, ni identité, ni chemin de stockage » tient. Le nom relatif du fichier passe, car il sert à la recherche.
+- Sans plugin qui sait indexer, les pages et les outils n'apparaissent pas. Un autre moteur peut remplacer celui-ci en suivant le même contrat.
+
+#### Mesures du prototype
+
+Prototype jetable du 23 décembre 2026 : le moteur d'amx dans un plugin, lancé par le vrai superviseur avec son isolation (Landlock, seccomp, sans réseau), modèle `bekko-embedding-v1-a25m` compacté, sur deux cœurs d'un Core Ultra 7 265U par ailleurs occupé. Corpus : documentation Markdown des dépôts, chaque essai s'arrêtant au bout de 20 à 45 secondes.
+
+| Mode | Débit | Pic de mémoire |
+|---|---|---|
+| float32, réglages d'amx | 257 mots/s | 959 Mio |
+| float32, une section à la fois et 250 Mio visés | 205 mots/s | 271 Mio |
+| int8, réglages d'amx | 674 mots/s | 921 Mio |
+| int8, une section à la fois et 250 Mio visés | 655 mots/s | 267 Mio |
+
+- Une recherche répond en 16 à 37 ms. Après un redémarrage, l'index se rouvre et la première recherche prend 1,3 à 1,9 s.
+- L'index pesait 8,4 Mio pour 26 documents et 32 000 mots.
+- L'hôte de test n'a pas AVX-VNNI : il calculera en float32. Un million de mots y prendra plus d'une heure et quart, durée obtenue au débit de ce poste, plus rapide. Il a deux processeurs et environ 650 Mio disponibles. Le débit réel et la gêne pour les pages y restent à mesurer.
+- La pertinence n'a pas été évaluée, seulement constatée sur cinq questions.
+
+Ce que l'isolation actuelle empêche :
+
+- Le dossier de travail est effacé à l'arrêt, et le modèle n'est pas lisible. Il faut un dossier durable et des chemins en lecture seule.
+- Chaque connexion SQLite réserve 4 Gio d'adresses, sans les consommer. La limite par défaut de 4 Gio (`RLIMIT_AS`) fait planter le plugin à l'ouverture. Relevée, elle ne borne plus la mémoire réelle : c'est le conteneur qui la borne, avec le serveur dedans.
+- La limite de 3 600 secondes de calcul sur la vie du processus tuerait le plugin au milieu d'une grande indexation.
+- `pdftotext` ne se lance pas, sauf si son binaire figure parmi les chemins en lecture seule. Vérifié.
+
+#### Choix
+
+- **Emplacement d'indexation.** Un nom, un connecteur et sa configuration : les mêmes connecteurs, formulaires, scellement des secrets et garde réseau que les emplacements de stockage. C'est une entrée à part, car un emplacement de stockage a souvent pour racine un dossier réservé à lightness, alors qu'on indexe ses documents ailleurs. Le formulaire peut reprendre la connexion d'un emplacement existant, avec une autre racine. `local-server` reste réservé à l'administrateur.
+- **Lecture seule.** Le service ne reçoit d'un emplacement d'indexation que `Scan`, `Stat` et `Read`, par une interface réduite. Le diagnostic liste un dossier et lit un fichier, sans rien écrire.
+- **Collection.** Un nom, une description que l'agent lit pour savoir quand y chercher, et des règles. Une règle nomme un emplacement, des motifs à inclure et des motifs à exclure, par exemple `Projets/*/devis/**` sauf `**/brouillons/**`. Un fichier peut entrer dans plusieurs collections du même propriétaire : il n'est indexé qu'une fois. Un fichier qu'aucune règle ne retient n'est pas lu.
+- **Aperçu.** Avant d'enregistrer, la page montre combien de fichiers chaque règle retient, leur taille, les premiers noms et ceux d'un format non lu. L'aperçu parcourt l'emplacement sans lire les contenus.
+- **Suivi.** Un parcours à intervalle réglable, une heure par défaut, et un bouton « Synchroniser ». Seuls les fichiers dont la taille ou la marque de version a changé sont relus, puis comparés par empreinte. `.lightness/` est toujours ignoré. Emplacement injoignable : la dernière version indexée reste cherchable. Si la moitié des fichiers disparaît d'un coup, et au moins 5, le retrait attend une confirmation, comme en phase 12.
+- **File.** Les tâches sont persistées par lightness, une à la fois par défaut, et servies à tour de rôle entre propriétaires. Une recherche passe devant l'indexation. Une tâche interrompue est rejouée, l'indexation d'un document étant idempotente.
+- **Droits.** Une collection personnelle ne sert que son propriétaire, administrateur exclu, et demande l'identifiant réservé `@personal`, que `*` ne couvre pas. Seul un administrateur crée une collection partagée, à partir d'emplacements de l'instance. Une famille `document_collections` des politiques l'ouvre par rôle. Un utilisateur y cherche et y lit, sans pouvoir la modifier. Le nom `knowledge` n'est pas repris : une ancienne politique pourrait encore le porter.
+- **Avertissement.** Un fichier d'une collection partagée devient lisible par tout rôle autorisé, même s'il est restreint dans Nextcloud. La page le dit à l'endroit où l'on partage.
+- **Outils.** `documents_search` et `documents_read`, outils du noyau, présents seulement si une collection est permise. Le workspace choisit ses collections parmi celles-là. lightness vérifie le droit à chaque appel et passe au plugin la liste des collections permises, appliquée avant le classement. Une liste vide est refusée. Les extraits sont balisés comme des données, avec leur document.
+- **Données.** L'index se déduit des sources : la sauvegarde garde emplacements, collections et règles, et une commande reconstruit l'index. Supprimer une collection, un emplacement ou un compte retire ses documents de l'index.
+
+#### Évolution de l'API des plugins
+
+1. Descripteur : `data_dir`, dossier durable en écriture, et `read_only`, chemins à lire ou à exécuter, pour le modèle et `pdftotext`. `limits.cpu_seconds` accepte une valeur « sans limite », donnée explicitement. La mémoire réelle est surveillée par le superviseur, qui arrête un plugin au-delà d'un plafond : `RLIMIT_AS` ne le peut pas ici. Le plugin tourne en priorité basse.
+2. Contrat : un second service facultatif, `Indexer`, annoncé par `Describe`. Un plugin existant n'est pas touché.
+   - `Info` : formats lus, identité du moteur et du modèle. Une identité qui change fait tout réindexer.
+   - `Index` : un document, envoyé par morceaux, avec un identifiant opaque, son nom, son type et ses collections. Rend un code d'erreur stable, comme « sans texte ».
+   - `SetCollections`, `Remove` et `Reset`.
+   - `Search` et `Read` : toujours bornés aux collections transmises.
+3. SDK : l'interface correspondante, un exemple minimal en mémoire et une suite de conformité, qui contrôle surtout le bornage aux collections.
+
+#### Étapes
+
+1. Mesure sur l'hôte de test, avec l'accord de l'administrateur : débit, mémoire, effet sur les pages. Choix du modèle, ou plein texte seul.
+2. Descripteur, isolation et surveillance de la mémoire. Contrat `Indexer`, SDK, exemple et conformité.
+3. Plugin `documents` : moteur, cache des vecteurs par texte, pour que changer une règle ne les recalcule pas. Markdown, texte, PDF avec du texte.
+4. Emplacements d'indexation, parcours, file et suivi.
+5. Collections de l'administrateur, règles, aperçu, famille des politiques, outils de l'agent.
+6. Collections personnelles.
+7. Sauvegarde, reconstruction, documentation, image et déploiement.
+8. Ensuite : ODT et ODS, puis DOCX, reclassement par un LLM, images.
+
+#### Critères
+
+| Critère | Test |
+|---|---|
+| L-01 Connecteurs | Le même dossier sur `local-server`, S3 et WebDAV donne les mêmes documents. Rien n'est écrit dans l'emplacement |
+| L-02 Règles | Un fichier va dans les collections prévues par l'aperçu. Une règle modifiée le déplace sans recalculer ses vecteurs |
+| L-03 Suivi | Un fichier modifié : lui seul est relu. Un fichier supprimé quitte les résultats. Emplacement injoignable : rien ne change |
+| L-04 Collection partagée | Un rôle autorisé cherche et lit, sans pouvoir modifier. Un autre rôle est refusé par appel direct. Droit retiré : l'appel suivant est refusé |
+| L-05 Collection personnelle | Un autre utilisateur et l'administrateur reçoivent 404. `*` ne donne pas le droit |
+| L-06 Bornage | Un terme présent seulement dans une collection non permise ne donne aucun résultat, ni par la recherche ni par un identifiant de section |
+| L-07 Isolation | Le plugin n'a ni réseau, ni secret, ni identité. Il ne lit que son dossier et les chemins déclarés |
+| L-08 Reprise | Plugin tué pendant une indexation : elle reprend, sans section en double. Au-delà du plafond de mémoire, il est arrêté et les pages répondent |
+| L-09 Reconstruction | Dossier du plugin effacé : l'index se reconstruit et rend les mêmes documents |
+
+#### Décisions prises
+
+1. Un emplacement d'indexation est un dossier à indexer. Les connecteurs de stockage sont réutilisés.
+2. Un utilisateur ne partage pas ses collections. Seul un administrateur crée des collections partagées, en lecture seule pour les utilisateurs.
+
+À confirmer : le suivi des dossiers et les droits dans lightness plutôt que dans le plugin, et l'intervalle d'une heure.
+
 ## 5. Couverture des critères d'acceptation
 
 
