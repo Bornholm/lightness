@@ -126,11 +126,16 @@
       active = Math.min(active, Math.max(shown.length - 1, 0));
     }
 
+    function hint() {
+      var chosen = current();
+      input.placeholder = chosen ? chosen.text : "Filtrer";
+    }
+
     function start() {
       if (open) return;
       open = true;
       var chosen = current();
-      input.placeholder = chosen ? chosen.text : "Filtrer";
+      hint();
       input.value = "";
       filter();
       active = Math.max(shown.indexOf(chosen), 0);
@@ -156,6 +161,7 @@
     input.addEventListener("click", start);
     input.addEventListener("blur", close);
     function typed() {
+      hint();
       open = true;
       active = 0;
       filter();

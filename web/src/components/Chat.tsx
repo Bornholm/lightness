@@ -517,7 +517,13 @@ function ModelPick() {
   const c = useController();
   const models = c.models;
   const selected = models.find((m) => m.id === c.workspace.model_id);
-  const [open, setOpen] = useState(false);
+  const [open, showList] = useState(false);
+  // Known before the next render: two keys may come in between.
+  const opened = useRef(false);
+  const setOpen = (on: boolean) => {
+    opened.current = on;
+    showList(on);
+  };
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const list = useRef<HTMLUListElement>(null);
@@ -549,7 +555,7 @@ function ModelPick() {
   // erases from it starts a new filter: a key, a paste, a drop, a phone's
   // keyboard. typeahead.js does the same: change both.
   const startOver = (e: InputEvent) => {
-    if (open || !/^(insert|delete)/.test(e.inputType)) return;
+    if (opened.current || !/^(insert|delete)/.test(e.inputType)) return;
     const input = e.target as HTMLInputElement;
     // A composition cannot be stopped: it replaces what is selected.
     if (!e.cancelable) return input.select();

@@ -376,15 +376,18 @@ test("the model picker filters the models as one types, and the keyboard picks o
 /**
  * Once an arrow moved the cursor inside the name a closed model field shows,
  * all of it still goes: with a letter, a word erased, a paste ("appoint" is on
- * the clipboard) and a phone's keyboard, whose text comes without a key.
+ * the clipboard), a text that comes without a key, and a composition, which a
+ * phone's keyboard makes and the page cannot stop.
  */
 async function startsOver(field: Locator) {
-  const edits: [string, () => Promise<void>][] = [
+  const cdp = await field.page().context().newCDPSession(field.page());
+  const edits: [string, () => Promise<unknown>][] = [
     ["app", () => field.pressSequentially("app")],
     ["", () => field.press("Backspace")],
     ["", () => field.press("ControlOrMeta+Backspace")],
     ["appoint", () => field.press("ControlOrMeta+V")],
     ["appoint", () => field.page().keyboard.insertText("appoint")],
+    ["app", () => cdp.send("Input.imeSetComposition", { text: "app", selectionStart: 3, selectionEnd: 3 })],
   ];
   for (const [expected, edit] of edits) {
     await field.press("ArrowLeft");
@@ -393,6 +396,17 @@ async function startsOver(field: Locator) {
     await expect(field).toHaveValue(expected);
     await field.press("Escape");
   }
+
+  // Two letters in a row, before the page draws again: the second is left to
+  // the browser, which adds it to the first.
+  const second = await field.evaluate((el) => {
+    const type = (data: string) => el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+    type("a");
+    return { left: type("p"), value: (el as HTMLInputElement).value };
+  });
+  expect(second).toEqual({ left: true, value: "a" });
+  await expect(field).toHaveAttribute("aria-expanded", "true");
+  await field.press("Escape");
 }
 
 test("the model field of the creation form starts a new filter when one types after Escape", async ({ page }) => {
