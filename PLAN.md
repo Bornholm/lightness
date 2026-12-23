@@ -862,10 +862,19 @@ La phase 11 avait mis ce moteur dans le serveur, la phase 13 l'a retiré : il in
 
 #### Partage des rôles
 
-- lightness garde les emplacements, les collections, les règles, les droits, le suivi des fichiers et la file d'indexation. Il lit les fichiers par ses connecteurs et les envoie au plugin.
-- Le plugin convertit, découpe, indexe et cherche. Il ne connaît ni utilisateur, ni emplacement, ni secret, et n'a pas besoin du réseau.
-- Le contrat reste donc à sens unique : le plugin n'appelle jamais le serveur, et la règle « ni jeton, ni identité, ni chemin de stockage » tient. Le nom relatif du fichier passe, car il sert à la recherche.
-- Sans plugin qui sait indexer, les pages et les outils n'apparaissent pas. Un autre moteur peut remplacer celui-ci en suivant le même contrat.
+La base de connaissance vit entièrement dans le plugin `documents`. Le core gagne des capacités générales, qui ne parlent ni d'index ni de collection et servent à d'autres plugins.
+
+| lightness | Plugin `documents` |
+|---|---|
+| Emplacements en lecture, secrets, connecteurs | Quels fichiers retenir, selon les règles |
+| Enregistrement des objets déclarés par un plugin, formulaires | Ce qu'est une collection, ses champs, leur validation |
+| Propriétaires, politiques, objets permis à chaque appel | Recherche bornée aux objets reçus |
+| Lancement, intervalle et suivi des tâches | Parcours, comparaison, conversion, index |
+| Affichage de l'état | État de chaque collection |
+
+- Le plugin ne reçoit ni secret, ni identité, ni adresse de stockage, et n'a pas le réseau.
+- La règle du contrat s'assouplit sur un point : le nom relatif et le contenu des fichiers passent au plugin, pour les seuls emplacements que ses objets désignent.
+- Le plugin n'ouvre toujours aucune connexion. Le filtre seccomp lui interdit `connect`, donc le rappel par le broker de go-plugin ne marcherait pas. Ses demandes de fichiers remontent par un flux gRPC que lightness ouvre pour une tâche et ferme à la fin.
 
 #### Mesures du prototype
 
@@ -894,39 +903,46 @@ Ce que l'isolation actuelle empêche :
 - La limite de 3 600 secondes de calcul sur la vie du processus tuerait le plugin au milieu d'une grande indexation.
 - `pdftotext` ne se lance pas, sauf si son binaire figure parmi les chemins en lecture seule. Vérifié.
 
-#### Choix
-
-- **Emplacement d'indexation.** Un nom, un connecteur et sa configuration : les mêmes connecteurs, formulaires, scellement des secrets et garde réseau que les emplacements de stockage. C'est une entrée à part, car un emplacement de stockage a souvent pour racine un dossier réservé à lightness, alors qu'on indexe ses documents ailleurs. Le formulaire peut reprendre la connexion d'un emplacement existant, avec une autre racine. `local-server` reste réservé à l'administrateur.
-- **Lecture seule.** Le service ne reçoit d'un emplacement d'indexation que `Scan`, `Stat` et `Read`, par une interface réduite. Le diagnostic liste un dossier et lit un fichier, sans rien écrire.
-- **Collection.** Un nom, une description que l'agent lit pour savoir quand y chercher, et des règles. Une règle nomme un emplacement, des motifs à inclure et des motifs à exclure, par exemple `Projets/*/devis/**` sauf `**/brouillons/**`. Un fichier peut entrer dans plusieurs collections du même propriétaire : il n'est indexé qu'une fois. Un fichier qu'aucune règle ne retient n'est pas lu.
-- **Aperçu.** Avant d'enregistrer, la page montre combien de fichiers chaque règle retient, leur taille, les premiers noms et ceux d'un format non lu. L'aperçu parcourt l'emplacement sans lire les contenus.
-- **Suivi.** Un parcours à intervalle réglable, une heure par défaut, et un bouton « Synchroniser ». Seuls les fichiers dont la taille ou la marque de version a changé sont relus, puis comparés par empreinte. `.lightness/` est toujours ignoré. Emplacement injoignable : la dernière version indexée reste cherchable. Si la moitié des fichiers disparaît d'un coup, et au moins 5, le retrait attend une confirmation, comme en phase 12.
-- **File.** Les tâches sont persistées par lightness, une à la fois par défaut, et servies à tour de rôle entre propriétaires. Une recherche passe devant l'indexation. Une tâche interrompue est rejouée, l'indexation d'un document étant idempotente.
-- **Droits.** Une collection personnelle ne sert que son propriétaire, administrateur exclu, et demande l'identifiant réservé `@personal`, que `*` ne couvre pas. Seul un administrateur crée une collection partagée, à partir d'emplacements de l'instance. Une famille `document_collections` des politiques l'ouvre par rôle. Un utilisateur y cherche et y lit, sans pouvoir la modifier. Le nom `knowledge` n'est pas repris : une ancienne politique pourrait encore le porter.
-- **Avertissement.** Un fichier d'une collection partagée devient lisible par tout rôle autorisé, même s'il est restreint dans Nextcloud. La page le dit à l'endroit où l'on partage.
-- **Outils.** `documents_search` et `documents_read`, outils du noyau, présents seulement si une collection est permise. Le workspace choisit ses collections parmi celles-là. lightness vérifie le droit à chaque appel et passe au plugin la liste des collections permises, appliquée avant le classement. Une liste vide est refusée. Les extraits sont balisés comme des données, avec leur document.
-- **Données.** L'index se déduit des sources : la sauvegarde garde emplacements, collections et règles, et une commande reconstruit l'index. Supprimer une collection, un emplacement ou un compte retire ses documents de l'index.
-
 #### Évolution de l'API des plugins
 
-1. Descripteur : `data_dir`, dossier durable en écriture, et `read_only`, chemins à lire ou à exécuter, pour le modèle et `pdftotext`. `limits.cpu_seconds` accepte une valeur « sans limite », donnée explicitement. La mémoire réelle est surveillée par le superviseur, qui arrête un plugin au-delà d'un plafond : `RLIMIT_AS` ne le peut pas ici. Le plugin tourne en priorité basse.
-2. Contrat : un second service facultatif, `Indexer`, annoncé par `Describe`. Un plugin existant n'est pas touché.
-   - `Info` : formats lus, identité du moteur et du modèle. Une identité qui change fait tout réindexer.
-   - `Index` : un document, envoyé par morceaux, avec un identifiant opaque, son nom, son type et ses collections. Rend un code d'erreur stable, comme « sans texte ».
-   - `SetCollections`, `Remove` et `Reset`.
-   - `Search` et `Read` : toujours bornés aux collections transmises.
-3. SDK : l'interface correspondante, un exemple minimal en mémoire et une suite de conformité, qui contrôle surtout le bornage aux collections.
+1. **Descripteur.** `data_dir`, dossier durable en écriture. `read_only`, chemins à lire ou à exécuter, pour le modèle et `pdftotext`. `limits.cpu_seconds` accepte une valeur « sans limite », donnée explicitement. Le superviseur surveille la mémoire réelle et arrête le plugin au-delà d'un plafond, ce que `RLIMIT_AS` ne peut pas faire ici. Une option lance le plugin en priorité basse.
+2. **Objets déclarés.** `Describe` annonce des types d'objets : identifiant, libellés, portées possibles (`personal`, `instance`) et champs. Les champs reprennent les types des réglages de plugin, plus trois nouveaux : une référence à un emplacement en lecture, une liste de motifs de chemins et un groupe répétable, dont les règles ont besoin. lightness enregistre les objets, affiche le formulaire et vérifie les valeurs. Une version du plugin qui change ses champs garde les anciens objets : ceux qui ne sont plus valides sont signalés et mis de côté, jamais effacés.
+3. **Droits sur les objets.** Chaque appel d'outil porte les objets permis à l'appelant, avec leur identifiant opaque et leurs valeurs. Un outil peut exiger un type d'objet : sans objet permis, l'agent ne le voit pas.
+4. **Tâches.** Le plugin déclare une tâche et son intervalle par défaut. lightness la lance à l'intervalle, au changement d'un objet et à la demande, une à la fois par plugin. La tâche reçoit la liste complète des objets actifs : un objet absent est à oublier. Elle rend compte par objet (état, compteurs, message) et peut demander une confirmation, que lightness affiche. Elle échappe au plafond de 10 minutes des outils. Un délai sans nouvelle l'arrête.
+5. **Fichiers.** Dans une tâche, deux demandes : lister un emplacement et lire un fichier par morceaux. lightness n'accepte que les emplacements que les objets de la tâche désignent, et passe par `Scan` et `Read` des connecteurs. Aucune demande n'écrit.
+6. **Aperçu.** Un type d'objet peut déclarer un aperçu : la même tâche, sur un objet pas encore enregistré, limitée à la liste des fichiers. Elle rend un tableau que lightness affiche dans le formulaire.
+
+Tout est facultatif et annoncé par `Describe` : les plugins existants ne changent pas. Le SDK reçoit les interfaces correspondantes, une suite de conformité et un exemple sans rapport avec la recherche, un inventaire qui compte les fichiers par type. Si l'exemple demande un cas particulier dans le core, l'API n'est pas assez générale.
+
+#### Choix du core
+
+- **Emplacement en lecture.** Un nom, un connecteur et sa configuration : les mêmes connecteurs, formulaires, scellement des secrets et garde réseau que les emplacements de stockage. C'est une entrée à part, car un emplacement de stockage a souvent pour racine un dossier réservé à lightness. Le formulaire peut reprendre la connexion d'un emplacement existant, avec une autre racine. `local-server` reste réservé à l'administrateur. Le diagnostic liste un dossier et lit un fichier, sans rien écrire.
+- **Droits.** Un objet personnel ne sert que son propriétaire, administrateur exclu, et ne désigne que ses propres emplacements. Il demande l'identifiant réservé `@personal`, que `*` ne couvre pas. Seul un administrateur crée un objet d'instance, à partir des emplacements de l'instance. Une famille de politiques par type d'objet l'ouvre par rôle, en lecture seule.
+- **Workspace.** Il choisit, parmi les objets permis, ceux que l'agent utilise. Le droit est revérifié à chaque appel.
+- **Pages.** Une page par type d'objet, dans l'espace personnel et dans l'administration, avec l'état de la dernière tâche et un bouton « Synchroniser ». Sans plugin qui déclare des objets, rien n'apparaît.
+- **Données.** La sauvegarde garde emplacements et objets, pas le dossier durable du plugin. Il se reconstruit.
+
+#### Choix du plugin `documents`
+
+- **Collection.** Un nom, une description que l'agent lit pour savoir quand y chercher, et des règles. Une règle nomme un emplacement, des motifs à inclure et des motifs à exclure, par exemple `Projets/*/devis/**` sauf `**/brouillons/**`. Un fichier peut entrer dans plusieurs collections : il n'est indexé qu'une fois. Un fichier qu'aucune règle ne retient n'est pas lu.
+- **Aperçu.** Combien de fichiers chaque règle retient, leur taille, les premiers noms et ceux d'un format non lu.
+- **Suivi.** Toutes les heures par défaut. Seuls les fichiers dont la taille ou la marque de version a changé sont relus, puis comparés par empreinte. `.lightness/` est toujours ignoré. Emplacement injoignable : la dernière version indexée reste cherchable. Si la moitié des fichiers disparaît d'un coup, et au moins 5, le retrait attend une confirmation, comme en phase 12.
+- **Équité.** La tâche sert les emplacements à tour de rôle, pour qu'un gros dossier ne bloque pas les autres. Une recherche passe entre deux sections calculées. Une tâche interrompue reprend où elle en était.
+- **Moteur.** Une section à la fois, avec un cache des vecteurs par texte, pour que changer une règle ne les recalcule pas. Un changement de modèle fait tout réindexer.
+- **Outils.** `documents.search` et `documents.read`, bornés aux collections reçues avant le classement. Une liste vide est refusée. Les extraits citent leur document et sont balisés comme des données.
+- **Avertissement.** Un fichier d'une collection partagée devient lisible par tout rôle autorisé, même s'il est restreint dans Nextcloud. Le type d'objet déclare ce texte, et le formulaire l'affiche à l'endroit où l'on partage.
 
 #### Étapes
 
-1. Mesure sur l'hôte de test, avec l'accord de l'administrateur : débit, mémoire, effet sur les pages. Choix du modèle, ou plein texte seul.
-2. Descripteur, isolation et surveillance de la mémoire. Contrat `Indexer`, SDK, exemple et conformité.
-3. Plugin `documents` : moteur, cache des vecteurs par texte, pour que changer une règle ne les recalcule pas. Markdown, texte, PDF avec du texte.
-4. Emplacements d'indexation, parcours, file et suivi.
-5. Collections de l'administrateur, règles, aperçu, famille des politiques, outils de l'agent.
-6. Collections personnelles.
-7. Sauvegarde, reconstruction, documentation, image et déploiement.
-8. Ensuite : ODT et ODS, puis DOCX, reclassement par un LLM, images.
+Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gardé.
+
+1. Descripteur, isolation, surveillance de la mémoire.
+2. Emplacements en lecture, tâches et fichiers. Exemple `inventory` et conformité.
+3. Objets déclarés pour l'administrateur : formulaires, politiques, appels, workspace, aperçu.
+4. Plugin `documents` : Markdown, texte, PDF avec du texte, et collections de l'administrateur.
+5. Objets et emplacements personnels.
+6. Sauvegarde, reconstruction, documentation, image. Mesure des pages pendant une indexation, puis déploiement.
+7. Ensuite : ODT et ODS, puis DOCX, reclassement par un LLM, images.
 
 #### Critères
 
@@ -935,19 +951,28 @@ Ce que l'isolation actuelle empêche :
 | L-01 Connecteurs | Le même dossier sur `local-server`, S3 et WebDAV donne les mêmes documents. Rien n'est écrit dans l'emplacement |
 | L-02 Règles | Un fichier va dans les collections prévues par l'aperçu. Une règle modifiée le déplace sans recalculer ses vecteurs |
 | L-03 Suivi | Un fichier modifié : lui seul est relu. Un fichier supprimé quitte les résultats. Emplacement injoignable : rien ne change |
-| L-04 Collection partagée | Un rôle autorisé cherche et lit, sans pouvoir modifier. Un autre rôle est refusé par appel direct. Droit retiré : l'appel suivant est refusé |
-| L-05 Collection personnelle | Un autre utilisateur et l'administrateur reçoivent 404. `*` ne donne pas le droit |
+| L-04 Objet d'instance | Un rôle autorisé cherche et lit, sans pouvoir modifier. Un autre rôle est refusé par appel direct. Droit retiré : l'appel suivant est refusé |
+| L-05 Objet personnel | Un autre utilisateur et l'administrateur reçoivent 404. `*` ne donne pas le droit |
 | L-06 Bornage | Un terme présent seulement dans une collection non permise ne donne aucun résultat, ni par la recherche ni par un identifiant de section |
-| L-07 Isolation | Le plugin n'a ni réseau, ni secret, ni identité. Il ne lit que son dossier et les chemins déclarés |
+| L-07 Isolation | Le plugin n'a ni réseau, ni secret, ni identité. Il demande un emplacement qu'aucun de ses objets ne désigne, ou un fichier hors d'une tâche : refus |
 | L-08 Reprise | Plugin tué pendant une indexation : elle reprend, sans section en double. Au-delà du plafond de mémoire, il est arrêté et les pages répondent |
 | L-09 Reconstruction | Dossier du plugin effacé : l'index se reconstruit et rend les mêmes documents |
+| L-10 Généralité | `inventory` fonctionne avec le SDK seul. Le code du core ne nomme ni collection ni index |
+| L-11 Compatibilité | `web-search` et `render-pdf`, construits avec le SDK précédent, fonctionnent sans changement |
+
+#### Risques
+
+- **Bornage.** lightness décide des collections permises, mais c'est le plugin qui filtre l'index commun. Un défaut du plugin peut montrer un extrait d'une autre collection. La suite de conformité et L-06 le contrôlent, et l'opérateur épingle le binaire.
+- **Taille de l'API.** Les étapes 1 à 3 précèdent toute recherche visible. Chaque ajout doit servir à `documents` dans cette phase, sinon il attend.
+- **Formulaires.** Des champs déclarés donnent des pages plus simples que des pages sur mesure.
+- **Charge.** L'hôte de test a deux processeurs. L'effet d'une indexation sur les pages reste à mesurer.
 
 #### Décisions prises
 
 1. Un emplacement d'indexation est un dossier à indexer. Les connecteurs de stockage sont réutilisés.
 2. Un utilisateur ne partage pas ses collections. Seul un administrateur crée des collections partagées, en lecture seule pour les utilisateurs.
-
-À confirmer : le suivi des dossiers et les droits dans lightness plutôt que dans le plugin, et l'intervalle d'une heure.
+3. Le core reçoit des capacités générales, et le plugin porte les collections, les règles et le suivi.
+4. Les dossiers sont vérifiés toutes les heures par défaut.
 
 ## 5. Couverture des critères d'acceptation
 
