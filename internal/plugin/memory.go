@@ -1,8 +1,9 @@
 package plugin
 
 import (
+	"context"
 	"fmt"
-	"strconv"
+	"sync/atomic"
 	"time"
 
 	goplugin "github.com/hashicorp/go-plugin"
@@ -18,51 +19,45 @@ const memoryInterval = time.Second
 // stops a plugin whose memory it can no longer bound.
 const memoryAttempts = 5
 
-// measurable tells why the memory of a process that just started cannot be
-// measured, after a few tries.
-func measurable(client *goplugin.Client) (pid int, err error) {
-	pid, err = strconv.Atoi(client.ID())
-	if err != nil {
-		return 0, errors.WithStack(err)
-	}
-
-	for attempt := 0; attempt < 3; attempt++ {
-		if _, err = residentMemory(pid); err == nil {
-			return pid, nil
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
-	return 0, err
-}
-
 // watchMemory stops the plugin when it holds more memory than the cap of its
-// descriptor. It returns once that process is gone.
-func (s *Supervisor) watchMemory(p *proc, client *goplugin.Client, pid int) {
+// descriptor. It returns once that process is gone. It runs from the start of
+// the process: until the plugin is ready, starting receives why it stopped.
+// It acts on the process and not through client, which go-plugin locks until
+// the plugin answered.
+func (s *Supervisor) watchMemory(p *proc, client *goplugin.Client, run *cmdRunner, pid int, insecure bool, starting *atomic.Pointer[string]) {
 	ticker := time.NewTicker(memoryInterval)
 	defer ticker.Stop()
 
 	limit := p.desc.Limits.ResidentBytes
 	failures := 0
 
-	for range ticker.C {
-		p.mu.Lock()
-		current := p.client == client
-		p.mu.Unlock()
+	stop := func(reason string, cause error) {
+		starting.Store(&reason)
+		_, _ = s.crashed(p, client, reason, cause, false)
+		_ = run.Kill(context.Background())
+	}
 
-		if !current || client.Exited() {
+	for {
+		select {
+		case <-run.done:
 			return
+		case <-ticker.C:
 		}
 
 		used, err := residentMemory(pid)
 		if err != nil {
 			// The process may be ending.
-			if failures++; failures < memoryAttempts || client.Exited() {
+			if failures++; failures < memoryAttempts || run.exited() {
 				continue
 			}
 
+			if insecure {
+				s.log.Warn("plugin memory not bounded", "plugin", p.desc.ID, "reason", err.Error())
+				return
+			}
+
 			s.log.Warn("plugin stopped, its memory cannot be measured", "plugin", p.desc.ID, "reason", err.Error())
-			_, _ = s.crashed(p, client, "the memory of the plugin cannot be measured", err, false)
+			stop("the memory of the plugin cannot be measured", err)
 
 			return
 		}
@@ -70,13 +65,12 @@ func (s *Supervisor) watchMemory(p *proc, client *goplugin.Client, pid int) {
 
 		// A process that ended gave its number back: the measure may be the
 		// one of another.
-		if used <= limit || client.Exited() {
+		if used <= limit || run.exited() {
 			continue
 		}
 
 		s.log.Warn("plugin stopped for its memory", "plugin", p.desc.ID, "resident_bytes", used, "limit_bytes", limit)
-		_, _ = s.crashed(p, client, fmt.Sprintf("memory limit exceeded: %d MiB held, %d MiB allowed", used>>20, limit>>20),
-			errors.New("memory limit"), false)
+		stop(fmt.Sprintf("memory limit exceeded: %d MiB held, %d MiB allowed", used>>20, limit>>20), errors.New("memory limit"))
 
 		return
 	}

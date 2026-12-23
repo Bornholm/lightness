@@ -13,7 +13,8 @@ import (
 // residentMemory returns the memory the process pid and its descendants hold
 // that the kernel cannot take back by dropping pages of files: anonymous and
 // shared memory, swap included. The plugin is the init of its PID namespace,
-// so a process whose parent died comes back under it.
+// so a process whose parent died comes back under it. Memory two of them share
+// counts twice.
 func residentMemory(pid int) (int64, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {

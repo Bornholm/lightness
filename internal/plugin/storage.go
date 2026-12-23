@@ -48,6 +48,10 @@ func (d *Descriptor) validateStorage(dir string) error {
 		if resolved == string(filepath.Separator) {
 			return errors.New("read_only: the root of the host is not a path to give a plugin")
 		}
+		// The descriptors hold the settings of the other plugins.
+		if overlap(resolved, resolvePath(dir)) {
+			return errors.Errorf("read_only: %s overlaps the directory of the descriptors", path)
+		}
 		// The rights of nested paths add up: a file the plugin wrote would
 		// become one it may run.
 		if d.DataDir != "" && overlap(resolved, resolvePath(d.DataDir)) {
@@ -138,7 +142,13 @@ func refuseSharedStorage(descriptors []loaded) {
 func prepareDataDir(path string, iso isolation) error {
 	err := os.Mkdir(path, 0o700)
 	if err == nil {
-		return errors.Wrap(iso.chown(path), "give the data directory to the plugin account")
+		if err := iso.chown(path); err != nil {
+			// Left behind, it would pass for a directory of the operator.
+			_ = os.Remove(path)
+			return errors.Wrap(err, "give the data directory to the plugin account")
+		}
+
+		return nil
 	}
 	if !os.IsExist(err) {
 		return errors.Wrap(err, "create the data directory")
@@ -155,11 +165,11 @@ func prepareDataDir(path string, iso isolation) error {
 	return nil
 }
 
-// missingPaths returns the paths that do not exist.
+// missingPaths returns the paths that do not exist or cannot be looked up.
 func missingPaths(paths []string) []string {
 	var missing []string
 	for _, path := range paths {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := os.Stat(path); err != nil {
 			missing = append(missing, path)
 		}
 	}

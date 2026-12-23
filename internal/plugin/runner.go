@@ -26,6 +26,8 @@ type cmdRunner struct {
 
 	waitOnce sync.Once
 	waitErr  error
+	// done is closed once the process ended and was waited for.
+	done chan struct{}
 }
 
 func newCmdRunner(name string, cmd *exec.Cmd, afterStart func()) (*cmdRunner, error) {
@@ -39,7 +41,7 @@ func newCmdRunner(name string, cmd *exec.Cmd, afterStart func()) (*cmdRunner, er
 		return nil, errors.WithStack(err)
 	}
 
-	return &cmdRunner{cmd: cmd, name: name, stdout: stdout, stderr: stderr, afterStart: afterStart}, nil
+	return &cmdRunner{cmd: cmd, name: name, stdout: stdout, stderr: stderr, afterStart: afterStart, done: make(chan struct{})}, nil
 }
 
 func (r *cmdRunner) Start(context.Context) error {
@@ -52,9 +54,21 @@ func (r *cmdRunner) Start(context.Context) error {
 }
 
 func (r *cmdRunner) Wait(context.Context) error {
-	r.waitOnce.Do(func() { r.waitErr = r.cmd.Wait() })
+	r.waitOnce.Do(func() {
+		r.waitErr = r.cmd.Wait()
+		close(r.done)
+	})
 
 	return r.waitErr
+}
+
+func (r *cmdRunner) exited() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Kill kills the process. In a PID namespace the plugin is its init, so the

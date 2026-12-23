@@ -101,7 +101,7 @@ func restrictFilesystem(spec launchSpec) (int, error) {
 		}
 	}
 	for _, path := range append(append([]string(nil), spec.ReadOnly...), spec.Extra...) {
-		if err := addRule(ruleset, path, read); err != nil && !os.IsNotExist(err) {
+		if err := addRule(ruleset, path, read); err != nil && !os.IsNotExist(err) && !os.IsPermission(err) {
 			return abi, errors.Wrapf(err, "allow %s", path)
 		}
 	}

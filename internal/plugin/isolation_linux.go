@@ -379,7 +379,9 @@ func setLimits(spec launchSpec) error {
 }
 
 // verifyStorage checks, from inside, that the durable directory takes files
-// and that the paths declared read-only do not.
+// and that the paths declared read-only do not. It runs under Landlock, as the
+// plugin will: it checks what the plugin may do, not the permissions of the
+// host, which matter no more once Landlock denies the write.
 func verifyStorage(spec launchSpec) error {
 	if spec.DataDir != "" {
 		name, err := createProbeFile(spec.DataDir)
@@ -393,11 +395,10 @@ func verifyStorage(spec launchSpec) error {
 
 	for _, path := range spec.Extra {
 		info, err := os.Stat(path)
-		if os.IsNotExist(err) {
-			continue
-		}
 		if err != nil {
-			return errors.Wrap(err, "read_only")
+			// Absent, or out of reach of the account of the plugin, which
+			// then cannot read it either.
+			continue
 		}
 
 		if info.IsDir() {

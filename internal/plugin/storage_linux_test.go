@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -55,6 +57,8 @@ func requireIsolation(t *testing.T) {
 }
 
 func TestDataDirOutlivesTheProcess(t *testing.T) {
+	t.Parallel()
+
 	data := filepath.Join(t.TempDir(), "data")
 	spec := pluginSpec{id: "storage", binary: "storage", extra: fmt.Sprintf(`"data_dir": %q`, data)}
 
@@ -79,6 +83,8 @@ func TestDataDirOutlivesTheProcess(t *testing.T) {
 }
 
 func TestReadOnlyPaths(t *testing.T) {
+	t.Parallel()
+
 	requireIsolation(t)
 
 	dir := t.TempDir()
@@ -126,6 +132,8 @@ func TestReadOnlyPaths(t *testing.T) {
 }
 
 func TestUnwritableDataDirIsRefused(t *testing.T) {
+	t.Parallel()
+
 	requireIsolation(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root writes everywhere")
@@ -143,6 +151,8 @@ func TestUnwritableDataDirIsRefused(t *testing.T) {
 }
 
 func TestLimitsOfABackgroundPlugin(t *testing.T) {
+	t.Parallel()
+
 	requireIsolation(t)
 
 	e := start(t, Options{}, pluginSpec{id: "storage", binary: "storage", limits: `{"cpu_unlimited": true, "low_priority": true}`})
@@ -157,6 +167,8 @@ func TestLimitsOfABackgroundPlugin(t *testing.T) {
 }
 
 func TestResidentMemoryCap(t *testing.T) {
+	t.Parallel()
+
 	requireIsolation(t)
 
 	e := start(t, Options{RestartBackoff: 10 * time.Millisecond},
@@ -196,6 +208,8 @@ func TestResidentMemoryCap(t *testing.T) {
 }
 
 func TestStorageDescriptor(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	dir := filepath.Join(root, "plugins")
 	for _, path := range []string{dir, filepath.Join(root, "bin")} {
@@ -221,9 +235,10 @@ func TestStorageDescriptor(t *testing.T) {
 		"link to the descriptors":       {func(d *Descriptor) { d.DataDir = filepath.Join(root, "link") }, "descriptors"},
 		"binary":                        {func(d *Descriptor) { d.DataDir = filepath.Join(root, "bin") }, "binary"},
 		"root":                          {func(d *Descriptor) { d.ReadOnly = []string{"/"} }, "root"},
+		"read-only descriptors":         {func(d *Descriptor) { d.ReadOnly = []string{dir} }, "descriptors"},
 		"relative read-only path":       {func(d *Descriptor) { d.ReadOnly = []string{"model"} }, "absolute"},
 		"read-only path in the data":    {func(d *Descriptor) { d.DataDir = root + "/data"; d.ReadOnly = []string{root + "/data/m"} }, "data_dir"},
-		"read-only path above the data": {func(d *Descriptor) { d.DataDir = root + "/data"; d.ReadOnly = []string{root} }, "data_dir"},
+		"read-only path above the data": {func(d *Descriptor) { d.DataDir = root + "/bin/data"; d.ReadOnly = []string{root + "/bin"} }, "data_dir"},
 		"data in the libraries":         {func(d *Descriptor) { d.DataDir = "/usr/lib/lightness-plugin" }, "overlaps"},
 		"two CPU limits":                {func(d *Descriptor) { d.Limits = Limits{CPUUnlimited: true, CPUSeconds: 5} }, "exclude"},
 		"negative cap":                  {func(d *Descriptor) { d.Limits.ResidentBytes = -1 }, "negative"},
@@ -245,6 +260,8 @@ func TestStorageDescriptor(t *testing.T) {
 }
 
 func TestReadOnlyPathOverAnotherDataDirIsRefused(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
 
@@ -265,6 +282,8 @@ func TestReadOnlyPathOverAnotherDataDirIsRefused(t *testing.T) {
 }
 
 func TestDataDirOverTheTemporaryDirectoryIsRefused(t *testing.T) {
+	t.Parallel()
+
 	temp := shortTempDir(t)
 	e := start(t, Options{TempDir: temp}, pluginSpec{id: "storage", binary: "storage", extra: fmt.Sprintf(`"data_dir": %q`, temp)})
 	if st := pluginStatus(t, e.sup, "storage"); st.State != StateRefused || !strings.Contains(st.Reason, "temporary") {
@@ -272,7 +291,47 @@ func TestDataDirOverTheTemporaryDirectoryIsRefused(t *testing.T) {
 	}
 }
 
+func TestMemoryCapCoversTheStart(t *testing.T) {
+	t.Parallel()
+
+	requireIsolation(t)
+
+	e := start(t, Options{}, pluginSpec{id: "storage", binary: "slowstart", limits: `{"resident_bytes": 67108864}`})
+	if st := pluginStatus(t, e.sup, "storage"); st.State != StateUnavailable || !strings.Contains(st.Reason, "memory limit exceeded") {
+		t.Errorf("status = %s (%s), want stopped for its memory", st.State, st.Reason)
+	}
+}
+
+func TestMemoryThatCannotBeMeasuredStopsThePlugin(t *testing.T) {
+	t.Parallel()
+
+	requireIsolation(t)
+
+	e := start(t, Options{}, pluginSpec{id: "storage", binary: "storage"})
+	p := e.sup.procs[0]
+	p.mu.Lock()
+	client := p.client
+	p.mu.Unlock()
+
+	// No process has this number: every measure fails.
+	var starting atomic.Pointer[string]
+	done := make(chan struct{})
+	run := &cmdRunner{cmd: &exec.Cmd{}, done: make(chan struct{})}
+	go func() { e.sup.watchMemory(p, client, run, 1<<30, false, &starting); close(done) }()
+
+	select {
+	case <-done:
+	case <-time.After((memoryAttempts + 5) * memoryInterval):
+		t.Fatal("the plugin was not stopped")
+	}
+	if st := pluginStatus(t, e.sup, "storage"); st.State != StateUnavailable || !strings.Contains(st.Reason, "cannot be measured") {
+		t.Errorf("status = %s (%s)", st.State, st.Reason)
+	}
+}
+
 func TestVerifyStorageRefusesAWritableReadOnlyPath(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file")
 	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
@@ -293,6 +352,8 @@ func TestVerifyStorageRefusesAWritableReadOnlyPath(t *testing.T) {
 }
 
 func TestSharedDataDirIsRefused(t *testing.T) {
+	t.Parallel()
+
 	data := filepath.Join(t.TempDir(), "data")
 	e := start(t, Options{},
 		pluginSpec{id: "a-storage", binary: "storage", extra: fmt.Sprintf(`"data_dir": %q`, data)},

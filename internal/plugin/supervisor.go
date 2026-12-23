@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/bornholm/lightness/sdk/plugin"
@@ -542,7 +543,11 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		spec.MaxProcesses = 0
 	}
 
-	client := goplugin.NewClient(&goplugin.ClientConfig{
+	// stopped is why the watch of the memory ended a plugin that starts.
+	var stopped atomic.Pointer[string]
+
+	var client *goplugin.Client
+	client = goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  sdk.Handshake,
 		Plugins:          sdk.PluginSet(nil),
 		AllowedProtocols: []goplugin.Protocol{goplugin.ProtocolGRPC},
@@ -569,10 +574,16 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 				return nil, err
 			}
 
-			return newCmdRunner(p.desc.ID, c, func() {
+			var run *cmdRunner
+			run, err = newCmdRunner(p.desc.ID, c, func() {
 				closeReport()
 				closeBinary()
+				if limits.ResidentBytes > 0 && c.Process != nil {
+					go s.watchMemory(p, client, run, c.Process.Pid, insecure, &stopped)
+				}
 			})
+
+			return run, err
 		},
 	})
 
@@ -588,6 +599,10 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		}
 		if strings.Contains(strings.ToLower(err.Error()), "incompatible api version") {
 			reason, refused = "incompatible contract version: "+err.Error(), true
+		}
+
+		if why := stopped.Load(); why != nil {
+			reason, refused = *why, false
 		}
 
 		if refused {
@@ -640,19 +655,6 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
-	watchedPID := 0
-	if limits.ResidentBytes > 0 {
-		pid, err := measurable(client)
-		if err != nil && !insecure {
-			fail(errors.Wrap(err, "the memory of the plugin cannot be measured"), true)
-			return
-		}
-		if err != nil {
-			log.Warn("plugin memory not bounded", "reason", err.Error())
-		}
-		watchedPID = pid
-	}
-
 	if conflict := s.claimTools(p, order); conflict != "" {
 		fail(errors.Errorf("tool %s is already declared by the plugin %s", conflict, s.ownerOf(conflict)), true)
 		return
@@ -663,10 +665,6 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	p.tools, p.order, p.settings = tools, order, settings
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
-
-	if watchedPID != 0 {
-		go s.watchMemory(p, client, watchedPID)
-	}
 
 	log.Info("plugin ready", "tools", strings.Join(order, ","), "insecure", insecure)
 }
