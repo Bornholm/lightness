@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,11 +30,8 @@ const (
 	// maxJobStalls is how many times JobSilence may go by without one answer
 	// to the requests of the plugin, whatever it says meanwhile. Past it, a
 	// storage is taken for stuck: with the default, the run and the next ones
-	// wait for 30 minutes. A listing of a large location may take long.
+	// wait for 30 minutes. It also bounds one listing, which may take long.
 	maxJobStalls = 3
-	// maxJobLeftovers is how many requests stuck in a storage a plugin may
-	// leave behind. Past it, its job waits for one of them to end.
-	maxJobLeftovers = 16
 	// maxJobWorkers is how many requests of one run are served at a time.
 	maxJobWorkers = 4
 	// maxJobPending is how many a plugin may send ahead of the answers.
@@ -114,10 +112,6 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 	}
 	defer p.jobMu.Unlock()
 
-	if p.leftovers.Load() >= maxJobLeftovers {
-		return fail(ErrJobFailed, "too many requests are stuck in a location that does not answer")
-	}
-
 	_, pc, client, err := s.ready(ctx, p, "")
 	if err != nil {
 		return err
@@ -191,7 +185,7 @@ func (s *Supervisor) attemptJob(ctx context.Context, p *proc, pc pluginv1.Plugin
 	deadline := time.Now().Add(s.opts.JobStop)
 
 	for {
-		session := newJobSession(run)
+		session := newJobSession(run, &p.stuck)
 		err := s.serveJob(ctx, p, pc, session)
 
 		if status.Code(errors.Cause(err)) != codes.FailedPrecondition || time.Now().After(deadline) {
@@ -299,21 +293,18 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 	defer func() {
 		cancel()
 
-		// Counted until the last request ends, long after the run maybe.
-		p.leftovers.Add(1)
 		ended := make(chan struct{})
 		go func() {
 			requests.Wait()
 			session.close()
-			p.leftovers.Add(-1)
 			close(ended)
 		}()
 
 		select {
 		case <-ended:
 		case <-time.After(s.opts.JobStop):
-			session.release()
-			s.log.Error("plugin job left a storage request behind", "plugin", p.desc.ID, "left", p.leftovers.Load())
+			s.log.Error("plugin job left requests behind in locations that do not answer: the next runs do without them until they do",
+				"plugin", p.desc.ID, "locations", session.release())
 		}
 	}()
 
@@ -429,15 +420,74 @@ type jobSession struct {
 	next   uint64
 	open   map[uint64]*openFile
 	closed bool
+	// busy counts the requests in progress by location. Once the run gave up
+	// on them, left is set and they count in stuck.
+	busy  map[string]int
+	left  bool
+	stuck *stuckLocations
+}
+
+// stuckLocations counts the requests that outlived their run, by location. A
+// location with one is unavailable to the next runs: asking it again would
+// hold them too, and leave one more request behind.
+type stuckLocations struct {
+	mu    sync.Mutex
+	count map[string]int
+}
+
+func (l *stuckLocations) add(location string, n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.count == nil {
+		l.count = map[string]int{}
+	}
+	if l.count[location] += n; l.count[location] <= 0 {
+		delete(l.count, location)
+	}
+}
+
+func (l *stuckLocations) has(location string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.count[location] > 0
+}
+
+var errStillStuck = errors.New("a former request of this location has not ended")
+
+// use calls f, which asks a location of the storage.
+func (j *jobSession) use(location string, f func() error) error {
+	if j.stuck.has(location) {
+		return errStillStuck
+	}
+
+	j.mu.Lock()
+	j.busy[location]++
+	j.mu.Unlock()
+
+	defer func() {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+
+		j.busy[location]--
+		if j.left {
+			j.stuck.add(location, -1)
+		}
+	}()
+
+	return f()
 }
 
 type openFile struct {
+	location string
+
 	mu     sync.Mutex
 	reader io.ReadCloser
 }
 
-func newJobSession(run JobRun) *jobSession {
-	session := &jobSession{run: run, allowed: map[string]bool{}, open: map[uint64]*openFile{}}
+func newJobSession(run JobRun, stuck *stuckLocations) *jobSession {
+	session := &jobSession{run: run, stuck: stuck, busy: map[string]int{}, allowed: map[string]bool{}, open: map[uint64]*openFile{}}
 	for _, location := range run.Locations {
 		session.allowed[location.ID] = true
 	}
@@ -483,7 +533,11 @@ func (j *jobSession) list(ctx context.Context, location string, send func(*plugi
 		return
 	}
 
-	files, err := j.run.Files.List(ctx, location)
+	var files []JobFile
+	err := j.use(location, func() (err error) {
+		files, err = j.run.Files.List(ctx, location)
+		return err
+	})
 	if err != nil {
 		_ = send(unavailable(err))
 		return
@@ -552,7 +606,7 @@ func (j *jobSession) openFile(ctx context.Context, location, name string) *plugi
 
 	// The place is taken before the file is opened, so that requests served
 	// together cannot go over the limit.
-	file := &openFile{}
+	file := &openFile{location: location}
 	file.mu.Lock()
 	defer file.mu.Unlock()
 
@@ -566,15 +620,19 @@ func (j *jobSession) openFile(ctx context.Context, location, name string) *plugi
 	j.open[handle] = file
 	j.mu.Unlock()
 
-	reader, err := j.run.Files.Open(ctx, location, name)
+	err := j.use(location, func() (err error) {
+		file.reader, err = j.run.Files.Open(ctx, location, name)
+		return err
+	})
 	if err != nil {
+		file.reader = nil
+
 		j.mu.Lock()
 		delete(j.open, handle)
 		j.mu.Unlock()
 
 		return unavailable(err)
 	}
-	file.reader = reader
 
 	return &pluginv1.JobHostMessage{Message: &pluginv1.JobHostMessage_Opened{Opened: &pluginv1.JobOpened{Handle: handle}}}
 }
@@ -593,7 +651,11 @@ func (j *jobSession) read(handle uint64) *pluginv1.JobHostMessage {
 		return refused("this file is not open")
 	}
 	data := make([]byte, jobChunkBytes)
-	n, err := io.ReadFull(file.reader, data)
+	n := 0
+	err := j.use(file.location, func() (err error) {
+		n, err = io.ReadFull(file.reader, data)
+		return err
+	})
 	file.mu.Unlock()
 
 	last := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
@@ -628,13 +690,24 @@ func (f *openFile) close() {
 	}
 }
 
-// release closes the files no request is using, and leaves the others to
-// close.
-func (j *jobSession) release() {
+// release gives up on the requests in progress: it closes the files they do
+// not use, leaves the others to close, and returns the locations they wait
+// for.
+func (j *jobSession) release() []string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
-	j.closed = true
+	j.closed, j.left = true, true
+
+	var locations []string
+	for location, n := range j.busy {
+		if n > 0 {
+			locations = append(locations, location)
+			j.stuck.add(location, n)
+		}
+	}
+	sort.Strings(locations)
+
 	for handle, file := range j.open {
 		if !file.mu.TryLock() {
 			continue
@@ -646,6 +719,8 @@ func (j *jobSession) release() {
 		file.mu.Unlock()
 		delete(j.open, handle)
 	}
+
+	return locations
 }
 
 // close releases the files the plugin left open.

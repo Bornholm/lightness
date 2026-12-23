@@ -277,7 +277,8 @@ func TestSilentJobIsStopped(t *testing.T) {
 	}
 
 	// So is waiting for the server.
-	// The answer comes after two periods of silence, before the third.
+	// The answer comes after a period of silence, and before the storage is
+	// taken for stuck, after three.
 	e = probe(t, Options{JobSilence: 400 * time.Millisecond}, "parallel")
 	run := oneLocation(map[string][]byte{"a": []byte("1")})
 	run.Files.(*memoryFiles).delay = 600 * time.Millisecond
@@ -303,25 +304,62 @@ func stuckStorage(t *testing.T, mode string) {
 	run := oneLocation(map[string][]byte{"a": []byte("1")})
 	files := run.Files.(*memoryFiles)
 	files.stuck = make(chan struct{})
-	defer close(files.stuck)
 
 	if ce := jobError(t, e.sup.RunJob(context.Background(), "jobprobe", run), ErrJobFailed); !strings.Contains(ce.Message, "did not answer") {
 		t.Errorf("message = %q", ce.Message)
 	}
-	if err := e.sup.RunJob(context.Background(), "jobprobe", oneLocation(map[string][]byte{"a": []byte("1")})); err != nil {
-		t.Errorf("the next run: %v", err)
+	healthy := JobRun{Locations: []JobLocation{{ID: "healthy"}}, Files: &memoryFiles{locations: map[string]map[string][]byte{"healthy": {"a": []byte("1")}}}}
+	if err := e.sup.RunJob(context.Background(), "jobprobe", healthy); err != nil {
+		t.Errorf("the next run, on another location: %v", err)
 	}
 
-	// What stays stuck is bounded.
-	p := e.sup.find("jobprobe")
-	if n := p.leftovers.Load(); n != 1 {
-		t.Errorf("%d runs left behind", n)
+	// The stuck location is unavailable at once, and is asked for nothing.
+	again := oneLocation(map[string][]byte{"a": []byte("1")})
+	if ce := jobError(t, e.sup.RunJob(context.Background(), "jobprobe", again), ErrJobFailed); !strings.Contains(ce.Message, "location unavailable") {
+		t.Errorf("message = %q", ce.Message)
 	}
-	p.leftovers.Add(maxJobLeftovers)
-	_ = jobError(t, e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)), ErrJobFailed)
-	p.leftovers.Add(-maxJobLeftovers)
+	if asked := again.Files.(*memoryFiles).asked; len(asked) != 0 {
+		t.Errorf("the stuck location was asked for %v", asked)
+	}
+
+	// Until its request ends.
+	close(files.stuck)
+	waitFor(t, func() bool { return !e.sup.find("jobprobe").stuck.has("here") })
+	if err := e.sup.RunJob(context.Background(), "jobprobe", again); err != nil {
+		t.Errorf("once it answers again: %v", err)
+	}
 	if st := pluginStatus(t, e.sup, "jobprobe"); st.IncidentID != "" {
 		t.Errorf("the plugin was blamed: %s", st.Reason)
+	}
+}
+
+// TestReleaseClosesIdleFiles leaves one file idle and one in use.
+func TestReleaseClosesIdleFiles(t *testing.T) {
+	files := &memoryFiles{locations: map[string]map[string][]byte{"here": {"a": []byte("a")}, "nfs": {"b": []byte("b")}}}
+	stuck := &stuckLocations{}
+	session := newJobSession(JobRun{Files: files, Locations: []JobLocation{{ID: "here"}, {ID: "nfs"}}}, stuck)
+
+	session.openFile(context.Background(), "here", "a")
+	files.stuck = make(chan struct{})
+	busy := session.openFile(context.Background(), "nfs", "b").GetOpened().GetHandle()
+	done := make(chan struct{})
+	go func() { defer close(done); session.read(busy) }()
+	waitFor(t, func() bool { session.mu.Lock(); defer session.mu.Unlock(); return session.busy["nfs"] == 1 })
+
+	if left := session.release(); len(left) != 1 || left[0] != "nfs" || !stuck.has("nfs") || stuck.has("here") {
+		t.Errorf("left = %v, stuck = %v", left, stuck.count)
+	}
+	if n := files.open.Load(); n != 0 {
+		t.Errorf("the idle file stays open: %d", n)
+	}
+	if session.openFile(context.Background(), "here", "a").GetFailure() == nil {
+		t.Error("a file was opened after the run")
+	}
+
+	close(files.stuck)
+	<-done
+	if stuck.has("nfs") {
+		t.Error("still stuck")
 	}
 }
 

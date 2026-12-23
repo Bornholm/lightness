@@ -238,8 +238,8 @@ type proc struct {
 
 	// jobMu is held by the run of the job in progress.
 	jobMu sync.Mutex
-	// leftovers counts the runs whose storage requests have not ended yet.
-	leftovers atomic.Int32
+	// stuck are the locations the job does without for now.
+	stuck stuckLocations
 
 	// launchMu serializes the starts of the process.
 	launchMu sync.Mutex

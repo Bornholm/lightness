@@ -157,8 +157,11 @@ func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) 
 
 	if kind.OpenReader != nil {
 		reader, err := kind.OpenReader(resolved)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
 
-		return readOnly{reader}, errors.WithStack(err)
+		return readOnly{reader}, nil
 	}
 
 	connector, err := kind.Open(resolved, nil)
