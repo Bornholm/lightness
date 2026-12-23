@@ -49,6 +49,15 @@ import (
 	"google.golang.org/grpc"
 )
 
+// DataDirKey is the environment variable that carries the durable directory
+// of the plugin.
+const DataDirKey = "LIGHTNESS_PLUGIN_DATA_DIR"
+
+// DataDir returns the directory the plugin keeps from one launch to the
+// next, empty when its descriptor gives none. The plugin must be able to
+// rebuild what it stores there: a backup of the server leaves it out.
+func DataDir() string { return os.Getenv(DataDirKey) }
+
 // ContractVersion is the version of the lightness.plugin.v1 contract this SDK
 // speaks. It is the protocol version of the go-plugin handshake, so a server
 // that speaks another version refuses the plugin before any call.

@@ -7,13 +7,22 @@ type launchSpec struct {
 	Probe bool `json:"probe,omitempty"`
 	// Strict makes any control that cannot be applied fatal. The insecure
 	// development mode clears it.
-	Strict       bool     `json:"strict,omitempty"`
+	Strict bool `json:"strict,omitempty"`
+	// CPUSeconds is zero for no limit.
 	CPUSeconds   uint64   `json:"cpu"`
 	MemoryBytes  uint64   `json:"mem"`
 	MaxProcesses uint64   `json:"nproc"`
 	MaxOpenFiles uint64   `json:"nofile"`
 	WorkDir      string   `json:"workdir"`
 	ReadOnly     []string `json:"ro,omitempty"`
+	// DataDir is the durable directory of the plugin, empty when it has
+	// none.
+	DataDir string `json:"data,omitempty"`
+	// Extra are the paths of the descriptor the plugin may read and run,
+	// besides ReadOnly.
+	Extra []string `json:"extra,omitempty"`
+	// LowPriority lowers the CPU priority of the plugin.
+	LowPriority bool `json:"low,omitempty"`
 	// Network lets the plugin reach the network: it keeps the network of
 	// the server, may connect sockets, and may read what resolving names
 	// and checking certificates need.

@@ -35,10 +35,15 @@ A descriptor is a `.json`, `.yaml` or `.yml` file. Other files and subdirectorie
 | `version` | no | Deployed version, shown in the administration interface. |
 | `user` | no | System account of the plugin, by name or as `uid:gid`. See [Plugin account](#plugin-account). |
 | `limits.cpu_seconds` | no | CPU time over the whole life of the process. Default 3,600. Past it, the kernel kills the process, and the supervisor restarts it on the next call. |
+| `limits.cpu_unlimited` | no | `true` lifts the CPU time limit, for a plugin that works in the background. Excludes `cpu_seconds`. A `cpu_seconds` of 0 means the default. |
 | `limits.memory_bytes` | no | Address space (`RLIMIT_AS`). Default 4 GiB. A Go program reserves more than it uses, so keep at least 1 GiB. |
+| `limits.resident_bytes` | no | Memory the plugin and the processes it started may hold. No cap by default. See [Memory](#memory). |
+| `limits.low_priority` | no | `true` runs the plugin at the lowest CPU priority, nice 19. |
 | `limits.max_processes` | no | Processes and threads (`RLIMIT_NPROC`). Default 256. |
 | `limits.max_open_files` | no | File descriptors. Default 256. |
 | `limits.concurrency` | no | Concurrent calls to the plugin. Default 4. |
+| `data_dir` | no | A directory the plugin keeps between launches. A relative path starts from the descriptor directory. See [Durable files](#durable-files). |
+| `read_only` | no | Absolute paths the plugin may read and run, such as a model or a command. |
 | `destinations` | no | Approved outbound destinations for tools with an external effect. See [Known limitations](#known-limitations). |
 | `network.ports` | no | Gives the plugin network access. TCP ports it may connect to. Default 80 and 443 when `network` is present. See [Network access](#network-access). |
 | `network.allowed_hosts` | no | Internal host names or addresses the plugin may reach, such as a search service next to the server. No scheme, no port. |
@@ -70,6 +75,33 @@ Replace the checksum with the one of the deployed binary.
 sha256sum /opt/lightness/plugins/wordcount
 ```
 
+### Durable files
+
+Without `data_dir`, a plugin keeps nothing: its working directory goes away when it stops. With it, the plugin reads and writes one directory that stays.
+
+- The supervisor creates the directory, readable by the plugin's account alone, when its parent exists. It leaves an existing directory as it is.
+- The plugin cannot run a file of this directory from there, nor create a socket or a device in it.
+- The directory must not hold the descriptors or the binary of the plugin, and two plugins cannot share one or nest theirs. The supervisor refuses the plugin otherwise.
+- Do not point it at a directory that holds the data of lightness. The supervisor does not check this.
+- The backup of lightness leaves it out. A plugin must be able to rebuild what it stores.
+
+`read_only` opens more paths of the host for reading and execution, directories with everything below them. A path that does not exist does not stop the plugin: `/admin/tools` and the log name it. The supervisor reads `read_only` at each launch of the plugin.
+
+Before the plugin runs, the launcher checks from the inside that the data directory takes files and that the read-only paths do not. The plugin is refused if a check fails.
+
+```yaml
+data_dir: /var/lib/lightness-plugins/library
+read_only:
+  - /opt/lightness/models/embeddings
+  - /usr/bin/pdftotext
+```
+
+### Memory
+
+`limits.memory_bytes` bounds the address space, which some programs reserve by the gigabyte without using it. SQLite compiled to WebAssembly is one: each connection reserves 4 GiB. For such a plugin, raise `memory_bytes` and set `resident_bytes`.
+
+The supervisor measures the memory every second, over the plugin and every process it started. It counts anonymous and shared memory, and what went to swap. It leaves out the pages of mapped files, such as a model read in place, because the kernel takes them back when it needs memory. Past the cap, the supervisor stops the plugin, which starts again on a later call, and `/admin/tools` shows the reason. Growth faster than one second can go past the cap, so keep a memory limit on the container or the service.
+
 ### Checksum
 
 go-plugin's `SecureConfig` checks the checksum on the open file, and the binary is launched from that same file descriptor. The bytes that were checked are the bytes that run. A binary with a different checksum is never launched. The plugin is then refused with the reason "the checksum of the binary does not match the descriptor".
@@ -93,9 +125,9 @@ On Linux, the supervisor does not launch the binary directly. It re-runs its own
 - New network, PID, IPC and UTS namespaces. The network namespace has no interface, unless the descriptor gives network access. Killing the plugin kills everything it started.
 - The descriptor's `rlimit` limits, plus `RLIMIT_CORE` set to zero.
 - `no_new_privs`.
-- Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
+- Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else but the `data_dir` and the `read_only` paths of its descriptor. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
 - A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`. A plugin with network access may connect, and may create stream IPv4 and IPv6 sockets besides its stream Unix sockets. Every other socket stays closed, UDP included.
-- An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`.
+- An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`, plus `LIGHTNESS_PLUGIN_DATA_DIR` when it has a `data_dir`.
 - An ephemeral working directory, created under `TMPDIR` and deleted when the plugin stops.
 
 At startup, the supervisor launches a probe that applies these controls and checks from the inside that they hold. It checks the limits, the absence of a network interface, the failure of an outbound connection, the seccomp filter, the working directory and the environment. If a control is missing, the plugin is refused with the reason "isolation cannot be applied".
@@ -310,6 +342,10 @@ sha256sum ../dist/plugins/wordcount
 A dynamic binary also works, because Landlock allows reading the system libraries. A static binary does not depend on the host.
 
 Run by hand, outside lightness, the binary prints "This binary is a plugin" and exits with code 1. To try it, deploy it on a development server, or write a test like the ones in `plugins/render-pdf/render_test.go`.
+
+### Keep files
+
+`plugin.DataDir()` returns the durable directory of the plugin, or an empty string when its descriptor gives none. A tool that needs it should say so in its error. Treat the content as a cache: an operator may delete the directory while the plugin is stopped.
 
 ### Declare a tool
 

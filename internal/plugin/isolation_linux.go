@@ -312,6 +312,13 @@ func runLauncher(arg string) int {
 	if !check("set resource limits", setLimits(spec)) {
 		return 125
 	}
+	if spec.LowPriority {
+		// On Linux the priority belongs to the thread, this one, which exec
+		// makes the main thread of the plugin.
+		if !check("lower the priority", unix.Setpriority(unix.PRIO_PROCESS, 0, 19)) {
+			return 125
+		}
+	}
 	if !check("set no_new_privs", unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) {
 		return 125
 	}
@@ -323,6 +330,12 @@ func runLauncher(arg string) int {
 
 	if !check("filter sockets with seccomp", filterSockets(spec.Network)) {
 		return 125
+	}
+
+	if spec.Strict {
+		if err := verifyStorage(spec); err != nil {
+			return fail("%v", err)
+		}
 	}
 
 	if spec.Probe {
@@ -357,7 +370,7 @@ func setLimits(spec launchSpec) error {
 	}
 
 	for _, l := range limits {
-		if l.resource == unix.RLIMIT_NPROC && l.value == 0 {
+		if l.value == 0 && (l.resource == unix.RLIMIT_NPROC || l.resource == unix.RLIMIT_CPU) {
 			continue
 		}
 		rlim := unix.Rlimit{Cur: l.value, Max: l.value}
@@ -367,6 +380,60 @@ func setLimits(spec launchSpec) error {
 	}
 
 	return nil
+}
+
+// verifyStorage checks, from inside, that the durable directory takes files
+// and that the paths declared read-only do not.
+func verifyStorage(spec launchSpec) error {
+	if spec.DataDir != "" {
+		name, err := createProbeFile(spec.DataDir)
+		if err != nil {
+			return errors.Wrap(err, "the data directory cannot be written by the account of the plugin")
+		}
+		if err := os.Remove(name); err != nil {
+			return errors.Wrap(err, "the data directory does not let files be removed")
+		}
+	}
+
+	for _, path := range spec.Extra {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return errors.Wrap(err, "read_only")
+		}
+
+		if info.IsDir() {
+			if name, err := createProbeFile(path); err == nil {
+				_ = os.Remove(name)
+				return errors.Errorf("read_only: %s can be written", path)
+			}
+
+			continue
+		}
+
+		if !info.Mode().IsRegular() {
+			return errors.Errorf("read_only: %s is neither a file nor a directory", path)
+		}
+
+		// Opening for writing changes nothing by itself.
+		if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+			_ = f.Close()
+			return errors.Errorf("read_only: %s can be written", path)
+		}
+	}
+
+	return nil
+}
+
+func createProbeFile(dir string) (string, error) {
+	f, err := os.CreateTemp(dir, ".lightness-probe-")
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	return f.Name(), errors.WithStack(f.Close())
 }
 
 // verifyIsolation checks, from inside, what the probe was meant to apply.

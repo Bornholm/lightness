@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +107,9 @@ type Status struct {
 	// in insecure development mode.
 	Insecure bool
 	Tools    []Tool
+	// Missing are the read-only paths of the descriptor that did not exist
+	// at the last launch.
+	Missing []string
 	// Settings is the family of settings the plugin adds to the policies,
 	// nil when it declares none. It stays known while the plugin is
 	// unavailable, from its last description.
@@ -231,6 +235,7 @@ type proc struct {
 	client   *goplugin.Client
 	rpc      pluginv1.PluginClient
 	workDir  string
+	missing  []string
 	failedAt time.Time
 }
 
@@ -314,6 +319,7 @@ func (s *Supervisor) Plugins() []Status {
 			IncidentID: p.incident,
 			Insecure:   p.insecure,
 			Settings:   p.settings,
+			Missing:    append([]string(nil), p.missing...),
 		}
 		for _, name := range p.order {
 			st.Tools = append(st.Tools, p.tools[name].Tool)
@@ -459,6 +465,22 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	if p.desc.DataDir != "" {
+		if err := prepareDataDir(p.desc.DataDir, iso); err != nil {
+			_ = os.RemoveAll(workDir)
+			refuse(err.Error())
+			return
+		}
+	}
+
+	missing := missingPaths(p.desc.ReadOnly)
+	if len(missing) > 0 {
+		log.Warn("plugin read-only paths missing", "paths", strings.Join(missing, ", "))
+	}
+	p.mu.Lock()
+	p.missing = missing
+	p.mu.Unlock()
+
 	report, reportW, err := os.Pipe()
 	if err != nil {
 		_ = os.RemoveAll(workDir)
@@ -483,6 +505,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		MaxOpenFiles: uint64(limits.MaxOpenFiles),
 		WorkDir:      workDir,
 		BinaryPath:   p.desc.Path,
+		DataDir:      p.desc.DataDir,
+		Extra:        p.desc.ReadOnly,
+		LowPriority:  limits.LowPriority,
+	}
+	if limits.CPUUnlimited {
+		spec.CPUSeconds = 0
 	}
 	if network := p.desc.Network; network != nil {
 		spec.Network = true
@@ -520,6 +548,9 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 			}
 
 			env := append(cmd.Env, "TMPDIR="+workDir)
+			if p.desc.DataDir != "" {
+				env = append(env, sdk.DataDirKey+"="+p.desc.DataDir)
+			}
 
 			c, err := iso.launcherCmd(spec, env, reportW, binary)
 			if err != nil {
@@ -597,6 +628,21 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	pid, err := strconv.Atoi(client.ID())
+	if limits.ResidentBytes > 0 {
+		if err == nil {
+			_, err = residentMemory(pid)
+		}
+		if err != nil {
+			err = errors.Wrap(err, "the memory of the plugin cannot be measured")
+			if !insecure {
+				fail(err, true)
+				return
+			}
+			log.Warn("plugin memory not bounded", "reason", err.Error())
+		}
+	}
+
 	if conflict := s.claimTools(p, order); conflict != "" {
 		fail(errors.Errorf("tool %s is already declared by the plugin %s", conflict, s.ownerOf(conflict)), true)
 		return
@@ -607,6 +653,10 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	p.tools, p.order, p.settings = tools, order, settings
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
+
+	if limits.ResidentBytes > 0 && err == nil {
+		go s.watchMemory(p, client, pid)
+	}
 
 	log.Info("plugin ready", "tools", strings.Join(order, ","), "insecure", insecure)
 }
@@ -947,8 +997,12 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 			return nil, fail(ErrInvalidOutput, "the plugin does not know the tool it declared")
 		}
 
-		incident := s.crashed(p, client, ans.err, false)
-		e := fail(ErrCrashed, "the plugin stopped during the call")
+		incident, reason := s.crashed(p, client, reasonCrashed, ans.err, false)
+		message := "the plugin stopped during the call"
+		if reason != reasonCrashed {
+			message += ": " + reason
+		}
+		e := fail(ErrCrashed, message)
 		e.IncidentID, e.unanswered = incident, true
 		log.Error("plugin crashed during a call", "incident_id", incident, "duration", duration, "external_effect", e.ExternalEffect)
 
@@ -1008,7 +1062,7 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 			// The process died while no call was running.
 			client := p.client
 			p.mu.Unlock()
-			s.crashed(p, client, errors.New("exited while idle"), true)
+			_, _ = s.crashed(p, client, reasonCrashed, errors.New("exited while idle"), true)
 			p.mu.Lock()
 		}
 
@@ -1045,22 +1099,25 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 	}
 }
 
+// reasonCrashed is the reason of a plugin whose process died on its own.
+const reasonCrashed = "crashed"
+
 // crashed records the death of the process of p, once per process, and
-// returns the incident identifier. A process that died while idle may start
+// returns the incident identifier and the recorded reason. A process that died while idle may start
 // again at once; one that died during a call waits for the backoff.
-func (s *Supervisor) crashed(p *proc, client *goplugin.Client, cause error, idle bool) string {
+func (s *Supervisor) crashed(p *proc, client *goplugin.Client, reason string, cause error, idle bool) (string, string) {
 	p.mu.Lock()
 	if p.client != client || client == nil {
 		// Another call already recorded this death.
-		incident := p.incident
+		incident, recorded := p.incident, p.reason
 		p.mu.Unlock()
 
-		return incident
+		return incident, recorded
 	}
 
 	incident := uuid.NewString()
 	workDir := p.workDir
-	p.state, p.reason, p.incident, p.failedAt = StateUnavailable, "crashed", incident, time.Now()
+	p.state, p.reason, p.incident, p.failedAt = StateUnavailable, reason, incident, time.Now()
 	if idle {
 		p.failedAt = time.Time{}
 	}
@@ -1073,7 +1130,7 @@ func (s *Supervisor) crashed(p *proc, client *goplugin.Client, cause error, idle
 
 	go stopProcess(client, workDir)
 
-	return incident
+	return incident, reason
 }
 
 // checkResult checks an answer against the declaration of the tool.

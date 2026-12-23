@@ -135,7 +135,10 @@ type PluginStatus struct {
 	IncidentID string
 	// Insecure is true when the plugin runs without the isolation the
 	// supervisor is meant to apply. Development only.
-	Insecure     bool
+	Insecure bool
+	// Missing are the read-only paths the operator gave the plugin that do
+	// not exist on the host.
+	Missing      []string
 	Destinations []string
 	Tools        []RemoteTool
 	// Settings is the family of settings the plugin adds to the policies,

@@ -42,6 +42,15 @@ type Descriptor struct {
 	// Network, when set, lets the plugin reach the network. Without it the
 	// process has none.
 	Network *Network `json:"network,omitempty" yaml:"network,omitempty"`
+	// DataDir is a directory the plugin keeps from one launch to the next,
+	// the only place it may write besides its ephemeral work directory. A
+	// relative path is resolved against the directory of the descriptor. The
+	// supervisor creates it when its parent exists.
+	DataDir string `json:"data_dir,omitempty" yaml:"data_dir,omitempty"`
+	// ReadOnly lists absolute paths of the host the plugin may read, and
+	// run, such as a model or a command. A path that does not exist is
+	// reported and does not stop the plugin.
+	ReadOnly []string `json:"read_only,omitempty" yaml:"read_only,omitempty"`
 	// Settings are values for the plugin from the operator, such as the
 	// address of a service. Each call carries them, as a JSON object. The
 	// administration does not show them.
@@ -81,9 +90,20 @@ type Limits struct {
 	// the kernel kills the process, and the supervisor starts it again for
 	// the next call.
 	CPUSeconds int `json:"cpu_seconds" yaml:"cpu_seconds"`
+	// CPUUnlimited lifts the limit on the CPU time, for a plugin that works
+	// in the background. Zero CPUSeconds means the default, not no limit.
+	CPUUnlimited bool `json:"cpu_unlimited,omitempty" yaml:"cpu_unlimited,omitempty"`
 	// MemoryBytes is the address space of the process (RLIMIT_AS). A Go
 	// program reserves more address space than it uses: keep it above 1 GiB.
 	MemoryBytes int64 `json:"memory_bytes" yaml:"memory_bytes"`
+	// ResidentBytes caps the memory the plugin and the processes it started
+	// hold for real, the pages of mapped files left out: the kernel takes
+	// those back when it needs them. The supervisor measures it every second
+	// and stops the plugin past it. Zero means no cap.
+	ResidentBytes int64 `json:"resident_bytes,omitempty" yaml:"resident_bytes,omitempty"`
+	// LowPriority runs the plugin at the lowest CPU priority (nice 19), so
+	// that background work leaves the processor to the server.
+	LowPriority bool `json:"low_priority,omitempty" yaml:"low_priority,omitempty"`
 	// MaxProcesses bounds the processes and threads of the plugin
 	// (RLIMIT_NPROC). The Go runtime starts several threads.
 	MaxProcesses int `json:"max_processes" yaml:"max_processes"`
@@ -145,10 +165,17 @@ func (d *Descriptor) validate(dir string) error {
 	}
 
 	if d.Limits.CPUSeconds < 0 || d.Limits.MemoryBytes < 0 || d.Limits.MaxProcesses < 0 ||
-		d.Limits.MaxOpenFiles < 0 || d.Limits.Concurrency < 0 {
+		d.Limits.MaxOpenFiles < 0 || d.Limits.Concurrency < 0 || d.Limits.ResidentBytes < 0 {
 		return errors.New("limits must not be negative")
 	}
+	if d.Limits.CPUUnlimited && d.Limits.CPUSeconds > 0 {
+		return errors.New("limits: cpu_unlimited and cpu_seconds exclude each other")
+	}
 	d.Limits = d.Limits.withDefaults()
+
+	if err := d.validateStorage(dir); err != nil {
+		return err
+	}
 
 	if d.Network != nil {
 		if len(d.Network.Ports) == 0 {
@@ -206,6 +233,8 @@ func loadDescriptors(dir string) ([]loaded, error) {
 	var (
 		out  []loaded
 		seen = map[string]bool{}
+		// dataDirs are the durable directories already taken, resolved.
+		dataDirs = map[string]string{}
 	)
 	for _, entry := range entries {
 		ext := strings.ToLower(filepath.Ext(entry.Name()))
@@ -223,6 +252,17 @@ func loadDescriptors(dir string) ([]loaded, error) {
 		}
 		if err == nil && seen[d.ID] {
 			err = errors.Errorf("id %q is declared by another descriptor", d.ID)
+		}
+		if err == nil && d.DataDir != "" {
+			resolved := resolvePath(d.DataDir)
+			for other, id := range dataDirs {
+				if within(resolved, other) || within(other, resolved) {
+					err = errors.Errorf("data_dir: the plugin %s already uses %s", id, other)
+				}
+			}
+			if err == nil {
+				dataDirs[resolved] = d.ID
+			}
 		}
 		if err != nil {
 			err = errors.Wrapf(err, "descriptor %s", entry.Name())

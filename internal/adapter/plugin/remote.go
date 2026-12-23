@@ -52,7 +52,7 @@ func (r *Remote) Plugins() []service.PluginStatus {
 		plugin := service.PluginStatus{
 			ID: status.ID, Version: status.Version, SHA256: status.SHA256, State: string(status.State),
 			Reason: status.Reason, IncidentID: status.IncidentID, Insecure: status.Insecure, Destinations: status.Destinations,
-			Settings: status.Settings,
+			Settings: status.Settings, Missing: status.Missing,
 		}
 
 		if network := status.Network; network != nil {

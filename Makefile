@@ -101,7 +101,7 @@ lint:
 # The server plugins, static binaries in dist/plugins with their checksums,
 # for the descriptors of LIGHTNESS_PLUGINS_DIR.
 PLUGINS_DIST := dist/plugins
-PLUGIN_BINARIES := render-pdf web-search counter crash echo escape incompatible netprobe settings slow wordcount
+PLUGIN_BINARIES := render-pdf web-search counter crash echo escape incompatible netprobe settings slow storage wordcount
 
 plugins:
 	mkdir -p $(PLUGINS_DIST)

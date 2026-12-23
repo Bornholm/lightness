@@ -1105,6 +1105,9 @@ templ ServerTools(d ServerToolsData) {
 				if plugin.Reason != "" {
 					<p class="notice warn">{ plugin.Reason }</p>
 				}
+				if len(plugin.Missing) > 0 {
+					<p class="notice warn">Introuvable sur le serveur : { strings.Join(plugin.Missing, ", ") }. Ce qui en dépend dans le plugin ne marchera pas. Vérifiez <code>read_only</code> dans son descripteur.</p>
+				}
 				if plugin.IncidentID != "" {
 					<p class="muted">Dernier incident : <code>{ plugin.IncidentID }</code></p>
 				}
