@@ -869,18 +869,22 @@ La phase 11 avait mis ce moteur dans le serveur, la phase 13 l'a retiré : il in
 
 #### Mesures du prototype
 
-Prototype jetable du 23 décembre 2026 : le moteur d'amx dans un plugin, lancé par le vrai superviseur avec son isolation (Landlock, seccomp, sans réseau), modèle `bekko-embedding-v1-a25m` compacté, sur deux cœurs d'un Core Ultra 7 265U par ailleurs occupé. Corpus : documentation Markdown des dépôts, chaque essai s'arrêtant au bout de 20 à 45 secondes.
+Prototype jetable du 23 décembre 2026 : le moteur d'amx dans un plugin, lancé par le vrai superviseur avec son isolation (Landlock, seccomp, sans réseau), modèle `bekko-embedding-v1-a25m` compacté, sur deux cœurs d'un Core Ultra 7 265U par ailleurs occupé. Lot fixe de 10 documents Markdown, 7 084 mots, une section calculée à la fois et 250 Mio visés.
 
-| Mode | Débit | Pic de mémoire |
-|---|---|---|
-| float32, réglages d'amx | 257 mots/s | 959 Mio |
-| float32, une section à la fois et 250 Mio visés | 205 mots/s | 271 Mio |
-| int8, réglages d'amx | 674 mots/s | 921 Mio |
-| int8, une section à la fois et 250 Mio visés | 655 mots/s | 267 Mio |
+| Calcul | indecis | Débit | Pic de mémoire |
+|---|---|---|---|
+| float32 | v0.12.0 | 413 mots/s | 297 Mio |
+| float32 | v0.16.1 | 400 et 407 mots/s | 295 Mio |
+| int8, kernel AVX2 | v0.16.1 | 443, 460 et 545 mots/s | 202 à 208 Mio |
+| int8, AVX-VNNI | v0.12.0 | 1 038 mots/s | 204 Mio |
+| int8, AVX-VNNI | v0.16.1 | 1 024 mots/s | 200 Mio |
 
-- Une recherche répond en 16 à 37 ms. Après un redémarrage, l'index se rouvre et la première recherche prend 1,3 à 1,9 s.
+- Le plugin prend indecis v0.16.1 ou plus récent, dont le kernel int8 AVX2 sert les processeurs sans VNNI. Avant, `WithInt8` y restait sans effet. La documentation d'indecis donne 1,4 à 2,4 fois le débit du float32 sur un EPYC 7282. Ici, le gain va de 10 à 35 %.
+- Avec les réglages d'amx, sur un autre lot, le pic dépasse 900 Mio. Calculer une section à la fois et viser 250 Mio est donc nécessaire.
+- Le débit dépend des documents : un premier lot, avec des fichiers plus longs, donnait environ 205 mots/s en float32 et 655 en int8 AVX-VNNI.
+- Une recherche répond en 11 à 37 ms. Après un redémarrage, l'index se rouvre et la première recherche prend 1,3 à 1,9 s.
 - L'index pesait 8,4 Mio pour 26 documents et 32 000 mots.
-- L'hôte de test n'a pas AVX-VNNI : il calculera en float32. Un million de mots y prendra plus d'une heure et quart, durée obtenue au débit de ce poste, plus rapide. Il a deux processeurs et environ 650 Mio disponibles. Le débit réel et la gêne pour les pages y restent à mesurer.
+- L'hôte de test a AVX2 et AVX-512, sans VNNI : il prendra le kernel AVX2. À 460 mots/s, un million de mots prend environ 36 minutes, mais ce débit est celui du poste de développement. L'hôte a deux processeurs et environ 650 Mio disponibles. Le débit réel et la gêne pour les pages y restent à mesurer.
 - La pertinence n'a pas été évaluée, seulement constatée sur cinq questions.
 
 Ce que l'isolation actuelle empêche :
