@@ -79,15 +79,15 @@ sha256sum /opt/lightness/plugins/wordcount
 
 Without `data_dir`, a plugin keeps nothing: its working directory goes away when it stops. With it, the plugin reads and writes one directory that stays.
 
-- The supervisor creates the directory, readable by the plugin's account alone, when its parent exists. It leaves an existing directory as it is.
+- The supervisor creates the directory, readable by the plugin's account alone, when its parent exists. It leaves an existing directory as it is, permissions and owner included: those are yours to set.
 - The plugin cannot run a file of this directory from there, nor create a socket or a device in it.
-- The directory must not hold the descriptors or the binary of the plugin, and two plugins cannot share one or nest theirs. The supervisor refuses the plugin otherwise.
+- The directory must not hold the descriptors, the binary of the plugin, the system libraries or `TMPDIR`. Two plugins cannot share one or nest theirs. The supervisor refuses the plugin otherwise.
 - Do not point it at a directory that holds the data of lightness. The supervisor does not check this.
 - The backup of lightness leaves it out. A plugin must be able to rebuild what it stores.
 
-`read_only` opens more paths of the host for reading and execution, directories with everything below them. A path that does not exist does not stop the plugin: `/admin/tools` and the log name it. The supervisor reads `read_only` at each launch of the plugin.
+`read_only` opens more paths of the host for reading and execution, directories with everything below them. A path cannot overlap a `data_dir`, of this plugin or of another: the plugin could then run what was written there. A path that does not exist does not stop the plugin: `/admin/tools` and the log name it. The supervisor reads `read_only` at each launch of the plugin.
 
-Before the plugin runs, the launcher checks from the inside that the data directory takes files and that the read-only paths do not. The plugin is refused if a check fails.
+Before the plugin runs, the launcher checks from the inside that the data directory takes files and that the read-only paths do not. It does so by creating and removing an empty file named `.lightness-probe-*`, and by opening read-only files for writing without changing them. The plugin is refused if a check fails.
 
 ```yaml
 data_dir: /var/lib/lightness-plugins/library
@@ -100,7 +100,7 @@ read_only:
 
 `limits.memory_bytes` bounds the address space, which some programs reserve by the gigabyte without using it. SQLite compiled to WebAssembly is one: each connection reserves 4 GiB. For such a plugin, raise `memory_bytes` and set `resident_bytes`.
 
-The supervisor measures the memory every second, over the plugin and every process it started. It counts anonymous and shared memory, and what went to swap. It leaves out the pages of mapped files, such as a model read in place, because the kernel takes them back when it needs memory. Past the cap, the supervisor stops the plugin, which starts again on a later call, and `/admin/tools` shows the reason. Growth faster than one second can go past the cap, so keep a memory limit on the container or the service.
+The supervisor measures the memory every second, over the plugin and every process it started. It counts anonymous and shared memory, and what went to swap. It leaves out the pages of mapped files, such as a model read in place, because the kernel takes them back when it needs memory. Past the cap, the supervisor stops the plugin, which starts again on a later call, and `/admin/tools` shows the reason. The supervisor also stops a plugin whose memory it fails to measure five times in a row. Growth faster than one second can go past the cap, so keep a memory limit on the container or the service.
 
 ### Checksum
 

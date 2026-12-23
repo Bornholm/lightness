@@ -166,10 +166,6 @@ func (iso isolation) chown(path string) error {
 	return errors.WithStack(os.Chown(path, iso.uid, iso.gid))
 }
 
-// systemReadOnly lists what a dynamically linked binary needs to start. A
-// static Go binary needs none of it.
-var systemReadOnly = []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache"}
-
 // networkReadOnly lists what resolving names and checking certificates read,
 // for a plugin with network access.
 var networkReadOnly = []string{

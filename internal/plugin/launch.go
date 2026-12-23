@@ -40,3 +40,7 @@ type probeReport struct {
 	Error    string `json:"error,omitempty"`
 	Landlock int    `json:"landlock"`
 }
+
+// systemReadOnly lists what a dynamically linked binary needs to start. A
+// static Go binary needs none of it.
+var systemReadOnly = []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache"}

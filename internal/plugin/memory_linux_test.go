@@ -39,3 +39,11 @@ func TestParseStatus(t *testing.T) {
 		t.Errorf("parent %d, held %d", parent, held)
 	}
 }
+
+func BenchmarkResidentMemory(b *testing.B) {
+	for b.Loop() {
+		if _, err := residentMemory(os.Getpid()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

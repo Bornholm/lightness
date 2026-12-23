@@ -233,8 +233,6 @@ func loadDescriptors(dir string) ([]loaded, error) {
 	var (
 		out  []loaded
 		seen = map[string]bool{}
-		// dataDirs are the durable directories already taken, resolved.
-		dataDirs = map[string]string{}
 	)
 	for _, entry := range entries {
 		ext := strings.ToLower(filepath.Ext(entry.Name()))
@@ -253,17 +251,6 @@ func loadDescriptors(dir string) ([]loaded, error) {
 		if err == nil && seen[d.ID] {
 			err = errors.Errorf("id %q is declared by another descriptor", d.ID)
 		}
-		if err == nil && d.DataDir != "" {
-			resolved := resolvePath(d.DataDir)
-			for other, id := range dataDirs {
-				if within(resolved, other) || within(other, resolved) {
-					err = errors.Errorf("data_dir: the plugin %s already uses %s", id, other)
-				}
-			}
-			if err == nil {
-				dataDirs[resolved] = d.ID
-			}
-		}
 		if err != nil {
 			err = errors.Wrapf(err, "descriptor %s", entry.Name())
 		} else {
@@ -272,6 +259,8 @@ func loadDescriptors(dir string) ([]loaded, error) {
 
 		out = append(out, loaded{Descriptor: d, err: err})
 	}
+
+	refuseSharedStorage(out)
 
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 

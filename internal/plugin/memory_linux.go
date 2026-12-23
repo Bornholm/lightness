@@ -49,7 +49,8 @@ func residentMemory(pid int) (int64, error) {
 	var total int64
 	for id, process := range processes {
 		// The depth is bounded by the number of processes: a listing taken
-		// while processes come and go could hold a loop.
+		// while processes come and go could hold a loop, or miss a parent.
+		// A process left out this way is counted at the next measure.
 		for current, steps := id, 0; current != 0 && steps <= len(processes); steps++ {
 			if current == pid {
 				total += process.bytes

@@ -31,6 +31,11 @@ func (d *Descriptor) validateStorage(dir string) error {
 		if within(resolvePath(d.Path), data) {
 			return errors.New("data_dir: the directory holds the binary of the plugin")
 		}
+		for _, path := range systemReadOnly {
+			if overlap(resolvePath(path), data) {
+				return errors.Errorf("data_dir: the directory overlaps %s, which every plugin may run files from", path)
+			}
+		}
 	}
 
 	for i, path := range d.ReadOnly {
@@ -43,8 +48,10 @@ func (d *Descriptor) validateStorage(dir string) error {
 		if resolved == string(filepath.Separator) {
 			return errors.New("read_only: the root of the host is not a path to give a plugin")
 		}
-		if d.DataDir != "" && within(resolved, resolvePath(d.DataDir)) {
-			return errors.Errorf("read_only: %s is in data_dir, which the plugin may write", path)
+		// The rights of nested paths add up: a file the plugin wrote would
+		// become one it may run.
+		if d.DataDir != "" && overlap(resolved, resolvePath(d.DataDir)) {
+			return errors.Errorf("read_only: %s overlaps data_dir, which the plugin may write", path)
 		}
 
 		d.ReadOnly[i] = path
@@ -81,6 +88,48 @@ func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func overlap(a, b string) bool { return within(a, b) || within(b, a) }
+
+// refuseSharedStorage refuses the descriptors whose durable directory
+// overlaps the one of a descriptor before them, then those whose read-only
+// paths overlap the durable directory of another plugin: they would read, and
+// run, what that plugin writes.
+func refuseSharedStorage(descriptors []loaded) {
+	owners := map[string]string{}
+
+	for i := range descriptors {
+		d := &descriptors[i]
+		if d.err != nil || d.DataDir == "" {
+			continue
+		}
+
+		data := resolvePath(d.DataDir)
+		for other, id := range owners {
+			if overlap(data, other) {
+				d.err = errors.Errorf("data_dir: the plugin %s already uses %s", id, other)
+			}
+		}
+		if d.err == nil {
+			owners[data] = d.ID
+		}
+	}
+
+	for i := range descriptors {
+		d := &descriptors[i]
+		if d.err != nil {
+			continue
+		}
+
+		for _, path := range d.ReadOnly {
+			for data, id := range owners {
+				if id != d.ID && overlap(resolvePath(path), data) {
+					d.err = errors.Errorf("read_only: %s overlaps the data directory of the plugin %s", path, id)
+				}
+			}
+		}
+	}
 }
 
 // prepareDataDir creates the durable directory of a plugin, for its account,

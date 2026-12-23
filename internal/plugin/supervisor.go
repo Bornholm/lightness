@@ -23,7 +23,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -236,7 +235,16 @@ type proc struct {
 	rpc      pluginv1.PluginClient
 	workDir  string
 	missing  []string
+	// death is the last recorded end of a process.
+	death    death
 	failedAt time.Time
+}
+
+// death is the end of one process. It outlives the next launch, so that a
+// call the process took down reports why, however fast the plugin restarts.
+type death struct {
+	client           *goplugin.Client
+	incident, reason string
 }
 
 type toolEntry struct {
@@ -408,6 +416,14 @@ func (s *Supervisor) isolationFor(ctx context.Context, account string) (isolatio
 func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	log := s.log.With("plugin", p.desc.ID)
 
+	missing := missingPaths(p.desc.ReadOnly)
+	if len(missing) > 0 {
+		log.Warn("plugin read-only paths missing", "paths", strings.Join(missing, ", "))
+	}
+	p.mu.Lock()
+	p.missing = missing
+	p.mu.Unlock()
+
 	refuse := func(reason string) {
 		p.mu.Lock()
 		p.state, p.reason = StateRefused, reason
@@ -466,20 +482,16 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	}
 
 	if p.desc.DataDir != "" {
-		if err := prepareDataDir(p.desc.DataDir, iso); err != nil {
+		err := prepareDataDir(p.desc.DataDir, iso)
+		if err == nil && within(resolvePath(workDir), resolvePath(p.desc.DataDir)) {
+			err = errors.New("data_dir: the directory holds the temporary directory of the server")
+		}
+		if err != nil {
 			_ = os.RemoveAll(workDir)
 			refuse(err.Error())
 			return
 		}
 	}
-
-	missing := missingPaths(p.desc.ReadOnly)
-	if len(missing) > 0 {
-		log.Warn("plugin read-only paths missing", "paths", strings.Join(missing, ", "))
-	}
-	p.mu.Lock()
-	p.missing = missing
-	p.mu.Unlock()
 
 	report, reportW, err := os.Pipe()
 	if err != nil {
@@ -628,19 +640,17 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
-	pid, err := strconv.Atoi(client.ID())
+	watchedPID := 0
 	if limits.ResidentBytes > 0 {
-		if err == nil {
-			_, err = residentMemory(pid)
+		pid, err := measurable(client)
+		if err != nil && !insecure {
+			fail(errors.Wrap(err, "the memory of the plugin cannot be measured"), true)
+			return
 		}
 		if err != nil {
-			err = errors.Wrap(err, "the memory of the plugin cannot be measured")
-			if !insecure {
-				fail(err, true)
-				return
-			}
 			log.Warn("plugin memory not bounded", "reason", err.Error())
 		}
+		watchedPID = pid
 	}
 
 	if conflict := s.claimTools(p, order); conflict != "" {
@@ -654,8 +664,8 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
 
-	if limits.ResidentBytes > 0 && err == nil {
-		go s.watchMemory(p, client, pid)
+	if watchedPID != 0 {
+		go s.watchMemory(p, client, watchedPID)
 	}
 
 	log.Info("plugin ready", "tools", strings.Join(order, ","), "insecure", insecure)
@@ -1109,7 +1119,10 @@ func (s *Supervisor) crashed(p *proc, client *goplugin.Client, reason string, ca
 	p.mu.Lock()
 	if p.client != client || client == nil {
 		// Another call already recorded this death.
-		incident, recorded := p.incident, p.reason
+		incident, recorded := p.incident, reasonCrashed
+		if p.death.client == client && client != nil {
+			incident, recorded = p.death.incident, p.death.reason
+		}
 		p.mu.Unlock()
 
 		return incident, recorded
@@ -1118,6 +1131,7 @@ func (s *Supervisor) crashed(p *proc, client *goplugin.Client, reason string, ca
 	incident := uuid.NewString()
 	workDir := p.workDir
 	p.state, p.reason, p.incident, p.failedAt = StateUnavailable, reason, incident, time.Now()
+	p.death = death{client: client, incident: incident, reason: reason}
 	if idle {
 		p.failedAt = time.Time{}
 	}

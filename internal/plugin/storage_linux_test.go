@@ -1,3 +1,5 @@
+//go:build linux
+
 package plugin
 
 import (
@@ -213,16 +215,18 @@ func TestStorageDescriptor(t *testing.T) {
 		change func(*Descriptor)
 		want   string
 	}{
-		"plain":                      {func(d *Descriptor) { d.DataDir = filepath.Join(root, "data") }, ""},
-		"descriptors":                {func(d *Descriptor) { d.DataDir = dir }, "descriptors"},
-		"parent of the descriptors":  {func(d *Descriptor) { d.DataDir = root }, "descriptors"},
-		"link to the descriptors":    {func(d *Descriptor) { d.DataDir = filepath.Join(root, "link") }, "descriptors"},
-		"binary":                     {func(d *Descriptor) { d.DataDir = filepath.Join(root, "bin") }, "binary"},
-		"root":                       {func(d *Descriptor) { d.ReadOnly = []string{"/"} }, "root"},
-		"relative read-only path":    {func(d *Descriptor) { d.ReadOnly = []string{"model"} }, "absolute"},
-		"read-only path in the data": {func(d *Descriptor) { d.DataDir = root + "/data"; d.ReadOnly = []string{root + "/data/m"} }, "data_dir"},
-		"two CPU limits":             {func(d *Descriptor) { d.Limits = Limits{CPUUnlimited: true, CPUSeconds: 5} }, "exclude"},
-		"negative cap":               {func(d *Descriptor) { d.Limits.ResidentBytes = -1 }, "negative"},
+		"plain":                         {func(d *Descriptor) { d.DataDir = filepath.Join(root, "data") }, ""},
+		"descriptors":                   {func(d *Descriptor) { d.DataDir = dir }, "descriptors"},
+		"parent of the descriptors":     {func(d *Descriptor) { d.DataDir = root }, "descriptors"},
+		"link to the descriptors":       {func(d *Descriptor) { d.DataDir = filepath.Join(root, "link") }, "descriptors"},
+		"binary":                        {func(d *Descriptor) { d.DataDir = filepath.Join(root, "bin") }, "binary"},
+		"root":                          {func(d *Descriptor) { d.ReadOnly = []string{"/"} }, "root"},
+		"relative read-only path":       {func(d *Descriptor) { d.ReadOnly = []string{"model"} }, "absolute"},
+		"read-only path in the data":    {func(d *Descriptor) { d.DataDir = root + "/data"; d.ReadOnly = []string{root + "/data/m"} }, "data_dir"},
+		"read-only path above the data": {func(d *Descriptor) { d.DataDir = root + "/data"; d.ReadOnly = []string{root} }, "data_dir"},
+		"data in the libraries":         {func(d *Descriptor) { d.DataDir = "/usr/lib/lightness-plugin" }, "overlaps"},
+		"two CPU limits":                {func(d *Descriptor) { d.Limits = Limits{CPUUnlimited: true, CPUSeconds: 5} }, "exclude"},
+		"negative cap":                  {func(d *Descriptor) { d.Limits.ResidentBytes = -1 }, "negative"},
 	} {
 		d := base()
 		test.change(&d)
@@ -237,6 +241,54 @@ func TestStorageDescriptor(t *testing.T) {
 	d.DataDir = "data"
 	if err := d.validate(dir); err != nil || d.DataDir != filepath.Join(dir, "data") {
 		t.Errorf("relative data_dir: %s, %v", d.DataDir, err)
+	}
+}
+
+func TestReadOnlyPathOverAnotherDataDirIsRefused(t *testing.T) {
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+
+	for name, readOnly := range map[string]string{"inside": filepath.Join(data, "models"), "above": root} {
+		// The reader comes first: the order of the files does not matter.
+		e := start(t, Options{},
+			pluginSpec{id: "a-reader", binary: "counter", extra: fmt.Sprintf(`"read_only": [%q]`, readOnly)},
+			pluginSpec{id: "b-storage", binary: "storage", extra: fmt.Sprintf(`"data_dir": %q`, data)},
+		)
+
+		if st := pluginStatus(t, e.sup, "a-reader"); st.State != StateRefused || !strings.Contains(st.Reason, "b-storage") {
+			t.Errorf("%s: a-reader = %s (%s), want refused", name, st.State, st.Reason)
+		}
+		if st := pluginStatus(t, e.sup, "b-storage"); st.State != StateReady {
+			t.Errorf("%s: b-storage = %s (%s)", name, st.State, st.Reason)
+		}
+	}
+}
+
+func TestDataDirOverTheTemporaryDirectoryIsRefused(t *testing.T) {
+	temp := shortTempDir(t)
+	e := start(t, Options{TempDir: temp}, pluginSpec{id: "storage", binary: "storage", extra: fmt.Sprintf(`"data_dir": %q`, temp)})
+	if st := pluginStatus(t, e.sup, "storage"); st.State != StateRefused || !strings.Contains(st.Reason, "temporary") {
+		t.Errorf("status = %s (%s), want refused", st.State, st.Reason)
+	}
+}
+
+func TestVerifyStorageRefusesAWritableReadOnlyPath(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{dir, file} {
+		if err := verifyStorage(launchSpec{Extra: []string{path}}); err == nil || !strings.Contains(err.Error(), "can be written") {
+			t.Errorf("%s: error = %v", path, err)
+		}
+	}
+	if data, _ := os.ReadFile(file); string(data) != "kept" {
+		t.Errorf("the check changed the file: %q", data)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("the check left files: %v", entries)
 	}
 }
 
