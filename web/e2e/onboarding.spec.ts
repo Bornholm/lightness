@@ -13,7 +13,7 @@ const TITLES = ["Parlez à l'agent ici", "Le modèle qui vous répond", "Vos fic
 
 test.afterEach(async ({ page }) => signInNextAs(page, ""));
 
-/** Audits the part this feature adds. */
+/** Audits a part of the page. */
 async function expectAccessible(page: Page, part: string) {
   const { violations } = await new AxeBuilder({ page }).include(part).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => JSON.stringify(n.target)).join(", ")}`)).toEqual([]);
@@ -36,7 +36,7 @@ test("a new user creates the example, follows the tour and gets a first answer",
   await signInNextAs(page, address);
   await signIn(page);
   await expect(list(page)).toContainText("0 sur 4");
-  await expectAccessible(page, ".first-steps");
+  await expectAccessible(page, "body");
 
   await list(page).getByRole("button", { name: "Créer un workspace d'exemple" }).click();
   await page.waitForURL(/\/w\/[0-9a-f-]+/);
@@ -94,7 +94,11 @@ test("the tour is skipped with Escape, fits a phone, and opens again from the he
   await page.setViewportSize({ width: 390, height: 844 });
   await signInNextAs(page, `nouveau-mobile-${Date.now()}@exemple.fr`);
   await signIn(page);
-  await expectAccessible(page, ".first-steps");
+  // The whole page at once: the bar at the bottom would cut what is under it.
+  const phone = page.viewportSize()!;
+  await page.setViewportSize({ width: phone.width, height: 2000 });
+  await expectAccessible(page, "body");
+  await page.setViewportSize(phone);
   await list(page).getByRole("button", { name: "Créer un workspace d'exemple" }).click();
   await expect(tour(page)).toHaveAccessibleName(TITLES[0]!);
   await page.keyboard.press("Escape");
