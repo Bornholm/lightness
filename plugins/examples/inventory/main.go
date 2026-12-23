@@ -1,15 +1,19 @@
-// Command inventory is an example of a plugin with a background job, built
-// with the SDK alone. Its job counts the files of each location by extension
-// and adds up their real sizes. files.inventory gives the last count.
+// Command inventory is an example of a plugin with objects and a background
+// job, built with the SDK alone. An inventory names a location and the files to
+// count there. The job counts them by extension and adds up their real sizes.
+// files.inventory gives the last count of the inventories the caller may use.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,7 +21,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// count is what the job knows of one location.
+// count is what the job knows of one inventory.
 type count struct {
 	Name       string         `json:"name"`
 	Files      int            `json:"files"`
@@ -27,23 +31,55 @@ type count struct {
 	Seen time.Time `json:"seen"`
 }
 
+// rules are the values of an inventory.
+type rules struct {
+	Location string   `json:"location"`
+	Include  []string `json:"include"`
+}
+
+func (r rules) keep(name string) bool {
+	return slices.ContainsFunc(r.Include, func(pattern string) bool { return plugin.MatchPath(pattern, name) })
+}
+
 func main() {
 	plugin.ServePlugin(plugin.Plugin{
-		Tools: []plugin.Tool{{
-			Name:        "files.inventory",
-			Description: "Gives the number of files and the bytes of each location, by extension, as of the last count.",
-			Effects:     []plugin.Effect{plugin.EffectRead},
-			Handler: func(context.Context, plugin.Call) (plugin.Result, error) {
-				counts, err := load()
-				if err != nil {
-					return plugin.Result{}, err
-				}
-
-				return plugin.JSON(map[string]any{"locations": counts})
+		Objects: []plugin.ObjectType{{
+			ID: "inventory", Label: "Inventaire", Plural: "Inventaires",
+			Description:  "Compte les fichiers d'un emplacement, par extension.",
+			Scopes:       []plugin.ObjectScope{plugin.ScopeInstance, plugin.ScopePersonal},
+			ShareWarning: "Les rôles choisis verront combien de fichiers contient l'emplacement.",
+			Fields: []plugin.ObjectField{
+				{Name: "location", Label: "Emplacement", Type: plugin.FieldLocation, Required: true},
+				{Name: "include", Label: "Fichiers à compter", Type: plugin.FieldPatterns, Required: true, Default: []string{"**"},
+					Help: "Un motif par ligne, par exemple Projets/** ou **/*.pdf."},
 			},
 		}},
-		Job: &plugin.Job{Label: "Compter les fichiers des emplacements", Run: run},
+		Tools: []plugin.Tool{{
+			Name:        "files.inventory",
+			Description: "Gives the number of files and the bytes of each inventory, by extension, as of the last count.",
+			Effects:     []plugin.Effect{plugin.EffectRead},
+			ObjectType:  "inventory",
+			Handler:     answer,
+		}},
+		Job: &plugin.Job{Label: "Compter les fichiers des inventaires", Run: run, Preview: preview},
 	})
+}
+
+func answer(_ context.Context, call plugin.Call) (plugin.Result, error) {
+	counts, err := load()
+	if err != nil {
+		return plugin.Result{}, err
+	}
+
+	// Only what the caller may use.
+	allowed := map[string]count{}
+	for _, object := range call.Objects {
+		if counted, ok := counts[object.ID]; ok {
+			allowed[object.ID] = counted
+		}
+	}
+
+	return plugin.JSON(map[string]any{"inventories": allowed})
 }
 
 func run(ctx context.Context, job *plugin.JobRun) error {
@@ -52,16 +88,21 @@ func run(ctx context.Context, job *plugin.JobRun) error {
 		return err
 	}
 
-	// A location the job no longer gets is forgotten: only those of this run
-	// are kept.
+	// An inventory the job no longer gets is forgotten: only those of this
+	// run are kept.
 	after := map[string]count{}
 
-	for _, location := range job.Locations {
-		counted, err := inventory(ctx, job, location)
+	for _, object := range job.Objects {
+		counted, err := inventory(ctx, job, object)
 		if errors.Is(err, plugin.ErrLocationUnavailable) {
 			// The last count stays true as far as anybody can tell.
-			if old, ok := before[location.ID]; ok {
-				after[location.ID] = old
+			message := "L'emplacement ne répond pas."
+			if old, ok := before[object.ID]; ok {
+				after[object.ID] = old
+				message += " Le dernier compte est gardé."
+			}
+			if err := job.Report(object.ID, plugin.Report{State: plugin.StateWarning, Message: message}); err != nil {
+				return err
 			}
 
 			continue
@@ -70,22 +111,36 @@ func run(ctx context.Context, job *plugin.JobRun) error {
 			return err
 		}
 
-		after[location.ID] = counted
+		after[object.ID] = counted
+		if err := job.Report(object.ID, plugin.Report{State: plugin.StateReady, Counters: []plugin.Counter{
+			{Label: "Fichiers", Value: int64(counted.Files)}, {Label: "Taille", Value: counted.Bytes, Bytes: true},
+		}}); err != nil {
+			return err
+		}
 	}
 
 	return save(after)
 }
 
-func inventory(ctx context.Context, job *plugin.JobRun, location plugin.Location) (count, error) {
-	files, err := job.List(ctx, location.ID)
+func inventory(ctx context.Context, job *plugin.JobRun, object plugin.Object) (count, error) {
+	var rules rules
+	if err := object.Bind(&rules); err != nil {
+		return count{}, err
+	}
+
+	files, err := job.List(ctx, rules.Location)
 	if err != nil {
 		return count{}, err
 	}
 
-	counted := count{Name: location.Name, Extensions: map[string]int{}, Seen: time.Now()}
+	counted := count{Name: object.Name, Extensions: map[string]int{}, Seen: time.Now()}
 
 	for _, file := range files {
-		size, err := measure(ctx, job, location.ID, file.Name)
+		if !rules.keep(file.Name) {
+			continue
+		}
+
+		size, err := measure(ctx, job, rules.Location, file.Name)
 		if errors.Is(err, plugin.ErrFileNotFound) {
 			// Removed since the list.
 			continue
@@ -100,6 +155,35 @@ func inventory(ctx context.Context, job *plugin.JobRun, location plugin.Location
 	}
 
 	return counted, nil
+}
+
+// previewRows is how many files a preview shows.
+const previewRows = 20
+
+func preview(ctx context.Context, job *plugin.JobRun) (plugin.Table, error) {
+	var rules rules
+	if err := job.Objects[0].Bind(&rules); err != nil {
+		return plugin.Table{}, err
+	}
+
+	files, err := job.List(ctx, rules.Location)
+	if err != nil {
+		return plugin.Table{}, err
+	}
+
+	table := plugin.Table{Columns: []string{"Fichier", "Octets"}}
+	kept := 0
+	for _, file := range files {
+		if !rules.keep(file.Name) {
+			continue
+		}
+		if kept++; kept <= previewRows {
+			table.Rows = append(table.Rows, []string{file.Name, strconv.FormatInt(file.Size, 10)})
+		}
+	}
+	table.Message = fmt.Sprintf("%d fichiers retenus sur %d.", kept, len(files))
+
+	return table, nil
 }
 
 func measure(ctx context.Context, job *plugin.JobRun, location, name string) (int64, error) {

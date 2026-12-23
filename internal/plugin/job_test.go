@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/bornholm/lightness/sdk/plugin"
 	"github.com/pkg/errors"
 )
 
@@ -109,21 +110,26 @@ type counted struct {
 	Extensions map[string]int `json:"extensions"`
 }
 
-func readInventory(t *testing.T, sup *Supervisor) map[string]counted {
+// anInventory is an object of the example plugin.
+func anInventory(id, name, location string) Object {
+	return Object{ID: id, Type: "inventory", Name: name, Values: json.RawMessage(fmt.Sprintf(`{"location": %q, "include": ["**"]}`, location))}
+}
+
+func readInventory(t *testing.T, sup *Supervisor, objects ...Object) map[string]counted {
 	t.Helper()
 
-	res, err := sup.Invoke(context.Background(), Call{Tool: "files.inventory"})
+	res, err := sup.Invoke(context.Background(), Call{Tool: "files.inventory", Objects: objects})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out struct {
-		Locations map[string]counted `json:"locations"`
+		Inventories map[string]counted `json:"inventories"`
 	}
 	if err := json.Unmarshal(res.JSON, &out); err != nil {
 		t.Fatal(err)
 	}
 
-	return out.Locations
+	return out.Inventories
 }
 
 func TestJobReadsItsLocations(t *testing.T) {
@@ -145,19 +151,28 @@ func TestJobReadsItsLocations(t *testing.T) {
 		files.locations["l2"][fmt.Sprintf("f%05d.txt", i)] = []byte("1")
 	}
 
-	run := JobRun{Files: files, Locations: []JobLocation{{ID: "l1", Name: "Partage"}, {ID: "l2", Name: "Lot"}}}
+	one, two := anInventory("o1", "Partage", "l1"), anInventory("o2", "Lot", "l2")
+	reports := map[string]sdk.Report{}
+	run := JobRun{
+		Files: files, Locations: []JobLocation{{ID: "l1"}, {ID: "l2"}}, Objects: []Object{one, two},
+		Report: func(id string, report sdk.Report) { reports[id] = report },
+	}
 	if err := e.sup.RunJob(context.Background(), "inventory", run); err != nil {
 		t.Fatal(err)
 	}
 
-	got := readInventory(t, e.sup)
+	if report := reports["o1"]; report.State != sdk.StateReady || len(report.Counters) != 2 || report.Counters[0].Value != 4 || !report.Counters[1].Bytes {
+		t.Errorf("report = %+v", report)
+	}
+
+	got := readInventory(t, e.sup, one, two)
 	if len(got) != 2 {
 		t.Fatalf("locations = %v", got)
 	}
-	if l1 := got["l1"]; l1.Name != "Partage" || l1.Files != 4 || l1.Bytes != len(big)+3+jobChunkBytes || l1.Extensions[".odt"] != 1 || l1.Extensions[".md"] != 2 {
+	if l1 := got["o1"]; l1.Name != "Partage" || l1.Files != 4 || l1.Bytes != len(big)+3+jobChunkBytes || l1.Extensions[".odt"] != 1 || l1.Extensions[".md"] != 2 {
 		t.Errorf("l1 = %+v", l1)
 	}
-	if l2 := got["l2"]; l2.Files != 2*jobPageFiles+5 {
+	if l2 := got["o2"]; l2.Files != 2*jobPageFiles+5 {
 		t.Errorf("l2 = %+v", l2)
 	}
 	if n := files.open.Load(); n != 0 {
@@ -172,13 +187,27 @@ func TestJobReadsItsLocations(t *testing.T) {
 	// A location that does not answer keeps its count, one no longer given
 	// loses it.
 	files.down["l1"] = true
-	run.Locations = run.Locations[:1]
+	run.Locations, run.Objects = run.Locations[:1], run.Objects[:1]
 	if err := e.sup.RunJob(context.Background(), "inventory", run); err != nil {
 		t.Fatal(err)
 	}
-	if got := readInventory(t, e.sup); len(got) != 1 || got["l1"].Files != 4 {
+	if got := readInventory(t, e.sup, one, two); len(got) != 1 || got["o1"].Files != 4 {
 		t.Errorf("after the outage: %v", got)
 	}
+	if report := reports["o1"]; report.State != sdk.StateWarning || report.Message == "" {
+		t.Errorf("report = %+v", report)
+	}
+
+	// The caller gets nothing beyond the objects given, and no call without
+	// one.
+	if got := readInventory(t, e.sup, two); len(got) != 0 {
+		t.Errorf("another object: %v", got)
+	}
+	_, err := e.sup.Invoke(context.Background(), Call{Tool: "files.inventory"})
+	_ = callError(t, err, ErrRefused)
+	two.Type = "other"
+	_, err = e.sup.Invoke(context.Background(), Call{Tool: "files.inventory", Objects: []Object{two}})
+	_ = callError(t, err, ErrRefused)
 
 	if logs := e.logs.String(); strings.Contains(logs, "été") || strings.Contains(logs, "notes.md") {
 		t.Error("the logs name the files")
@@ -423,5 +452,76 @@ func waitFor(t *testing.T, condition func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out")
 		}
+	}
+}
+
+func TestPreview(t *testing.T) {
+	t.Parallel()
+
+	e := start(t, Options{}, inventorySpec(t))
+	if st := pluginStatus(t, e.sup, "inventory"); !st.Job.Preview || len(st.Objects) != 1 || st.Objects[0].ID != "inventory" || st.Tools[0].ObjectType != "inventory" {
+		t.Fatalf("status = %+v", st)
+	}
+
+	files := &memoryFiles{locations: map[string]map[string][]byte{"l1": {"a.md": []byte("abc"), "x/b.md": nil, "c.txt": nil}}}
+	object := anInventory("", "Essai", "l1")
+	object.Values = json.RawMessage(`{"location": "l1", "include": ["**/*.md"]}`)
+	run := JobRun{Files: files, Locations: []JobLocation{{ID: "l1"}}, Objects: []Object{object}}
+
+	table, err := e.sup.PreviewJob(context.Background(), "inventory", run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Rows) != 2 || table.Rows[0][0] != "a.md" || table.Rows[0][1] != "3" || table.Message != "2 fichiers retenus sur 3." {
+		t.Errorf("table = %+v", table)
+	}
+	if got := readInventory(t, e.sup, object); len(got) != 0 {
+		t.Errorf("the preview kept something: %v", got)
+	}
+
+	// No preview without a job.
+	e = start(t, Options{}, pluginSpec{id: "counter", binary: "counter"})
+	_, err = e.sup.PreviewJob(context.Background(), "counter", oneLocation(nil))
+	_ = callError(t, err, ErrNoJob)
+}
+
+func TestReportsAreCheckedAndPreviewsReadNothing(t *testing.T) {
+	t.Parallel()
+
+	e := start(t, Options{}, pluginSpec{id: "jobprobe", binary: "jobprobe", extra: `"settings": {"mode": "report"}`})
+	run := oneLocation(map[string][]byte{"a.txt": []byte("a")})
+	run.Objects = []Object{{ID: "o1", Type: "thing", Name: "Un", Values: json.RawMessage(`{"text":"x"}`), Confirmed: "clé-1"}}
+	var got []string
+	run.Report = func(id string, report sdk.Report) {
+		if id != "o1" || len(report.Counters) > maxReportCounters || len([]rune(report.Message)) > maxReportRunes+1 {
+			t.Errorf("report of %s = %+v", id, report)
+		}
+		line := string(report.State)
+		if report.Confirmation != nil {
+			line += " " + report.Confirmation.Key
+		}
+		got = append(got, line)
+	}
+	if err := e.sup.RunJob(context.Background(), "jobprobe", run); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "warning clé-2,ready" {
+		t.Errorf("reports = %v", got)
+	}
+
+	// The preview goes on while the job runs.
+	silent := start(t, Options{}, pluginSpec{id: "jobprobe", binary: "jobprobe", extra: `"settings": {"mode": "silent"}`})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- silent.sup.RunJob(ctx, "jobprobe", run) }()
+	waitFor(t, func() bool { return len(silent.logs.records("plugin job started")) == 1 })
+	table, err := silent.sup.PreviewJob(context.Background(), "jobprobe", run)
+	cancel()
+	_ = jobError(t, <-done, ErrCanceled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Columns) != maxTableColumns || len(table.Rows) != maxTableRows || len(table.Rows[0]) != maxTableColumns || table.Rows[0][0] != "refused" {
+		t.Errorf("table = %d columns, %d rows, %v", len(table.Columns), len(table.Rows), table.Rows[0])
 	}
 }

@@ -83,6 +83,8 @@ type Tool struct {
 	Effects        []Effect
 	// Command makes the tool a command of the conversation too.
 	Command *sdk.Command
+	// ObjectType is the type of the objects the tool requires, empty for none.
+	ObjectType string
 }
 
 // External tells whether the tool declares an effect outside of the server.
@@ -116,6 +118,8 @@ type Status struct {
 	Settings *sdk.Settings
 	// Job is the background job of the plugin, nil when it declares none.
 	Job *JobInfo
+	// Objects are the types of objects of the plugin.
+	Objects []sdk.ObjectType
 }
 
 // File is a file attached to a call or produced by it.
@@ -132,6 +136,8 @@ type Call struct {
 	Arguments     json.RawMessage
 	Attachments   []File
 	CorrelationID string
+	// Objects are the ones the caller may use, of the type the tool requires.
+	Objects []Object
 	// Settings are the effective settings of the caller, a JSON object, for
 	// a plugin that declares a family. Empty otherwise.
 	Settings json.RawMessage
@@ -236,8 +242,9 @@ type proc struct {
 	loadErr error
 	sem     chan struct{}
 
-	// jobMu is held by the run of the job in progress.
-	jobMu sync.Mutex
+	// jobMu is held by the run of the job in progress, previewMu by the
+	// preview.
+	jobMu, previewMu sync.Mutex
 	// stuck are the locations the job does without for now.
 	stuck stuckLocations
 
@@ -253,6 +260,7 @@ type proc struct {
 	order    []string
 	settings *sdk.Settings
 	job      *JobInfo
+	objects  []sdk.ObjectType
 	client   *goplugin.Client
 	rpc      pluginv1.PluginClient
 	workDir  string
@@ -351,6 +359,7 @@ func (s *Supervisor) Plugins() []Status {
 			Settings:   p.settings,
 			Missing:    append([]string(nil), p.missing...),
 			Job:        p.job,
+			Objects:    p.objects,
 		}
 		for _, name := range p.order {
 			st.Tools = append(st.Tools, p.tools[name].Tool)
@@ -683,6 +692,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	objects, err := checkObjects(res.GetObjects(), tools)
+	if err != nil {
+		fail(err, true)
+		return
+	}
+
 	if conflict := s.claimTools(p, order); conflict != "" {
 		fail(errors.Errorf("tool %s is already declared by the plugin %s", conflict, s.ownerOf(conflict)), true)
 		return
@@ -690,7 +705,7 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 
 	p.mu.Lock()
 	p.state, p.reason, p.insecure = StateReady, "", insecure
-	p.tools, p.order, p.settings, p.job = tools, order, settings, job
+	p.tools, p.order, p.settings, p.job, p.objects = tools, order, settings, job, objects
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
 
@@ -720,6 +735,35 @@ func checkSettings(raw []byte) (*sdk.Settings, error) {
 	}
 
 	return &settings, nil
+}
+
+// checkObjects decodes and checks the types of objects a plugin declares, and
+// that its tools name no other.
+func checkObjects(raw []byte, tools map[string]*toolEntry) ([]sdk.ObjectType, error) {
+	var types []sdk.ObjectType
+	if len(raw) > 0 {
+		// As for the settings, an unknown key is not dropped.
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&types); err != nil {
+			return nil, errors.Wrap(err, "invalid types of objects")
+		}
+		if err := sdk.CheckObjectTypes(types); err != nil {
+			return nil, errors.WithStack(err)
+		}
+	}
+
+	known := map[string]bool{"": true}
+	for _, t := range types {
+		known[t.ID] = true
+	}
+	for name, tool := range tools {
+		if !known[tool.ObjectType] {
+			return nil, errors.Errorf("tool %s: unknown type of object %q", name, tool.ObjectType)
+		}
+	}
+
+	return types, nil
 }
 
 func readReport(r *os.File) string {
@@ -821,6 +865,7 @@ func (s *Supervisor) checkTools(pluginID string, declared []*pluginv1.Tool) (map
 				MaxInputBytes:  maxIn,
 				MaxOutputBytes: maxOut,
 				Effects:        effects,
+				ObjectType:     t.GetObjectType(),
 			},
 			input: input,
 		}
@@ -953,6 +998,23 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		return nil, fail(ErrRefused, "the settings of this tool are too large to send to its plugin: an administrator must reduce them")
 	}
 
+	// A tool that works on objects never runs without one: it could take
+	// nothing for everything.
+	objects, objectBytes := objectsToProto(call.Objects)
+	switch {
+	case entry.ObjectType != "" && len(objects) == 0:
+		log.Info("plugin call refused", "kind", "no_object")
+		return nil, fail(ErrRefused, "there is nothing this tool may work on")
+	case objectBytes > sdk.MaxObjectsBytes:
+		log.Warn("plugin call refused", "kind", "objects_too_large", "bytes", objectBytes)
+		return nil, fail(ErrRefused, "the objects of this tool are too large to send to its plugin: an administrator must reduce them")
+	}
+	for _, object := range objects {
+		if object.GetType() != entry.ObjectType {
+			return nil, fail(ErrRefused, "an object of another type was given to this tool")
+		}
+	}
+
 	if err := validateJSON(entry.input, args); err != nil {
 		log.Info("plugin call refused", "kind", "invalid_arguments")
 		return nil, fail(ErrInvalidArguments, err.Error())
@@ -960,7 +1022,7 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 
 	req := &pluginv1.InvokeRequest{
 		Tool: call.Tool, Arguments: args, CorrelationId: call.CorrelationID,
-		Settings: call.Settings, TurnId: call.TurnID, Deployment: p.desc.deployment,
+		Settings: call.Settings, TurnId: call.TurnID, Deployment: p.desc.deployment, Objects: objects,
 	}
 	if p.desc.Network != nil {
 		req.NetworkAllowedHosts = p.desc.Network.AllowedHosts
@@ -992,7 +1054,7 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		defer func() { <-p.sem }()
 
 		res, err := pc.Invoke(callCtx, req,
-			grpc.MaxCallSendMsgSize(int(entry.MaxInputBytes)+grpcOverhead+contextBytes),
+			grpc.MaxCallSendMsgSize(int(entry.MaxInputBytes)+grpcOverhead+contextBytes+objectBytes),
 			grpc.MaxCallRecvMsgSize(int(entry.MaxOutputBytes)+grpcOverhead),
 		)
 		answers <- answer{res: res, err: err}

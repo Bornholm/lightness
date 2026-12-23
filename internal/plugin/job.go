@@ -14,6 +14,7 @@ import (
 	sdk "github.com/bornholm/lightness/sdk/plugin"
 	"github.com/bornholm/lightness/sdk/plugin/pluginv1"
 	"github.com/pkg/errors"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -50,6 +51,8 @@ var ErrJobFileNotFound = errors.New("file not found")
 type JobInfo struct {
 	Label    string
 	Interval time.Duration
+	// Preview tells whether the job can preview an object.
+	Preview bool
 }
 
 // JobLocation is a location a run may read. ID is opaque to the plugin and
@@ -81,6 +84,11 @@ type JobFiles interface {
 type JobRun struct {
 	Locations []JobLocation
 	Files     JobFiles
+	// Objects are all the objects in use.
+	Objects []Object
+	// Report receives the state of an object of the run, checked and bounded.
+	// It is called from one goroutine, before RunJob returns.
+	Report func(objectID string, report sdk.Report)
 }
 
 // checkJob checks what Describe says of the job.
@@ -89,7 +97,7 @@ func checkJob(job *pluginv1.Job) (*JobInfo, error) {
 		return nil, nil
 	}
 
-	info := &JobInfo{Label: job.GetLabel(), Interval: time.Duration(job.GetIntervalSeconds()) * time.Second}
+	info := &JobInfo{Label: job.GetLabel(), Interval: time.Duration(job.GetIntervalSeconds()) * time.Second, Preview: job.GetPreview()}
 
 	return info, errors.WithStack(sdk.CheckJob(info.Label, info.Interval))
 }
@@ -98,6 +106,20 @@ func checkJob(job *pluginv1.Job) (*JobInfo, error) {
 // asks the plugin to stop. A run does not take a slot of the calls to the
 // tools of the plugin. Every error is a *CallError.
 func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) error {
+	return s.runJob(ctx, pluginID, run, nil)
+}
+
+// PreviewJob asks the job of a plugin what it would do with the single object
+// of run. It may take place during a run.
+func (s *Supervisor) PreviewJob(ctx context.Context, pluginID string, run JobRun) (sdk.Table, error) {
+	var table sdk.Table
+	err := s.runJob(ctx, pluginID, run, &table)
+
+	return table, err
+}
+
+// runJob runs the job, or previews it when table is set.
+func (s *Supervisor) runJob(ctx context.Context, pluginID string, run JobRun, table *sdk.Table) error {
 	fail := func(kind error, message string) *CallError {
 		return &CallError{Kind: kind, Plugin: pluginID, Message: message}
 	}
@@ -107,10 +129,14 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 		return fail(ErrNoJob, "")
 	}
 
-	if !p.jobMu.TryLock() {
+	mu := &p.jobMu
+	if table != nil {
+		mu = &p.previewMu
+	}
+	if !mu.TryLock() {
 		return fail(ErrJobRunning, "")
 	}
-	defer p.jobMu.Unlock()
+	defer mu.Unlock()
 
 	_, pc, client, err := s.ready(ctx, p, "")
 	if err != nil {
@@ -118,17 +144,22 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 	}
 
 	p.mu.Lock()
-	declared := p.job != nil
+	declared := p.job != nil && (table == nil || p.job.Preview)
 	p.mu.Unlock()
 	if !declared {
 		return fail(ErrNoJob, "")
 	}
 
-	log := s.log.With("plugin", pluginID)
+	objects, size := objectsToProto(run.Objects)
+	if size > sdk.MaxObjectsBytes {
+		return fail(ErrRefused, "the objects are too large to send to the plugin")
+	}
+
+	log := s.log.With("plugin", pluginID, "preview", table != nil)
 	log.Info("plugin job started", "locations", len(run.Locations))
 	started := time.Now()
 
-	err = s.attemptJob(ctx, p, pc, run)
+	err = s.attemptJob(ctx, p, pc, run, objects, table)
 
 	if err == nil {
 		log.Info("plugin job done", "duration", time.Since(started))
@@ -181,11 +212,12 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 
 // attemptJob serves one run. A run canceled just before may still be ending in
 // the plugin, which then refuses the next one: it gets some time to finish.
-func (s *Supervisor) attemptJob(ctx context.Context, p *proc, pc pluginv1.PluginClient, run JobRun) error {
+func (s *Supervisor) attemptJob(ctx context.Context, p *proc, pc pluginv1.PluginClient, run JobRun, objects []*pluginv1.Object, table *sdk.Table) error {
 	deadline := time.Now().Add(s.opts.JobStop)
 
 	for {
 		session := newJobSession(run, &p.stuck)
+		session.objects, session.table = objects, table
 		err := s.serveJob(ctx, p, pc, session)
 
 		if status.Code(errors.Cause(err)) != codes.FailedPrecondition || time.Now().After(deadline) {
@@ -242,7 +274,7 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 	defer cancel()
 	defer context.AfterFunc(parent, cancel)()
 
-	stream, err := pc.RunJob(ctx)
+	stream, err := pc.RunJob(ctx, grpc.MaxCallSendMsgSize(sdk.MaxObjectsBytes+sdk.MaxContextBytes+(2<<20)))
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -257,7 +289,7 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 		return stream.Send(message)
 	}
 
-	start := &pluginv1.JobStart{Deployment: p.desc.deployment}
+	start := &pluginv1.JobStart{Deployment: p.desc.deployment, Objects: session.objects, Preview: session.table != nil}
 	for _, location := range session.run.Locations {
 		start.Locations = append(start.Locations, &pluginv1.JobLocation{Id: location.ID, Name: location.Name})
 	}
@@ -356,13 +388,21 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 			switch body := message.GetMessage().(type) {
 			case *pluginv1.JobPluginMessage_Done:
 				if text := body.Done.GetError(); text != "" {
-					return &failedJob{message: clean(text)}
+					return &failedJob{message: short(text, maxReportRunes)}
 				}
 
 				return nil
 
 			case *pluginv1.JobPluginMessage_Progress:
 				// The sign of life is enough.
+
+			case *pluginv1.JobPluginMessage_Report:
+				session.report(body.Report)
+
+			case *pluginv1.JobPluginMessage_Table:
+				if session.table != nil {
+					*session.table = readTable(body.Table)
+				}
 
 			case *pluginv1.JobPluginMessage_Close:
 				// A read of the same file may be in progress.
@@ -401,20 +441,13 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 	}
 }
 
-// clean bounds a message of the plugin meant for people.
-func clean(text string) string {
-	text = strings.ToValidUTF8(text, "�")
-	if utf8.RuneCountInString(text) > 1000 {
-		text = string([]rune(text)[:1000]) + "…"
-	}
-
-	return text
-}
-
 // jobSession is the access of one run to the files.
 type jobSession struct {
 	run     JobRun
 	allowed map[string]bool
+	objects []*pluginv1.Object
+	// table is where a preview goes, nil for a run.
+	table *sdk.Table
 
 	mu     sync.Mutex
 	next   uint64
@@ -602,6 +635,9 @@ func (j *jobSession) openFile(ctx context.Context, location, name string) *plugi
 	}
 	if !validFileName(name) {
 		return refused("invalid file name")
+	}
+	if j.table != nil {
+		return refused("a preview reads no file")
 	}
 
 	// The place is taken before the file is opened, so that requests served

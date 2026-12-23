@@ -116,11 +116,15 @@ func TestInventoryOfEachConnector(t *testing.T) {
 
 	logs := &strings.Builder{}
 	files := pluginadapter.NewFiles(context.Background(), slog.New(slog.NewTextHandler(logs, nil)), factory, locations)
-	if err := sup.RunJob(context.Background(), "inventory", files.Run()); err != nil {
+	run := files.Run()
+	for _, location := range locations {
+		run.Objects = append(run.Objects, plugin.Object{ID: location.ID, Type: "inventory", Name: location.Name, Values: json.RawMessage(`{"include":["**"],"location":"` + location.ID + `"}`)})
+	}
+	if err := sup.RunJob(context.Background(), "inventory", run); err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := sup.Invoke(context.Background(), plugin.Call{Tool: "files.inventory"})
+	res, err := sup.Invoke(context.Background(), plugin.Call{Tool: "files.inventory", Objects: run.Objects})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +135,7 @@ func TestInventoryOfEachConnector(t *testing.T) {
 		Extensions map[string]int `json:"extensions"`
 	}
 	var got struct {
-		Locations map[string]count `json:"locations"`
+		Locations map[string]count `json:"inventories"`
 	}
 	if err := json.Unmarshal(res.JSON, &got); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +21,11 @@ func main() {
 			Name: "test.alive", Description: "Answers.",
 			Handler: func(context.Context, plugin.Call) (plugin.Result, error) { return plugin.Text("alive"), nil },
 		}},
-		Job: &plugin.Job{Label: "Test", Run: run},
+		Objects: []plugin.ObjectType{{
+			ID: "thing", Label: "Chose", Plural: "Choses", Scopes: []plugin.ObjectScope{plugin.ScopeInstance},
+			Fields: []plugin.ObjectField{{Name: "text", Label: "Texte", Type: plugin.FieldString}},
+		}},
+		Job: &plugin.Job{Label: "Test", Run: run, Preview: preview},
 	})
 }
 
@@ -51,6 +56,8 @@ func run(ctx context.Context, job *plugin.JobRun) error {
 			}
 		}
 		return nil
+	case "report":
+		return report(job)
 	case "refused":
 		return refused(ctx, job)
 	case "chatty":
@@ -65,6 +72,40 @@ func run(ctx context.Context, job *plugin.JobRun) error {
 	}
 
 	return errors.Errorf("unknown mode %q", settings.Mode)
+}
+
+// report says more than it should.
+func report(job *plugin.JobRun) error {
+	if len(job.Objects) != 1 || job.Objects[0].Confirmed != "clé-1" {
+		return errors.Errorf("objects = %+v", job.Objects)
+	}
+
+	counters := make([]plugin.Counter, 50)
+	for _, id := range []string{"o1", "other"} {
+		if err := job.Report(id, plugin.Report{
+			State: plugin.StateWarning, Message: strings.Repeat("é", 5000), Counters: counters,
+			Confirmation: &plugin.Confirmation{Key: "clé-2", Message: "Retirer 12 fichiers ?"},
+		}); err != nil {
+			return err
+		}
+	}
+
+	return job.Report("o1", plugin.Report{State: plugin.StateReady})
+}
+
+// preview tries to read a file, and shows too much.
+func preview(ctx context.Context, job *plugin.JobRun) (plugin.Table, error) {
+	result := "read"
+	if _, err := job.Open(ctx, job.Locations[0].ID, "a.txt"); errors.Is(err, plugin.ErrFileRefused) {
+		result = "refused"
+	}
+
+	table := plugin.Table{Columns: make([]string, 20)}
+	for range 2000 {
+		table.Rows = append(table.Rows, []string{result})
+	}
+
+	return table, nil
 }
 
 // refused asks for what the job was not given.

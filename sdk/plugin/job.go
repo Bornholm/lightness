@@ -50,6 +50,10 @@ type Job struct {
 	// in DataDir must stay usable if the process dies at any point: the next
 	// run starts from there.
 	Run func(ctx context.Context, run *JobRun) error
+	// Preview, when set, shows what the job would do with the single object
+	// of the run, which may not be saved yet. It lists the locations: opening
+	// a file is refused. It must keep nothing, and may be called during Run.
+	Preview func(ctx context.Context, run *JobRun) (Table, error)
 }
 
 // CheckJob checks the declaration of a job, its function aside.
@@ -95,6 +99,9 @@ type FileInfo struct {
 type JobRun struct {
 	// Locations are the locations this run may read.
 	Locations []Location
+	// Objects are all the objects in use. Delete what you keep for the ones
+	// that are not here any more.
+	Objects []Object
 	// Deployment holds the settings of the descriptor, as in Call.
 	Deployment json.RawMessage
 
@@ -393,12 +400,6 @@ func (s *server) RunJob(stream grpc.BidiStreamingServer[pluginv1.JobHostMessage,
 	if s.job == nil {
 		return status.Error(codes.Unimplemented, "this plugin has no job")
 	}
-	// The run before may still be returning after it was canceled.
-	if !s.jobMu.TryLock() {
-		return status.Error(codes.FailedPrecondition, "the job is already running")
-	}
-	defer s.jobMu.Unlock()
-
 	first, err := stream.Recv()
 	if err != nil {
 		return err
@@ -408,7 +409,22 @@ func (s *server) RunJob(stream grpc.BidiStreamingServer[pluginv1.JobHostMessage,
 		return status.Error(codes.InvalidArgument, "the first message must be start")
 	}
 
+	// The run before may still be returning after it was canceled. Previews
+	// do not wait for the job, which may last for hours.
+	mu := &s.jobMu
+	if start.GetPreview() {
+		if s.job.Preview == nil {
+			return status.Error(codes.Unimplemented, "this job has no preview")
+		}
+		mu = &s.previewMu
+	}
+	if !mu.TryLock() {
+		return status.Error(codes.FailedPrecondition, "the job is already running")
+	}
+	defer mu.Unlock()
+
 	run := &JobRun{
+		Objects:    objectsFromProto(start.GetObjects()),
 		Deployment: json.RawMessage(start.GetDeployment()),
 		ctx:        stream.Context(), stream: stream, waiting: map[uint64]*waiter{},
 		slots: make(chan struct{}, maxJobRequests),
@@ -420,11 +436,24 @@ func (s *server) RunJob(stream grpc.BidiStreamingServer[pluginv1.JobHostMessage,
 	go run.receive()
 
 	done := &pluginv1.JobDone{}
-	if err := s.job.Run(stream.Context(), run); err != nil {
+	if err := s.work(stream.Context(), run, start.GetPreview()); err != nil {
 		if done.Error = err.Error(); done.Error == "" {
 			done.Error = "the job failed"
 		}
 	}
 
 	return run.send(&pluginv1.JobPluginMessage{Message: &pluginv1.JobPluginMessage_Done{Done: done}})
+}
+
+func (s *server) work(ctx context.Context, run *JobRun, preview bool) error {
+	if !preview {
+		return s.job.Run(ctx, run)
+	}
+
+	table, err := s.job.Preview(ctx, run)
+	if err != nil {
+		return err
+	}
+
+	return run.send(&pluginv1.JobPluginMessage{Message: &pluginv1.JobPluginMessage_Table{Table: table.proto()}})
 }

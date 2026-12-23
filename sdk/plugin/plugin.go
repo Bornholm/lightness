@@ -120,6 +120,9 @@ type Tool struct {
 	Description string
 	// Input is the JSON Schema of the arguments. Nil accepts any object.
 	Input map[string]any
+	// ObjectType, when set, is the type of the objects the tool works on: see
+	// Call.Objects. The tool does not exist for somebody who may use none.
+	ObjectType string
 	// Output is the JSON Schema of the JSON content of the result. Nil when
 	// the tool answers with text.
 	Output map[string]any
@@ -232,6 +235,10 @@ type Call struct {
 	// AllowedHosts are the internal hosts the operator lets the plugin
 	// reach, for a plugin with network access. See Dialer.
 	AllowedHosts []string
+	// Objects are the ones the caller may use, for a tool with an ObjectType.
+	// There is at least one. Never go beyond them: search in nothing else,
+	// and answer for anything else as if it did not exist.
+	Objects []Object
 }
 
 // Dialer returns the dialer a plugin with network access opens its
@@ -364,6 +371,9 @@ type Plugin struct {
 	Settings *Settings
 	// Job, when set, is work the server runs in the background.
 	Job *Job
+	// Objects are the types of the objects people create for the plugin in
+	// the pages of lightness, for its job and its tools.
+	Objects []ObjectType
 }
 
 // Serve serves the tools to the lightness server and returns when the server
@@ -393,7 +403,30 @@ func ServePlugin(p Plugin) {
 		p.Job = &job
 	}
 
+	if err := checkObjectUse(p); err != nil {
+		fmt.Fprintf(os.Stderr, "lightness plugin: %v\n", err)
+		os.Exit(1)
+	}
+
 	serve(Handshake, p)
+}
+
+func checkObjectUse(p Plugin) error {
+	if err := CheckObjectTypes(p.Objects); err != nil {
+		return err
+	}
+
+	known := map[string]bool{"": true}
+	for _, t := range p.Objects {
+		known[t.ID] = true
+	}
+	for _, tool := range p.Tools {
+		if !known[tool.ObjectType] {
+			return errors.Errorf("tool %q: unknown type of object %q", tool.Name, tool.ObjectType)
+		}
+	}
+
+	return nil
 }
 
 // ServeConfig serves the tools with an explicit handshake. It exists for
@@ -410,16 +443,20 @@ func serve(handshake goplugin.HandshakeConfig, p Plugin) {
 		os.Exit(1)
 	}
 
-	// The messages of a job are small, but not smaller than this.
+	// The messages of a job are small, but not smaller than this. Objects
+	// travel with a call and at the start of a job.
 	limit := int64(2 << 20)
 	for _, tool := range tools {
 		limit = max(limit, tool.MaxInputBytes, tool.MaxOutputBytes)
 	}
 	limit += grpcOverhead + MaxContextBytes
+	if len(p.Objects) > 0 {
+		limit += MaxObjectsBytes
+	}
 
 	goplugin.Serve(&goplugin.ServeConfig{
 		HandshakeConfig: handshake,
-		Plugins:         goplugin.PluginSet{PluginName: &GRPCPlugin{Tools: tools, Settings: p.Settings, Job: p.Job}},
+		Plugins:         goplugin.PluginSet{PluginName: &GRPCPlugin{Tools: tools, Settings: p.Settings, Job: p.Job, Objects: p.Objects}},
 		GRPCServer: func(opts []grpc.ServerOption) *grpc.Server {
 			opts = append(opts,
 				grpc.MaxRecvMsgSize(int(limit)),

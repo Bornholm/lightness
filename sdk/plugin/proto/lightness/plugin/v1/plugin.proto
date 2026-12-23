@@ -48,6 +48,22 @@ message DescribeResponse {
   // The background job of the plugin. Unset when it has none, as for a
   // plugin of an earlier version.
   Job job = 4;
+  // The types of the objects people create for the plugin, a JSON array: see
+  // ObjectType in the SDK. Empty when it has none.
+  bytes objects = 5;
+}
+
+// Object is one object of a type the plugin declared.
+message Object {
+  // Opaque identifier, the same for the life of the object.
+  string id = 1;
+  string type = 2;
+  string name = 3;
+  // The values of the fields, as a JSON object, complete and checked.
+  bytes values = 4;
+  // For a job only: the key of the last request for confirmation of this
+  // object that somebody accepted. Empty when there is none.
+  string confirmed = 5;
 }
 
 // Job declares work the host runs in the background, at an interval and on
@@ -57,6 +73,8 @@ message Job {
   string label = 1;
   // The time between two runs when nobody sets another, in seconds.
   uint32 interval_seconds = 2;
+  // The job can preview an object that is not saved yet: see JobStart.
+  bool preview = 3;
 }
 
 // JobHostMessage goes from the host to the plugin.
@@ -78,6 +96,13 @@ message JobStart {
   repeated JobLocation locations = 1;
   // The settings of the descriptor, as in InvokeRequest.
   bytes deployment = 2;
+  // Every object in use. What the plugin keeps for an object that is not
+  // here any more is to be deleted.
+  repeated Object objects = 3;
+  // This run only shows what the job would do with its single object, which
+  // may not be saved: it lists files, reads none, keeps nothing and sends a
+  // table. It may take place during the job.
+  bool preview = 4;
 }
 
 // JobLocation is a tree of files the host reads for the plugin.
@@ -139,6 +164,8 @@ message JobPluginMessage {
     JobProgress progress = 5;
     // The last message.
     JobDone done = 6;
+    JobReport report = 8;
+    JobTable table = 9;
   }
   // Chosen by the plugin, unique in the run, for the messages that expect an
   // answer: list, open and read.
@@ -166,6 +193,52 @@ message JobClose {
 // host. A job silent for too long is stopped.
 message JobProgress {
   string message = 1;
+}
+
+// JobReport says where an object stands. The last one of an object is shown in
+// its page until the next one, from one run to another.
+message JobReport {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_READY = 1;
+    // Usable, but not up to date or not complete.
+    STATE_WORKING = 2;
+    STATE_WARNING = 3;
+    STATE_ERROR = 4;
+  }
+  string object_id = 1;
+  State state = 2;
+  string message = 3;
+  repeated JobCounter counters = 4;
+  // Asks for a confirmation. The job does not wait: the answer comes with the
+  // object of a later run. Unset withdraws the request.
+  JobConfirmation confirmation = 5;
+}
+
+message JobCounter {
+  string label = 1;
+  int64 value = 2;
+  // The value is a number of bytes.
+  bool bytes = 3;
+}
+
+message JobConfirmation {
+  // Names what is asked: a new key asks again.
+  string key = 1;
+  // What accepting does.
+  string message = 2;
+}
+
+// JobTable is the answer of a preview.
+message JobTable {
+  repeated string columns = 1;
+  repeated JobRow rows = 2;
+  // What the table does not say, or why there is none.
+  string message = 3;
+}
+
+message JobRow {
+  repeated string cells = 1;
 }
 
 message JobDone {
@@ -203,6 +276,9 @@ message Tool {
   // When set, the tool is also a command of the conversation, which the
   // user types after "/". A plugin of an earlier version leaves it unset.
   Command command = 9;
+  // The type of the objects the tool works on. Without an object the caller
+  // may use, the tool does not exist for them. Empty for any other tool.
+  string object_type = 10;
 }
 
 // Command makes a tool a command of the conversation: the user types
@@ -251,6 +327,9 @@ message InvokeRequest {
   // resolve to an internal address, as the operator admitted them in the
   // descriptor. Every other host must be on the public Internet.
   repeated string network_allowed_hosts = 8;
+  // The objects the caller may use, of the type the tool requires. Never
+  // empty for a tool that requires one: the tool must not go beyond them.
+  repeated Object objects = 9;
 }
 
 message InvokeResponse {

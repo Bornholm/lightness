@@ -143,7 +143,63 @@ func (x JobFailure_Code) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use JobFailure_Code.Descriptor instead.
 func (JobFailure_Code) EnumDescriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{10, 0}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{11, 0}
+}
+
+type JobReport_State int32
+
+const (
+	JobReport_STATE_UNSPECIFIED JobReport_State = 0
+	JobReport_STATE_READY       JobReport_State = 1
+	// Usable, but not up to date or not complete.
+	JobReport_STATE_WORKING JobReport_State = 2
+	JobReport_STATE_WARNING JobReport_State = 3
+	JobReport_STATE_ERROR   JobReport_State = 4
+)
+
+// Enum value maps for JobReport_State.
+var (
+	JobReport_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_READY",
+		2: "STATE_WORKING",
+		3: "STATE_WARNING",
+		4: "STATE_ERROR",
+	}
+	JobReport_State_value = map[string]int32{
+		"STATE_UNSPECIFIED": 0,
+		"STATE_READY":       1,
+		"STATE_WORKING":     2,
+		"STATE_WARNING":     3,
+		"STATE_ERROR":       4,
+	}
+)
+
+func (x JobReport_State) Enum() *JobReport_State {
+	p := new(JobReport_State)
+	*p = x
+	return p
+}
+
+func (x JobReport_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (JobReport_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_lightness_plugin_v1_plugin_proto_enumTypes[2].Descriptor()
+}
+
+func (JobReport_State) Type() protoreflect.EnumType {
+	return &file_lightness_plugin_v1_plugin_proto_enumTypes[2]
+}
+
+func (x JobReport_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use JobReport_State.Descriptor instead.
+func (JobReport_State) EnumDescriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{18, 0}
 }
 
 type DescribeRequest struct {
@@ -194,7 +250,10 @@ type DescribeResponse struct {
 	Settings []byte `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
 	// The background job of the plugin. Unset when it has none, as for a
 	// plugin of an earlier version.
-	Job           *Job `protobuf:"bytes,4,opt,name=job,proto3" json:"job,omitempty"`
+	Job *Job `protobuf:"bytes,4,opt,name=job,proto3" json:"job,omitempty"`
+	// The types of the objects people create for the plugin, a JSON array: see
+	// ObjectType in the SDK. Empty when it has none.
+	Objects       []byte `protobuf:"bytes,5,opt,name=objects,proto3" json:"objects,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -257,6 +316,94 @@ func (x *DescribeResponse) GetJob() *Job {
 	return nil
 }
 
+func (x *DescribeResponse) GetObjects() []byte {
+	if x != nil {
+		return x.Objects
+	}
+	return nil
+}
+
+// Object is one object of a type the plugin declared.
+type Object struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Opaque identifier, the same for the life of the object.
+	Id   string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// The values of the fields, as a JSON object, complete and checked.
+	Values []byte `protobuf:"bytes,4,opt,name=values,proto3" json:"values,omitempty"`
+	// For a job only: the key of the last request for confirmation of this
+	// object that somebody accepted. Empty when there is none.
+	Confirmed     string `protobuf:"bytes,5,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Object) Reset() {
+	*x = Object{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Object) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Object) ProtoMessage() {}
+
+func (x *Object) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Object.ProtoReflect.Descriptor instead.
+func (*Object) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Object) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Object) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *Object) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Object) GetValues() []byte {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *Object) GetConfirmed() string {
+	if x != nil {
+		return x.Confirmed
+	}
+	return ""
+}
+
 // Job declares work the host runs in the background, at an interval and on
 // demand.
 type Job struct {
@@ -265,13 +412,15 @@ type Job struct {
 	Label string `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	// The time between two runs when nobody sets another, in seconds.
 	IntervalSeconds uint32 `protobuf:"varint,2,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The job can preview an object that is not saved yet: see JobStart.
+	Preview       bool `protobuf:"varint,3,opt,name=preview,proto3" json:"preview,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Job) Reset() {
 	*x = Job{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[2]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -283,7 +432,7 @@ func (x *Job) String() string {
 func (*Job) ProtoMessage() {}
 
 func (x *Job) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[2]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -296,7 +445,7 @@ func (x *Job) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Job.ProtoReflect.Descriptor instead.
 func (*Job) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{2}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Job) GetLabel() string {
@@ -311,6 +460,13 @@ func (x *Job) GetIntervalSeconds() uint32 {
 		return x.IntervalSeconds
 	}
 	return 0
+}
+
+func (x *Job) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
 }
 
 // JobHostMessage goes from the host to the plugin.
@@ -332,7 +488,7 @@ type JobHostMessage struct {
 
 func (x *JobHostMessage) Reset() {
 	*x = JobHostMessage{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -344,7 +500,7 @@ func (x *JobHostMessage) String() string {
 func (*JobHostMessage) ProtoMessage() {}
 
 func (x *JobHostMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[3]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -357,7 +513,7 @@ func (x *JobHostMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobHostMessage.ProtoReflect.Descriptor instead.
 func (*JobHostMessage) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{3}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *JobHostMessage) GetMessage() isJobHostMessage_Message {
@@ -459,14 +615,21 @@ type JobStart struct {
 	// The locations the job may read. Every other one is refused.
 	Locations []*JobLocation `protobuf:"bytes,1,rep,name=locations,proto3" json:"locations,omitempty"`
 	// The settings of the descriptor, as in InvokeRequest.
-	Deployment    []byte `protobuf:"bytes,2,opt,name=deployment,proto3" json:"deployment,omitempty"`
+	Deployment []byte `protobuf:"bytes,2,opt,name=deployment,proto3" json:"deployment,omitempty"`
+	// Every object in use. What the plugin keeps for an object that is not
+	// here any more is to be deleted.
+	Objects []*Object `protobuf:"bytes,3,rep,name=objects,proto3" json:"objects,omitempty"`
+	// This run only shows what the job would do with its single object, which
+	// may not be saved: it lists files, reads none, keeps nothing and sends a
+	// table. It may take place during the job.
+	Preview       bool `protobuf:"varint,4,opt,name=preview,proto3" json:"preview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobStart) Reset() {
 	*x = JobStart{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -478,7 +641,7 @@ func (x *JobStart) String() string {
 func (*JobStart) ProtoMessage() {}
 
 func (x *JobStart) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[4]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -491,7 +654,7 @@ func (x *JobStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobStart.ProtoReflect.Descriptor instead.
 func (*JobStart) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{4}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *JobStart) GetLocations() []*JobLocation {
@@ -508,6 +671,20 @@ func (x *JobStart) GetDeployment() []byte {
 	return nil
 }
 
+func (x *JobStart) GetObjects() []*Object {
+	if x != nil {
+		return x.Objects
+	}
+	return nil
+}
+
+func (x *JobStart) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
+}
+
 // JobLocation is a tree of files the host reads for the plugin.
 type JobLocation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -520,7 +697,7 @@ type JobLocation struct {
 
 func (x *JobLocation) Reset() {
 	*x = JobLocation{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +709,7 @@ func (x *JobLocation) String() string {
 func (*JobLocation) ProtoMessage() {}
 
 func (x *JobLocation) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[5]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +722,7 @@ func (x *JobLocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobLocation.ProtoReflect.Descriptor instead.
 func (*JobLocation) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{5}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *JobLocation) GetId() string {
@@ -574,7 +751,7 @@ type JobFiles struct {
 
 func (x *JobFiles) Reset() {
 	*x = JobFiles{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[6]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -586,7 +763,7 @@ func (x *JobFiles) String() string {
 func (*JobFiles) ProtoMessage() {}
 
 func (x *JobFiles) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[6]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -599,7 +776,7 @@ func (x *JobFiles) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobFiles.ProtoReflect.Descriptor instead.
 func (*JobFiles) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{6}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *JobFiles) GetFiles() []*JobFile {
@@ -629,7 +806,7 @@ type JobFile struct {
 
 func (x *JobFile) Reset() {
 	*x = JobFile{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[7]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -641,7 +818,7 @@ func (x *JobFile) String() string {
 func (*JobFile) ProtoMessage() {}
 
 func (x *JobFile) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[7]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -654,7 +831,7 @@ func (x *JobFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobFile.ProtoReflect.Descriptor instead.
 func (*JobFile) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{7}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *JobFile) GetName() string {
@@ -688,7 +865,7 @@ type JobOpened struct {
 
 func (x *JobOpened) Reset() {
 	*x = JobOpened{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[8]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -700,7 +877,7 @@ func (x *JobOpened) String() string {
 func (*JobOpened) ProtoMessage() {}
 
 func (x *JobOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[8]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -713,7 +890,7 @@ func (x *JobOpened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobOpened.ProtoReflect.Descriptor instead.
 func (*JobOpened) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{8}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *JobOpened) GetHandle() uint64 {
@@ -734,7 +911,7 @@ type JobChunk struct {
 
 func (x *JobChunk) Reset() {
 	*x = JobChunk{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[9]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -746,7 +923,7 @@ func (x *JobChunk) String() string {
 func (*JobChunk) ProtoMessage() {}
 
 func (x *JobChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[9]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -759,7 +936,7 @@ func (x *JobChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobChunk.ProtoReflect.Descriptor instead.
 func (*JobChunk) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{9}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *JobChunk) GetData() []byte {
@@ -786,7 +963,7 @@ type JobFailure struct {
 
 func (x *JobFailure) Reset() {
 	*x = JobFailure{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[10]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -798,7 +975,7 @@ func (x *JobFailure) String() string {
 func (*JobFailure) ProtoMessage() {}
 
 func (x *JobFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[10]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -811,7 +988,7 @@ func (x *JobFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobFailure.ProtoReflect.Descriptor instead.
 func (*JobFailure) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{10}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *JobFailure) GetCode() JobFailure_Code {
@@ -839,6 +1016,8 @@ type JobPluginMessage struct {
 	//	*JobPluginMessage_Close
 	//	*JobPluginMessage_Progress
 	//	*JobPluginMessage_Done
+	//	*JobPluginMessage_Report
+	//	*JobPluginMessage_Table
 	Message isJobPluginMessage_Message `protobuf_oneof:"message"`
 	// Chosen by the plugin, unique in the run, for the messages that expect an
 	// answer: list, open and read.
@@ -849,7 +1028,7 @@ type JobPluginMessage struct {
 
 func (x *JobPluginMessage) Reset() {
 	*x = JobPluginMessage{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[11]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -861,7 +1040,7 @@ func (x *JobPluginMessage) String() string {
 func (*JobPluginMessage) ProtoMessage() {}
 
 func (x *JobPluginMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[11]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -874,7 +1053,7 @@ func (x *JobPluginMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobPluginMessage.ProtoReflect.Descriptor instead.
 func (*JobPluginMessage) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{11}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *JobPluginMessage) GetMessage() isJobPluginMessage_Message {
@@ -938,6 +1117,24 @@ func (x *JobPluginMessage) GetDone() *JobDone {
 	return nil
 }
 
+func (x *JobPluginMessage) GetReport() *JobReport {
+	if x != nil {
+		if x, ok := x.Message.(*JobPluginMessage_Report); ok {
+			return x.Report
+		}
+	}
+	return nil
+}
+
+func (x *JobPluginMessage) GetTable() *JobTable {
+	if x != nil {
+		if x, ok := x.Message.(*JobPluginMessage_Table); ok {
+			return x.Table
+		}
+	}
+	return nil
+}
+
 func (x *JobPluginMessage) GetRequestId() uint64 {
 	if x != nil {
 		return x.RequestId
@@ -974,6 +1171,14 @@ type JobPluginMessage_Done struct {
 	Done *JobDone `protobuf:"bytes,6,opt,name=done,proto3,oneof"`
 }
 
+type JobPluginMessage_Report struct {
+	Report *JobReport `protobuf:"bytes,8,opt,name=report,proto3,oneof"`
+}
+
+type JobPluginMessage_Table struct {
+	Table *JobTable `protobuf:"bytes,9,opt,name=table,proto3,oneof"`
+}
+
 func (*JobPluginMessage_List) isJobPluginMessage_Message() {}
 
 func (*JobPluginMessage_Open) isJobPluginMessage_Message() {}
@@ -986,6 +1191,10 @@ func (*JobPluginMessage_Progress) isJobPluginMessage_Message() {}
 
 func (*JobPluginMessage_Done) isJobPluginMessage_Message() {}
 
+func (*JobPluginMessage_Report) isJobPluginMessage_Message() {}
+
+func (*JobPluginMessage_Table) isJobPluginMessage_Message() {}
+
 type JobList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	LocationId    string                 `protobuf:"bytes,1,opt,name=location_id,json=locationId,proto3" json:"location_id,omitempty"`
@@ -995,7 +1204,7 @@ type JobList struct {
 
 func (x *JobList) Reset() {
 	*x = JobList{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[12]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1216,7 @@ func (x *JobList) String() string {
 func (*JobList) ProtoMessage() {}
 
 func (x *JobList) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[12]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1229,7 @@ func (x *JobList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobList.ProtoReflect.Descriptor instead.
 func (*JobList) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{12}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *JobList) GetLocationId() string {
@@ -1040,7 +1249,7 @@ type JobOpen struct {
 
 func (x *JobOpen) Reset() {
 	*x = JobOpen{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[13]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1052,7 +1261,7 @@ func (x *JobOpen) String() string {
 func (*JobOpen) ProtoMessage() {}
 
 func (x *JobOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[13]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1065,7 +1274,7 @@ func (x *JobOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobOpen.ProtoReflect.Descriptor instead.
 func (*JobOpen) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{13}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *JobOpen) GetLocationId() string {
@@ -1091,7 +1300,7 @@ type JobRead struct {
 
 func (x *JobRead) Reset() {
 	*x = JobRead{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[14]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1103,7 +1312,7 @@ func (x *JobRead) String() string {
 func (*JobRead) ProtoMessage() {}
 
 func (x *JobRead) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[14]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1116,7 +1325,7 @@ func (x *JobRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobRead.ProtoReflect.Descriptor instead.
 func (*JobRead) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{14}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *JobRead) GetHandle() uint64 {
@@ -1135,7 +1344,7 @@ type JobClose struct {
 
 func (x *JobClose) Reset() {
 	*x = JobClose{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[15]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1356,7 @@ func (x *JobClose) String() string {
 func (*JobClose) ProtoMessage() {}
 
 func (x *JobClose) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[15]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1369,7 @@ func (x *JobClose) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobClose.ProtoReflect.Descriptor instead.
 func (*JobClose) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{15}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *JobClose) GetHandle() uint64 {
@@ -1181,7 +1390,7 @@ type JobProgress struct {
 
 func (x *JobProgress) Reset() {
 	*x = JobProgress{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[16]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1193,7 +1402,7 @@ func (x *JobProgress) String() string {
 func (*JobProgress) ProtoMessage() {}
 
 func (x *JobProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[16]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1206,7 +1415,7 @@ func (x *JobProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobProgress.ProtoReflect.Descriptor instead.
 func (*JobProgress) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{16}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *JobProgress) GetMessage() string {
@@ -1214,6 +1423,307 @@ func (x *JobProgress) GetMessage() string {
 		return x.Message
 	}
 	return ""
+}
+
+// JobReport says where an object stands. The last one of an object is shown in
+// its page until the next one, from one run to another.
+type JobReport struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ObjectId string                 `protobuf:"bytes,1,opt,name=object_id,json=objectId,proto3" json:"object_id,omitempty"`
+	State    JobReport_State        `protobuf:"varint,2,opt,name=state,proto3,enum=lightness.plugin.v1.JobReport_State" json:"state,omitempty"`
+	Message  string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	Counters []*JobCounter          `protobuf:"bytes,4,rep,name=counters,proto3" json:"counters,omitempty"`
+	// Asks for a confirmation. The job does not wait: the answer comes with the
+	// object of a later run. Unset withdraws the request.
+	Confirmation  *JobConfirmation `protobuf:"bytes,5,opt,name=confirmation,proto3" json:"confirmation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobReport) Reset() {
+	*x = JobReport{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobReport) ProtoMessage() {}
+
+func (x *JobReport) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobReport.ProtoReflect.Descriptor instead.
+func (*JobReport) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *JobReport) GetObjectId() string {
+	if x != nil {
+		return x.ObjectId
+	}
+	return ""
+}
+
+func (x *JobReport) GetState() JobReport_State {
+	if x != nil {
+		return x.State
+	}
+	return JobReport_STATE_UNSPECIFIED
+}
+
+func (x *JobReport) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *JobReport) GetCounters() []*JobCounter {
+	if x != nil {
+		return x.Counters
+	}
+	return nil
+}
+
+func (x *JobReport) GetConfirmation() *JobConfirmation {
+	if x != nil {
+		return x.Confirmation
+	}
+	return nil
+}
+
+type JobCounter struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Value int64                  `protobuf:"varint,2,opt,name=value,proto3" json:"value,omitempty"`
+	// The value is a number of bytes.
+	Bytes         bool `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobCounter) Reset() {
+	*x = JobCounter{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobCounter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobCounter) ProtoMessage() {}
+
+func (x *JobCounter) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobCounter.ProtoReflect.Descriptor instead.
+func (*JobCounter) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *JobCounter) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *JobCounter) GetValue() int64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+func (x *JobCounter) GetBytes() bool {
+	if x != nil {
+		return x.Bytes
+	}
+	return false
+}
+
+type JobConfirmation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Names what is asked: a new key asks again.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// What accepting does.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobConfirmation) Reset() {
+	*x = JobConfirmation{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobConfirmation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobConfirmation) ProtoMessage() {}
+
+func (x *JobConfirmation) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobConfirmation.ProtoReflect.Descriptor instead.
+func (*JobConfirmation) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *JobConfirmation) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *JobConfirmation) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// JobTable is the answer of a preview.
+type JobTable struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Columns []string               `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	Rows    []*JobRow              `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
+	// What the table does not say, or why there is none.
+	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobTable) Reset() {
+	*x = JobTable{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobTable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobTable) ProtoMessage() {}
+
+func (x *JobTable) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobTable.ProtoReflect.Descriptor instead.
+func (*JobTable) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *JobTable) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *JobTable) GetRows() []*JobRow {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+func (x *JobTable) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type JobRow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cells         []string               `protobuf:"bytes,1,rep,name=cells,proto3" json:"cells,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobRow) Reset() {
+	*x = JobRow{}
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobRow) ProtoMessage() {}
+
+func (x *JobRow) ProtoReflect() protoreflect.Message {
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobRow.ProtoReflect.Descriptor instead.
+func (*JobRow) Descriptor() ([]byte, []int) {
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *JobRow) GetCells() []string {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
 }
 
 type JobDone struct {
@@ -1226,7 +1736,7 @@ type JobDone struct {
 
 func (x *JobDone) Reset() {
 	*x = JobDone{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[17]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1748,7 @@ func (x *JobDone) String() string {
 func (*JobDone) ProtoMessage() {}
 
 func (x *JobDone) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[17]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1761,7 @@ func (x *JobDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobDone.ProtoReflect.Descriptor instead.
 func (*JobDone) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{17}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *JobDone) GetError() string {
@@ -1280,14 +1790,17 @@ type Tool struct {
 	Effects        []Effect `protobuf:"varint,8,rep,packed,name=effects,proto3,enum=lightness.plugin.v1.Effect" json:"effects,omitempty"`
 	// When set, the tool is also a command of the conversation, which the
 	// user types after "/". A plugin of an earlier version leaves it unset.
-	Command       *Command `protobuf:"bytes,9,opt,name=command,proto3" json:"command,omitempty"`
+	Command *Command `protobuf:"bytes,9,opt,name=command,proto3" json:"command,omitempty"`
+	// The type of the objects the tool works on. Without an object the caller
+	// may use, the tool does not exist for them. Empty for any other tool.
+	ObjectType    string `protobuf:"bytes,10,opt,name=object_type,json=objectType,proto3" json:"object_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Tool) Reset() {
 	*x = Tool{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[18]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1299,7 +1812,7 @@ func (x *Tool) String() string {
 func (*Tool) ProtoMessage() {}
 
 func (x *Tool) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[18]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1312,7 +1825,7 @@ func (x *Tool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tool.ProtoReflect.Descriptor instead.
 func (*Tool) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{18}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Tool) GetName() string {
@@ -1378,6 +1891,13 @@ func (x *Tool) GetCommand() *Command {
 	return nil
 }
 
+func (x *Tool) GetObjectType() string {
+	if x != nil {
+		return x.ObjectType
+	}
+	return ""
+}
+
 // Command makes a tool a command of the conversation: the user types
 // "/<name> <text>" and the server calls the tool.
 type Command struct {
@@ -1399,7 +1919,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[19]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1411,7 +1931,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[19]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1424,7 +1944,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{19}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Command) GetName() string {
@@ -1474,7 +1994,7 @@ type File struct {
 
 func (x *File) Reset() {
 	*x = File{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[20]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1486,7 +2006,7 @@ func (x *File) String() string {
 func (*File) ProtoMessage() {}
 
 func (x *File) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[20]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1499,7 +2019,7 @@ func (x *File) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use File.ProtoReflect.Descriptor instead.
 func (*File) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{20}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *File) GetName() string {
@@ -1547,13 +2067,16 @@ type InvokeRequest struct {
 	// resolve to an internal address, as the operator admitted them in the
 	// descriptor. Every other host must be on the public Internet.
 	NetworkAllowedHosts []string `protobuf:"bytes,8,rep,name=network_allowed_hosts,json=networkAllowedHosts,proto3" json:"network_allowed_hosts,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The objects the caller may use, of the type the tool requires. Never
+	// empty for a tool that requires one: the tool must not go beyond them.
+	Objects       []*Object `protobuf:"bytes,9,rep,name=objects,proto3" json:"objects,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InvokeRequest) Reset() {
 	*x = InvokeRequest{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[21]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1565,7 +2088,7 @@ func (x *InvokeRequest) String() string {
 func (*InvokeRequest) ProtoMessage() {}
 
 func (x *InvokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[21]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1578,7 +2101,7 @@ func (x *InvokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeRequest.ProtoReflect.Descriptor instead.
 func (*InvokeRequest) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{21}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *InvokeRequest) GetTool() string {
@@ -1637,6 +2160,13 @@ func (x *InvokeRequest) GetNetworkAllowedHosts() []string {
 	return nil
 }
 
+func (x *InvokeRequest) GetObjects() []*Object {
+	if x != nil {
+		return x.Objects
+	}
+	return nil
+}
+
 type InvokeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What the model reads: either text or a JSON document.
@@ -1657,7 +2187,7 @@ type InvokeResponse struct {
 
 func (x *InvokeResponse) Reset() {
 	*x = InvokeResponse{}
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[22]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1669,7 +2199,7 @@ func (x *InvokeResponse) String() string {
 func (*InvokeResponse) ProtoMessage() {}
 
 func (x *InvokeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[22]
+	mi := &file_lightness_plugin_v1_plugin_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1682,7 +2212,7 @@ func (x *InvokeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeResponse.ProtoReflect.Descriptor instead.
 func (*InvokeResponse) Descriptor() ([]byte, []int) {
-	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{22}
+	return file_lightness_plugin_v1_plugin_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *InvokeResponse) GetContent() isInvokeResponse_Content {
@@ -1745,15 +2275,23 @@ var File_lightness_plugin_v1_plugin_proto protoreflect.FileDescriptor
 const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\n" +
 	" lightness/plugin/v1/plugin.proto\x12\x13lightness.plugin.v1\"\x11\n" +
-	"\x0fDescribeRequest\"\xb6\x01\n" +
+	"\x0fDescribeRequest\"\xd0\x01\n" +
 	"\x10DescribeResponse\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\rR\x0fcontractVersion\x12/\n" +
 	"\x05tools\x18\x02 \x03(\v2\x19.lightness.plugin.v1.ToolR\x05tools\x12\x1a\n" +
 	"\bsettings\x18\x03 \x01(\fR\bsettings\x12*\n" +
-	"\x03job\x18\x04 \x01(\v2\x18.lightness.plugin.v1.JobR\x03job\"F\n" +
+	"\x03job\x18\x04 \x01(\v2\x18.lightness.plugin.v1.JobR\x03job\x12\x18\n" +
+	"\aobjects\x18\x05 \x01(\fR\aobjects\"v\n" +
+	"\x06Object\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x16\n" +
+	"\x06values\x18\x04 \x01(\fR\x06values\x12\x1c\n" +
+	"\tconfirmed\x18\x05 \x01(\tR\tconfirmed\"`\n" +
 	"\x03Job\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12)\n" +
-	"\x10interval_seconds\x18\x02 \x01(\rR\x0fintervalSeconds\"\xd6\x02\n" +
+	"\x10interval_seconds\x18\x02 \x01(\rR\x0fintervalSeconds\x12\x18\n" +
+	"\apreview\x18\x03 \x01(\bR\apreview\"\xd6\x02\n" +
 	"\x0eJobHostMessage\x125\n" +
 	"\x05start\x18\x01 \x01(\v2\x1d.lightness.plugin.v1.JobStartH\x00R\x05start\x125\n" +
 	"\x05files\x18\x02 \x01(\v2\x1d.lightness.plugin.v1.JobFilesH\x00R\x05files\x128\n" +
@@ -1762,12 +2300,14 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\afailure\x18\x05 \x01(\v2\x1f.lightness.plugin.v1.JobFailureH\x00R\afailure\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x06 \x01(\x04R\trequestIdB\t\n" +
-	"\amessage\"j\n" +
+	"\amessage\"\xbb\x01\n" +
 	"\bJobStart\x12>\n" +
 	"\tlocations\x18\x01 \x03(\v2 .lightness.plugin.v1.JobLocationR\tlocations\x12\x1e\n" +
 	"\n" +
 	"deployment\x18\x02 \x01(\fR\n" +
-	"deployment\"1\n" +
+	"deployment\x125\n" +
+	"\aobjects\x18\x03 \x03(\v2\x1b.lightness.plugin.v1.ObjectR\aobjects\x12\x18\n" +
+	"\apreview\x18\x04 \x01(\bR\apreview\"1\n" +
 	"\vJobLocation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"R\n" +
@@ -1791,14 +2331,16 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eCODE_NOT_FOUND\x10\x01\x12\x14\n" +
 	"\x10CODE_UNAVAILABLE\x10\x02\x12\x10\n" +
-	"\fCODE_REFUSED\x10\x03\"\x83\x03\n" +
+	"\fCODE_REFUSED\x10\x03\"\xf4\x03\n" +
 	"\x10JobPluginMessage\x122\n" +
 	"\x04list\x18\x01 \x01(\v2\x1c.lightness.plugin.v1.JobListH\x00R\x04list\x122\n" +
 	"\x04open\x18\x02 \x01(\v2\x1c.lightness.plugin.v1.JobOpenH\x00R\x04open\x122\n" +
 	"\x04read\x18\x03 \x01(\v2\x1c.lightness.plugin.v1.JobReadH\x00R\x04read\x125\n" +
 	"\x05close\x18\x04 \x01(\v2\x1d.lightness.plugin.v1.JobCloseH\x00R\x05close\x12>\n" +
 	"\bprogress\x18\x05 \x01(\v2 .lightness.plugin.v1.JobProgressH\x00R\bprogress\x122\n" +
-	"\x04done\x18\x06 \x01(\v2\x1c.lightness.plugin.v1.JobDoneH\x00R\x04done\x12\x1d\n" +
+	"\x04done\x18\x06 \x01(\v2\x1c.lightness.plugin.v1.JobDoneH\x00R\x04done\x128\n" +
+	"\x06report\x18\b \x01(\v2\x1e.lightness.plugin.v1.JobReportH\x00R\x06report\x125\n" +
+	"\x05table\x18\t \x01(\v2\x1d.lightness.plugin.v1.JobTableH\x00R\x05table\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\a \x01(\x04R\trequestIdB\t\n" +
 	"\amessage\"*\n" +
@@ -1814,9 +2356,35 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\bJobClose\x12\x16\n" +
 	"\x06handle\x18\x01 \x01(\x04R\x06handle\"'\n" +
 	"\vJobProgress\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage\"\x1f\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"\xed\x02\n" +
+	"\tJobReport\x12\x1b\n" +
+	"\tobject_id\x18\x01 \x01(\tR\bobjectId\x12:\n" +
+	"\x05state\x18\x02 \x01(\x0e2$.lightness.plugin.v1.JobReport.StateR\x05state\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12;\n" +
+	"\bcounters\x18\x04 \x03(\v2\x1f.lightness.plugin.v1.JobCounterR\bcounters\x12H\n" +
+	"\fconfirmation\x18\x05 \x01(\v2$.lightness.plugin.v1.JobConfirmationR\fconfirmation\"f\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vSTATE_READY\x10\x01\x12\x11\n" +
+	"\rSTATE_WORKING\x10\x02\x12\x11\n" +
+	"\rSTATE_WARNING\x10\x03\x12\x0f\n" +
+	"\vSTATE_ERROR\x10\x04\"N\n" +
+	"\n" +
+	"JobCounter\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value\x12\x14\n" +
+	"\x05bytes\x18\x03 \x01(\bR\x05bytes\"=\n" +
+	"\x0fJobConfirmation\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"o\n" +
+	"\bJobTable\x12\x18\n" +
+	"\acolumns\x18\x01 \x03(\tR\acolumns\x12/\n" +
+	"\x04rows\x18\x02 \x03(\v2\x1b.lightness.plugin.v1.JobRowR\x04rows\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"\x1e\n" +
+	"\x06JobRow\x12\x14\n" +
+	"\x05cells\x18\x01 \x03(\tR\x05cells\"\x1f\n" +
 	"\aJobDone\x12\x14\n" +
-	"\x05error\x18\x01 \x01(\tR\x05error\"\xe4\x02\n" +
+	"\x05error\x18\x01 \x01(\tR\x05error\"\x85\x03\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12!\n" +
@@ -1827,7 +2395,10 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x0fmax_input_bytes\x18\x06 \x01(\x04R\rmaxInputBytes\x12(\n" +
 	"\x10max_output_bytes\x18\a \x01(\x04R\x0emaxOutputBytes\x125\n" +
 	"\aeffects\x18\b \x03(\x0e2\x1b.lightness.plugin.v1.EffectR\aeffects\x126\n" +
-	"\acommand\x18\t \x01(\v2\x1c.lightness.plugin.v1.CommandR\acommand\"\x87\x01\n" +
+	"\acommand\x18\t \x01(\v2\x1c.lightness.plugin.v1.CommandR\acommand\x12\x1f\n" +
+	"\vobject_type\x18\n" +
+	" \x01(\tR\n" +
+	"objectType\"\x87\x01\n" +
 	"\aCommand\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x12\n" +
@@ -1838,7 +2409,7 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\fR\acontent\"\xae\x02\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\"\xe5\x02\n" +
 	"\rInvokeRequest\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x1c\n" +
 	"\targuments\x18\x02 \x01(\fR\targuments\x12;\n" +
@@ -1849,7 +2420,8 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"deployment\x18\a \x01(\fR\n" +
 	"deployment\x122\n" +
-	"\x15network_allowed_hosts\x18\b \x03(\tR\x13networkAllowedHosts\"\x8e\x01\n" +
+	"\x15network_allowed_hosts\x18\b \x03(\tR\x13networkAllowedHosts\x125\n" +
+	"\aobjects\x18\t \x03(\v2\x1b.lightness.plugin.v1.ObjectR\aobjects\"\x8e\x01\n" +
 	"\x0eInvokeResponse\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x14\n" +
 	"\x04json\x18\x02 \x01(\fH\x00R\x04json\x12/\n" +
@@ -1878,67 +2450,82 @@ func file_lightness_plugin_v1_plugin_proto_rawDescGZIP() []byte {
 	return file_lightness_plugin_v1_plugin_proto_rawDescData
 }
 
-var file_lightness_plugin_v1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_lightness_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_lightness_plugin_v1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_lightness_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_lightness_plugin_v1_plugin_proto_goTypes = []any{
 	(Effect)(0),              // 0: lightness.plugin.v1.Effect
 	(JobFailure_Code)(0),     // 1: lightness.plugin.v1.JobFailure.Code
-	(*DescribeRequest)(nil),  // 2: lightness.plugin.v1.DescribeRequest
-	(*DescribeResponse)(nil), // 3: lightness.plugin.v1.DescribeResponse
-	(*Job)(nil),              // 4: lightness.plugin.v1.Job
-	(*JobHostMessage)(nil),   // 5: lightness.plugin.v1.JobHostMessage
-	(*JobStart)(nil),         // 6: lightness.plugin.v1.JobStart
-	(*JobLocation)(nil),      // 7: lightness.plugin.v1.JobLocation
-	(*JobFiles)(nil),         // 8: lightness.plugin.v1.JobFiles
-	(*JobFile)(nil),          // 9: lightness.plugin.v1.JobFile
-	(*JobOpened)(nil),        // 10: lightness.plugin.v1.JobOpened
-	(*JobChunk)(nil),         // 11: lightness.plugin.v1.JobChunk
-	(*JobFailure)(nil),       // 12: lightness.plugin.v1.JobFailure
-	(*JobPluginMessage)(nil), // 13: lightness.plugin.v1.JobPluginMessage
-	(*JobList)(nil),          // 14: lightness.plugin.v1.JobList
-	(*JobOpen)(nil),          // 15: lightness.plugin.v1.JobOpen
-	(*JobRead)(nil),          // 16: lightness.plugin.v1.JobRead
-	(*JobClose)(nil),         // 17: lightness.plugin.v1.JobClose
-	(*JobProgress)(nil),      // 18: lightness.plugin.v1.JobProgress
-	(*JobDone)(nil),          // 19: lightness.plugin.v1.JobDone
-	(*Tool)(nil),             // 20: lightness.plugin.v1.Tool
-	(*Command)(nil),          // 21: lightness.plugin.v1.Command
-	(*File)(nil),             // 22: lightness.plugin.v1.File
-	(*InvokeRequest)(nil),    // 23: lightness.plugin.v1.InvokeRequest
-	(*InvokeResponse)(nil),   // 24: lightness.plugin.v1.InvokeResponse
+	(JobReport_State)(0),     // 2: lightness.plugin.v1.JobReport.State
+	(*DescribeRequest)(nil),  // 3: lightness.plugin.v1.DescribeRequest
+	(*DescribeResponse)(nil), // 4: lightness.plugin.v1.DescribeResponse
+	(*Object)(nil),           // 5: lightness.plugin.v1.Object
+	(*Job)(nil),              // 6: lightness.plugin.v1.Job
+	(*JobHostMessage)(nil),   // 7: lightness.plugin.v1.JobHostMessage
+	(*JobStart)(nil),         // 8: lightness.plugin.v1.JobStart
+	(*JobLocation)(nil),      // 9: lightness.plugin.v1.JobLocation
+	(*JobFiles)(nil),         // 10: lightness.plugin.v1.JobFiles
+	(*JobFile)(nil),          // 11: lightness.plugin.v1.JobFile
+	(*JobOpened)(nil),        // 12: lightness.plugin.v1.JobOpened
+	(*JobChunk)(nil),         // 13: lightness.plugin.v1.JobChunk
+	(*JobFailure)(nil),       // 14: lightness.plugin.v1.JobFailure
+	(*JobPluginMessage)(nil), // 15: lightness.plugin.v1.JobPluginMessage
+	(*JobList)(nil),          // 16: lightness.plugin.v1.JobList
+	(*JobOpen)(nil),          // 17: lightness.plugin.v1.JobOpen
+	(*JobRead)(nil),          // 18: lightness.plugin.v1.JobRead
+	(*JobClose)(nil),         // 19: lightness.plugin.v1.JobClose
+	(*JobProgress)(nil),      // 20: lightness.plugin.v1.JobProgress
+	(*JobReport)(nil),        // 21: lightness.plugin.v1.JobReport
+	(*JobCounter)(nil),       // 22: lightness.plugin.v1.JobCounter
+	(*JobConfirmation)(nil),  // 23: lightness.plugin.v1.JobConfirmation
+	(*JobTable)(nil),         // 24: lightness.plugin.v1.JobTable
+	(*JobRow)(nil),           // 25: lightness.plugin.v1.JobRow
+	(*JobDone)(nil),          // 26: lightness.plugin.v1.JobDone
+	(*Tool)(nil),             // 27: lightness.plugin.v1.Tool
+	(*Command)(nil),          // 28: lightness.plugin.v1.Command
+	(*File)(nil),             // 29: lightness.plugin.v1.File
+	(*InvokeRequest)(nil),    // 30: lightness.plugin.v1.InvokeRequest
+	(*InvokeResponse)(nil),   // 31: lightness.plugin.v1.InvokeResponse
 }
 var file_lightness_plugin_v1_plugin_proto_depIdxs = []int32{
-	20, // 0: lightness.plugin.v1.DescribeResponse.tools:type_name -> lightness.plugin.v1.Tool
-	4,  // 1: lightness.plugin.v1.DescribeResponse.job:type_name -> lightness.plugin.v1.Job
-	6,  // 2: lightness.plugin.v1.JobHostMessage.start:type_name -> lightness.plugin.v1.JobStart
-	8,  // 3: lightness.plugin.v1.JobHostMessage.files:type_name -> lightness.plugin.v1.JobFiles
-	10, // 4: lightness.plugin.v1.JobHostMessage.opened:type_name -> lightness.plugin.v1.JobOpened
-	11, // 5: lightness.plugin.v1.JobHostMessage.chunk:type_name -> lightness.plugin.v1.JobChunk
-	12, // 6: lightness.plugin.v1.JobHostMessage.failure:type_name -> lightness.plugin.v1.JobFailure
-	7,  // 7: lightness.plugin.v1.JobStart.locations:type_name -> lightness.plugin.v1.JobLocation
-	9,  // 8: lightness.plugin.v1.JobFiles.files:type_name -> lightness.plugin.v1.JobFile
-	1,  // 9: lightness.plugin.v1.JobFailure.code:type_name -> lightness.plugin.v1.JobFailure.Code
-	14, // 10: lightness.plugin.v1.JobPluginMessage.list:type_name -> lightness.plugin.v1.JobList
-	15, // 11: lightness.plugin.v1.JobPluginMessage.open:type_name -> lightness.plugin.v1.JobOpen
-	16, // 12: lightness.plugin.v1.JobPluginMessage.read:type_name -> lightness.plugin.v1.JobRead
-	17, // 13: lightness.plugin.v1.JobPluginMessage.close:type_name -> lightness.plugin.v1.JobClose
-	18, // 14: lightness.plugin.v1.JobPluginMessage.progress:type_name -> lightness.plugin.v1.JobProgress
-	19, // 15: lightness.plugin.v1.JobPluginMessage.done:type_name -> lightness.plugin.v1.JobDone
-	0,  // 16: lightness.plugin.v1.Tool.effects:type_name -> lightness.plugin.v1.Effect
-	21, // 17: lightness.plugin.v1.Tool.command:type_name -> lightness.plugin.v1.Command
-	22, // 18: lightness.plugin.v1.InvokeRequest.attachments:type_name -> lightness.plugin.v1.File
-	22, // 19: lightness.plugin.v1.InvokeResponse.files:type_name -> lightness.plugin.v1.File
-	2,  // 20: lightness.plugin.v1.Plugin.Describe:input_type -> lightness.plugin.v1.DescribeRequest
-	23, // 21: lightness.plugin.v1.Plugin.Invoke:input_type -> lightness.plugin.v1.InvokeRequest
-	5,  // 22: lightness.plugin.v1.Plugin.RunJob:input_type -> lightness.plugin.v1.JobHostMessage
-	3,  // 23: lightness.plugin.v1.Plugin.Describe:output_type -> lightness.plugin.v1.DescribeResponse
-	24, // 24: lightness.plugin.v1.Plugin.Invoke:output_type -> lightness.plugin.v1.InvokeResponse
-	13, // 25: lightness.plugin.v1.Plugin.RunJob:output_type -> lightness.plugin.v1.JobPluginMessage
-	23, // [23:26] is the sub-list for method output_type
-	20, // [20:23] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	27, // 0: lightness.plugin.v1.DescribeResponse.tools:type_name -> lightness.plugin.v1.Tool
+	6,  // 1: lightness.plugin.v1.DescribeResponse.job:type_name -> lightness.plugin.v1.Job
+	8,  // 2: lightness.plugin.v1.JobHostMessage.start:type_name -> lightness.plugin.v1.JobStart
+	10, // 3: lightness.plugin.v1.JobHostMessage.files:type_name -> lightness.plugin.v1.JobFiles
+	12, // 4: lightness.plugin.v1.JobHostMessage.opened:type_name -> lightness.plugin.v1.JobOpened
+	13, // 5: lightness.plugin.v1.JobHostMessage.chunk:type_name -> lightness.plugin.v1.JobChunk
+	14, // 6: lightness.plugin.v1.JobHostMessage.failure:type_name -> lightness.plugin.v1.JobFailure
+	9,  // 7: lightness.plugin.v1.JobStart.locations:type_name -> lightness.plugin.v1.JobLocation
+	5,  // 8: lightness.plugin.v1.JobStart.objects:type_name -> lightness.plugin.v1.Object
+	11, // 9: lightness.plugin.v1.JobFiles.files:type_name -> lightness.plugin.v1.JobFile
+	1,  // 10: lightness.plugin.v1.JobFailure.code:type_name -> lightness.plugin.v1.JobFailure.Code
+	16, // 11: lightness.plugin.v1.JobPluginMessage.list:type_name -> lightness.plugin.v1.JobList
+	17, // 12: lightness.plugin.v1.JobPluginMessage.open:type_name -> lightness.plugin.v1.JobOpen
+	18, // 13: lightness.plugin.v1.JobPluginMessage.read:type_name -> lightness.plugin.v1.JobRead
+	19, // 14: lightness.plugin.v1.JobPluginMessage.close:type_name -> lightness.plugin.v1.JobClose
+	20, // 15: lightness.plugin.v1.JobPluginMessage.progress:type_name -> lightness.plugin.v1.JobProgress
+	26, // 16: lightness.plugin.v1.JobPluginMessage.done:type_name -> lightness.plugin.v1.JobDone
+	21, // 17: lightness.plugin.v1.JobPluginMessage.report:type_name -> lightness.plugin.v1.JobReport
+	24, // 18: lightness.plugin.v1.JobPluginMessage.table:type_name -> lightness.plugin.v1.JobTable
+	2,  // 19: lightness.plugin.v1.JobReport.state:type_name -> lightness.plugin.v1.JobReport.State
+	22, // 20: lightness.plugin.v1.JobReport.counters:type_name -> lightness.plugin.v1.JobCounter
+	23, // 21: lightness.plugin.v1.JobReport.confirmation:type_name -> lightness.plugin.v1.JobConfirmation
+	25, // 22: lightness.plugin.v1.JobTable.rows:type_name -> lightness.plugin.v1.JobRow
+	0,  // 23: lightness.plugin.v1.Tool.effects:type_name -> lightness.plugin.v1.Effect
+	28, // 24: lightness.plugin.v1.Tool.command:type_name -> lightness.plugin.v1.Command
+	29, // 25: lightness.plugin.v1.InvokeRequest.attachments:type_name -> lightness.plugin.v1.File
+	5,  // 26: lightness.plugin.v1.InvokeRequest.objects:type_name -> lightness.plugin.v1.Object
+	29, // 27: lightness.plugin.v1.InvokeResponse.files:type_name -> lightness.plugin.v1.File
+	3,  // 28: lightness.plugin.v1.Plugin.Describe:input_type -> lightness.plugin.v1.DescribeRequest
+	30, // 29: lightness.plugin.v1.Plugin.Invoke:input_type -> lightness.plugin.v1.InvokeRequest
+	7,  // 30: lightness.plugin.v1.Plugin.RunJob:input_type -> lightness.plugin.v1.JobHostMessage
+	4,  // 31: lightness.plugin.v1.Plugin.Describe:output_type -> lightness.plugin.v1.DescribeResponse
+	31, // 32: lightness.plugin.v1.Plugin.Invoke:output_type -> lightness.plugin.v1.InvokeResponse
+	15, // 33: lightness.plugin.v1.Plugin.RunJob:output_type -> lightness.plugin.v1.JobPluginMessage
+	31, // [31:34] is the sub-list for method output_type
+	28, // [28:31] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_lightness_plugin_v1_plugin_proto_init() }
@@ -1946,22 +2533,24 @@ func file_lightness_plugin_v1_plugin_proto_init() {
 	if File_lightness_plugin_v1_plugin_proto != nil {
 		return
 	}
-	file_lightness_plugin_v1_plugin_proto_msgTypes[3].OneofWrappers = []any{
+	file_lightness_plugin_v1_plugin_proto_msgTypes[4].OneofWrappers = []any{
 		(*JobHostMessage_Start)(nil),
 		(*JobHostMessage_Files)(nil),
 		(*JobHostMessage_Opened)(nil),
 		(*JobHostMessage_Chunk)(nil),
 		(*JobHostMessage_Failure)(nil),
 	}
-	file_lightness_plugin_v1_plugin_proto_msgTypes[11].OneofWrappers = []any{
+	file_lightness_plugin_v1_plugin_proto_msgTypes[12].OneofWrappers = []any{
 		(*JobPluginMessage_List)(nil),
 		(*JobPluginMessage_Open)(nil),
 		(*JobPluginMessage_Read)(nil),
 		(*JobPluginMessage_Close)(nil),
 		(*JobPluginMessage_Progress)(nil),
 		(*JobPluginMessage_Done)(nil),
+		(*JobPluginMessage_Report)(nil),
+		(*JobPluginMessage_Table)(nil),
 	}
-	file_lightness_plugin_v1_plugin_proto_msgTypes[22].OneofWrappers = []any{
+	file_lightness_plugin_v1_plugin_proto_msgTypes[28].OneofWrappers = []any{
 		(*InvokeResponse_Text)(nil),
 		(*InvokeResponse_Json)(nil),
 	}
@@ -1970,8 +2559,8 @@ func file_lightness_plugin_v1_plugin_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lightness_plugin_v1_plugin_proto_rawDesc), len(file_lightness_plugin_v1_plugin_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   23,
+			NumEnums:      3,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

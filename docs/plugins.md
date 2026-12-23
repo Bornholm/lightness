@@ -390,6 +390,37 @@ The time limit of the tools does not apply to a job. The CPU limit of the descri
 
 The locations come from the [read-only locations](operations.md#read-only-locations) of the administrator. The server does not run jobs yet: the settings that choose the locations of a job come next.
 
+### Declare objects
+
+A plugin may work on objects that people create in lightness, such as an inventory or a collection of documents. The plugin declares the type. lightness keeps the objects, checks their values, and decides who may use them.
+
+```go
+Objects: []plugin.ObjectType{{
+	ID: "inventory", Label: "Inventaire", Plural: "Inventaires",
+	Scopes: []plugin.ObjectScope{plugin.ScopeInstance},
+	Fields: []plugin.ObjectField{
+		{Name: "location", Label: "Emplacement", Type: plugin.FieldLocation, Required: true},
+		{Name: "include", Label: "Fichiers à compter", Type: plugin.FieldPatterns, Default: []string{"**"}},
+	},
+}},
+```
+
+- A field has one of the types of the settings, `FieldListRule` aside, or one of three more. `FieldLocation` names a read-only location. `FieldPatterns` is a list of path patterns. `FieldGroup` is a list of items with fields of their own.
+- In a pattern, `*` and `?` stay within one segment, and a segment `**` stands for any number of directories. Case does not count. Use `plugin.MatchPath` to apply a pattern.
+- `ScopeInstance` objects are created by an administrator. `ScopePersonal` objects belong to one user.
+- `ShareWarning` is the text to show where an administrator opens the objects to a role.
+- Never change the ID of a type.
+
+A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. The server refuses the call otherwise. Never answer from anything else: the server cannot check that for you.
+
+The job receives in `run.Objects` every object in use. Delete what you keep for the others. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`.
+
+`Job.Preview` shows what the job would do with one object, which may not be saved yet. It lists the locations and returns a table. It reads no file, must keep nothing, and may be called during a run.
+
+The server keeps 12 counters of a report, and 8 columns and 500 rows of a table. It cuts longer texts.
+
+The pages that create objects are not there yet: the supervisor and the SDK are ready for them.
+
 ### Declare a tool
 
 `plugin.Serve` takes one or more `plugin.Tool`. An invalid declaration stops the process with a message on standard error.
