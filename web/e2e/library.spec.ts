@@ -84,6 +84,8 @@ test("une collection de documents : règles, aperçu, indexation, recherche par 
     expect(result).not.toContain("secret");
     await context.close();
   } finally {
+    // A failure must not leave the next tests signed in as the administrator.
+    await signInNextAs(page);
     rmSync(root, { recursive: true, force: true });
   }
 });

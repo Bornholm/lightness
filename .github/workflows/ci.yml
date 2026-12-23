@@ -49,6 +49,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: make generate wasm probe web extensions plugins
+      # The plugin library reads a PDF with pdftotext in its browser test.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: cd web && npx playwright install --with-deps chromium
       - run: cd web && npx playwright test
       - uses: actions/upload-artifact@v4
