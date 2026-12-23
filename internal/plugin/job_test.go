@@ -26,6 +26,7 @@ type memoryFiles struct {
 	asked     []string
 	open      atomic.Int32
 	delay     time.Duration
+	stuck     chan struct{}
 }
 
 func (m *memoryFiles) wait(ctx context.Context) error {
@@ -69,7 +70,17 @@ type countedReader struct {
 
 func (r countedReader) Close() error { r.open.Add(-1); return nil }
 
+// stuckReader never answers, whatever happens to its context.
+type stuckReader struct{ release chan struct{} }
+
+func (r stuckReader) Read([]byte) (int, error) { <-r.release; return 0, io.EOF }
+func (r stuckReader) Close() error             { return nil }
+
 func (m *memoryFiles) Open(_ context.Context, location, name string) (io.ReadCloser, error) {
+	if m.stuck != nil {
+		return stuckReader{m.stuck}, nil
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -262,12 +273,45 @@ func TestSilentJobIsStopped(t *testing.T) {
 	}
 
 	// So is waiting for the server.
-	e = probe(t, Options{JobSilence: 200 * time.Millisecond}, "parallel")
+	// The answer comes after two periods of silence, before the third.
+	e = probe(t, Options{JobSilence: 400 * time.Millisecond}, "parallel")
 	run := oneLocation(map[string][]byte{"a": []byte("1")})
 	run.Files.(*memoryFiles).delay = time.Second
 	if err := e.sup.RunJob(context.Background(), "jobprobe", run); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestStuckStorageDoesNotHoldTheNextRuns(t *testing.T) {
+	t.Parallel()
+
+	e := probe(t, Options{JobSilence: 100 * time.Millisecond}, "parallel")
+	run := oneLocation(map[string][]byte{"a": []byte("1")})
+	files := run.Files.(*memoryFiles)
+	files.stuck = make(chan struct{})
+	defer close(files.stuck)
+
+	if ce := jobError(t, e.sup.RunJob(context.Background(), "jobprobe", run), ErrJobFailed); !strings.Contains(ce.Message, "did not answer") {
+		t.Errorf("message = %q", ce.Message)
+	}
+	if err := e.sup.RunJob(context.Background(), "jobprobe", oneLocation(map[string][]byte{"a": []byte("1")})); err != nil {
+		t.Errorf("the next run: %v", err)
+	}
+	if st := pluginStatus(t, e.sup, "jobprobe"); st.IncidentID != "" {
+		t.Errorf("the plugin was blamed: %s", st.Reason)
+	}
+}
+
+func TestFileTag(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	if fileTag("abc") != "abc" || len(fileTag(long)) > maxFileTag || fileTag(long) == fileTag(long+"y") || fileTag("\xff") == fileTag("\xfe") {
+		t.Error("tags are not bounded or not told apart")
+	}
+}
+
+func TestJobOfARefusedPlugin(t *testing.T) {
+	e := start(t, Options{}, pluginSpec{id: "jobprobe", binary: "jobprobe", sha256: strings.Repeat("ab", 32)})
+	_ = jobError(t, e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)), ErrUnavailable)
 }
 
 func TestOneRunAtATimeAndCancel(t *testing.T) {

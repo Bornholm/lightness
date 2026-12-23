@@ -166,7 +166,7 @@ func (r *JobRun) List(ctx context.Context, locationID string) ([]FileInfo, error
 }
 
 // Open opens a file of a location for reading. Close it when done: the number
-// of open files is bounded.
+// of open files is bounded. Ctx covers the reads too, until Close.
 func (r *JobRun) Open(ctx context.Context, locationID, name string) (io.ReadCloser, error) {
 	id, answers, err := r.request(&pluginv1.JobPluginMessage{Message: &pluginv1.JobPluginMessage_Open{Open: &pluginv1.JobOpen{LocationId: locationID, Name: name}}})
 	if err != nil {

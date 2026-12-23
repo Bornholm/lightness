@@ -2,6 +2,8 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"strings"
 	"sync"
@@ -19,16 +21,23 @@ const (
 	// jobChunkBytes is the most one answer to a read holds.
 	jobChunkBytes = 512 << 10
 	// jobPageFiles is how many files one part of a listing holds. With names
-	// of 1 KiB at most, a part stays far below the message limit of gRPC.
+	// of 1 KiB and tags of 256 bytes at most, a part stays below the message
+	// limit of the plugin, 2 MiB.
 	jobPageFiles = 1000
-	// maxJobRequests is how many requests of one run are served at a time.
-	maxJobRequests = 4
+	// maxFileTag is the longest tag sent as it is. A longer one is hashed.
+	maxFileTag = 256
+	// maxJobStalls is how many times JobSilence may go by while the plugin
+	// waits for the server. Past it, a storage is taken for stuck.
+	maxJobStalls = 3
+	// maxJobWorkers is how many requests of one run are served at a time.
+	maxJobWorkers = 4
 	// maxJobPending is how many a plugin may send ahead of the answers.
 	maxJobPending = 64
 	// maxJobFiles is how many files one run may hold open.
 	maxJobFiles = 16
 	// jobStopTimeout is how long a canceled run may take to end before the
-	// next one takes the plugin down.
+	// next one takes the plugin down, and how long the end of a run waits for
+	// a storage that does not let go.
 	jobStopTimeout = 10 * time.Second
 	// maxFileName is the longest name of a file a plugin may ask for.
 	maxFileName = 1024
@@ -63,7 +72,8 @@ type JobFile struct {
 // methods are called from several goroutines.
 type JobFiles interface {
 	List(ctx context.Context, locationID string) ([]JobFile, error)
-	// Open returns ErrJobFileNotFound for a file that is not there.
+	// Open returns ErrJobFileNotFound for a file that is not there. The end
+	// of ctx must also end the reads of the file.
 	Open(ctx context.Context, locationID, name string) (io.ReadCloser, error)
 }
 
@@ -125,6 +135,11 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 		return nil
 	}
 
+	if errors.Is(err, errStuckStorage) {
+		log.Warn("plugin job stopped", "reason", err.Error(), "duration", time.Since(started))
+		return fail(ErrJobFailed, err.Error())
+	}
+
 	var silent *silentJob
 	var failed *failedJob
 
@@ -172,7 +187,6 @@ func (s *Supervisor) attemptJob(ctx context.Context, p *proc, pc pluginv1.Plugin
 	for {
 		session := newJobSession(run)
 		err := s.serveJob(ctx, p, pc, session)
-		session.close()
 
 		if status.Code(errors.Cause(err)) != codes.FailedPrecondition || time.Now().After(deadline) {
 			return errors.Cause(err)
@@ -201,6 +215,10 @@ func (s *Supervisor) find(id string) *proc {
 
 	return nil
 }
+
+// errStuckStorage ends a run whose requests are no longer answered: the fault
+// is not the one of the plugin.
+var errStuckStorage = errors.New("a location did not answer")
 
 // silentJob is a job stopped because it gave no sign of life.
 type silentJob struct{ after time.Duration }
@@ -265,14 +283,29 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 	}()
 
 	// The requests are served aside, so that a slow location does not hide
-	// that the plugin is alive. Nobody outlives the run.
+	// that the plugin is alive. The run waits for them to end, unless a
+	// storage is stuck: it would hold back every run after this one.
 	var requests sync.WaitGroup
-	defer requests.Wait()
-	defer cancel()
+	defer func() {
+		cancel()
 
-	slots := make(chan struct{}, maxJobRequests)
+		ended := make(chan struct{})
+		go func() {
+			requests.Wait()
+			session.close()
+			close(ended)
+		}()
+
+		select {
+		case <-ended:
+		case <-time.After(jobStopTimeout):
+			s.log.Warn("plugin job left a storage request behind", "plugin", p.desc.ID)
+		}
+	}()
+
+	slots := make(chan struct{}, maxJobWorkers)
 	answered := make(chan struct{}, maxJobPending)
-	pending := 0
+	pending, stalls := 0, 0
 
 	silence := time.NewTimer(s.opts.JobSilence)
 	defer silence.Stop()
@@ -287,10 +320,14 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 			if pending == 0 {
 				return &silentJob{after: s.opts.JobSilence}
 			}
+			if stalls++; stalls >= maxJobStalls {
+				return errStuckStorage
+			}
 			silence.Reset(s.opts.JobSilence)
 
 		case <-answered:
 			pending--
+			stalls = 0
 			silence.Reset(s.opts.JobSilence)
 
 		case in := <-incoming:
@@ -442,10 +479,21 @@ func (j *jobSession) list(ctx context.Context, location string, send func(*plugi
 			}
 			page = &pluginv1.JobFiles{}
 		}
-		page.Files = append(page.Files, &pluginv1.JobFile{Name: file.Name, Size: uint64(max(file.Size, 0)), Tag: strings.ToValidUTF8(file.Tag, "")})
+		page.Files = append(page.Files, &pluginv1.JobFile{Name: file.Name, Size: uint64(max(file.Size, 0)), Tag: fileTag(file.Tag)})
 	}
 
 	_ = send(&pluginv1.JobHostMessage{Message: &pluginv1.JobHostMessage_Files{Files: page}})
+}
+
+// fileTag bounds a tag and keeps it different from any other.
+func fileTag(tag string) string {
+	if len(tag) <= maxFileTag && utf8.ValidString(tag) {
+		return tag
+	}
+
+	sum := sha256.Sum256([]byte(tag))
+
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // validFileName refuses what could leave the root of a location. The

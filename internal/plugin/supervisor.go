@@ -1108,6 +1108,9 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 		reason := p.reason
 		p.mu.Unlock()
 
+		if state == StateRefused && tool == "" {
+			return nil, nil, nil, unavailable(reason)
+		}
 		if state == StateRefused {
 			return nil, nil, nil, &CallError{Kind: ErrUnknownTool, Plugin: p.desc.ID, Tool: tool, Message: reason}
 		}
