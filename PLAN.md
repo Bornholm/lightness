@@ -780,7 +780,7 @@ amatl transforme du Markdown en HTML et en PDF selon un layout, et la charte Cad
 
 #### Avancement
 
-- Étapes 1 à 5 faites. amatl et cadoles-amatl-config ont leurs commits en local, sans push ni release : `misc/modules/amatl-module.sh VERSION` attend la release d'amatl qui publie `amatl.wasm`, et `--file` prend une construction locale en attendant.
+- Étapes 1 à 5 faites. amatl publie `amatl.wasm` dans ses releases, et `misc/modules/amatl-module.sh DOSSIER VERSION` l'installe. `--file` prend une construction locale. Le dépôt des définitions de Cadoles porte le module et la configuration.
 - Vérification de bout en bout, avec le serveur de développement et un vrai Gotenberg 8 dont la liste d'autorisation ne nomme que l'aperçu : le livre blanc de l'exemple Cadoles passe en HTML dans le terminal en 1,5 s, téléchargement du module de 28 Mo compris, puis en PDF de 7 pages A4 paginé par paged.js en 3,5 s.
 - `LIGHTNESS_DEV_RENDER_URL` fait utiliser un vrai Gotenberg au serveur de développement, à la place du faux.
 
