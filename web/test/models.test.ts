@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editsText, filterModels, modelText } from "../src/lib/models";
+import { filterModels, modelText } from "../src/lib/models";
 import type { CatalogEntry } from "../src/lib/types";
 
 const entry = (id: string, label: string, provider: string, extra: Partial<CatalogEntry> = {}): CatalogEntry => ({
@@ -45,21 +45,5 @@ describe("modelText", () => {
     expect(modelText(models[0]!)).toBe("Mistral Large · Xolo");
     expect(modelText(models[3]!)).toBe("equipe/rapide · Passerelle personnelle (mon compte)");
     expect(modelText({ ...models[3]!, linked: false })).toBe("equipe/rapide · Passerelle personnelle (compte à relier)");
-  });
-});
-
-describe("editsText", () => {
-  const key = (key: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey", boolean>> = {}) =>
-    editsText({ key, ctrlKey: false, metaKey: false, altKey: false, ...mods });
-
-  it("tells the keys that write or erase from the others", () => {
-    for (const k of ["a", "é", " ", "Dead", "Backspace", "Delete"]) expect(key(k), k).toBe(true);
-    for (const k of ["ArrowLeft", "Home", "Enter", "Escape", "Tab", "Shift"]) expect(key(k), k).toBe(false);
-  });
-
-  it("leaves the shortcuts out, and keeps AltGr", () => {
-    expect(key("c", { ctrlKey: true })).toBe(false);
-    expect(key("c", { metaKey: true })).toBe(false);
-    expect(key("@", { ctrlKey: true, altKey: true })).toBe(true);
   });
 });

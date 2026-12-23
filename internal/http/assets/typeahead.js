@@ -11,12 +11,6 @@
     return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   }
 
-  // The same rule as editsText in web/src/lib/models.ts: change both.
-  function editsText(event) {
-    if ((event.ctrlKey || event.metaKey) && !event.altKey) return false;
-    return event.key.length === 1 || event.key === "Dead" || event.key === "Backspace" || event.key === "Delete";
-  }
-
   var count = 0;
 
   // The name of the field: its aria-label, or the text of its label without
@@ -152,12 +146,6 @@
       if (document.activeElement === input) input.select();
     }
 
-    // The arrows drop that selection: it comes back before what one types,
-    // erases or pastes goes in.
-    function reselect() {
-      if (!open) input.select();
-    }
-
     function pick(option) {
       select.value = option.value;
       select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -167,15 +155,28 @@
     input.addEventListener("focus", start);
     input.addEventListener("click", start);
     input.addEventListener("blur", close);
-    input.addEventListener("input", function () {
+    function typed() {
       open = true;
       active = 0;
       filter();
       render();
+    }
+
+    input.addEventListener("input", typed);
+    // The arrows drop the selection close() makes. Closed, whatever writes in
+    // the field or erases from it starts a new filter: a key, a paste, a drop,
+    // a phone's keyboard. ModelPick in Chat.tsx does the same: change both.
+    input.addEventListener("beforeinput", function (event) {
+      if (open || !/^(insert|delete)/.test(event.inputType)) return;
+      // A composition cannot be stopped: it replaces what is selected.
+      if (!event.cancelable) return input.select();
+      event.preventDefault();
+      var text = event.data;
+      if (text === null && event.dataTransfer) text = event.dataTransfer.getData("text/plain");
+      input.value = event.inputType.indexOf("insert") === 0 ? text || "" : "";
+      typed();
     });
-    input.addEventListener("paste", reselect);
     input.addEventListener("keydown", function (event) {
-      if (editsText(event)) reselect();
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         if (!open) return start();

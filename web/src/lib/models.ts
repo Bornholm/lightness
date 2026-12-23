@@ -31,13 +31,3 @@ export function filterModels(models: CatalogEntry[], query: string): CatalogEntr
     return words.every((w) => text.includes(w));
   });
 }
-
-/**
- * Whether a key writes in a text field or erases from it. A shortcut does not;
- * AltGr, which Windows reports as Ctrl and Alt, writes. typeahead.js has the
- * same rule: change both.
- */
-export function editsText(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): boolean {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey) return false;
-  return e.key.length === 1 || e.key === "Dead" || e.key === "Backspace" || e.key === "Delete";
-}

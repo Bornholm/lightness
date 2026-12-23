@@ -2,7 +2,7 @@
 // fake identity provider signs alice@exemple.fr in, and a fake model answers
 // "écris <fichier>: <texte>" with a write_file call.
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Locator } from "@playwright/test";
 import { DEMO_MODEL, SPARE_MODEL, openTerminal, pickModel } from "./helpers";
 
 const base = () => {
@@ -358,15 +358,7 @@ test("the model picker filters the models as one types, and the keyboard picks o
   await expect(page.getByRole("option")).toHaveText([SPARE_MODEL]);
   await picker.press("Escape");
   await expect(picker).toHaveValue(SPARE_MODEL);
-  // Once an arrow moved the cursor inside the name, all of it still goes.
-  await picker.press("ArrowLeft");
-  await picker.pressSequentially("app");
-  await expect(picker).toHaveValue("app");
-  await picker.press("Escape");
-  await picker.press("ArrowLeft");
-  await picker.press("ControlOrMeta+V");
-  await expect(picker).toHaveValue("appoint");
-  await picker.press("Escape");
+  await startsOver(picker);
   await expect(picker).toHaveValue(SPARE_MODEL);
 
   // The arrows move in the list; the choice is the workspace's.
@@ -381,6 +373,28 @@ test("the model picker filters the models as one types, and the keyboard picks o
   await expect(picker).toHaveValue(chosen);
 });
 
+/**
+ * Once an arrow moved the cursor inside the name a closed model field shows,
+ * all of it still goes: with a letter, a word erased, a paste ("appoint" is on
+ * the clipboard) and a phone's keyboard, whose text comes without a key.
+ */
+async function startsOver(field: Locator) {
+  const edits: [string, () => Promise<void>][] = [
+    ["app", () => field.pressSequentially("app")],
+    ["", () => field.press("Backspace")],
+    ["", () => field.press("ControlOrMeta+Backspace")],
+    ["appoint", () => field.press("ControlOrMeta+V")],
+    ["appoint", () => field.page().keyboard.insertText("appoint")],
+  ];
+  for (const [expected, edit] of edits) {
+    await field.press("ArrowLeft");
+    await edit();
+    await expect(field).toHaveAttribute("aria-expanded", "true");
+    await expect(field).toHaveValue(expected);
+    await field.press("Escape");
+  }
+}
+
 test("the model field of the creation form starts a new filter when one types after Escape", async ({ page }) => {
   await signIn(page);
   const field = page.getByRole("combobox", { name: "Modèle LLM" });
@@ -388,7 +402,10 @@ test("the model field of the creation form starts a new filter when one types af
   await field.fill("appoint");
   await field.press("Escape");
   await expect(field).toHaveValue("Choisir plus tard");
-  await field.press("ArrowLeft");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("appoint"));
+  await startsOver(field);
+  await expect(field).toHaveValue("Choisir plus tard");
   await field.pressSequentially("appoint");
   await expect(field).toHaveValue("appoint");
   const list = page.locator(`#${await field.getAttribute("aria-controls")}`);

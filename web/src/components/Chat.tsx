@@ -4,7 +4,7 @@ import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
 import { parseCommand, suggest, unescapeSlash } from "../lib/commands";
-import { editsText, filterModels, modelDetail, modelText } from "../lib/models";
+import { filterModels, modelDetail, modelText } from "../lib/models";
 import type { CatalogEntry, Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Icon } from "./Icon";
@@ -535,12 +535,6 @@ function ModelPick() {
     if (!open && field.current && document.activeElement === field.current) field.current.select();
   }, [open]);
 
-  // The arrows drop that selection: it comes back before what one types,
-  // erases or pastes goes in.
-  const reselect = () => {
-    if (!open) field.current?.select();
-  };
-
   const start = () => {
     if (open) return;
     setQuery("");
@@ -550,6 +544,21 @@ function ModelPick() {
   const close = () => {
     setOpen(false);
     setQuery("");
+  };
+  // The arrows drop that selection. Closed, whatever writes in the field or
+  // erases from it starts a new filter: a key, a paste, a drop, a phone's
+  // keyboard. typeahead.js does the same: change both.
+  const startOver = (e: InputEvent) => {
+    if (open || !/^(insert|delete)/.test(e.inputType)) return;
+    const input = e.target as HTMLInputElement;
+    // A composition cannot be stopped: it replaces what is selected.
+    if (!e.cancelable) return input.select();
+    e.preventDefault();
+    const typed = e.inputType.startsWith("insert") ? (e.data ?? e.dataTransfer?.getData("text/plain") ?? "") : "";
+    input.value = typed;
+    setQuery(typed);
+    setActive(0);
+    setOpen(true);
   };
   const pick = (m: CatalogEntry) => {
     close();
@@ -580,14 +589,13 @@ function ModelPick() {
         onFocus={start}
         onClick={start}
         onBlur={close}
-        onPaste={reselect}
+        onBeforeInput={startOver}
         onInput={(e) => {
           setQuery((e.target as HTMLInputElement).value);
           setActive(0);
           setOpen(true);
         }}
         onKeyDown={(e) => {
-          if (editsText(e)) reselect();
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             if (!open) return start();
