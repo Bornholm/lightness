@@ -1,0 +1,124 @@
+package view
+
+import (
+	"github.com/bornholm/lightness/internal/core/model"
+	"net/url"
+	"strconv"
+)
+
+// MyReadsData is the page where a user keeps their own read-only locations.
+type MyReadsData struct {
+	Page
+	Locations []model.ReadLocation
+	Kinds     []StorageKind
+	Max       int
+	// Storages are the storage locations of the user whose connection can be
+	// reused, and From the new location filled with the one picked.
+	Storages  []model.StorageLocation
+	From      *model.StorageLocation
+	Refused   string
+	FlashKind string
+	Flash     string
+}
+
+func (d MyReadsData) full() bool { return len(d.Locations) >= d.Max }
+
+templ myReadFields(kind StorageKind, name string, config map[string]string, sealed map[string][]byte, enabled bool) {
+	@personalConnection(kind, name, config, sealed)
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ enabled }/> Emplacement activé</label>
+}
+
+templ MyReads(d MyReadsData) {
+	@Main(d.Page) {
+		<div class="stack tight">
+			<h1>Mes emplacements en lecture</h1>
+			<p class="lead">Des dossiers à vous, que lightness lit en arrière-plan et où il n'écrit jamais. Personne d'autre ne les voit.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		if d.Refused != "" {
+			<div class="notice warn" role="status">{ d.Refused }</div>
+		}
+		if d.From != nil && d.Refused == "" && !d.full() {
+			<section class="card">
+				<h2>Nouvel emplacement d'après « { d.From.Name } »</h2>
+				<p class="muted">La connexion est reprise, mot de passe compris. Indiquez le dossier à lire, puis donnez un nom.</p>
+				<form method="post" action="/read-locations" class="stack">
+					@csrf(d.Page)
+					<input type="hidden" name="from" value={ d.From.ID }/>
+					@myReadFields(kindOf(d.Kinds, d.From.Kind), "", d.From.Config, d.From.SealedSecrets, true)
+					<div><button class="btn primary">Créer l'emplacement</button></div>
+				</form>
+			</section>
+		}
+		for _, location := range d.Locations {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ location.Name }</h2>
+						<span class="muted">{ kindLabel(location.Kind) }</span>
+					</div>
+					if location.Enabled {
+						<span class="yes">Activé</span>
+					} else {
+						<span class="no">Désactivé</span>
+					}
+				</div>
+				<div class="row">
+					if d.Refused == "" {
+						<form method="post" action="/read-locations/diagnose">
+							@csrf(d.Page)
+							<input type="hidden" name="id" value={ location.ID }/>
+							<button class="btn">Lancer le diagnostic</button>
+						</form>
+					}
+					<form method="post" action="/read-locations/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						<button class="btn danger">Supprimer l'emplacement</button>
+					</form>
+				</div>
+				if d.Refused == "" {
+					<details>
+						<summary>Modifier</summary>
+						<form method="post" action="/read-locations" class="stack" style="margin-top: 12px">
+							@csrf(d.Page)
+							<input type="hidden" name="id" value={ location.ID }/>
+							@myReadFields(kindOf(d.Kinds, location.Kind), location.Name, location.Config, location.SealedSecrets, location.Enabled)
+							<div><button class="btn primary">Enregistrer</button></div>
+						</form>
+					</details>
+				}
+			</section>
+		}
+		if len(d.Locations) == 0 {
+			<p class="lead">Aucun emplacement en lecture.</p>
+		}
+		if d.Refused == "" {
+			if d.full() {
+				<div class="notice" role="status">Limite de { strconv.Itoa(d.Max) } emplacements atteinte.</div>
+			} else {
+				for _, kind := range d.Kinds {
+					<details class="card">
+						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
+						<form method="post" action="/read-locations" class="stack" style="margin-top: 12px">
+							@csrf(d.Page)
+							@myReadFields(kind, "", nil, nil, true)
+							<div><button class="btn primary">Créer l'emplacement</button></div>
+						</form>
+					</details>
+				}
+				if len(d.Storages) > 0 {
+					<section class="card">
+						<h2>Reprendre une connexion</h2>
+						<p class="muted">Pour lire un autre dossier d'un service que vous avez déjà déclaré.</p>
+						<ul>
+							for _, storage := range d.Storages {
+								<li><a href={ templ.SafeURL("/read-locations?from=" + url.QueryEscape(storage.ID)) }>{ storage.Name }</a> <span class="muted">{ kindLabel(storage.Kind) }</span></li>
+							}
+						</ul>
+					</section>
+				}
+			}
+		}
+	}
+}

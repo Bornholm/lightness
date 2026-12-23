@@ -36,6 +36,28 @@ type collection struct {
 	Name      string
 	Confirmed string
 	Rules     []rule
+	// Group is the person a personal collection belongs to, empty for the
+	// instance, and Quota what they may have indexed.
+	Group string
+	Quota quota
+}
+
+// quota bounds the documents of one person, all their collections together.
+type quota struct {
+	Files int64 `json:"personal_files"`
+	Bytes int64 `json:"personal_bytes"`
+}
+
+// room takes a file from what is left of the quota. It returns false when the
+// file does not fit.
+func (q *quota) room(size int64) bool {
+	if q.Files < 1 || q.Bytes < size {
+		return false
+	}
+	q.Files--
+	q.Bytes -= size
+
+	return true
 }
 
 func (c collection) keep(location, name string) bool {
@@ -51,7 +73,11 @@ func readCollections(objects []plugin.Object) ([]collection, error) {
 		if err := object.Bind(&values); err != nil {
 			return nil, err
 		}
-		collections = append(collections, collection{ID: object.ID, Name: object.Name, Confirmed: object.Confirmed, Rules: values.Rules})
+		c := collection{ID: object.ID, Name: object.Name, Confirmed: object.Confirmed, Rules: values.Rules, Group: object.Group}
+		if err := object.BindSettings(&c.Quota); err != nil {
+			return nil, err
+		}
+		collections = append(collections, c)
 	}
 
 	return collections, nil

@@ -123,7 +123,7 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 	}
 
 	if location.Personal() {
-		return f.openPersonal(ctx, kind, location)
+		return f.openPersonal(ctx, kind, location.Config, location.SealedSecrets)
 	}
 
 	resolved, err := f.resolve(ctx, kind, location.Config)
@@ -148,6 +148,15 @@ func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) 
 	kind, ok := f.kinds[location.Kind]
 	if !ok {
 		return nil, errors.Errorf("unknown storage connector %q", location.Kind)
+	}
+
+	if location.Personal() {
+		connector, err := f.openPersonal(ctx, kind, location.Config, location.SealedSecrets)
+		if err != nil {
+			return nil, err
+		}
+
+		return readOnly{connector}, nil
 	}
 
 	resolved, err := f.resolve(ctx, kind, location.Config)
@@ -203,7 +212,7 @@ func (f *Factory) resolve(ctx context.Context, kind Kind, config map[string]stri
 // openPersonal builds the configuration of a personal location from its
 // fields only: whatever else its row holds, a reference to a secret of the
 // instance or a setting reserved to administrators, is ignored.
-func (f *Factory) openPersonal(ctx context.Context, kind Kind, location *model.StorageLocation) (port.Connector, error) {
+func (f *Factory) openPersonal(ctx context.Context, kind Kind, config map[string]string, sealed map[string][]byte) (port.Connector, error) {
 	if !kind.Personal {
 		return nil, errors.Errorf("storage connector %q is not available for a personal location", kind.Name)
 	}
@@ -216,14 +225,14 @@ func (f *Factory) openPersonal(ctx context.Context, kind Kind, location *model.S
 
 	for _, field := range kind.PersonalFields() {
 		if !field.Secret {
-			if value := location.Config[field.Key]; value != "" {
+			if value := config[field.Key]; value != "" {
 				resolved[field.Key] = value
 			}
 
 			continue
 		}
 
-		value, err := f.Sealer.Open(ctx, location.SealedSecrets[field.Key])
+		value, err := f.Sealer.Open(ctx, sealed[field.Key])
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}

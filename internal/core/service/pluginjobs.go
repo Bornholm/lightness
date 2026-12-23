@@ -191,18 +191,33 @@ func (j *PluginJobs) startOne(ctx context.Context, plugin PluginStatus) {
 		due, err = j.due(runCtx, plugin, len(objects), asked)
 	}
 
+	// A policy to save again: the administrator learns it from the page of
+	// the job, and the next look at the clock tries again.
+	var refusal *RemoteFailure
+	refused := errors.As(err, &refusal)
+	if refused {
+		now := j.Objects.now()
+		job := &model.PluginJob{
+			PluginID: plugin.ID, StartedAt: now, EndedAt: now, Outcome: model.PluginJobFailed,
+			Message: "la politique de l'instance contient des réglages que ce plugin n'accepte plus, enregistrez-la de nouveau",
+		}
+		if err := j.Objects.Store.SavePluginJob(ctx, job); err != nil {
+			j.log().ErrorContext(ctx, "plugin job not recorded", slog.String("plugin", plugin.ID), slog.Any("error", err))
+		}
+	}
+
 	if err != nil || !due {
 		cancel()
 
 		j.mu.Lock()
 		delete(j.runs, plugin.ID)
 		replaced := run.replaced
-		if asked {
+		if asked && !refused {
 			j.asked[plugin.ID] = true
 		}
 		j.mu.Unlock()
 
-		if err != nil && !replaced && ctx.Err() == nil {
+		if err != nil && !refused && !replaced && ctx.Err() == nil {
 			j.log().ErrorContext(ctx, "plugin job not started", slog.String("plugin", plugin.ID), slog.Any("error", err))
 		}
 
@@ -325,24 +340,37 @@ func jobFault(err error) string {
 	return reason
 }
 
-// PreviewInstance shows what the job would do with an object of the instance
-// as the form holds it, saved or not.
-func (j *PluginJobs) PreviewInstance(ctx context.Context, kind PluginObjectKind, input PluginObjectInput) (*PluginTable, error) {
+// Preview shows what the job would do with an object of a user, or of the
+// instance for an empty owner, as the form holds it, saved or not.
+func (j *PluginJobs) Preview(ctx context.Context, kind PluginObjectKind, ownerID string, input PluginObjectInput) (*PluginTable, error) {
 	if kind.Job == nil || !kind.Job.Preview || j.Runner == nil {
 		return nil, errors.WithStack(port.ErrNotFound)
 	}
 
-	name, values, used, err := j.Objects.checkInput(ctx, kind, input)
+	principal, err := j.Objects.owner(ctx, kind, ownerID)
 	if err != nil {
 		return nil, err
 	}
 
-	known, err := j.Objects.locations(ctx)
+	name, values, used, err := j.Objects.checkInput(ctx, kind, ownerID, input)
 	if err != nil {
 		return nil, err
 	}
 
-	run := PluginRun{PluginID: kind.PluginID, Objects: []PluginRunObject{{ID: input.ID, Type: kind.ID, Name: name, Values: values}}}
+	known, err := j.Objects.locations(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+
+	object := PluginRunObject{ID: input.ID, Type: kind.ID, Name: name, Values: values}
+	if principal != nil {
+		object.Personal, object.Group = true, personalGroup(kind.PluginID, ownerID)
+		if object.Settings, err = effectiveSettings(principal, PluginStatus{ID: kind.PluginID, Settings: kind.Settings}); err != nil {
+			return nil, err
+		}
+	}
+
+	run := PluginRun{PluginID: kind.PluginID, Objects: []PluginRunObject{object}}
 	for _, id := range used {
 		run.Locations = append(run.Locations, known[id])
 	}

@@ -71,6 +71,8 @@ type Options struct {
 	PluginJobs    *service.PluginJobs
 	// PersonalStorages serves the locations users keep for themselves.
 	PersonalStorages *service.PersonalStorages
+	// PersonalReads keeps the read-only locations of the users.
+	PersonalReads *service.PersonalReads
 
 	Policies port.PolicyStore
 	LLMStore port.LLMStore
@@ -131,6 +133,7 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
 	s.mountPersonalStorages()
+	s.mountPersonalReads()
 	s.mountShellModules()
 	s.mountModuleCollections()
 	s.mountShellTools()

@@ -79,6 +79,12 @@ func report(job *plugin.JobRun) error {
 	if len(job.Objects) != 1 || job.Objects[0].Confirmed != "clé-1" {
 		return errors.Errorf("objects = %+v", job.Objects)
 	}
+	var limits struct {
+		Files int `json:"files"`
+	}
+	if err := job.Objects[0].BindSettings(&limits); err != nil || limits.Files != 3 || job.Objects[0].Group != "g1" {
+		return errors.Errorf("group %q, settings %+v, %v", job.Objects[0].Group, limits, err)
+	}
 
 	counters := make([]plugin.Counter, 50)
 	for _, id := range []string{"o1", "other"} {

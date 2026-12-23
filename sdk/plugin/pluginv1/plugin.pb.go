@@ -334,7 +334,14 @@ type Object struct {
 	Values []byte `protobuf:"bytes,4,opt,name=values,proto3" json:"values,omitempty"`
 	// For a job only: the key of the last request for confirmation of this
 	// object that somebody accepted. Empty when there is none.
-	Confirmed     string `protobuf:"bytes,5,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	Confirmed string `protobuf:"bytes,5,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	// For a job only: an opaque value, the same for every object of one person
+	// and from one run to the next. Empty for an object of the instance. It lets
+	// a plugin bound what each person uses, without knowing who they are.
+	Group string `protobuf:"bytes,6,opt,name=group,proto3" json:"group,omitempty"`
+	// For a job only: the effective settings of that person, as in
+	// InvokeRequest. Empty for an object of the instance.
+	Settings      []byte `protobuf:"bytes,7,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -402,6 +409,20 @@ func (x *Object) GetConfirmed() string {
 		return x.Confirmed
 	}
 	return ""
+}
+
+func (x *Object) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *Object) GetSettings() []byte {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
 }
 
 // Job declares work the host runs in the background, at an interval and on
@@ -2281,13 +2302,15 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x05tools\x18\x02 \x03(\v2\x19.lightness.plugin.v1.ToolR\x05tools\x12\x1a\n" +
 	"\bsettings\x18\x03 \x01(\fR\bsettings\x12*\n" +
 	"\x03job\x18\x04 \x01(\v2\x18.lightness.plugin.v1.JobR\x03job\x12\x18\n" +
-	"\aobjects\x18\x05 \x01(\fR\aobjects\"v\n" +
+	"\aobjects\x18\x05 \x01(\fR\aobjects\"\xa8\x01\n" +
 	"\x06Object\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x16\n" +
 	"\x06values\x18\x04 \x01(\fR\x06values\x12\x1c\n" +
-	"\tconfirmed\x18\x05 \x01(\tR\tconfirmed\"`\n" +
+	"\tconfirmed\x18\x05 \x01(\tR\tconfirmed\x12\x14\n" +
+	"\x05group\x18\x06 \x01(\tR\x05group\x12\x1a\n" +
+	"\bsettings\x18\a \x01(\fR\bsettings\"`\n" +
 	"\x03Job\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12)\n" +
 	"\x10interval_seconds\x18\x02 \x01(\rR\x0fintervalSeconds\x12\x18\n" +

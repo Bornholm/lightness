@@ -105,7 +105,7 @@ func (e *jobEnv) start() {
 func (e *jobEnv) save(id, name, location string) *model.PluginObject {
 	e.t.Helper()
 
-	object, err := e.objects.SaveInstance(e.t.Context(), e.kind, service.PluginObjectInput{ID: id, Name: name, Enabled: true, Values: json.RawMessage(`{"location":"` + location + `"}`)})
+	object, err := e.objects.Save(e.t.Context(), e.kind, "", service.PluginObjectInput{ID: id, Name: name, Enabled: true, Values: json.RawMessage(`{"location":"` + location + `"}`)})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -185,16 +185,16 @@ func TestPluginJobsFollowTheIntervalAndTheChanges(t *testing.T) {
 	e.outcome(model.PluginJobDone)
 	e.quiet()
 
-	views, err := e.objects.ListInstance(t.Context(), e.kind)
+	views, err := e.objects.List(t.Context(), e.kind, "")
 	if err != nil || len(views) != 2 || views[0].State.State != "ready" || !views[0].State.Waiting() || views[0].State.Counters[0].Value != 3 || views[1].State.State != "" {
 		t.Fatalf("views = %+v, %v", views, err)
 	}
 
 	// The confirmation goes with the next run, and ends once a report no longer asks.
-	if err := e.objects.ConfirmInstance(t.Context(), e.kind, first.ID, "old"); !errors.Is(err, port.ErrConflict) {
+	if err := e.objects.Confirm(t.Context(), e.kind, "", first.ID, "old"); !errors.Is(err, port.ErrConflict) {
 		t.Errorf("another key: %v", err)
 	}
-	if err := e.objects.ConfirmInstance(t.Context(), e.kind, first.ID, "k1"); err != nil {
+	if err := e.objects.Confirm(t.Context(), e.kind, "", first.ID, "k1"); err != nil {
 		t.Fatal(err)
 	}
 	run = e.started()
@@ -242,7 +242,7 @@ func TestPluginJobsFollowTheIntervalAndTheChanges(t *testing.T) {
 
 	// The last deletion still runs, for the plugin to forget. Then nothing.
 	for left, id := range []string{second.ID, first.ID} {
-		if err := e.objects.DeleteInstance(t.Context(), e.kind, id); err != nil {
+		if err := e.objects.Delete(t.Context(), e.kind, "", id); err != nil {
 			t.Fatal(err)
 		}
 		if run = e.started(); len(run.Objects) != 1-left {
@@ -261,13 +261,13 @@ type hookedLocations struct {
 	hook func()
 }
 
-func (h *hookedLocations) ListReadLocations(ctx context.Context) ([]model.ReadLocation, error) {
+func (h *hookedLocations) ListReadLocations(ctx context.Context, ownerID string) ([]model.ReadLocation, error) {
 	if hook := h.hook; hook != nil {
 		h.hook = nil
 		hook()
 	}
 
-	return h.ReadLocationStore.ListReadLocations(ctx)
+	return h.ReadLocationStore.ListReadLocations(ctx, ownerID)
 }
 
 // A change while a run reads its objects stops that run: it does not work for
@@ -277,7 +277,7 @@ func TestPluginJobsSeeAChangeWhileTheyStart(t *testing.T) {
 	object := e.save("", "Devis", "l1")
 
 	e.objects.Locations = &hookedLocations{ReadLocationStore: e.store, hook: func() {
-		if err := e.objects.DeleteInstance(t.Context(), e.kind, object.ID); err != nil {
+		if err := e.objects.Delete(t.Context(), e.kind, "", object.ID); err != nil {
 			t.Error(err)
 		}
 	}}
@@ -304,7 +304,7 @@ func TestInvalidObjectsAreKeptAside(t *testing.T) {
 		"unknown field":    {Name: "a", Values: json.RawMessage(`{"location":"l1","owner":"alice"}`)},
 	} {
 		var fault *service.PluginObjectError
-		if _, err := e.objects.SaveInstance(t.Context(), e.kind, input); !errors.As(err, &fault) {
+		if _, err := e.objects.Save(t.Context(), e.kind, "", input); !errors.As(err, &fault) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -317,10 +317,10 @@ func TestInvalidObjectsAreKeptAside(t *testing.T) {
 	if err := e.store.SavePluginObject(t.Context(), theirs); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.objects.GetInstance(t.Context(), e.kind, theirs.ID); !errors.Is(err, port.ErrNotFound) {
+	if _, err := e.objects.Get(t.Context(), e.kind, "", theirs.ID); !errors.Is(err, port.ErrNotFound) {
 		t.Errorf("the object of a user: %v", err)
 	}
-	if err := e.objects.DeleteInstance(t.Context(), e.kind, theirs.ID); !errors.Is(err, port.ErrNotFound) {
+	if err := e.objects.Delete(t.Context(), e.kind, "", theirs.ID); !errors.Is(err, port.ErrNotFound) {
 		t.Errorf("deletion of the object of a user: %v", err)
 	}
 
@@ -335,10 +335,10 @@ func TestInvalidObjectsAreKeptAside(t *testing.T) {
 	e.mu.Unlock()
 	kind, _ := e.objects.Kind("library", "collection")
 
-	if _, err := e.objects.SaveInstance(t.Context(), kind, service.PluginObjectInput{ID: object.ID, Name: "Devis", Enabled: true, Values: json.RawMessage(`{"location":"l1","description":"Les devis"}`)}); err != nil {
+	if _, err := e.objects.Save(t.Context(), kind, "", service.PluginObjectInput{ID: object.ID, Name: "Devis", Enabled: true, Values: json.RawMessage(`{"location":"l1","description":"Les devis"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	views, err := e.objects.ListInstance(t.Context(), kind)
+	views, err := e.objects.List(t.Context(), kind, "")
 	if err != nil || len(views) != 2 || views[0].Invalid != nil || views[1].Invalid == nil || views[1].Invalid.Path != "description" {
 		t.Fatalf("views = %+v, %v", views, err)
 	}
@@ -348,7 +348,7 @@ func TestInvalidObjectsAreKeptAside(t *testing.T) {
 		t.Errorf("run = %+v", run.Objects)
 	}
 
-	table, err := e.jobs.PreviewInstance(t.Context(), kind, service.PluginObjectInput{Name: "Essai", Values: json.RawMessage(`{"location":"l2","description":"x"}`)})
+	table, err := e.jobs.Preview(t.Context(), kind, "", service.PluginObjectInput{Name: "Essai", Values: json.RawMessage(`{"location":"l2","description":"x"}`)})
 	if err != nil || table.Message != "Essai l2" {
 		t.Errorf("table = %+v, %v", table, err)
 	}

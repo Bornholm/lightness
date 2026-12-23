@@ -209,3 +209,56 @@ func TestPersonalLocation(t *testing.T) {
 		t.Fatalf("verify with a lost revision: %+v, %v", report, err)
 	}
 }
+
+// The archive carries the read-only locations and the objects of the plugins,
+// personal ones included, with what people answered. What a plugin made of
+// them is not in it: the next job builds it again.
+func TestPluginObjects(t *testing.T) {
+	ctx := t.Context()
+	open := func() *gormstore.Store {
+		store, err := gormstore.Open(filepath.Join(t.TempDir(), "lightness.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+
+		return store
+	}
+
+	src, factory := open(), storage.NewFactory(secret.Resolver{}, webdav.Definition())
+	location := &model.ReadLocation{OwnerID: "alice", Name: "Notes", Kind: webdav.Kind, Enabled: true, SealedSecrets: map[string][]byte{"password": []byte("sealed")}}
+	if err := src.CreateUserReadLocation(ctx, location, 1); err != nil {
+		t.Fatal(err)
+	}
+	object := &model.PluginObject{PluginID: "library", Type: "collection", OwnerID: "alice", Name: "Mes notes", Values: `{"x":1}`, Enabled: true}
+	if err := src.SavePluginObject(ctx, object); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.ReportPluginObject(ctx, &model.PluginObjectState{ObjectID: object.ID, State: "warning", ConfirmKey: "k", ReportedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.ConfirmPluginObject(ctx, object.ID, "k"); err != nil {
+		t.Fatal(err)
+	}
+
+	var archive bytes.Buffer
+	if _, err := backup.Export(ctx, src, factory, &archive); err != nil {
+		t.Fatal(err)
+	}
+	dst := open()
+	if err := backup.Restore(ctx, dst, factory, &archive, backup.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	gotLocation, err := dst.GetReadLocation(ctx, location.ID)
+	if err != nil || gotLocation.OwnerID != "alice" || string(gotLocation.SealedSecrets["password"]) != "sealed" {
+		t.Errorf("location = %+v, %v", gotLocation, err)
+	}
+	gotObject, err := dst.GetPluginObject(ctx, object.ID)
+	if err != nil || gotObject.OwnerID != "alice" || gotObject.Values != object.Values || !gotObject.Enabled {
+		t.Errorf("object = %+v, %v", gotObject, err)
+	}
+	if states, err := dst.PluginObjectStates(ctx, "library"); err != nil || states[object.ID].Confirmed != "k" {
+		t.Errorf("states = %+v, %v", states, err)
+	}
+}

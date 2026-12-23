@@ -9,6 +9,7 @@ import (
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"github.com/pkg/errors"
 )
 
@@ -27,26 +28,35 @@ func (o *PluginObjects) Permitted(ctx context.Context, principal *Principal, wor
 		restriction = Restriction(workspace)
 	)
 
+	// The policies name the objects of the instance one by one, and give the
+	// right to have some of one's own.
+	personal := kind.HasScope(settings.ScopePersonal) && principal.Policies.Evaluate(family, model.PersonalObjects, restriction).Allowed
+
 	objects = slices.DeleteFunc(objects, func(object model.PluginObject) bool {
-		return object.Type != kind.ID || !object.Enabled || object.OwnerID != "" ||
-			!principal.Policies.Evaluate(family, object.ID, restriction).Allowed
+		if object.Type != kind.ID || !object.Enabled {
+			return true
+		}
+		if object.OwnerID != "" {
+			return !personal || object.OwnerID != principal.User.ID
+		}
+
+		return !principal.Policies.Evaluate(family, object.ID, restriction).Allowed
 	})
-	if len(objects) == 0 {
-		return nil, nil
-	}
 
-	known, err := o.locations(ctx)
-	if err != nil {
-		return nil, err
-	}
-
+	known := map[string]map[string]model.ReadLocation{}
 	for _, object := range objects {
-		values, _, err := check(kind.ObjectType, json.RawMessage(object.Values), known)
+		if known[object.OwnerID] == nil {
+			if known[object.OwnerID], err = o.locations(ctx, object.OwnerID); err != nil {
+				return nil, err
+			}
+		}
+
+		values, _, err := check(kind.ObjectType, json.RawMessage(object.Values), known[object.OwnerID])
 		if err != nil {
 			continue
 		}
 
-		permitted = append(permitted, PluginRunObject{ID: object.ID, Type: object.Type, Name: object.Name, Values: values})
+		permitted = append(permitted, PluginRunObject{ID: object.ID, Type: object.Type, Name: object.Name, Values: values, Personal: object.OwnerID != ""})
 	}
 
 	return permitted, nil
@@ -73,6 +83,8 @@ type WorkspaceObject struct {
 	ID   string
 	Name string
 	Used bool
+	// Personal is set for an object of the user.
+	Personal bool
 }
 
 // Choices lists what the user of a workspace may choose from. A kind without
@@ -92,7 +104,7 @@ func (o *PluginObjects) Choices(ctx context.Context, principal *Principal, works
 		choice := WorkspaceObjects{Kind: kind}
 		for _, object := range permitted {
 			choice.Objects = append(choice.Objects, WorkspaceObject{
-				ID: object.ID, Name: object.Name, Used: !slices.Contains(workspace.ExcludedObjects, object.ID),
+				ID: object.ID, Name: object.Name, Used: !slices.Contains(workspace.ExcludedObjects, object.ID), Personal: object.Personal,
 			})
 		}
 		choices = append(choices, choice)

@@ -38,6 +38,8 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 	table := plugin.Table{Columns: []string{"Règle", "Fichier", "Emplacement", "Taille", "Lu"}}
 	listed := map[string][]plugin.FileInfo{}
 	var lines []string
+	left, over := collections[0].Quota, 0
+	counted := map[string]bool{}
 
 	for i, r := range collections[0].Rules {
 		files, ok := listed[r.Location]
@@ -66,6 +68,13 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 			default:
 				kept++
 				bytes += file.Size
+				if id := documentID(r.Location, file.Name); collections[0].Group != "" && !counted[id] {
+					counted[id] = true
+					if !left.room(file.Size) {
+						over++
+						read = "non, au-delà de la limite"
+					}
+				}
 			}
 			// Each rule shows its share.
 			if (kept + unread) <= max(previewRows/len(collections[0].Rules), 5) {
@@ -78,6 +87,9 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 			line += fmt.Sprintf(", %d non lus", unread)
 		}
 		lines = append(lines, line+".")
+	}
+	if over > 0 {
+		lines = append(lines, fmt.Sprintf("La limite de vos collections laisse de côté %s, sans compter ce que contiennent les autres.", plural(over, "fichier")))
 	}
 	table.Message = strings.Join(lines, " ")
 

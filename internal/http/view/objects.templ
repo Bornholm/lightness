@@ -13,6 +13,10 @@ type ObjectsData struct {
 	Kind    service.PluginObjectKind
 	URL     string
 	Objects []service.PluginObjectView
+	// Personal is set for the objects of the user, and Refused says why they
+	// may not make more.
+	Personal bool
+	Refused  string
 	// Job is the last run of the job of the plugin, nil before the first.
 	Job       *model.PluginJob
 	Running   bool
@@ -23,6 +27,8 @@ type ObjectsData struct {
 type ObjectFormData struct {
 	Page
 	Kind      service.PluginObjectKind
+	Personal  bool
+	Refused   string
 	URL       string
 	ID        string
 	Name      string
@@ -56,7 +62,12 @@ templ jobStatus(d ObjectsData) {
 			</form>
 		</div>
 		if d.Job != nil && d.Job.Outcome == model.PluginJobFailed {
-			<div class="notice danger" role="status">La dernière exécution a échoué : { d.Job.Message }.</div>
+			if d.Personal {
+				// The message may be about the objects of somebody else.
+				<div class="notice danger" role="status">La dernière exécution a échoué. Elle sera retentée. Si cela dure, prévenez l'administrateur.</div>
+			} else {
+				<div class="notice danger" role="status">La dernière exécution a échoué : { d.Job.Message }.</div>
+			}
 		}
 	</section>
 }
@@ -103,7 +114,9 @@ templ objectCard(d ObjectsData, object service.PluginObjectView) {
 			</div>
 		}
 		<div class="row">
-			<a class="btn" href={ templ.SafeURL(d.URL + "/edit?id=" + url.QueryEscape(object.ID)) }>Modifier</a>
+			if d.Refused == "" {
+				<a class="btn" href={ templ.SafeURL(d.URL + "/edit?id=" + url.QueryEscape(object.ID)) }>Modifier</a>
+			}
 			<form method="post" action={ templ.SafeURL(d.URL + "/delete") }>
 				@csrf(d.Page)
 				<input type="hidden" name="id" value={ object.ID }/>
@@ -113,8 +126,22 @@ templ objectCard(d ObjectsData, object service.PluginObjectView) {
 	</section>
 }
 
+// objectsShell is the frame of the pages of objects: the administration, or the
+// space of the user.
+templ objectsShell(p Page, personal bool) {
+	if personal {
+		@Main(p) {
+			{ children... }
+		}
+	} else {
+		@Admin(p) {
+			{ children... }
+		}
+	}
+}
+
 templ Objects(d ObjectsData) {
-	@Admin(d.Page) {
+	@objectsShell(d.Page, d.Personal) {
 		<div class="row between">
 			<div class="stack tight">
 				<h1>{ d.Kind.Plural }</h1>
@@ -122,9 +149,17 @@ templ Objects(d ObjectsData) {
 					<p class="lead">{ d.Kind.Description }</p>
 				}
 			</div>
-			<a class="btn primary" href={ templ.SafeURL(d.URL + "/edit") }>Créer</a>
+			if d.Refused == "" {
+				<a class="btn primary" href={ templ.SafeURL(d.URL + "/edit") }>Créer</a>
+			}
 		</div>
 		@Flash(d.FlashKind, d.Flash)
+		if d.Refused != "" {
+			<div class="notice warn" role="status">{ d.Refused } Ceux que vous aviez ne servent plus. Vous pouvez les supprimer.</div>
+		}
+		if d.Personal {
+			<p class="muted">Personne d'autre ne les voit ni ne les utilise. Leurs fichiers viennent de vos <a href="/read-locations">emplacements en lecture</a>.</p>
+		}
 		if d.Kind.Job != nil {
 			@jobStatus(d)
 		}
@@ -211,7 +246,7 @@ templ objectInput(input ObjectInput, locations []model.ReadLocation) {
 }
 
 templ ObjectForm(d ObjectFormData) {
-	@Admin(d.Page) {
+	@objectsShell(d.Page, d.Personal) {
 		<div class="stack tight">
 			<p><a href={ templ.SafeURL(d.URL) }>{ d.Kind.Plural }</a></p>
 			if d.ID == "" {
@@ -224,7 +259,7 @@ templ ObjectForm(d ObjectFormData) {
 			<div class="notice danger" role="alert">{ d.Fault }</div>
 		}
 		if len(d.Locations) == 0 {
-			<div class="notice warn" role="status">Aucun emplacement en lecture. Ajoutez-en un dans <a href="/admin/read-locations">Emplacements en lecture</a>.</div>
+			<div class="notice warn" role="status">Aucun emplacement en lecture. Ajoutez-en un dans <a href={ templ.SafeURL(readLocationsURL(d.Personal)) }>Emplacements en lecture</a>.</div>
 		}
 		<form method="post" action={ templ.SafeURL(d.URL + "/edit") } class="card stack">
 			@csrf(d.Page)
@@ -278,4 +313,12 @@ templ ObjectForm(d ObjectFormData) {
 			</section>
 		}
 	}
+}
+
+func readLocationsURL(personal bool) string {
+	if personal {
+		return "/read-locations"
+	}
+
+	return "/admin/read-locations"
 }

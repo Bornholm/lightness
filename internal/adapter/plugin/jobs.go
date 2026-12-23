@@ -36,6 +36,7 @@ func toObjects(objects []service.PluginRunObject) []supervisor.Object {
 	for _, object := range objects {
 		out = append(out, supervisor.Object{
 			ID: object.ID, Type: object.Type, Name: object.Name, Values: object.Values, Confirmed: object.Confirmed,
+			Group: object.Group, Settings: object.Settings,
 		})
 	}
 

@@ -764,3 +764,48 @@ func TestEmptyWordsAreNotLookedFor(t *testing.T) {
 		t.Errorf("paths = %q", got)
 	}
 }
+
+// L-13: a person past their limit keeps what they have, and holds nobody back.
+func TestQuotasOfAPerson(t *testing.T) {
+	e := newEnv(t)
+	e.server.files["mine"] = map[string]string{"b.md": "ardoise b", "c.md": "ardoise c", "d.md": "ardoise d"}
+	e.server.files["theirs"] = map[string]string{"x.md": "ardoise x"}
+	e.server.files["shared"] = map[string]string{"s1.md": "ardoise s", "s2.md": "ardoise s", "s3.md": "ardoise s"}
+
+	person := func(id, group, settings string, rules ...rule) plugin.Object {
+		o := object(id, rules...)
+		o.Group, o.Settings = group, json.RawMessage(settings)
+
+		return o
+	}
+	limits := `{"personal_files":2,"personal_bytes":1000}`
+	first := person("first", "p1", limits, rule{Location: "mine", Include: []string{"b.md", "c.md"}})
+	second := person("second", "p1", limits, all("mine"))
+	theirs := person("theirs", "p2", limits, all("theirs"))
+	shared := object("shared", all("shared"))
+
+	e.sync(first, second, theirs, shared)
+	if got := e.paths("ardoise", first, second, theirs, shared); got != "b.md c.md s1.md s2.md s3.md x.md" {
+		t.Errorf("indexed = %q", got)
+	}
+	if r := e.server.reports["second"]; r.State != plugin.StateWarning || !strings.Contains(r.Message, "limite") || r.Counters[len(r.Counters)-1].Value != 1 {
+		t.Errorf("report = %+v", r)
+	}
+	if r := e.server.reports["first"]; r.State != plugin.StateReady {
+		t.Errorf("report = %+v", r)
+	}
+
+	// A new file that comes first in the order takes the place of none.
+	e.server.files["mine"]["a.md"] = "ardoise a"
+	e.sync(first, second, theirs, shared)
+	if got := e.paths("ardoise", second); got != "b.md c.md" {
+		t.Errorf("after a new file: %q", got)
+	}
+
+	// The size counts too, and the preview says it.
+	small := person("", "p1", `{"personal_files":100,"personal_bytes":20}`, all("mine"), all("mine"))
+	table, err := preview(t.Context(), e.server, []plugin.Object{small}, nil, converter{})
+	if err != nil || !strings.Contains(table.Message, "laisse de côté 2 fichiers") {
+		t.Errorf("preview = %q, %v", table.Message, err)
+	}
+}

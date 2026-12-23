@@ -6,13 +6,15 @@ import (
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/google/uuid"
+	"github.com/pkg/errors"
+	"gorm.io/gorm"
 )
 
 var _ port.ReadLocationStore = (*Store)(nil)
 
-func (s *Store) ListReadLocations(ctx context.Context) ([]model.ReadLocation, error) {
+func (s *Store) ListReadLocations(ctx context.Context, ownerID string) ([]model.ReadLocation, error) {
 	var locations []model.ReadLocation
-	if err := s.db.WithContext(ctx).Order("name").Order("id").Find(&locations).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("owner_id = ?", ownerID).Order("name").Order("id").Find(&locations).Error; err != nil {
 		return nil, translate(err)
 	}
 
@@ -26,6 +28,29 @@ func (s *Store) GetReadLocation(ctx context.Context, id string) (*model.ReadLoca
 	}
 
 	return &location, nil
+}
+
+// CreateUserReadLocation counts and inserts in one transaction, as
+// CreateUserStorage does.
+func (s *Store) CreateUserReadLocation(ctx context.Context, location *model.ReadLocation, limit int) error {
+	if location.OwnerID == "" {
+		return errors.Wrap(port.ErrInvalid, "a personal location has an owner")
+	}
+	if location.ID == "" {
+		location.ID = uuid.NewString()
+	}
+
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&model.ReadLocation{}).Where("owner_id = ?", location.OwnerID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= int64(limit) {
+			return port.ErrLimitReached
+		}
+
+		return tx.Create(location).Error
+	}))
 }
 
 func (s *Store) SaveReadLocation(ctx context.Context, location *model.ReadLocation) error {

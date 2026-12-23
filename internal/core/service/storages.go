@@ -136,6 +136,56 @@ const (
 	maxSecretLength = 4096
 )
 
+// personalFields reads what a user typed for a personal location: its name,
+// its settings, and its secrets, sealed. An empty secret keeps the one of
+// kept. Nothing the user typed as a secret goes into an error.
+func personalFields(ctx context.Context, sealer port.SecretSealer, kind StorageKind, name string, values, secrets map[string]string, kept map[string][]byte) (string, map[string]string, map[string][]byte, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 120 {
+		return "", nil, nil, errors.WithStack(&StorageInputError{Message: "Donnez un nom de 120 caractères au plus."})
+	}
+
+	config := map[string]string{}
+	sealed := map[string][]byte{}
+
+	for _, field := range kind.Fields {
+		if !field.Secret {
+			value := strings.TrimSpace(values[field.Key])
+
+			switch {
+			case value == "" && field.Required:
+				return "", nil, nil, errors.WithStack(&StorageInputError{Message: "Champ obligatoire manquant : " + field.Label + "."})
+			case len(value) > maxValueLength:
+				return "", nil, nil, errors.WithStack(&StorageInputError{Message: "Valeur trop longue : " + field.Label + "."})
+			case value != "":
+				config[field.Key] = value
+			}
+
+			continue
+		}
+
+		typed := secrets[field.Key]
+
+		switch {
+		case len(typed) > maxSecretLength:
+			return "", nil, nil, errors.WithStack(&StorageInputError{Message: "Valeur trop longue : " + field.Label + "."})
+		case typed != "":
+			value, err := sealer.Seal(ctx, typed)
+			if err != nil {
+				return "", nil, nil, errors.WithStack(err)
+			}
+
+			sealed[field.Key] = value
+		case len(kept[field.Key]) > 0:
+			sealed[field.Key] = kept[field.Key]
+		case field.Required:
+			return "", nil, nil, errors.WithStack(&StorageInputError{Message: "Champ obligatoire manquant : " + field.Label + "."})
+		}
+	}
+
+	return name, config, sealed, nil
+}
+
 // Save creates or changes a location of the principal. Secrets are sealed
 // before they reach the store, and an empty secret keeps the sealed one.
 // Nothing the user typed as a secret goes into an error.
@@ -161,47 +211,9 @@ func (p *PersonalStorages) Save(ctx context.Context, principal *Principal, input
 		return nil, errors.WithStack(&StorageInputError{Message: "Type d'emplacement inconnu."})
 	}
 
-	name := strings.TrimSpace(input.Name)
-	if name == "" || utf8.RuneCountInString(name) > 120 {
-		return nil, errors.WithStack(&StorageInputError{Message: "Donnez un nom de 120 caractères au plus."})
-	}
-
-	config := map[string]string{}
-	sealed := map[string][]byte{}
-
-	for _, field := range kind.Fields {
-		if !field.Secret {
-			value := strings.TrimSpace(input.Values[field.Key])
-
-			switch {
-			case value == "" && field.Required:
-				return nil, errors.WithStack(&StorageInputError{Message: "Champ obligatoire manquant : " + field.Label + "."})
-			case len(value) > maxValueLength:
-				return nil, errors.WithStack(&StorageInputError{Message: "Valeur trop longue : " + field.Label + "."})
-			case value != "":
-				config[field.Key] = value
-			}
-
-			continue
-		}
-
-		typed := input.Secrets[field.Key]
-
-		switch {
-		case len(typed) > maxSecretLength:
-			return nil, errors.WithStack(&StorageInputError{Message: "Valeur trop longue : " + field.Label + "."})
-		case typed != "":
-			value, err := p.Sealer.Seal(ctx, typed)
-			if err != nil {
-				return nil, errors.WithStack(err)
-			}
-
-			sealed[field.Key] = value
-		case len(location.SealedSecrets[field.Key]) > 0:
-			sealed[field.Key] = location.SealedSecrets[field.Key]
-		case field.Required:
-			return nil, errors.WithStack(&StorageInputError{Message: "Champ obligatoire manquant : " + field.Label + "."})
-		}
+	name, config, sealed, err := personalFields(ctx, p.Sealer, kind, input.Name, input.Values, input.Secrets, location.SealedSecrets)
+	if err != nil {
+		return nil, err
 	}
 
 	candidate := *location
@@ -222,7 +234,6 @@ func (p *PersonalStorages) Save(ctx context.Context, principal *Principal, input
 		return nil, errors.WithStack(err)
 	}
 
-	var err error
 	if candidate.ID == "" {
 		err = p.Store.CreateUserStorage(ctx, &candidate, model.MaxPersonalStorages)
 	} else {

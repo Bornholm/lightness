@@ -27,6 +27,9 @@ type Object struct {
 	Name      string
 	Values    json.RawMessage
 	Confirmed string
+	// Group and Settings are the ones of the person the object belongs to.
+	Group    string
+	Settings json.RawMessage
 }
 
 func objectsToProto(objects []Object) ([]*pluginv1.Object, int) {
@@ -34,8 +37,8 @@ func objectsToProto(objects []Object) ([]*pluginv1.Object, int) {
 	size := 0
 	for _, o := range objects {
 		// The framing of the fields counts too.
-		size += len(o.ID) + len(o.Type) + len(o.Name) + len(o.Values) + len(o.Confirmed) + 32
-		out = append(out, &pluginv1.Object{Id: o.ID, Type: o.Type, Name: o.Name, Values: o.Values, Confirmed: o.Confirmed})
+		size += len(o.ID) + len(o.Type) + len(o.Name) + len(o.Values) + len(o.Confirmed) + len(o.Group) + len(o.Settings) + 32
+		out = append(out, &pluginv1.Object{Id: o.ID, Type: o.Type, Name: o.Name, Values: o.Values, Confirmed: o.Confirmed, Group: o.Group, Settings: o.Settings})
 	}
 
 	return out, size

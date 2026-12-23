@@ -64,6 +64,13 @@ message Object {
   // For a job only: the key of the last request for confirmation of this
   // object that somebody accepted. Empty when there is none.
   string confirmed = 5;
+  // For a job only: an opaque value, the same for every object of one person
+  // and from one run to the next. Empty for an object of the instance. It lets
+  // a plugin bound what each person uses, without knowing who they are.
+  string group = 6;
+  // For a job only: the effective settings of that person, as in
+  // InvokeRequest. Empty for an object of the instance.
+  bytes settings = 7;
 }
 
 // Job declares work the host runs in the background, at an interval and on

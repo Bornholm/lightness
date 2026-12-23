@@ -195,7 +195,7 @@ The counts per turn live in the plugin process. A restart of the plugin starts t
 
 ### The library plugin
 
-`plugins/library` lets the agent search collections of documents. An administrator makes a collection from the files of read-only locations, on the page `/admin/objects/library/collection`, with rules that include and exclude paths. A role reads a collection once its policy allows it. Users cannot change one.
+`plugins/library` lets the agent search collections of documents. An administrator makes a collection from the files of read-only locations, on the page `/admin/objects/library/collection`, with rules that include and exclude paths. A role reads a collection once its policy allows it. Users cannot change one. With the right `@personal`, a user also makes collections of their own, from their own locations.
 
 - `library.search` returns the documents that answer a question, with excerpts and their paths.
 - `library.read` returns the text of a document, 24 KiB at a time.
@@ -229,6 +229,8 @@ limits:
 - `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.
 
 The job runs every hour and after each change of a collection. It reads only the files whose size or tag changed. A change of rules moves documents between collections without computing their vectors again. When a location does not answer, its documents stay. When 5 documents or more, and at least half of a collection, disappear at once, the plugin keeps them until an administrator confirms on the page of the collections.
+
+The family "Collections de documents personnelles" of the policies bounds the documents of each user, 2,000 files and 500 MiB by default, all their collections together. The plugin leaves out what is over and says so. What it indexed already comes first.
 
 The index lives in `data_dir`. You can delete it while the plugin is stopped: the next run builds it again from the files. Another model starts a new index and removes the former one.
 
@@ -448,14 +450,14 @@ Objects: []plugin.ObjectType{{
 
 - A field has one of the types of the settings, `FieldListRule` aside, or one of three more. `FieldLocation` names a read-only location. `FieldPatterns` is a list of path patterns. `FieldGroup` is a list of items with fields of their own.
 - In a pattern, `*` and `?` stay within one segment, and a segment `**` stands for any number of directories. Case does not count. Use `plugin.MatchPath` to apply a pattern.
-- `ScopeInstance` objects are created by an administrator. `ScopePersonal` objects belong to one user.
+- `ScopeInstance` objects are created by an administrator. `ScopePersonal` objects belong to one user, who must have the right `@personal` in the family of the type.
 - `ShareWarning` is the text to show where an administrator opens the objects to a role.
 - `AgentField` names a text field that tells the agent what an object is for. Its value follows the name of the object in the description of the tools.
 - Never change the ID of a type.
 
 A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. Without any, the tool is not offered to the agent, the shell or the conversation. The names of the objects follow the description of the tool, for the model. Never answer from anything else: the server cannot check that for you.
 
-The job receives in `run.Objects` every object in use. Delete what you keep for the others. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`. A report without that key withdraws the request and the answer it had.
+The job receives in `run.Objects` every object in use. Delete what you keep for the others. `object.Group` is an opaque value, the same for all the objects of one user and empty for the instance. `object.BindSettings` reads the settings the policies give that user. Together they let a plugin bound what each user has it do, without knowing who they are. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`. A report without that key withdraws the request and the answer it had.
 
 `Job.Preview` shows what the job would do with one object, which may not be saved yet. It lists the locations and returns a table. It reads no file, must keep nothing, and may be called during a run.
 

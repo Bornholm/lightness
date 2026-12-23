@@ -55,6 +55,8 @@ func (s *Server) pageWith(r *http.Request, title, active string, st *adminState)
 		Active:    active,
 	}
 
+	page.MyObjects = s.myObjectPages(r.Context(), principal)
+
 	if page.Admin && view.InAdmin(active) {
 		if st == nil {
 			read := s.adminState(r.Context(), principal)

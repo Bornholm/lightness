@@ -22,6 +22,22 @@ type Object struct {
 	// Confirmed is, in a job, the key of the last Confirmation of this object
 	// somebody accepted.
 	Confirmed string
+	// Group is, in a job, an opaque value, the same for every object of one
+	// person. It is empty for an object of the instance.
+	Group string
+	// Settings are, in a job, the settings the policies give that person, as
+	// in Call. They are nil for an object of the instance.
+	Settings json.RawMessage
+}
+
+// BindSettings decodes the settings of the person the object belongs to. It
+// leaves v as it is for an object of the instance.
+func (o Object) BindSettings(v any) error {
+	if len(o.Settings) == 0 {
+		return nil
+	}
+
+	return errors.Wrap(json.Unmarshal(o.Settings, v), "decode the settings of the object")
 }
 
 // Bind decodes the values of the object into v.
@@ -34,6 +50,7 @@ func objectsFromProto(objects []*pluginv1.Object) []Object {
 	for _, o := range objects {
 		out = append(out, Object{
 			ID: o.GetId(), Type: o.GetType(), Name: o.GetName(), Values: json.RawMessage(o.GetValues()), Confirmed: o.GetConfirmed(),
+			Group: o.GetGroup(), Settings: json.RawMessage(o.GetSettings()),
 		})
 	}
 

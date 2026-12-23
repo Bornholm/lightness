@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -16,19 +17,98 @@ import (
 	"github.com/pkg/errors"
 )
 
+// The pages of the objects exist twice: in the administration for the objects
+// of the instance, and under /objects for the ones of a user.
 func (s *Server) mountPluginObjects() {
-	const page = "/admin/objects/{plugin}/{type}"
+	mount := func(page string, guard func(http.HandlerFunc) http.Handler, personal bool) {
+		handle := func(pattern string, next func(http.ResponseWriter, *http.Request, objectPage)) {
+			s.mux.Handle(pattern, guard(func(w http.ResponseWriter, r *http.Request) {
+				page, err := s.objectPage(r, personal)
+				if err != nil {
+					s.pageError(w, r, err)
 
-	s.mux.Handle("GET "+page, s.Admin(s.handleObjects))
-	s.mux.Handle("GET "+page+"/edit", s.Admin(s.handleObjectForm))
-	s.mux.Handle("POST "+page+"/edit", s.Admin(s.handleObjectSave))
-	s.mux.Handle("POST "+page+"/delete", s.Admin(s.handleObjectDelete))
-	s.mux.Handle("POST "+page+"/confirm", s.Admin(s.handleObjectConfirm))
-	s.mux.Handle("POST "+page+"/sync", s.Admin(s.handleObjectSync))
+					return
+				}
+				next(w, r, page)
+			}))
+		}
+
+		handle("GET "+page, s.handleObjects)
+		handle("GET "+page+"/edit", s.handleObjectForm)
+		handle("POST "+page+"/edit", s.handleObjectSave)
+		handle("POST "+page+"/delete", s.handleObjectDelete)
+		handle("POST "+page+"/confirm", s.handleObjectConfirm)
+		handle("POST "+page+"/sync", s.handleObjectSync)
+	}
+
+	mount("/admin/objects/{plugin}/{type}", s.Admin, false)
+	mount("/objects/{plugin}/{type}", s.Authenticated, true)
 }
 
-func objectsURL(kind service.PluginObjectKind) string {
-	return "/admin/objects/" + url.PathEscape(kind.PluginID) + "/" + url.PathEscape(kind.ID)
+// objectPage is a type of object with the owner of the objects a page shows.
+type objectPage struct {
+	service.PluginObjectKind
+	// Owner is empty for the instance.
+	Owner string
+	URL   string
+	// Refused says why the user may not make objects of their own.
+	Refused string
+}
+
+// active marks the page in the navigation.
+func (p objectPage) active() string {
+	if p.Owner != "" {
+		return view.ActiveMyObjects + p.URL
+	}
+
+	return p.URL
+}
+
+func (p objectPage) audit(action string) string {
+	if p.Owner != "" {
+		return "plugin_object.personal." + action
+	}
+
+	return "plugin_object." + action
+}
+
+// objectPage returns the type a page is about, or ErrNotFound for one that has
+// no object there.
+func (s *Server) objectPage(r *http.Request, personal bool) (objectPage, error) {
+	kind, err := s.PluginObjects.Kind(r.PathValue("plugin"), r.PathValue("type"))
+	if err != nil {
+		return objectPage{}, err
+	}
+
+	if !personal {
+		if !kind.HasScope(settings.ScopeInstance) {
+			return objectPage{}, errors.WithStack(port.ErrNotFound)
+		}
+
+		return objectPage{PluginObjectKind: kind, URL: objectsURL(kind, false)}, nil
+	}
+
+	principal := PrincipalFrom(r.Context())
+	page := objectPage{PluginObjectKind: kind, Owner: principal.User.ID, URL: objectsURL(kind, true)}
+
+	var forbidden *service.ForbiddenError
+	switch err := kind.RequirePersonal(principal); {
+	case errors.As(err, &forbidden):
+		page.Refused = "Votre rôle ne permet pas d'en créer. " + forbidden.Message()
+	case err != nil:
+		return objectPage{}, err
+	}
+
+	return page, nil
+}
+
+func objectsURL(kind service.PluginObjectKind, personal bool) string {
+	path := "/objects/" + url.PathEscape(kind.PluginID) + "/" + url.PathEscape(kind.ID)
+	if personal {
+		return path
+	}
+
+	return "/admin" + path
 }
 
 // objectPages lists the pages of the types an administrator creates.
@@ -36,28 +116,48 @@ func (s *Server) objectPages() []view.SearchItem {
 	var pages []view.SearchItem
 	for _, kind := range s.PluginObjects.Kinds() {
 		if kind.HasScope(settings.ScopeInstance) {
-			pages = append(pages, view.SearchItem{Label: kind.Plural, Kind: "Page", URL: objectsURL(kind)})
+			pages = append(pages, view.SearchItem{Label: kind.Plural, Kind: "Page", URL: objectsURL(kind, false)})
 		}
 	}
 
 	return pages
 }
 
-// objectPolicyKinds returns a family of the policies for each type of object
-// of the instance.
+// myObjectPages lists the pages of the types the user makes, or made before
+// they lost the right.
+func (s *Server) myObjectPages(ctx context.Context, principal *service.Principal) []view.SearchItem {
+	var pages []view.SearchItem
+	for _, kind := range s.PluginObjects.PersonalKinds() {
+		if kind.RequirePersonal(principal) != nil {
+			owned, err := s.PluginObjects.List(ctx, kind, principal.User.ID)
+			if err != nil {
+				slog.ErrorContext(ctx, "could not list the objects of a user", slog.Any("error", err))
+			}
+			if len(owned) == 0 {
+				continue
+			}
+		}
+		pages = append(pages, view.SearchItem{Label: kind.Plural, Kind: "Page", URL: objectsURL(kind, true)})
+	}
+
+	return pages
+}
+
+// objectPolicyKinds returns a family of the policies for each type of object.
 func (s *Server) objectPolicyKinds() []PolicyKindSpec {
 	var specs []PolicyKindSpec
 
 	for _, kind := range s.PluginObjects.Kinds() {
-		if !kind.HasScope(settings.ScopeInstance) {
-			continue
+		hint := "Objets du plugin " + kind.PluginID + ", en lecture seule. " + kind.ShareWarning
+		if kind.HasScope(settings.ScopePersonal) {
+			hint += " « Tout » ne couvre pas les objets personnels."
 		}
 
 		key := model.ObjectKey(kind.PluginID, kind.ID)
 		specs = append(specs, PolicyKindSpec{
 			// Neither identifier holds a dot.
 			Key: "object." + kind.PluginID + "." + kind.ID, Object: key, Kind: model.ObjectKind(kind.PluginID, kind.ID),
-			Label: kind.Plural, Hint: strings.TrimSpace("Objets du plugin " + kind.PluginID + ", en lecture seule. " + kind.ShareWarning),
+			Label: kind.Plural, Hint: strings.TrimSpace(hint),
 			Get: func(d *model.PolicyDocument) *model.ListRule {
 				if d.Objects == nil {
 					d.Objects = map[string]*model.ListRule{}
@@ -69,7 +169,7 @@ func (s *Server) objectPolicyKinds() []PolicyKindSpec {
 				return d.Objects[key]
 			},
 			Known: func(r *http.Request) ([]view.KnownResource, error) {
-				objects, err := s.PluginObjects.ListInstance(r.Context(), kind)
+				objects, err := s.PluginObjects.List(r.Context(), kind, "")
 				if err != nil {
 					return nil, errors.WithStack(err)
 				}
@@ -77,6 +177,9 @@ func (s *Server) objectPolicyKinds() []PolicyKindSpec {
 				known := make([]view.KnownResource, 0, len(objects))
 				for _, object := range objects {
 					known = append(known, view.KnownResource{ID: object.ID, Label: object.Name})
+				}
+				if kind.HasScope(settings.ScopePersonal) {
+					known = append(known, view.KnownResource{ID: model.PersonalObjects, Label: "Créer les siens"})
 				}
 
 				return known, nil
@@ -114,28 +217,8 @@ func keepObjectRules(rules, previous map[string]*model.ListRule, shown map[strin
 	return kept
 }
 
-// objectKind returns the type a page is about, or answers 404.
-func (s *Server) objectKind(w http.ResponseWriter, r *http.Request) (service.PluginObjectKind, bool) {
-	kind, err := s.PluginObjects.Kind(r.PathValue("plugin"), r.PathValue("type"))
-	if err == nil && !kind.HasScope(settings.ScopeInstance) {
-		err = errors.WithStack(port.ErrNotFound)
-	}
-	if err != nil {
-		s.pageError(w, r, err)
-
-		return kind, false
-	}
-
-	return kind, true
-}
-
-func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
-	kind, ok := s.objectKind(w, r)
-	if !ok {
-		return
-	}
-
-	objects, err := s.PluginObjects.ListInstance(r.Context(), kind)
+func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request, kind objectPage) {
+	objects, err := s.PluginObjects.List(r.Context(), kind.PluginObjectKind, kind.Owner)
 	if err != nil {
 		s.pageError(w, r, err)
 
@@ -143,7 +226,7 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := view.ObjectsData{
-		Page: s.Page(r, kind.Plural, objectsURL(kind)), Kind: kind, URL: objectsURL(kind), Objects: objects,
+		Page: s.Page(r, kind.Plural, kind.active()), Kind: kind.PluginObjectKind, Personal: kind.Owner != "", Refused: kind.Refused, URL: kind.URL, Objects: objects,
 		Running: s.PluginJobs.Running(kind.PluginID),
 	}
 	data.FlashKind, data.Flash = flash(r)
@@ -159,8 +242,8 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
 	render(w, r, http.StatusOK, view.Objects(data))
 }
 
-func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind service.PluginObjectKind, status int, input service.PluginObjectInput, fault *service.PluginObjectError, fill func(*view.ObjectFormData)) {
-	locations, err := s.ReadLocations.ListReadLocations(r.Context())
+func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind objectPage, status int, input service.PluginObjectInput, fault *service.PluginObjectError, fill func(*view.ObjectFormData)) {
+	locations, err := s.ReadLocations.ListReadLocations(r.Context(), kind.Owner)
 	if err != nil {
 		s.pageError(w, r, err)
 
@@ -168,7 +251,7 @@ func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind service
 	}
 
 	data := view.ObjectFormData{
-		Page: s.Page(r, kind.Label, objectsURL(kind)), Kind: kind, URL: objectsURL(kind), Locations: locations,
+		Page: s.Page(r, kind.Label, kind.active()), Kind: kind.PluginObjectKind, Personal: kind.Owner != "", Refused: kind.Refused, URL: kind.URL, Locations: locations,
 		ID: input.ID, Name: input.Name, Enabled: input.Enabled, Inputs: view.ObjectInputs(kind.Fields, input.Values, fault),
 	}
 	if fault != nil {
@@ -184,15 +267,10 @@ func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind service
 	render(w, r, status, view.ObjectForm(data))
 }
 
-func (s *Server) handleObjectForm(w http.ResponseWriter, r *http.Request) {
-	kind, ok := s.objectKind(w, r)
-	if !ok {
-		return
-	}
-
+func (s *Server) handleObjectForm(w http.ResponseWriter, r *http.Request, kind objectPage) {
 	input := service.PluginObjectInput{Enabled: true}
 	if id := r.URL.Query().Get("id"); id != "" {
-		object, err := s.PluginObjects.GetInstance(r.Context(), kind, id)
+		object, err := s.PluginObjects.Get(r.Context(), kind.PluginObjectKind, kind.Owner, id)
 		if err != nil {
 			s.pageError(w, r, err)
 
@@ -261,12 +339,7 @@ func objectValues(r *http.Request, fields []settings.ObjectField, prefix, action
 	return values
 }
 
-func (s *Server) handleObjectSave(w http.ResponseWriter, r *http.Request) {
-	kind, ok := s.objectKind(w, r)
-	if !ok {
-		return
-	}
-
+func (s *Server) handleObjectSave(w http.ResponseWriter, r *http.Request, kind objectPage) {
 	action := r.PostFormValue("action")
 
 	values, err := json.Marshal(objectValues(r, kind.Fields, "", action))
@@ -292,7 +365,7 @@ func (s *Server) handleObjectSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	object, err := s.PluginObjects.SaveInstance(r.Context(), kind, input)
+	object, err := s.PluginObjects.Save(r.Context(), kind.PluginObjectKind, kind.Owner, input)
 
 	var fault *service.PluginObjectError
 	if errors.As(err, &fault) {
@@ -306,12 +379,12 @@ func (s *Server) handleObjectSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.audit(r, "plugin_object.save", object.ID, "ok")
-	flashRedirect(w, r, objectsURL(kind), "ok", "« "+object.Name+" » est enregistré.")
+	s.audit(r, kind.audit("save"), object.ID, "ok")
+	flashRedirect(w, r, kind.URL, "ok", "« "+object.Name+" » est enregistré.")
 }
 
-func (s *Server) previewObject(w http.ResponseWriter, r *http.Request, kind service.PluginObjectKind, input service.PluginObjectInput) {
-	table, err := s.PluginJobs.PreviewInstance(r.Context(), kind, input)
+func (s *Server) previewObject(w http.ResponseWriter, r *http.Request, kind objectPage, input service.PluginObjectInput) {
+	table, err := s.PluginJobs.Preview(r.Context(), kind.PluginObjectKind, kind.Owner, input)
 
 	var fault *service.PluginObjectError
 	if errors.As(err, &fault) {
@@ -331,33 +404,23 @@ func (s *Server) previewObject(w http.ResponseWriter, r *http.Request, kind serv
 	})
 }
 
-func (s *Server) handleObjectDelete(w http.ResponseWriter, r *http.Request) {
-	kind, ok := s.objectKind(w, r)
-	if !ok {
-		return
-	}
-
+func (s *Server) handleObjectDelete(w http.ResponseWriter, r *http.Request, kind objectPage) {
 	id := r.PostFormValue("id")
-	if err := s.PluginObjects.DeleteInstance(r.Context(), kind, id); err != nil {
+	if err := s.PluginObjects.Delete(r.Context(), kind.PluginObjectKind, kind.Owner, id); err != nil {
 		s.pageError(w, r, err)
 
 		return
 	}
 
-	s.audit(r, "plugin_object.delete", id, "ok")
-	flashRedirect(w, r, objectsURL(kind), "ok", "Suppression faite. Les fichiers des emplacements n'ont pas été touchés.")
+	s.audit(r, kind.audit("delete"), id, "ok")
+	flashRedirect(w, r, kind.URL, "ok", "Suppression faite. Les fichiers des emplacements n'ont pas été touchés.")
 }
 
-func (s *Server) handleObjectConfirm(w http.ResponseWriter, r *http.Request) {
-	kind, ok := s.objectKind(w, r)
-	if !ok {
-		return
-	}
-
+func (s *Server) handleObjectConfirm(w http.ResponseWriter, r *http.Request, kind objectPage) {
 	id := r.PostFormValue("id")
-	err := s.PluginObjects.ConfirmInstance(r.Context(), kind, id, r.PostFormValue("key"))
+	err := s.PluginObjects.Confirm(r.Context(), kind.PluginObjectKind, kind.Owner, id, r.PostFormValue("key"))
 	if errors.Is(err, port.ErrConflict) {
-		flashRedirect(w, r, objectsURL(kind), "warn", "La demande a changé entre-temps. Relisez-la avant de confirmer.")
+		flashRedirect(w, r, kind.URL, "warn", "La demande a changé entre-temps. Relisez-la avant de confirmer.")
 
 		return
 	}
@@ -367,15 +430,11 @@ func (s *Server) handleObjectConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.audit(r, "plugin_object.confirm", id, "ok")
-	flashRedirect(w, r, objectsURL(kind), "ok", "C'est confirmé. La tâche du plugin va en tenir compte.")
+	s.audit(r, kind.audit("confirm"), id, "ok")
+	flashRedirect(w, r, kind.URL, "ok", "C'est confirmé. La tâche du plugin va en tenir compte.")
 }
 
-func (s *Server) handleObjectSync(w http.ResponseWriter, r *http.Request) {
-	kind, ok := s.objectKind(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) handleObjectSync(w http.ResponseWriter, r *http.Request, kind objectPage) {
 	if kind.Job == nil {
 		s.pageError(w, r, errors.WithStack(port.ErrNotFound))
 
@@ -383,6 +442,6 @@ func (s *Server) handleObjectSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.PluginJobs.Ask(kind.PluginID)
-	s.audit(r, "plugin_object.sync", kind.PluginID, "ok")
-	flashRedirect(w, r, objectsURL(kind), "ok", "La synchronisation va commencer.")
+	s.audit(r, kind.audit("sync"), kind.PluginID, "ok")
+	flashRedirect(w, r, kind.URL, "ok", "La synchronisation va commencer.")
 }

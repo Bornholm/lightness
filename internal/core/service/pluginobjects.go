@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -20,11 +23,23 @@ type PluginObjectKind struct {
 	settings.ObjectType
 	// Job is the job of the plugin, nil when it has none.
 	Job *PluginJobInfo
+	// Settings is the family of settings of the plugin, nil without one.
+	Settings *settings.Settings
 }
 
 // HasScope tells whether objects of this kind may live in a scope.
 func (k PluginObjectKind) HasScope(scope settings.ObjectScope) bool {
 	return slices.Contains(k.Scopes, scope)
+}
+
+// RequirePersonal refuses a principal whose policies do not let them make
+// objects of this kind of their own.
+func (k PluginObjectKind) RequirePersonal(principal *Principal) error {
+	if !k.HasScope(settings.ScopePersonal) {
+		return errors.WithStack(port.ErrNotFound)
+	}
+
+	return errors.WithStack(principal.Require(model.ObjectKind(k.PluginID, k.ID), model.PersonalObjects))
 }
 
 // PluginObjectView is an object with where it stands.
@@ -61,6 +76,7 @@ func (e *PluginObjectError) Error() string { return "invalid object: " + e.Path 
 const (
 	FaultName     settings.FaultCode = "name"
 	FaultLocation settings.FaultCode = "location"
+	FaultTooMany  settings.FaultCode = "too_many_objects"
 )
 
 const maxObjectName = 120
@@ -71,6 +87,9 @@ type PluginObjects struct {
 	Locations port.ReadLocationStore
 	// Plugins lists the deployed plugins. Nil when the instance has none.
 	Plugins func() []PluginStatus
+	// Principals gives the rights a user has now, for the objects of users.
+	// Nil, the instance has only its own.
+	Principals func(ctx context.Context, userID string) (*Principal, error)
 	// Changed is told that the objects of a plugin changed. Optional.
 	Changed func(pluginID string)
 	Now     func() time.Time
@@ -100,7 +119,7 @@ func (o *PluginObjects) Kinds() []PluginObjectKind {
 	var kinds []PluginObjectKind
 	for _, plugin := range o.Plugins() {
 		for _, t := range plugin.Objects {
-			kinds = append(kinds, PluginObjectKind{PluginID: plugin.ID, ObjectType: t, Job: plugin.Job})
+			kinds = append(kinds, PluginObjectKind{PluginID: plugin.ID, ObjectType: t, Job: plugin.Job, Settings: plugin.Settings})
 		}
 	}
 
@@ -118,8 +137,15 @@ func (o *PluginObjects) Kind(pluginID, objectType string) (PluginObjectKind, err
 	return PluginObjectKind{}, errors.WithStack(port.ErrNotFound)
 }
 
-// ListInstance returns the objects of a kind that belong to the instance.
-func (o *PluginObjects) ListInstance(ctx context.Context, kind PluginObjectKind) ([]PluginObjectView, error) {
+// PersonalKinds returns the types a user may have objects of.
+func (o *PluginObjects) PersonalKinds() []PluginObjectKind {
+	return slices.DeleteFunc(o.Kinds(), func(kind PluginObjectKind) bool { return !kind.HasScope(settings.ScopePersonal) })
+}
+
+// List returns the objects of a kind that belong to a user, or to the instance
+// for an empty owner. It needs no right: a user who lost it still sees and
+// deletes what they own.
+func (o *PluginObjects) List(ctx context.Context, kind PluginObjectKind, ownerID string) ([]PluginObjectView, error) {
 	objects, err := o.Store.ListPluginObjects(ctx, kind.PluginID)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -130,14 +156,14 @@ func (o *PluginObjects) ListInstance(ctx context.Context, kind PluginObjectKind)
 		return nil, errors.WithStack(err)
 	}
 
-	known, err := o.locations(ctx)
+	known, err := o.locations(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
 
 	views := []PluginObjectView{}
 	for _, object := range objects {
-		if object.Type != kind.ID || object.OwnerID != "" {
+		if object.Type != kind.ID || object.OwnerID != ownerID {
 			continue
 		}
 
@@ -153,39 +179,79 @@ func (o *PluginObjects) ListInstance(ctx context.Context, kind PluginObjectKind)
 	return views, nil
 }
 
-// GetInstance returns an object of a kind that belongs to the instance. One of
-// another kind or of a user is ErrNotFound.
-func (o *PluginObjects) GetInstance(ctx context.Context, kind PluginObjectKind, id string) (*model.PluginObject, error) {
+// Get returns an object of a kind that belongs to a user, or to the instance
+// for an empty owner. Any other one is ErrNotFound.
+func (o *PluginObjects) Get(ctx context.Context, kind PluginObjectKind, ownerID, id string) (*model.PluginObject, error) {
 	object, err := o.Store.GetPluginObject(ctx, id)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
-	if object.PluginID != kind.PluginID || object.Type != kind.ID || object.OwnerID != "" {
+	if object.PluginID != kind.PluginID || object.Type != kind.ID || object.OwnerID != ownerID {
 		return nil, errors.WithStack(port.ErrNotFound)
 	}
 
 	return object, nil
 }
 
-// SaveInstance creates or changes an object of the instance.
-func (o *PluginObjects) SaveInstance(ctx context.Context, kind PluginObjectKind, input PluginObjectInput) (*model.PluginObject, error) {
-	if !kind.HasScope(settings.ScopeInstance) {
+// owner checks that objects of a kind may belong to a user, or to the
+// instance for an empty owner. It returns the user, nil for the instance.
+func (o *PluginObjects) owner(ctx context.Context, kind PluginObjectKind, ownerID string) (*Principal, error) {
+	if ownerID == "" {
+		if !kind.HasScope(settings.ScopeInstance) {
+			return nil, errors.WithStack(port.ErrNotFound)
+		}
+
+		return nil, nil
+	}
+	if o.Principals == nil {
 		return nil, errors.WithStack(port.ErrNotFound)
 	}
 
+	principal, err := o.Principals(ctx, ownerID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return principal, kind.RequirePersonal(principal)
+}
+
+// maxPersonalObjects bounds the objects of one user for one plugin.
+const maxPersonalObjects = 50
+
+// Save creates or changes an object of a user, or of the instance for an empty
+// owner. The caller checked who asks; the right of the owner is checked here.
+func (o *PluginObjects) Save(ctx context.Context, kind PluginObjectKind, ownerID string, input PluginObjectInput) (*model.PluginObject, error) {
+	if _, err := o.owner(ctx, kind, ownerID); err != nil {
+		return nil, err
+	}
+
 	now := o.now()
-	object := &model.PluginObject{PluginID: kind.PluginID, Type: kind.ID, CreatedAt: now}
+	object := &model.PluginObject{PluginID: kind.PluginID, Type: kind.ID, OwnerID: ownerID, CreatedAt: now}
 
 	if input.ID != "" {
-		existing, err := o.GetInstance(ctx, kind, input.ID)
+		existing, err := o.Get(ctx, kind, ownerID, input.ID)
 		if err != nil {
 			return nil, err
 		}
 		object = existing
+	} else if ownerID != "" {
+		all, err := o.Store.ListPluginObjects(ctx, kind.PluginID)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		owned := 0
+		for _, other := range all {
+			if other.OwnerID == ownerID {
+				owned++
+			}
+		}
+		if owned >= maxPersonalObjects {
+			return nil, errors.WithStack(&PluginObjectError{Code: FaultTooMany, Message: "too many objects"})
+		}
 	}
 
-	name, values, _, err := o.checkInput(ctx, kind, input)
+	name, values, _, err := o.checkInput(ctx, kind, ownerID, input)
 	if err != nil {
 		return nil, err
 	}
@@ -202,13 +268,13 @@ func (o *PluginObjects) SaveInstance(ctx context.Context, kind PluginObjectKind,
 	return object, nil
 }
 
-func (o *PluginObjects) checkInput(ctx context.Context, kind PluginObjectKind, input PluginObjectInput) (string, json.RawMessage, []string, error) {
+func (o *PluginObjects) checkInput(ctx context.Context, kind PluginObjectKind, ownerID string, input PluginObjectInput) (string, json.RawMessage, []string, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" || utf8.RuneCountInString(name) > maxObjectName || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return "", nil, nil, errors.WithStack(&PluginObjectError{Code: FaultName, Message: "a name of 1 to 120 characters is required"})
 	}
 
-	known, err := o.locations(ctx)
+	known, err := o.locations(ctx, ownerID)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -221,9 +287,10 @@ func (o *PluginObjects) checkInput(ctx context.Context, kind PluginObjectKind, i
 	return name, values, locations, nil
 }
 
-// locations returns the locations of the instance, by ID.
-func (o *PluginObjects) locations(ctx context.Context) (map[string]model.ReadLocation, error) {
-	locations, err := o.Locations.ListReadLocations(ctx)
+// locations returns the locations of a user, or of the instance for an empty
+// owner, by ID. An object names only those of its owner.
+func (o *PluginObjects) locations(ctx context.Context, ownerID string) (map[string]model.ReadLocation, error) {
+	locations, err := o.Locations.ListReadLocations(ctx, ownerID)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -258,10 +325,10 @@ func check(t settings.ObjectType, values json.RawMessage, known map[string]model
 	return normalized, locations, nil
 }
 
-// DeleteInstance removes an object of the instance. The next job deletes what
-// the plugin keeps for it.
-func (o *PluginObjects) DeleteInstance(ctx context.Context, kind PluginObjectKind, id string) error {
-	object, err := o.GetInstance(ctx, kind, id)
+// Delete removes an object of a user, or of the instance for an empty owner.
+// The next job deletes what the plugin keeps for it.
+func (o *PluginObjects) Delete(ctx context.Context, kind PluginObjectKind, ownerID, id string) error {
+	object, err := o.Get(ctx, kind, ownerID, id)
 	if err != nil {
 		return err
 	}
@@ -275,10 +342,10 @@ func (o *PluginObjects) DeleteInstance(ctx context.Context, kind PluginObjectKin
 	return nil
 }
 
-// ConfirmInstance accepts what the plugin asks about an object. It returns
+// Confirm accepts what the plugin asks about an object. It returns
 // ErrConflict when it asks for something else by now.
-func (o *PluginObjects) ConfirmInstance(ctx context.Context, kind PluginObjectKind, id, key string) error {
-	object, err := o.GetInstance(ctx, kind, id)
+func (o *PluginObjects) Confirm(ctx context.Context, kind PluginObjectKind, ownerID, id, key string) error {
+	object, err := o.Get(ctx, kind, ownerID, id)
 	if err != nil {
 		return err
 	}
@@ -336,10 +403,69 @@ type PluginRunObject struct {
 	Name      string
 	Values    json.RawMessage
 	Confirmed string
+	// Personal is set for an object of a user. In a job, Group is then an
+	// opaque name of its owner, and Settings what the policies give them.
+	Personal bool
+	Group    string
+	Settings json.RawMessage
+}
+
+// personalGroup names a user to one plugin, without telling who it is.
+func personalGroup(pluginID, ownerID string) string {
+	sum := sha256.Sum256([]byte("lightness object group\x00" + pluginID + "\x00" + ownerID))
+
+	return hex.EncodeToString(sum[:16])
+}
+
+// objectOwner is what a run needs to know of the owner of some objects.
+type objectOwner struct {
+	// principal is nil for the instance, and refused is set for a user who
+	// may not sign in any more.
+	principal *Principal
+	refused   bool
+	known     map[string]model.ReadLocation
+	settings  json.RawMessage
+}
+
+func (o *PluginObjects) runOwner(ctx context.Context, plugin PluginStatus, ownerID string) (*objectOwner, error) {
+	owner := &objectOwner{}
+
+	if ownerID != "" {
+		if o.Principals == nil {
+			owner.refused = true
+
+			return owner, nil
+		}
+
+		principal, err := o.Principals(ctx, ownerID)
+
+		var denied *AccessDeniedError
+		if errors.As(err, &denied) || errors.Is(err, ErrUnauthenticated) {
+			owner.refused = true
+
+			return owner, nil
+		}
+		if err != nil {
+			// Not knowing is not a refusal: the plugin would forget the
+			// objects.
+			return nil, errors.WithStack(err)
+		}
+
+		owner.principal = principal
+		if owner.settings, err = effectiveSettings(principal, plugin); err != nil {
+			return nil, err
+		}
+	}
+
+	var err error
+	owner.known, err = o.locations(ctx, ownerID)
+
+	return owner, err
 }
 
 // active returns the objects a job of a plugin gets, enabled and valid, with
-// the locations they name.
+// the locations they name. The ones of a user who lost the right are left out:
+// the plugin forgets them.
 func (o *PluginObjects) active(ctx context.Context, plugin PluginStatus) ([]PluginRunObject, []model.ReadLocation, error) {
 	objects, err := o.Store.ListPluginObjects(ctx, plugin.ID)
 	if err != nil {
@@ -351,46 +477,51 @@ func (o *PluginObjects) active(ctx context.Context, plugin PluginStatus) ([]Plug
 		return nil, nil, errors.WithStack(err)
 	}
 
-	known, err := o.locations(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	types := map[string]settings.ObjectType{}
 	for _, t := range plugin.Objects {
 		types[t.ID] = t
 	}
 
 	var active []PluginRunObject
-	used := map[string]bool{}
+	owners := map[string]*objectOwner{}
+	used := map[string]model.ReadLocation{}
 
 	for _, object := range objects {
 		t, ok := types[object.Type]
-		// Objects of users come with their own locations, later.
-		if !ok || !object.Enabled || object.OwnerID != "" {
+		if !ok || !object.Enabled {
 			continue
 		}
 
-		values, locations, err := check(t, json.RawMessage(object.Values), known)
+		owner := owners[object.OwnerID]
+		if owner == nil {
+			if owner, err = o.runOwner(ctx, plugin, object.OwnerID); err != nil {
+				return nil, nil, err
+			}
+			owners[object.OwnerID] = owner
+		}
+
+		run := PluginRunObject{ID: object.ID, Type: object.Type, Name: object.Name, Confirmed: states[object.ID].Confirmed}
+		if object.OwnerID != "" {
+			kind := PluginObjectKind{PluginID: plugin.ID, ObjectType: t}
+			if owner.refused || kind.RequirePersonal(owner.principal) != nil {
+				continue
+			}
+			run.Personal, run.Group, run.Settings = true, personalGroup(plugin.ID, object.OwnerID), owner.settings
+		}
+
+		values, locations, err := check(t, json.RawMessage(object.Values), owner.known)
 		if err != nil {
 			continue
 		}
 		for _, id := range locations {
-			used[id] = true
+			used[id] = owner.known[id]
 		}
 
-		active = append(active, PluginRunObject{
-			ID: object.ID, Type: object.Type, Name: object.Name, Values: values, Confirmed: states[object.ID].Confirmed,
-		})
+		run.Values = values
+		active = append(active, run)
 	}
 
-	var locations []model.ReadLocation
-	for id, location := range known {
-		if used[id] {
-			locations = append(locations, location)
-		}
-	}
-	slices.SortFunc(locations, func(a, b model.ReadLocation) int { return strings.Compare(a.ID, b.ID) })
+	locations := slices.SortedFunc(maps.Values(used), func(a, b model.ReadLocation) int { return strings.Compare(a.ID, b.ID) })
 
 	return active, locations, nil
 }

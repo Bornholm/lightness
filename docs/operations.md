@@ -234,7 +234,7 @@ A location that an object of a plugin names cannot be deleted. Disable it instea
 
 ### Objects of the plugins
 
-A plugin may work on objects that an administrator creates, such as an inventory of files. Each type has a page in the administration, under "Plugins". Without a plugin that declares a type, nothing appears.
+A plugin may work on objects that people create, such as an inventory of files. Each type has a page in the administration, under "Plugins", for the objects of the instance. Without a plugin that declares a type, nothing appears.
 
 - The form shows the fields the plugin declares. "Voir l'aperçu" lists what the plugin would do with the values typed, before anything is saved.
 - The background job of the plugin runs at its interval, when an object changes and with "Synchroniser". A change stops the run in progress, and the next one starts at once. A failed run starts again after five minutes, or after the interval if it is shorter.
@@ -244,6 +244,16 @@ A plugin may work on objects that an administrator creates, such as an inventory
 Each type is a family of the policies. A role sees no object until its policy allows it, by name or with `*`. The right is read-only, and is checked at each call. A tool that works on objects does not appear to a role without any.
 
 In the settings of a workspace, the user can take out the objects its agent does not need. A new object is used by default.
+
+#### Personal objects
+
+A plugin may also let users make objects of their own, on a page of the activity bar. The reserved ID `@personal` in the family of the type grants this. `*` does not. The form of the policies shows it as "Créer les siens".
+
+- A personal object serves its owner alone. Nobody else sees it, administrators included.
+- It names only the read-only locations of its owner, in "Mes emplacements en lecture" (`/read-locations`). They take the `s3` and `webdav` types, seal their secrets and go through the [network guard](#network-guard), as personal storage locations do. They need `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`. A user may start one from the connection of their storage location, password included.
+- A user keeps 10 read-only locations and 50 objects of a plugin at most.
+- When the right goes away, the next job leaves the objects out and the plugin forgets them. Their owner still sees and deletes them. The same happens to the objects of a blocked user.
+- A plugin may bound what each user has it work on, in its family of settings. `library` bounds the number of documents and their total size.
 
 ### Personal storage locations
 
@@ -719,6 +729,7 @@ The following actions are recorded.
 - LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.vision`, `llm.model.delete`).
 - Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
 - Read-only locations (`read_location.save`, `read_location.delete`, `read_location.diagnose`).
+- Personal read-only locations (`read_location.personal.save`, `read_location.personal.delete`, `read_location.personal.diagnose`) and personal objects (`plugin_object.personal.save`, `plugin_object.personal.delete`, `plugin_object.personal.confirm`, `plugin_object.personal.sync`), with their ID as target.
 - Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
 - Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).

@@ -11,6 +11,8 @@ type MyStoragesData struct {
 	Locations []model.StorageLocation
 	Kinds     []StorageKind
 	Max       int
+	// Reads is set when the user may also have read-only locations.
+	Reads bool
 	// Unavailable says why the instance cannot offer personal locations.
 	Unavailable string
 	// Refused says why the role of the user does not grant them.
@@ -50,14 +52,20 @@ func placeholder(kind, key string) string {
 // personalFields draws the fields of a personal location. A secret is never
 // sent back: its field is empty, and left empty it keeps the stored value.
 templ personalFields(kind StorageKind, location model.StorageLocation) {
+	@personalConnection(kind, location.Name, location.Config, location.SealedSecrets)
+	@readableFiles(location.ID == "" || location.ReadableFiles)
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
+}
+
+templ personalConnection(kind StorageKind, name string, config map[string]string, sealed map[string][]byte) {
 	<input type="hidden" name="kind" value={ kind.Name }/>
 	<div class="grid">
-		<label>Nom affiché<input type="text" name="name" value={ location.Name } maxlength="120" required/></label>
+		<label>Nom affiché<input type="text" name="name" value={ name } maxlength="120" required/></label>
 		for _, f := range kind.Fields {
 			if f.Secret {
 				<label>
 					{ f.Label }
-					if len(location.SealedSecrets[f.Key]) > 0 {
+					if len(sealed[f.Key]) > 0 {
 						<input type="password" name={ "secret_" + f.Key } value="" autocomplete="new-password" placeholder="Inchangé si vide"/>
 					} else {
 						<input type="password" name={ "secret_" + f.Key } value="" autocomplete="new-password" required?={ f.Required }/>
@@ -66,13 +74,11 @@ templ personalFields(kind StorageKind, location model.StorageLocation) {
 			} else {
 				<label>
 					{ f.Label }
-					<input type="text" name={ "config_" + f.Key } value={ location.Config[f.Key] } placeholder={ placeholder(kind.Name, f.Key) } required?={ f.Required } spellcheck="false"/>
+					<input type="text" name={ "config_" + f.Key } value={ config[f.Key] } placeholder={ placeholder(kind.Name, f.Key) } required?={ f.Required } spellcheck="false"/>
 				</label>
 			}
 		}
 	</div>
-	@readableFiles(location.ID == "" || location.ReadableFiles)
-	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
 }
 
 // readableFiles is the option of a location that puts the files of its new
@@ -88,6 +94,9 @@ templ readableFiles(checked bool) {
 templ MyStorages(d MyStoragesData) {
 	@Main(d.Page) {
 		<h1>Mes emplacements</h1>
+		if d.Reads {
+			<p class="muted">Ces emplacements reçoivent des workspaces. Pour des dossiers que lightness lit sans rien y écrire, voyez <a href="/read-locations">Mes emplacements en lecture</a>.</p>
+		}
 		@Flash(d.FlashKind, d.Flash)
 		if d.Unavailable != "" {
 			<div class="notice warn" role="status">{ d.Unavailable }</div>

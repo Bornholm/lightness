@@ -259,11 +259,20 @@ func Storages(conf *config.Config, secrets port.SecretResolver) *storage.Factory
 
 // PersonalKinds describes the connectors a user may pick, for the service.
 func PersonalKinds(factory *storage.Factory) []service.StorageKind {
+	return personalKinds(factory, false)
+}
+
+// personalKinds gives the fields their label in a read-only location when read
+// is set.
+func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 	kinds := []service.StorageKind{}
 
 	for _, kind := range factory.PersonalKinds() {
 		fields := []service.StorageField{}
 		for _, field := range kind.PersonalFields() {
+			if read && field.ReadLabel != "" {
+				field.Label = field.ReadLabel
+			}
 			fields = append(fields, service.StorageField{Key: field.Key, Label: field.Label, Secret: field.Secret, Required: field.Required})
 		}
 
@@ -420,7 +429,8 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	// render.pdf, offered once a rendering service is configured.
 	conversations.Instance = service.RenderTools{Renders: renders}
 
-	objects := &service.PluginObjects{Store: store, Locations: store}
+	objects := &service.PluginObjects{Store: store, Locations: store, Principals: access.PrincipalFor}
+	reads := &service.PersonalReads{Store: store, Storages: personal, Readers: storages, Objects: objects, Kinds: personalKinds(storages, true)}
 	jobs := &service.PluginJobs{Objects: objects}
 	objects.Changed = jobs.Changed
 	conversations.Objects = objects
@@ -439,6 +449,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Storages:          storages,
 		ReadLocations:     store,
 		PersonalStorages:  personal,
+		PersonalReads:     reads,
 		ShellModules:      modules,
 		Definitions:       &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules, Extensions: extensions},
 		BaseURL:           conf.HTTP.BaseURL,

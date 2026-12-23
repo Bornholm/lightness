@@ -63,6 +63,13 @@ test("une collection de documents : règles, aperçu, indexation, recherche par 
     const { context, page: theirs } = await device(browser);
     await signInNextAs(theirs);
     await signIn(theirs);
+    for (const path of ["/objects/library/collection", "/objects/library/collection/edit", "/read-locations"]) {
+      await theirs.goto(base() + path);
+      await expect(theirs.getByRole("heading", { level: 1 })).toBeVisible();
+      const audit = await new AxeBuilder({ page: theirs }).withTags(TAGS).analyze();
+      expect(audit.violations.map((v) => `${path} ${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+    }
+    await theirs.goto(base() + "/");
     const workspace = await createWorkspace(theirs, { name: "Avec documents" });
     await send(theirs, "cherche dans les documents");
     await expect(conversation(theirs)).toContainText("library_search");

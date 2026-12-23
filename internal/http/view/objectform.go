@@ -97,6 +97,8 @@ func ObjectFault(fault *service.PluginObjectError, field settings.ObjectField) s
 		return "Le plugin ne connaît plus ce champ."
 	case service.FaultName:
 		return "Donnez un nom de 120 caractères au plus."
+	case service.FaultTooMany:
+		return "Vous avez atteint le nombre maximal d'objets. Supprimez-en un pour en créer un autre."
 	case service.FaultLocation:
 		return "Un emplacement de cet objet n'existe plus."
 	}

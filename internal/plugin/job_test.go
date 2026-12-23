@@ -501,7 +501,7 @@ func TestReportsAreCheckedAndPreviewsReadNothing(t *testing.T) {
 
 	e := start(t, Options{}, pluginSpec{id: "jobprobe", binary: "jobprobe", extra: `"settings": {"mode": "report"}`})
 	run := oneLocation(map[string][]byte{"a.txt": []byte("a")})
-	run.Objects = []Object{{ID: "o1", Type: "thing", Name: "Un", Values: json.RawMessage(`{"text":"x"}`), Confirmed: "clé-1"}}
+	run.Objects = []Object{{ID: "o1", Type: "thing", Name: "Un", Values: json.RawMessage(`{"text":"x"}`), Confirmed: "clé-1", Group: "g1", Settings: json.RawMessage(`{"files":3}`)}}
 	var got []string
 	run.Report = func(id string, report sdk.Report) {
 		if id != "o1" || len(report.Counters) > maxReportCounters || len([]rune(report.Message)) > maxReportRunes {

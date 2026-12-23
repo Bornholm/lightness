@@ -326,7 +326,11 @@ templ Workspace(d WorkspaceData) {
 						<legend>{ choice.Kind.Plural }</legend>
 						for _, object := range choice.Objects {
 							<input type="hidden" name="shown" value={ object.ID }/>
-							<label class="inline"><input type="checkbox" name="used" value={ object.ID } checked?={ object.Used }/> { object.Name }</label>
+							<label class="inline"><input type="checkbox" name="used" value={ object.ID } checked?={ object.Used }/> { object.Name }
+								if object.Personal {
+									<span class="muted">(personnel)</span>
+								}
+							</label>
 						}
 					</fieldset>
 				}

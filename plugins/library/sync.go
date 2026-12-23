@@ -63,7 +63,7 @@ func (l *library) sync(ctx context.Context, server server, objects []plugin.Obje
 	s := &syncer{
 		index: x, server: server, converter: d.converter(), collections: collections, known: known,
 		wanted: map[string]document{}, down: map[string]bool{}, held: map[string]*plugin.Confirmation{},
-		unread: map[string]int{}, pending: map[string]bool{},
+		unread: map[string]int{}, over: map[string]int{}, pending: map[string]bool{},
 		stale: map[string]bool{}, silent: map[string]int{},
 	}
 
@@ -86,6 +86,8 @@ type syncer struct {
 	// counts the files of a format the plugin does not read.
 	held   map[string]*plugin.Confirmation
 	unread map[string]int
+	// over counts the documents past the quota of a person, by collection.
+	over map[string]int
 	// pending are the documents this run has yet to index.
 	pending map[string]bool
 	// stale are the documents that changed and could not be read again: their
@@ -159,6 +161,7 @@ func (s *syncer) look(ctx context.Context) error {
 	}
 
 	s.hold(present)
+	s.applyQuotas()
 
 	return nil
 }
@@ -219,6 +222,52 @@ func (s *syncer) hold(present map[string]bool) {
 			slices.Sort(d.Collections)
 			s.wanted[id] = d
 		}
+	}
+}
+
+// applyQuotas leaves out the documents past what each person may have. The ones
+// indexed already come first: a new file never takes the place of another.
+func (s *syncer) applyQuotas() {
+	left := map[string]*quota{}
+	groups := map[string]string{}
+	for _, c := range s.collections {
+		if c.Group != "" {
+			left[c.Group], groups[c.ID] = &c.Quota, c.Group
+		}
+	}
+	if len(left) == 0 {
+		return
+	}
+
+	indexed := func(id string) bool { d, ok := s.known[id]; return ok && d.indexed() }
+	order := slices.SortedFunc(maps.Keys(s.wanted), func(a, b string) int {
+		if x, y := indexed(a), indexed(b); x != y {
+			if x {
+				return -1
+			}
+
+			return 1
+		}
+		x, y := s.wanted[a], s.wanted[b]
+
+		return cmp.Or(cmp.Compare(x.Location, y.Location), cmp.Compare(x.Name, y.Name))
+	})
+
+	for _, id := range order {
+		d := s.wanted[id]
+		// The locations of a person serve their collections alone.
+		group := ""
+		for _, c := range d.Collections {
+			group = cmp.Or(group, groups[c])
+		}
+		if group == "" || left[group].room(d.Size) {
+			continue
+		}
+
+		for _, c := range d.Collections {
+			s.over[c]++
+		}
+		delete(s.wanted, id)
 	}
 }
 
@@ -533,6 +582,7 @@ func (s *syncer) report() error {
 		count("À indexer", pending)
 		count("Illisibles", faults)
 		count("D'un format non lu", int64(s.unread[c.ID]))
+		count("Au-delà de la limite", int64(s.over[c.ID]))
 
 		var messages []string
 		if slices.ContainsFunc(c.Rules, func(r rule) bool { return s.down[r.Location] }) {
@@ -550,6 +600,10 @@ func (s *syncer) report() error {
 		if stale > 0 {
 			report.State = plugin.StateWarning
 			messages = append(messages, fmt.Sprintf("Documents modifiés que le serveur n'a pas pu relire : %d. Leur version précédente reste consultable.", stale))
+		}
+		if s.over[c.ID] > 0 {
+			report.State = plugin.StateWarning
+			messages = append(messages, "La limite de vos collections est atteinte : les documents en trop ne sont pas indexés.")
 		}
 		if s.held[c.ID] != nil {
 			report.State = plugin.StateWarning

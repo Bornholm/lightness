@@ -31,10 +31,19 @@ const collectionType = "collection"
 
 func (l *library) plugin() plugin.Plugin {
 	return plugin.Plugin{
+		Settings: &plugin.Settings{
+			Label: "Collections de documents personnelles",
+			Fields: []plugin.Field{
+				{Name: "personal_files", Label: "Documents par utilisateur", Type: plugin.FieldInteger, Default: 2000, Min: new(int64(0)), Max: new(int64(1_000_000)), Combine: plugin.CombineMin,
+					Help: "Pour l'ensemble des collections personnelles d'un utilisateur. Au-delà, les documents ne sont pas indexés."},
+				{Name: "personal_bytes", Label: "Taille par utilisateur", Type: plugin.FieldInteger, Unit: plugin.UnitBytes, Default: 500 << 20, Min: new(int64(0)), Combine: plugin.CombineMin,
+					Help: "Taille totale des fichiers d'un utilisateur à indexer."},
+			},
+		},
 		Objects: []plugin.ObjectType{{
 			ID: collectionType, Label: "Collection de documents", Plural: "Collections de documents",
 			Description:  "Des documents dans lesquels l'agent cherche, pris dans les emplacements en lecture.",
-			Scopes:       []plugin.ObjectScope{plugin.ScopeInstance},
+			Scopes:       []plugin.ObjectScope{plugin.ScopeInstance, plugin.ScopePersonal},
 			ShareWarning: "Le rôle pourra lire tous les documents de la collection, même ceux dont l'accès est restreint à leur emplacement d'origine.",
 			AgentField:   "description",
 			Fields: []plugin.ObjectField{

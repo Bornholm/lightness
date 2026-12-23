@@ -477,38 +477,45 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 }
 
 // pluginSettings computes the effective settings of the principal for the
-// family of a plugin: the values of the instance and of the role, combined
-// field by field, with the defaults of the plugin. Nil for a plugin that
-// declares no family. A value of a role that an earlier version of the
-// family accepted and this one does not is left out: the value of the
-// instance, or the default, stands for it. Such a value of the instance
-// refuses the call: it may be a ceiling, which the default would lift.
+// family of a plugin, nil for a plugin that declares none.
 func (c *Conversations) pluginSettings(principal *Principal, pluginID string) (json.RawMessage, error) {
 	for _, plugin := range c.Remote.Plugins() {
-		if plugin.ID != pluginID || plugin.Settings == nil {
-			continue
+		if plugin.ID == pluginID {
+			return effectiveSettings(principal, plugin)
 		}
-
-		instance, role := principal.Policies.PluginValues(pluginID)
-
-		values, ignored, err := settings.Effective(*plugin.Settings, instance, role)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		for _, name := range ignored {
-			if strings.HasPrefix(name, "instance.") {
-				return nil, errors.WithStack(&RemoteFailure{
-					Kind:   RemoteRefused,
-					Detail: "the instance policy holds settings for this tool that its plugin no longer accepts: an administrator must save the instance policy again",
-				})
-			}
-		}
-
-		return values, nil
 	}
 
 	return nil, nil
+}
+
+// effectiveSettings combines, field by field, the values of the instance and
+// of the role of the principal, with the defaults of the plugin. A value of a
+// role that an earlier version of the family accepted and this one does not is
+// left out: the value of the instance, or the default, stands for it. Such a
+// value of the instance is a RemoteFailure: it may be a ceiling, which the
+// default would lift.
+func effectiveSettings(principal *Principal, plugin PluginStatus) (json.RawMessage, error) {
+	if plugin.Settings == nil {
+		return nil, nil
+	}
+
+	instance, role := principal.Policies.PluginValues(plugin.ID)
+
+	values, ignored, err := settings.Effective(*plugin.Settings, instance, role)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	for _, name := range ignored {
+		if strings.HasPrefix(name, "instance.") {
+			return nil, errors.WithStack(&RemoteFailure{
+				Kind:   RemoteRefused,
+				Detail: "the instance policy holds settings for this tool that its plugin no longer accepts: an administrator must save the instance policy again",
+			})
+		}
+	}
+
+	return values, nil
 }
 
 func findTool(tools []Tool, name string) (Tool, bool) {

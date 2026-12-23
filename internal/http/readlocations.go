@@ -8,6 +8,7 @@ import (
 
 	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/http/view"
 	"github.com/pkg/errors"
@@ -52,8 +53,19 @@ func (s *Server) readKind(name string) (storage.Kind, bool) {
 	return storage.Kind{}, false
 }
 
+// instanceReadLocation returns a location of the instance. The one of a user is
+// not there for an administrator.
+func (s *Server) instanceReadLocation(ctx context.Context, id string) (*model.ReadLocation, error) {
+	location, err := s.ReadLocations.GetReadLocation(ctx, id)
+	if err == nil && location.Personal() {
+		err = port.ErrNotFound
+	}
+
+	return location, errors.WithStack(err)
+}
+
 func (s *Server) handleReadLocations(w http.ResponseWriter, r *http.Request) {
-	locations, err := s.ReadLocations.ListReadLocations(r.Context())
+	locations, err := s.ReadLocations.ListReadLocations(r.Context(), "")
 	if err != nil {
 		s.pageError(w, r, err)
 
@@ -95,7 +107,7 @@ func (s *Server) handleReadLocationSave(w http.ResponseWriter, r *http.Request) 
 	location := &model.ReadLocation{Kind: r.PostFormValue("kind"), CreatedAt: now}
 
 	if id := r.PostFormValue("id"); id != "" {
-		existing, err := s.ReadLocations.GetReadLocation(r.Context(), id)
+		existing, err := s.instanceReadLocation(r.Context(), id)
 		if err != nil {
 			s.pageError(w, r, err)
 
@@ -141,7 +153,7 @@ func (s *Server) handleReadLocationSave(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleReadLocationDelete(w http.ResponseWriter, r *http.Request) {
-	location, err := s.ReadLocations.GetReadLocation(r.Context(), r.PostFormValue("id"))
+	location, err := s.instanceReadLocation(r.Context(), r.PostFormValue("id"))
 	if err != nil {
 		s.pageError(w, r, err)
 
@@ -175,7 +187,7 @@ func (s *Server) handleReadLocationDelete(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Request) {
-	location, err := s.ReadLocations.GetReadLocation(r.Context(), r.PostFormValue("id"))
+	location, err := s.instanceReadLocation(r.Context(), r.PostFormValue("id"))
 	if err != nil {
 		s.pageError(w, r, err)
 

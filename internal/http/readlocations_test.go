@@ -30,7 +30,7 @@ func TestAdmin_ReadLocations(t *testing.T) {
 	form := url.Values{"kind": {"local-server"}, "name": {"Partage"}, "config_root": {root}, "enabled": {"true"}}
 
 	admin.Form(page, form)
-	locations, err := app.Store.ListReadLocations(t.Context())
+	locations, err := app.Store.ListReadLocations(t.Context(), "")
 	if err != nil || len(locations) != 1 || locations[0].Config["root"] != root || !locations[0].Enabled {
 		t.Fatalf("locations = %+v, %v", locations, err)
 	}
@@ -85,7 +85,7 @@ func TestAdmin_ReadLocations(t *testing.T) {
 	}
 
 	admin.Form(page+"/delete", url.Values{"id": {id}})
-	if locations, _ := app.Store.ListReadLocations(t.Context()); len(locations) != 0 {
+	if locations, _ := app.Store.ListReadLocations(t.Context(), ""); len(locations) != 0 {
 		t.Errorf("still there: %+v", locations)
 	}
 
