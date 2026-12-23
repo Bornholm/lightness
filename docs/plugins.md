@@ -411,7 +411,7 @@ Objects: []plugin.ObjectType{{
 - `ShareWarning` is the text to show where an administrator opens the objects to a role.
 - Never change the ID of a type.
 
-A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. The server refuses the call otherwise. Never answer from anything else: the server cannot check that for you.
+A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. Without any, the tool is not offered to the agent, the shell or the conversation. The names of the objects follow the description of the tool, for the model. Never answer from anything else: the server cannot check that for you.
 
 The job receives in `run.Objects` every object in use. Delete what you keep for the others. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`.
 
@@ -419,7 +419,7 @@ The job receives in `run.Objects` every object in use. Delete what you keep for 
 
 The server keeps 12 counters of a report, and 8 columns and 500 rows of a table. It cuts longer texts.
 
-The pages that create objects are not there yet: the supervisor and the SDK are ready for them.
+The page of a type is in the administration, under "Plugins". See [Objects of the plugins](operations.md#objects-of-the-plugins).
 
 ### Declare a tool
 

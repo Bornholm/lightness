@@ -233,6 +233,8 @@ type WorkspaceData struct {
 	Files       []FileRow
 	FlashKind     string
 	Flash         string
+	// Objects are what the role allows among the objects of the plugins.
+	Objects []service.WorkspaceObjects
 }
 
 // WorkspaceApp is the page of the workspace application. The script reads
@@ -312,6 +314,25 @@ templ Workspace(d WorkspaceData) {
 				</table>
 			</div>
 		</section>
+		if len(d.Objects) > 0 {
+			<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/objects") } class="card stack">
+				@csrf(d.Page)
+				<div class="stack tight">
+					<h2>Ce que l'agent peut consulter</h2>
+					<p class="hint">Décochez ce qui ne sert pas dans ce workspace. Ce qui s'ajoute plus tard est utilisé par défaut.</p>
+				</div>
+				for _, choice := range d.Objects {
+					<fieldset>
+						<legend>{ choice.Kind.Plural }</legend>
+						for _, object := range choice.Objects {
+							<input type="hidden" name="shown" value={ object.ID }/>
+							<label class="inline"><input type="checkbox" name="used" value={ object.ID } checked?={ object.Used }/> { object.Name }</label>
+						}
+					</fieldset>
+				}
+				<div><button class="btn">Enregistrer</button></div>
+			</form>
+		}
 		<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/rename") } class="card">
 			@csrf(d.Page)
 			<h2>Renommer</h2>

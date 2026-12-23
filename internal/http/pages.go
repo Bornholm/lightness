@@ -19,6 +19,7 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("POST /workspaces", s.Authenticated(s.handleHomeCreate))
 	s.mux.Handle("GET /w/{id}", s.Authenticated(s.handleWorkspaceApp))
 	s.mux.Handle("GET /w/{id}/settings", s.Authenticated(s.handleWorkspacePage))
+	s.mux.Handle("POST /w/{id}/objects", s.Authenticated(s.handleWorkspaceObjectsForm))
 	s.mux.Handle("POST /w/{id}/rename", s.Authenticated(s.handleWorkspaceRenameForm))
 	s.mux.Handle("POST /w/{id}/delete", s.Authenticated(s.handleWorkspaceDeleteForm))
 
@@ -229,6 +230,12 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 		data.StorageName = location.Name
 	}
 
+	if data.Objects, err = s.PluginObjects.Choices(r.Context(), PrincipalFrom(r.Context()), workspace); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	for _, p := range service.SortedPaths(manifest) {
 		entry := manifest[p]
 		data.Files = append(data.Files, view.FileRow{Path: p, SHA256: entry.SHA256, Size: entry.Size, Dir: entry.Dir})
@@ -256,6 +263,28 @@ func (s *Server) handleWorkspaceRenameForm(w http.ResponseWriter, r *http.Reques
 	}
 
 	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "Workspace renommé.")
+}
+
+func (s *Server) handleWorkspaceObjectsForm(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	_ = r.ParseForm()
+
+	err := s.Workspaces.ChooseObjects(r.Context(), PrincipalFrom(r.Context()), s.PluginObjects, id, r.PostForm["shown"], r.PostForm["used"])
+	if err != nil {
+		message, ok := userMessage(err)
+		if !ok {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		flashRedirect(w, r, "/w/"+id+"/settings", "danger", message)
+
+		return
+	}
+
+	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "C'est enregistré. L'agent en tient compte dès sa prochaine action.")
 }
 
 func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Request) {

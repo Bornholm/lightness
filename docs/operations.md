@@ -230,6 +230,21 @@ A root that does not exist is an error. lightness does not create it, and a plug
 
 A `local-server` root is given by its absolute path. Links are left out, as for a storage location.
 
+A location that an object of a plugin names cannot be deleted. Disable it instead, or change the object first.
+
+### Objects of the plugins
+
+A plugin may work on objects that an administrator creates, such as an inventory of files. Each type has a page in the administration, under "Plugins". Without a plugin that declares a type, nothing appears.
+
+- The form shows the fields the plugin declares. "Voir l'aperçu" lists what the plugin would do with the values typed, before anything is saved.
+- The background job of the plugin runs at its interval, when an object changes and with "Synchroniser". A change stops the run in progress, and the next one starts at once. A failed run starts again after five minutes, or after the interval if it is shorter.
+- A plugin may ask for a confirmation, before it removes many files for instance. The page shows the question. The answer goes with the next run.
+- An object that a new version of the plugin no longer accepts is kept and set aside, with the reason. No job or tool receives it until you correct it.
+
+Each type is a family of the policies. A role sees no object until its policy allows it, by name or with `*`. The right is read-only, and is checked at each call. A tool that works on objects does not appear to a role without any.
+
+In the settings of a workspace, the user can take out the objects its agent does not need. A new object is used by default.
+
 ### Personal storage locations
 
 A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is linked from the activity bar and from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.

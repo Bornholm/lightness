@@ -292,6 +292,14 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 			continue
 		}
 
+		objects, usable, err := c.toolObjects(ctx, principal, workspace, remote)
+		if err != nil {
+			return nil, err
+		}
+		if !usable {
+			continue
+		}
+
 		// A name is one tool: a plugin cannot take the name of a tool
 		// of the kernel, or of another plugin, once dots are flattened.
 		if _, taken := findTool(tools, remoteName(remote.Name)); taken {
@@ -299,7 +307,7 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 		}
 
 		tools = append(tools, Tool{
-			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: remote.Description, Parameters: remote.Input},
+			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: describeObjects(remote.Description, objects), Parameters: remote.Input},
 			Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),
 		})
 	}
@@ -454,8 +462,17 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 		return nil, err
 	}
 
+	// Read again for each call: a right withdrawn a moment ago counts.
+	objects, usable, err := c.toolObjects(ctx, principal, workspace, remote)
+	if err != nil {
+		return nil, err
+	}
+	if !usable {
+		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteRefused, Detail: "nothing this tool works on is open to the user in this workspace"})
+	}
+
 	return c.Remote.Invoke(ctx, RemoteInvocation{
-		Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Settings: values, TurnID: turnID,
+		Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Settings: values, TurnID: turnID, Objects: objects,
 	})
 }
 

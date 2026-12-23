@@ -604,6 +604,7 @@ func TestServe(t *testing.T) {
 		// The examples of plugins that act outside stay out: the PDF tool
 		// only. The fake MCP server shows a tool to confirm.
 		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "web.search", "web.fetch", "crm.search", "crm.push", "render.pdf"}},
+		Objects:          map[string]*model.ListRule{"inventory/inventory": {Allow: []string{model.Wildcard}}},
 		ServerToolsShell: model.ListRule{Allow: []string{"web.search", "web.fetch", "crm.search", "crm.image", "crm.push", "render.pdf"}},
 	}
 	app.PublishPolicy("analyst", analyst)

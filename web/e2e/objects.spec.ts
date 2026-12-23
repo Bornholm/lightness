@@ -6,9 +6,9 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { base, signIn, signInNextAs } from "./helpers";
+import { base, createWorkspace, device, signIn, signInNextAs } from "./helpers";
 
-test("un inventaire : aperçu, enregistrement, tâche et suivi", async ({ page }) => {
+test("un inventaire : aperçu, enregistrement, tâche et suivi", async ({ page, browser }) => {
   const root = mkdtempSync(join(tmpdir(), "lightness-objects-"));
   mkdirSync(join(root, "Projets"));
   writeFileSync(join(root, "Projets", "devis été.odt"), "x".repeat(2048));
@@ -57,7 +57,32 @@ test("un inventaire : aperçu, enregistrement, tâche et suivi", async ({ page }
     expect(list.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-list.png`, fullPage: true });
 
+    // The type is a family of the policies.
+    await page.goto(base() + "/admin/policies/role/admin");
+    await expect(page.getByRole("rowheader", { name: /Inventaires/ })).toBeVisible();
+    const policy = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(policy.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+
+    // The policy of the development server opens every inventory to the
+    // default user, who chooses for their workspace.
+    const { context, page: theirs } = await device(browser);
+    await signInNextAs(theirs);
+    await signIn(theirs);
+    const workspace = await createWorkspace(theirs, { name: "Avec inventaire" });
+    await theirs.goto(`${base()}/w/${workspace}/settings`);
+    const choice = theirs.getByRole("group", { name: "Inventaires" }).getByRole("checkbox", { name: "Les projets" });
+    await expect(choice).toBeChecked();
+    const chosen = await new AxeBuilder({ page: theirs }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(chosen.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+    if (process.env.SHOT) await theirs.screenshot({ path: `${process.env.SHOT}-workspace.png`, fullPage: true });
+    await choice.uncheck();
+    await theirs.getByRole("button", { name: "Enregistrer" }).click();
+    await expect(theirs.getByText("C'est enregistré.")).toBeVisible();
+    await expect(choice).not.toBeChecked();
+    await context.close();
+
     // A root that went away keeps the last count, and says so.
+    await page.goto(base() + "/admin/objects/inventory/inventory");
     rmSync(root, { recursive: true });
     await page.getByRole("button", { name: "Synchroniser" }).click();
     await expect(async () => {

@@ -42,6 +42,8 @@ type RemoteTool struct {
 	// the user holds no credential: it is not offered to the model, and
 	// its command in the shell says where to give one.
 	Unlinked bool `json:"-"`
+	// ObjectType is the type of object the tool works on, empty for none.
+	ObjectType string `json:"object_type,omitempty"`
 	// Command makes a tool of a plugin a command of the conversation.
 	Command *RemoteCommand `json:"command,omitempty"`
 }
@@ -193,6 +195,8 @@ type RemoteInvocation struct {
 	Settings json.RawMessage
 	// TurnID is the turn the call belongs to, empty outside a turn.
 	TurnID string
+	// Objects are what the caller may use of the type the tool works on.
+	Objects []PluginRunObject
 }
 
 // remoteName is the name of a server tool as the model sees it: providers

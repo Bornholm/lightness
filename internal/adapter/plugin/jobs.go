@@ -22,14 +22,21 @@ var _ service.PluginRunner = (*Jobs)(nil)
 
 func (j *Jobs) prepare(ctx context.Context, run service.PluginRun) supervisor.JobRun {
 	out := NewFiles(ctx, j.Log.With("plugin", run.PluginID), j.Readers, run.Locations).Run()
-	for _, object := range run.Objects {
-		out.Objects = append(out.Objects, supervisor.Object{
-			ID: object.ID, Type: object.Type, Name: object.Name, Values: object.Values, Confirmed: object.Confirmed,
-		})
-	}
+	out.Objects = toObjects(run.Objects)
 
 	if run.Report != nil {
 		out.Report = func(id string, report sdk.Report) { run.Report(id, toReport(report)) }
+	}
+
+	return out
+}
+
+func toObjects(objects []service.PluginRunObject) []supervisor.Object {
+	out := make([]supervisor.Object, 0, len(objects))
+	for _, object := range objects {
+		out = append(out, supervisor.Object{
+			ID: object.ID, Type: object.Type, Name: object.Name, Values: object.Values, Confirmed: object.Confirmed,
+		})
 	}
 
 	return out

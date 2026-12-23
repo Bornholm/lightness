@@ -1,0 +1,178 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/pkg/errors"
+)
+
+// Permitted returns the objects of a kind the principal may use now in a
+// workspace: enabled, valid, and allowed by the policies. The choice of the
+// user for the workspace is not applied: see Used.
+func (o *PluginObjects) Permitted(ctx context.Context, principal *Principal, workspace *model.Workspace, kind PluginObjectKind) ([]PluginRunObject, error) {
+	objects, err := o.Store.ListPluginObjects(ctx, kind.PluginID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	var (
+		permitted   []PluginRunObject
+		family      = model.ObjectKind(kind.PluginID, kind.ID)
+		restriction = Restriction(workspace)
+	)
+
+	objects = slices.DeleteFunc(objects, func(object model.PluginObject) bool {
+		return object.Type != kind.ID || !object.Enabled || object.OwnerID != "" ||
+			!principal.Policies.Evaluate(family, object.ID, restriction).Allowed
+	})
+	if len(objects) == 0 {
+		return nil, nil
+	}
+
+	known, err := o.locations(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, object := range objects {
+		values, _, err := check(kind.ObjectType, json.RawMessage(object.Values), known)
+		if err != nil {
+			continue
+		}
+
+		permitted = append(permitted, PluginRunObject{ID: object.ID, Type: object.Type, Name: object.Name, Values: values})
+	}
+
+	return permitted, nil
+}
+
+// Used returns the permitted objects the user leaves to the agent of a
+// workspace.
+func (o *PluginObjects) Used(ctx context.Context, principal *Principal, workspace *model.Workspace, kind PluginObjectKind) ([]PluginRunObject, error) {
+	objects, err := o.Permitted(ctx, principal, workspace, kind)
+
+	return slices.DeleteFunc(objects, func(object PluginRunObject) bool {
+		return slices.Contains(workspace.ExcludedObjects, object.ID)
+	}), err
+}
+
+// WorkspaceObjects are the objects of a kind a workspace may use.
+type WorkspaceObjects struct {
+	Kind    PluginObjectKind
+	Objects []WorkspaceObject
+}
+
+// WorkspaceObject is an object the role allows, used by the agent or not.
+type WorkspaceObject struct {
+	ID   string
+	Name string
+	Used bool
+}
+
+// Choices lists what the user of a workspace may choose from. A kind without
+// a permitted object is left out.
+func (o *PluginObjects) Choices(ctx context.Context, principal *Principal, workspace *model.Workspace) ([]WorkspaceObjects, error) {
+	var choices []WorkspaceObjects
+
+	for _, kind := range o.Kinds() {
+		permitted, err := o.Permitted(ctx, principal, workspace, kind)
+		if err != nil {
+			return nil, err
+		}
+		if len(permitted) == 0 {
+			continue
+		}
+
+		choice := WorkspaceObjects{Kind: kind}
+		for _, object := range permitted {
+			choice.Objects = append(choice.Objects, WorkspaceObject{
+				ID: object.ID, Name: object.Name, Used: !slices.Contains(workspace.ExcludedObjects, object.ID),
+			})
+		}
+		choices = append(choices, choice)
+	}
+
+	return choices, nil
+}
+
+// ChooseObjects records what the agent of a workspace uses among the objects
+// shown to the user. One that was not shown keeps its state: a new object is
+// used until somebody takes it out.
+func (w *Workspaces) ChooseObjects(ctx context.Context, principal *Principal, objects *PluginObjects, workspaceID string, shown, used []string) error {
+	workspace, err := w.Get(ctx, principal, workspaceID)
+	if err != nil {
+		return err
+	}
+
+	choices, err := objects.Choices(ctx, principal, workspace)
+	if err != nil {
+		return err
+	}
+
+	excluded := slices.Clone(workspace.ExcludedObjects)
+	for _, choice := range choices {
+		for _, object := range choice.Objects {
+			if !slices.Contains(shown, object.ID) {
+				continue
+			}
+
+			excluded = slices.DeleteFunc(excluded, func(id string) bool { return id == object.ID })
+			if !slices.Contains(used, object.ID) {
+				excluded = append(excluded, object.ID)
+			}
+		}
+	}
+
+	return errors.WithStack(w.Store.ExcludeWorkspaceObjects(ctx, workspace.ID, excluded))
+}
+
+// toolObjects returns the objects one call of a tool may use, now. usable is
+// false for a tool that works on objects when there is none.
+func (c *Conversations) toolObjects(ctx context.Context, principal *Principal, workspace *model.Workspace, tool RemoteTool) (objects []PluginRunObject, usable bool, err error) {
+	if tool.ObjectType == "" {
+		return nil, true, nil
+	}
+	if c.Objects == nil {
+		return nil, false, nil
+	}
+
+	kind, err := c.Objects.Kind(tool.Plugin, tool.ObjectType)
+	if errors.Is(err, port.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	objects, err = c.Objects.Used(ctx, principal, workspace, kind)
+
+	return objects, len(objects) > 0, err
+}
+
+// maxNamedObjects bounds the names the description of a tool carries.
+const maxNamedObjects = 30
+
+// describeObjects tells the model what a tool can work on.
+func describeObjects(description string, objects []PluginRunObject) string {
+	if len(objects) == 0 {
+		return description
+	}
+
+	names := make([]string, 0, maxNamedObjects)
+	for _, object := range objects[:min(len(objects), maxNamedObjects)] {
+		names = append(names, strconv.Quote(object.Name))
+	}
+
+	description += "\n\nAvailable here: " + strings.Join(names, ", ")
+	if more := len(objects) - len(names); more > 0 {
+		description += " and " + strconv.Itoa(more) + " more"
+	}
+
+	return description + "."
+}

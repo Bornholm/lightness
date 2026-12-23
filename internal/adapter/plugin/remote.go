@@ -28,7 +28,7 @@ func toTool(tool supervisor.Tool, destinations []string) service.RemoteTool {
 
 	return service.RemoteTool{
 		Name: tool.Name, Plugin: tool.Plugin, Description: tool.Description, Input: tool.Input,
-		Effects: effects, Destinations: destinations, Command: toCommand(tool.Command),
+		Effects: effects, Destinations: destinations, Command: toCommand(tool.Command), ObjectType: tool.ObjectType,
 	}
 }
 
@@ -94,7 +94,7 @@ func (r *Remote) Tools() []service.RemoteTool {
 func (r *Remote) Invoke(ctx context.Context, call service.RemoteInvocation) (*service.RemoteResult, error) {
 	result, err := r.Supervisor.Invoke(ctx, supervisor.Call{
 		Tool: call.Tool, Arguments: call.Arguments, CorrelationID: call.CorrelationID,
-		Settings: call.Settings, TurnID: call.TurnID,
+		Settings: call.Settings, TurnID: call.TurnID, Objects: toObjects(call.Objects),
 	})
 	if err != nil {
 		return nil, translate(err)

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/http/view"
@@ -40,6 +41,77 @@ func (s *Server) objectPages() []view.SearchItem {
 	}
 
 	return pages
+}
+
+// objectPolicyKinds returns a family of the policies for each type of object
+// of the instance.
+func (s *Server) objectPolicyKinds() []PolicyKindSpec {
+	var specs []PolicyKindSpec
+
+	for _, kind := range s.PluginObjects.Kinds() {
+		if !kind.HasScope(settings.ScopeInstance) {
+			continue
+		}
+
+		key := model.ObjectKey(kind.PluginID, kind.ID)
+		specs = append(specs, PolicyKindSpec{
+			// Neither identifier holds a dot.
+			Key: "object." + kind.PluginID + "." + kind.ID, Object: key, Kind: model.ObjectKind(kind.PluginID, kind.ID),
+			Label: kind.Plural, Hint: strings.TrimSpace("Objets du plugin " + kind.PluginID + ", en lecture seule. " + kind.ShareWarning),
+			Get: func(d *model.PolicyDocument) *model.ListRule {
+				if d.Objects == nil {
+					d.Objects = map[string]*model.ListRule{}
+				}
+				if d.Objects[key] == nil {
+					d.Objects[key] = &model.ListRule{}
+				}
+
+				return d.Objects[key]
+			},
+			Known: func(r *http.Request) ([]view.KnownResource, error) {
+				objects, err := s.PluginObjects.ListInstance(r.Context(), kind)
+				if err != nil {
+					return nil, errors.WithStack(err)
+				}
+
+				known := make([]view.KnownResource, 0, len(objects))
+				for _, object := range objects {
+					known = append(known, view.KnownResource{ID: object.ID, Label: object.Name})
+				}
+
+				return known, nil
+			},
+		})
+	}
+
+	return specs
+}
+
+// keepObjectRules drops the empty rules of a form, and keeps the previous ones
+// of the types it did not show.
+func keepObjectRules(rules, previous map[string]*model.ListRule, shown map[string]bool) map[string]*model.ListRule {
+	kept := map[string]*model.ListRule{}
+	for key, rule := range previous {
+		if !shown[key] {
+			kept[key] = rule
+		}
+	}
+	for key, rule := range rules {
+		if shown[key] {
+			kept[key] = rule
+		}
+	}
+
+	for key, rule := range kept {
+		if rule == nil || len(rule.Allow)+len(rule.Deny) == 0 {
+			delete(kept, key)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+
+	return kept
 }
 
 // objectKind returns the type a page is about, or answers 404.

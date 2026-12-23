@@ -423,6 +423,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	objects := &service.PluginObjects{Store: store, Locations: store}
 	jobs := &service.PluginJobs{Objects: objects}
 	objects.Changed = jobs.Changed
+	conversations.Objects = objects
 
 	return httpserver.Options{
 		PluginObjects:     objects,
