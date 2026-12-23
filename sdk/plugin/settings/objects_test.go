@@ -42,6 +42,7 @@ func TestCheckObjectTypes(t *testing.T) {
 		"group in a group": func(o *ObjectType) { o.Fields[2].Fields = collection().Fields },
 		"bad default":      func(o *ObjectType) { o.Fields[2].Fields[1].Default = []string{"../x"} },
 		"location default": func(o *ObjectType) { o.Fields[2].Fields[0].Default = "l1" },
+		"agent field":      func(o *ObjectType) { o.AgentField = "nothing" },
 		"required number":  func(o *ObjectType) { o.Fields[1].Required = true },
 		"choice, no value": func(o *ObjectType) { o.Fields[0].Type = FieldChoice },
 	} {

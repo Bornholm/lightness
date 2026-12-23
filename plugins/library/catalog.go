@@ -1,0 +1,159 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/pkg/errors"
+	bolt "go.etcd.io/bbolt"
+)
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// document is what the plugin knows of a file of a location.
+type document struct {
+	Location string `json:"location"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Tag      string `json:"tag"`
+	Hash     string `json:"hash,omitempty"`
+	// Collections are the objects the document is in, sorted.
+	Collections []string `json:"collections"`
+	// Fault says why the document is not indexed, empty when it is.
+	Fault string `json:"fault,omitempty"`
+	// Retry has the next run try again even if the file did not change.
+	Retry bool `json:"retry,omitempty"`
+}
+
+func (d document) indexed() bool { return d.Fault == "" }
+
+// id names a document for the engine and the agent. It says nothing of the
+// location, and lasts as long as the file keeps its name.
+func (d document) id() string { return documentID(d.Location, d.Name) }
+
+func documentID(location, name string) string {
+	sum := sha256.Sum256([]byte(location + "\x00" + name))
+
+	return hex.EncodeToString(sum[:12])
+}
+
+var (
+	bucketDocuments   = []byte("documents")
+	bucketCollections = []byte("collections")
+)
+
+// catalog keeps the documents, and the collection of the engine each object
+// has. A document is written once the engine has it: what a stop cut short is
+// done again.
+type catalog struct {
+	db *bolt.DB
+}
+
+func openCatalog(path string) (*catalog, error) {
+	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 5 * time.Second})
+	if err != nil {
+		return nil, errors.Wrap(err, "open the catalog")
+	}
+
+	err = db.Update(func(tx *bolt.Tx) error {
+		for _, name := range [][]byte{bucketDocuments, bucketCollections} {
+			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		_ = db.Close()
+
+		return nil, errors.WithStack(err)
+	}
+
+	return &catalog{db: db}, nil
+}
+
+func (c *catalog) close() error { return c.db.Close() }
+
+func (c *catalog) documents() (map[string]document, error) {
+	documents := map[string]document{}
+
+	err := c.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketDocuments).ForEach(func(id, value []byte) error {
+			var d document
+			if err := json.Unmarshal(value, &d); err != nil {
+				return err
+			}
+			documents[string(id)] = d
+
+			return nil
+		})
+	})
+
+	return documents, errors.WithStack(err)
+}
+
+// document returns a document by its identifier. Found is false for one the
+// catalog does not have.
+func (c *catalog) document(id string) (d document, found bool, err error) {
+	err = c.db.View(func(tx *bolt.Tx) error {
+		value := tx.Bucket(bucketDocuments).Get([]byte(id))
+		if value == nil {
+			return nil
+		}
+		found = true
+
+		return json.Unmarshal(value, &d)
+	})
+
+	return d, found, errors.WithStack(err)
+}
+
+func (c *catalog) save(d document) error {
+	slices.Sort(d.Collections)
+	value, err := json.Marshal(d)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketDocuments).Put([]byte(d.id()), value)
+	}))
+}
+
+func (c *catalog) forget(id string) error {
+	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketDocuments).Delete([]byte(id))
+	}))
+}
+
+// collections returns the collection of the engine of each object.
+func (c *catalog) collections() (map[string]string, error) {
+	collections := map[string]string{}
+
+	err := c.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketCollections).ForEach(func(object, id []byte) error {
+			collections[string(object)] = string(id)
+
+			return nil
+		})
+	})
+
+	return collections, errors.WithStack(err)
+}
+
+func (c *catalog) saveCollection(object, id string) error {
+	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketCollections).Put([]byte(object), []byte(id))
+	}))
+}
+
+func (c *catalog) forgetCollection(object string) error {
+	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketCollections).Delete([]byte(object))
+	}))
+}

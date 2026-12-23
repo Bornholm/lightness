@@ -83,7 +83,7 @@ generate: tools/templ/bin/templ
 
 # The SDK of the plugins and the plugins are modules of their own: the
 # patterns of the root module do not reach them.
-PLUGIN_MODULES := sdk/plugin plugins
+PLUGIN_MODULES := sdk/plugin plugins plugins/library
 
 # The server-side timings recorded in PLAN.md.
 measure: plugins
@@ -101,11 +101,12 @@ lint:
 # The server plugins, static binaries in dist/plugins with their checksums,
 # for the descriptors of LIGHTNESS_PLUGINS_DIR.
 PLUGINS_DIST := dist/plugins
-PLUGIN_BINARIES := render-pdf web-search counter crash echo escape incompatible inventory jobprobe netprobe settings slow slowstart storage wordcount
+PLUGIN_BINARIES := render-pdf web-search counter crash echo escape incompatible inventory jobprobe library netprobe settings slow slowstart storage wordcount
 
 plugins:
 	mkdir -p $(PLUGINS_DIST)
 	cd plugins && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(CURDIR)/$(PLUGINS_DIST)/ ./render-pdf ./web-search ./examples/...
+	cd plugins/library && CGO_ENABLED=0 GOEXPERIMENT=simd go build -trimpath -ldflags="-s -w" -o $(CURDIR)/$(PLUGINS_DIST)/library .
 	cd $(PLUGINS_DIST) && sha256sum $(PLUGIN_BINARIES) > SHA256SUMS
 
 # The code of the lightness.plugin.v1 contract, committed in

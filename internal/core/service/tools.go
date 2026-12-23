@@ -307,7 +307,7 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 		}
 
 		tools = append(tools, Tool{
-			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: describeObjects(remote.Description, objects), Parameters: remote.Input},
+			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: describeObjects(remote.Description, c.agentField(remote), objects), Parameters: remote.Input},
 			Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),
 		})
 	}

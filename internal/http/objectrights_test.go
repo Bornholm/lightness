@@ -24,7 +24,7 @@ func TestObjectRights(t *testing.T) {
 	plugins.extra = &service.PluginStatus{
 		ID: "library", State: service.PluginReady,
 		Objects: []settings.ObjectType{{
-			ID: "collection", Label: "Collection", Plural: "Collections de documents", ShareWarning: "Le rôle lira des extraits.",
+			ID: "collection", Label: "Collection", Plural: "Collections de documents", ShareWarning: "Le rôle lira des extraits.", AgentField: "description",
 			Scopes: []settings.ObjectScope{settings.ScopeInstance},
 			Fields: []settings.ObjectField{{Name: "description", Label: "Description", Type: settings.FieldString, Required: true}},
 		}},
@@ -115,7 +115,7 @@ func TestObjectRights(t *testing.T) {
 	}
 
 	allow(&model.ListRule{Allow: []string{model.Wildcard}})
-	if got := tool(); !strings.HasSuffix(got, `Available here: "Devis", "Notes".`) {
+	if got := tool(); !strings.HasSuffix(got, "Available here:\n- \"Devis\": x\n- \"Notes\": x") {
 		t.Errorf("description = %q", got)
 	}
 	if status, got := call("c1"); status != "ok" || got != "Devis,Notes" {
@@ -150,7 +150,7 @@ func TestObjectRights(t *testing.T) {
 	a.client.Form("/w/"+a.ws+"/objects", url.Values{"shown": {notes}, "used": {notes}})
 	allow(&model.ListRule{Allow: []string{model.Wildcard}})
 	a.PublishPolicy("", model.PolicyDocument{Objects: map[string]*model.ListRule{"library/collection": {Deny: []string{quotes}}}})
-	if got := tool(); !strings.HasSuffix(got, `Available here: "Notes".`) {
+	if got := tool(); !strings.HasSuffix(got, "Available here:\n- \"Notes\": x") {
 		t.Errorf("description = %q", got)
 	}
 

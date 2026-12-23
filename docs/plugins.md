@@ -193,6 +193,47 @@ The counts per turn live in the plugin process. A restart of the plugin starts t
 
 `web.fetch` declares the `read` effect, so the user confirms nothing. The address it reads can carry data: a page that tricks the agent could make it put the content of a file in the address of the next page. Where this matters, restrict the domains.
 
+### The library plugin
+
+`plugins/library` lets the agent search collections of documents. An administrator makes a collection from the files of read-only locations, on the page `/admin/objects/library/collection`, with rules that include and exclude paths. A role reads a collection once its policy allows it. Users cannot change one.
+
+- `library.search` returns the documents that answer a question, with excerpts and their paths.
+- `library.read` returns the text of a document, 24 KiB at a time.
+
+It reads Markdown, plain text in UTF-8 or Windows-1252, and PDF files with a text layer. It leaves out scanned PDFs, files over 64 MiB and texts over 4 MiB, and the page of the collections counts them. It ignores what is in a `.lightness` directory.
+
+```yaml
+# /etc/lightness/plugins/library.yaml
+id: library
+path: /opt/lightness/plugins/library
+sha256: "..."
+version: 1.0.0
+data_dir: /var/lib/lightness-plugins/library
+read_only:
+  - /opt/lightness/models/embeddings
+  - /usr/bin/pdftotext
+settings:
+  model_dir: /opt/lightness/models/embeddings
+  pdftotext: /usr/bin/pdftotext
+  threads: 2
+limits:
+  memory_bytes: 274877906944
+  resident_bytes: 734003200
+  cpu_unlimited: true
+```
+
+- `data_dir` is required.
+- `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, it searches by words.
+- `pdftotext` comes from Poppler. Without it, the plugin reads no PDF.
+- `threads` bounds the processors the model takes, 2 at most by default.
+- `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.
+
+The job runs every hour and after each change of a collection. It reads only the files whose size or tag changed. A change of rules moves documents between collections without computing their vectors again. When a location does not answer, its documents stay. When 5 documents or more, and at least half of a collection, disappear at once, the plugin keeps them until an administrator confirms on the page of the collections.
+
+The index lives in `data_dir`. You can delete it while the plugin is stopped: the next run builds it again from the files. Another model starts a new index and removes the former one.
+
+The rights of the original folder do not follow a document. A role that reads a collection reads all of it.
+
 ### Host requirements
 
 - Linux on amd64 or arm64. The seccomp filter exists only for these two architectures. Outside Linux, no control exists and plugins run only in development mode.
@@ -409,6 +450,7 @@ Objects: []plugin.ObjectType{{
 - In a pattern, `*` and `?` stay within one segment, and a segment `**` stands for any number of directories. Case does not count. Use `plugin.MatchPath` to apply a pattern.
 - `ScopeInstance` objects are created by an administrator. `ScopePersonal` objects belong to one user.
 - `ShareWarning` is the text to show where an administrator opens the objects to a role.
+- `AgentField` names a text field that tells the agent what an object is for. Its value follows the name of the object in the description of the tools.
 - Never change the ID of a type.
 
 A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. Without any, the tool is not offered to the agent, the shell or the conversation. The names of the objects follow the description of the tool, for the model. Never answer from anything else: the server cannot check that for you.

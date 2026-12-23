@@ -47,6 +47,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -127,6 +128,7 @@ var demos = []struct {
 	{"brief design", "design_use", map[string]any{"plugin": "dashboard", "brief": "Suivi des ventes", "inputs": map[string]any{"topic": "ventes"}}},
 	{"souvenir", "memory_recall", map[string]any{"query": "déploiement en production", "limit": 1}},
 	{"pdf", "documents_render_pdf", map[string]any{"markdown": "# Rapport\n\nCe document a été produit par le plugin de démonstration.\n"}},
+	{"cherche dans les documents", "library_search", map[string]any{"query": "toiture en ardoise"}},
 	{"cherche sur internet", "web_search", map[string]any{"query": "démarches en ligne"}},
 	// The address of the local site is known once it runs.
 	{"page web", "web_fetch", map[string]any{"url": "{{web}}/demarches"}},
@@ -603,9 +605,9 @@ func TestServe(t *testing.T) {
 		Extensions:    model.ListRule{Allow: extensions},
 		// The examples of plugins that act outside stay out: the PDF tool
 		// only. The fake MCP server shows a tool to confirm.
-		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "web.search", "web.fetch", "crm.search", "crm.push", "render.pdf"}},
-		Objects:          map[string]*model.ListRule{"inventory/inventory": {Allow: []string{model.Wildcard}}},
-		ServerToolsShell: model.ListRule{Allow: []string{"web.search", "web.fetch", "crm.search", "crm.image", "crm.push", "render.pdf"}},
+		ServerToolsAgent: model.ListRule{Allow: []string{"documents.render_pdf", "library.search", "library.read", "web.search", "web.fetch", "crm.search", "crm.push", "render.pdf"}},
+		Objects:          map[string]*model.ListRule{"inventory/inventory": {Allow: []string{model.Wildcard}}, "library/collection": {Allow: []string{model.Wildcard}}},
+		ServerToolsShell: model.ListRule{Allow: []string{"library.search", "library.read", "web.search", "web.fetch", "crm.search", "crm.image", "crm.push", "render.pdf"}},
 	}
 	app.PublishPolicy("analyst", analyst)
 
@@ -941,6 +943,20 @@ func startPlugins(t *testing.T) *supervisor.Supervisor {
 
 	// An example of a plugin with objects and a background job.
 	found = describe("inventory", fmt.Sprintf(`, "data_dir": %q`, filepath.Join(t.TempDir(), "inventory"))) || found
+
+	// The collections of documents. LIGHTNESS_DEV_LIBRARY_MODEL names the
+	// directory of an embeddings model; without it, they are searched by words.
+	readOnly, librarySettings := []string{}, map[string]string{}
+	if pdftotext, err := exec.LookPath("pdftotext"); err == nil {
+		readOnly, librarySettings["pdftotext"] = append(readOnly, pdftotext), pdftotext
+	}
+	if dir := os.Getenv("LIGHTNESS_DEV_LIBRARY_MODEL"); dir != "" {
+		readOnly, librarySettings["model_dir"] = append(readOnly, dir), dir
+	}
+	paths, _ := json.Marshal(readOnly)
+	values, _ := json.Marshal(librarySettings)
+	found = describe("library", fmt.Sprintf(`, "data_dir": %q, "read_only": %s, "settings": %s, "limits": {"memory_bytes": %d, "resident_bytes": %d, "cpu_unlimited": true}`,
+		filepath.Join(t.TempDir(), "library"), paths, values, int64(256)<<30, 700<<20)) || found
 
 	if !found {
 		return nil

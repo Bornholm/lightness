@@ -155,24 +155,57 @@ func (c *Conversations) toolObjects(ctx context.Context, principal *Principal, w
 	return objects, len(objects) > 0, err
 }
 
-// maxNamedObjects bounds the names the description of a tool carries.
-const maxNamedObjects = 30
+const (
+	// maxNamedObjects bounds the objects the description of a tool names.
+	maxNamedObjects = 30
+	// maxAgentText bounds what it says of each.
+	maxAgentText = 300
+)
 
-// describeObjects tells the model what a tool can work on.
-func describeObjects(description string, objects []PluginRunObject) string {
+// describeObjects tells the model what a tool can work on, and what each
+// object is for when the type says which field tells it.
+func describeObjects(description, field string, objects []PluginRunObject) string {
 	if len(objects) == 0 {
 		return description
 	}
 
-	names := make([]string, 0, maxNamedObjects)
+	var out strings.Builder
+	out.WriteString(description + "\n\nAvailable here:")
+
 	for _, object := range objects[:min(len(objects), maxNamedObjects)] {
-		names = append(names, strconv.Quote(object.Name))
+		out.WriteString("\n- " + strconv.Quote(object.Name))
+
+		var values map[string]any
+		if field == "" || json.Unmarshal(object.Values, &values) != nil {
+			continue
+		}
+		if text, _ := values[field].(string); text != "" {
+			runes := []rune(strings.Join(strings.Fields(text), " "))
+			if len(runes) > maxAgentText {
+				runes = append(runes[:maxAgentText-1], '…')
+			}
+			out.WriteString(": " + string(runes))
+		}
 	}
 
-	description += "\n\nAvailable here: " + strings.Join(names, ", ")
-	if more := len(objects) - len(names); more > 0 {
-		description += " and " + strconv.Itoa(more) + " more"
+	if more := len(objects) - maxNamedObjects; more > 0 {
+		out.WriteString("\n- and " + strconv.Itoa(more) + " more")
 	}
 
-	return description + "."
+	return out.String()
+}
+
+// agentField is the field of a type that tells the agent what an object is
+// for, empty for none.
+func (c *Conversations) agentField(tool RemoteTool) string {
+	if tool.ObjectType == "" || c.Objects == nil {
+		return ""
+	}
+
+	kind, err := c.Objects.Kind(tool.Plugin, tool.ObjectType)
+	if err != nil {
+		return ""
+	}
+
+	return kind.AgentField
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -28,8 +29,12 @@ type ObjectType struct {
 	Scopes []ObjectScope `json:"scopes"`
 	// ShareWarning is shown where an administrator gives a role the right to
 	// use the objects.
-	ShareWarning string        `json:"share_warning,omitempty"`
-	Fields       []ObjectField `json:"fields"`
+	ShareWarning string `json:"share_warning,omitempty"`
+	// AgentField names the text field that tells the agent when to use an
+	// object. Its value follows the name of the object in the description of
+	// the tools of this type. Optional.
+	AgentField string        `json:"agent_field,omitempty"`
+	Fields     []ObjectField `json:"fields"`
 }
 
 // ObjectScope says who an object belongs to.
@@ -129,6 +134,10 @@ func checkObjectType(t ObjectType) error {
 			return errors.Errorf("unknown or repeated scope %q", scope)
 		}
 		scopes[scope] = true
+	}
+
+	if t.AgentField != "" && !slices.ContainsFunc(t.Fields, func(f ObjectField) bool { return f.Name == t.AgentField && f.Type == FieldString }) {
+		return errors.Errorf("agent_field: no text field %q", t.AgentField)
 	}
 
 	return checkObjectFields(t.Fields, false)
