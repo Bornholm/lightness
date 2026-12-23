@@ -858,13 +858,15 @@ Les quatre étapes sont faites.
 
 Un utilisateur désigne des dossiers à indexer, sur un disque du serveur, un S3 ou un WebDAV, et range leurs fichiers dans des collections par des règles. L'agent cherche dans ces collections et cite ses sources. L'administrateur fait de même pour l'instance, et ouvre ses collections par rôle, en lecture seule. L'indexation et la recherche vivent dans un plugin serveur, bâti sur amoxtli et indecis.
 
-La phase 11 avait mis ce moteur dans le serveur, la phase 13 l'a retiré : il indexait dans le processus qui sert les pages, et amoxtli demande une version de `ncruces/go-sqlite3` incompatible avec celle de lightness, ce qui interdisait la recherche par le sens. Un plugin est un binaire à part, avec ses propres dépendances et ses propres limites. Les deux raisons tombent.
+La phase 11 avait mis ce moteur dans le serveur, la phase 13 l'a retiré : il indexait dans le processus qui sert les pages, et amoxtli demande une version de `ncruces/go-sqlite3` incompatible avec celle de lightness, ce qui interdisait la recherche par le sens. Un plugin est un binaire à part, avec ses propres dépendances et ses propres limites. Les deux raisons tombent. La recherche par un serveur MCP distant, retenue en phase 13, reste possible à côté : elle convient à un index déjà géré ailleurs.
+
+Une « collection de documents » n'a pas de lien avec les collections de définitions montées depuis le disque. L'interface emploie toujours le nom complet. Le plugin s'appelle `library`, car `render-pdf` occupe déjà le préfixe d'outils `documents`, que le shell présente comme une seule commande.
 
 #### Partage des rôles
 
-La base de connaissance vit entièrement dans le plugin `documents`. Le core gagne des capacités générales, qui ne parlent ni d'index ni de collection et servent à d'autres plugins.
+La base de connaissance vit entièrement dans le plugin `library`. Le core gagne des capacités générales, qui ne parlent ni d'index ni de collection et servent à d'autres plugins.
 
-| lightness | Plugin `documents` |
+| lightness | Plugin `library` |
 |---|---|
 | Emplacements en lecture, secrets, connecteurs | Quels fichiers retenir, selon les règles |
 | Enregistrement des objets déclarés par un plugin, formulaires | Ce qu'est une collection, ses champs, leur validation |
@@ -888,11 +890,11 @@ Prototype jetable du 23 décembre 2026 : le moteur d'amx dans un plugin, lancé 
 | int8, AVX-VNNI | v0.12.0 | 1 038 mots/s | 204 Mio |
 | int8, AVX-VNNI | v0.16.1 | 1 024 mots/s | 200 Mio |
 
-- Le plugin prend indecis v0.16.1 ou plus récent, dont le kernel int8 AVX2 sert les processeurs sans VNNI. Avant, `WithInt8` y restait sans effet. La documentation d'indecis donne 1,4 à 2,4 fois le débit du float32 sur un EPYC 7282. Ici, le gain va de 10 à 35 %.
+- Le plugin prend indecis v0.16.1 ou plus récent, dont le kernel int8 AVX2 sert les processeurs sans VNNI. Avant, `WithInt8` y restait sans effet. La documentation d'indecis donne 1,4 à 2,4 fois le débit du float32 sur un EPYC 7282. Ici, il fait 9 à 36 % de mieux que le float32, avec une dispersion d'un essai à l'autre presque aussi grande.
 - Avec les réglages d'amx, sur un autre lot, le pic dépasse 900 Mio. Calculer une section à la fois et viser 250 Mio est donc nécessaire.
 - Le débit dépend des documents : un premier lot, avec des fichiers plus longs, donnait environ 205 mots/s en float32 et 655 en int8 AVX-VNNI.
 - Une recherche répond en 11 à 37 ms. Après un redémarrage, l'index se rouvre et la première recherche prend 1,3 à 1,9 s.
-- L'index pesait 8,4 Mio pour 26 documents et 32 000 mots.
+- Sur le premier lot, l'index pesait 8,4 Mio pour 26 documents et 32 000 mots.
 - Sur l'hôte de test (Xeon Silver 4110, kernel AVX2), le même lot passe à 202 mots/s avec 208 Mio au plus, sous un plafond de 450 Mio et en priorité basse, soit environ 1 h 20 par million de mots. Le document le plus long prend 9,3 s. Trois recherches relevées répondent en 29 à 167 ms, et la première après un redémarrage en 3,7 s. L'effet sur le temps de réponse des pages n'est pas mesuré : les 40 requêtes envoyées pendant l'essai ont abouti, mais leurs durées ont été perdues.
 - La pertinence n'a pas été évaluée, seulement constatée sur cinq questions.
 
@@ -905,14 +907,14 @@ Ce que l'isolation actuelle empêche :
 
 #### Évolution de l'API des plugins
 
-1. **Descripteur.** `data_dir`, dossier durable en écriture. `read_only`, chemins à lire ou à exécuter, pour le modèle et `pdftotext`. `limits.cpu_seconds` accepte une valeur « sans limite », donnée explicitement. Le superviseur surveille la mémoire réelle et arrête le plugin au-delà d'un plafond, ce que `RLIMIT_AS` ne peut pas faire ici. Une option lance le plugin en priorité basse.
+1. **Descripteur.** `data_dir`, dossier durable en écriture. `read_only`, chemins à lire ou à exécuter, pour le modèle et `pdftotext`. `limits.cpu_unlimited`, un booléen, lève la limite de calcul : `cpu_seconds` à 0 veut déjà dire 3 600 secondes, et garde ce sens. `limits.memory_bytes` reste la limite d'adresses (`RLIMIT_AS`), à relever pour ce plugin. `limits.resident_bytes`, nouveau, est le plafond de mémoire réelle : le superviseur la mesure et arrête le plugin au-delà. La sonde de démarrage vérifie aussi que le dossier durable s'écrit et que les chemins de `read_only` ne s'écrivent pas. Un chemin déclaré qui manque est signalé dans l'administration sans empêcher le lancement. Une option lance le plugin en priorité basse.
 2. **Objets déclarés.** `Describe` annonce des types d'objets : identifiant, libellés, portées possibles (`personal`, `instance`) et champs. Les champs reprennent les types des réglages de plugin, plus trois nouveaux : une référence à un emplacement en lecture, une liste de motifs de chemins et un groupe répétable, dont les règles ont besoin. lightness enregistre les objets, affiche le formulaire et vérifie les valeurs. Une version du plugin qui change ses champs garde les anciens objets : ceux qui ne sont plus valides sont signalés et mis de côté, jamais effacés.
 3. **Droits sur les objets.** Chaque appel d'outil porte les objets permis à l'appelant, avec leur identifiant opaque et leurs valeurs. Un outil peut exiger un type d'objet : sans objet permis, l'agent ne le voit pas.
-4. **Tâches.** Le plugin déclare une tâche et son intervalle par défaut. lightness la lance à l'intervalle, au changement d'un objet et à la demande, une à la fois par plugin. La tâche reçoit la liste complète des objets actifs : un objet absent est à oublier. Elle rend compte par objet (état, compteurs, message) et peut demander une confirmation, que lightness affiche. Elle échappe au plafond de 10 minutes des outils. Un délai sans nouvelle l'arrête.
-5. **Fichiers.** Dans une tâche, deux demandes : lister un emplacement et lire un fichier par morceaux. lightness n'accepte que les emplacements que les objets de la tâche désignent, et passe par `Scan` et `Read` des connecteurs. Aucune demande n'écrit.
+4. **Tâches.** Le plugin déclare une tâche et son intervalle par défaut. lightness la lance à l'intervalle, au changement d'un objet et à la demande, une à la fois par plugin. La tâche reçoit la liste complète des objets actifs : un objet absent est à oublier. Elle rend compte par objet (état, compteurs, message) et peut demander une confirmation : elle se termine alors, lightness affiche la demande, et la réponse part avec la tâche suivante. Rien n'attend dans le plugin. Elle échappe au plafond de 10 minutes des outils. Un délai sans nouvelle l'arrête.
+5. **Fichiers.** Dans une tâche, deux demandes : lister un emplacement et lire un fichier par morceaux. lightness n'accepte que les emplacements que les objets de la tâche désignent, et passe par `Scan` et `Read` des connecteurs. `CheckKey` refuse déjà un chemin absolu ou avec `..`. Aucune demande n'écrit. Un appel d'outil ne lit aucun fichier : un fichier ajouté devient cherchable après la tâche suivante.
 6. **Aperçu.** Un type d'objet peut déclarer un aperçu : la même tâche, sur un objet pas encore enregistré, limitée à la liste des fichiers. Elle rend un tableau que lightness affiche dans le formulaire.
 
-Tout est facultatif et annoncé par `Describe` : les plugins existants ne changent pas. Le SDK reçoit les interfaces correspondantes, une suite de conformité et un exemple sans rapport avec la recherche, un inventaire qui compte les fichiers par type. Si l'exemple demande un cas particulier dans le core, l'API n'est pas assez générale.
+Tout est facultatif et annoncé par `Describe`. La version du contrat reste 1, et les plugins existants ne changent pas. La section 2.11 est mise à jour à l'étape 1 pour le dossier durable, à l'étape 2 pour les fichiers transmis. Le SDK reçoit les interfaces correspondantes, une suite de conformité et un exemple sans rapport avec la recherche, un inventaire qui compte les fichiers par type. Si l'exemple demande un cas particulier dans le core, l'API n'est pas assez générale.
 
 #### Choix du core
 
@@ -922,14 +924,16 @@ Tout est facultatif et annoncé par `Describe` : les plugins existants ne change
 - **Pages.** Une page par type d'objet, dans l'espace personnel et dans l'administration, avec l'état de la dernière tâche et un bouton « Synchroniser ». Sans plugin qui déclare des objets, rien n'apparaît.
 - **Données.** La sauvegarde garde emplacements et objets, pas le dossier durable du plugin. Il se reconstruit.
 
-#### Choix du plugin `documents`
+#### Choix du plugin `library`
 
 - **Collection.** Un nom, une description que l'agent lit pour savoir quand y chercher, et des règles. Une règle nomme un emplacement, des motifs à inclure et des motifs à exclure, par exemple `Projets/*/devis/**` sauf `**/brouillons/**`. Un fichier peut entrer dans plusieurs collections : il n'est indexé qu'une fois. Un fichier qu'aucune règle ne retient n'est pas lu.
 - **Aperçu.** Combien de fichiers chaque règle retient, leur taille, les premiers noms et ceux d'un format non lu.
 - **Suivi.** Toutes les heures par défaut. Seuls les fichiers dont la taille ou la marque de version a changé sont relus, puis comparés par empreinte. `.lightness/` est toujours ignoré. Emplacement injoignable : la dernière version indexée reste cherchable. Si la moitié des fichiers disparaît d'un coup, et au moins 5, le retrait attend une confirmation, comme en phase 12.
 - **Équité.** La tâche sert les emplacements à tour de rôle, pour qu'un gros dossier ne bloque pas les autres. Une recherche passe entre deux sections calculées. Une tâche interrompue reprend où elle en était.
-- **Moteur.** Une section à la fois, avec un cache des vecteurs par texte, pour que changer une règle ne les recalcule pas. Un changement de modèle fait tout réindexer.
-- **Outils.** `documents.search` et `documents.read`, bornés aux collections reçues avant le classement. Une liste vide est refusée. Les extraits citent leur document et sont balisés comme des données.
+- **Limites.** Les politiques bornent, pour les collections personnelles, le nombre de fichiers et la taille totale par utilisateur. L'aperçu montre le dépassement, et le surplus n'est pas indexé.
+- **Moteur.** Une section à la fois, avec un cache des vecteurs dont la clé réunit le modèle et le texte. Changer une règle ne recalcule rien. Changer de modèle recalcule tout, sans mélanger deux espaces.
+- **Modèle et PDF.** Le plugin n'a pas le réseau et ne télécharge rien. L'opérateur dépose le modèle compacté (237 Mio) à côté du plugin, avec l'empreinte donnée par la documentation. `pdftotext` revient dans l'image, que la phase 13 en avait débarrassée. Sans modèle, la recherche se fait en plein texte et la page le dit. Sans `pdftotext`, l'aperçu compte les PDF parmi les formats non lus.
+- **Outils.** `library.search` et `library.read`, bornés aux collections reçues avant le classement. Une liste vide est refusée. Les extraits citent leur document et sont balisés comme des données. Une lecture trop longue est tronquée, avec une note.
 - **Avertissement.** Un fichier d'une collection partagée devient lisible par tout rôle autorisé, même s'il est restreint dans Nextcloud. Le type d'objet déclare ce texte, et le formulaire l'affiche à l'endroit où l'on partage.
 
 #### Étapes
@@ -939,7 +943,7 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 1. Descripteur, isolation, surveillance de la mémoire.
 2. Emplacements en lecture, tâches et fichiers. Exemple `inventory` et conformité.
 3. Objets déclarés pour l'administrateur : formulaires, politiques, appels, workspace, aperçu.
-4. Plugin `documents` : Markdown, texte, PDF avec du texte, et collections de l'administrateur.
+4. Plugin `library` : Markdown, texte, PDF avec du texte, et collections de l'administrateur.
 5. Objets et emplacements personnels.
 6. Sauvegarde, reconstruction, documentation, image. Mesure des pages pendant une indexation, puis déploiement.
 7. Ensuite : ODT et ODS, puis DOCX, reclassement par un LLM, images.
@@ -954,16 +958,19 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 | L-04 Objet d'instance | Un rôle autorisé cherche et lit, sans pouvoir modifier. Un autre rôle est refusé par appel direct. Droit retiré : l'appel suivant est refusé |
 | L-05 Objet personnel | Un autre utilisateur et l'administrateur reçoivent 404. `*` ne donne pas le droit |
 | L-06 Bornage | Un terme présent seulement dans une collection non permise ne donne aucun résultat, ni par la recherche ni par un identifiant de section |
-| L-07 Isolation | Le plugin n'a ni réseau, ni secret, ni identité. Il demande un emplacement qu'aucun de ses objets ne désigne, ou un fichier hors d'une tâche : refus |
+| L-07 Isolation | Le plugin n'a ni réseau, ni secret, ni identité. Il demande un emplacement qu'aucun de ses objets ne désigne, un fichier hors d'une tâche, `../x` ou `/x` : refus |
 | L-08 Reprise | Plugin tué pendant une indexation : elle reprend, sans section en double. Au-delà du plafond de mémoire, il est arrêté et les pages répondent |
 | L-09 Reconstruction | Dossier du plugin effacé : l'index se reconstruit et rend les mêmes documents |
 | L-10 Généralité | `inventory` fonctionne avec le SDK seul. Le code du core ne nomme ni collection ni index |
 | L-11 Compatibilité | `web-search` et `render-pdf`, construits avec le SDK précédent, fonctionnent sans changement |
+| L-12 Données | Un document qui contient des instructions revient balisé comme une donnée. Une lecture trop longue est tronquée avec une note |
+| L-13 Limites | Un utilisateur au-delà de sa limite : le surplus n'est pas indexé, et les collections des autres avancent |
+| L-14 Dégradation | Sans modèle, la recherche plein texte répond. Une tâche muette est arrêtée. Un objet devenu invalide est signalé et conservé. Une collection partagée affiche l'avertissement |
 
 #### Risques
 
 - **Bornage.** lightness décide des collections permises, mais c'est le plugin qui filtre l'index commun. Un défaut du plugin peut montrer un extrait d'une autre collection. La suite de conformité et L-06 le contrôlent, et l'opérateur épingle le binaire.
-- **Taille de l'API.** Les étapes 1 à 3 précèdent toute recherche visible. Chaque ajout doit servir à `documents` dans cette phase, sinon il attend.
+- **Taille de l'API.** Les étapes 1 à 3 précèdent toute recherche visible. Chaque ajout doit servir à `library` dans cette phase, sinon il attend.
 - **Formulaires.** Des champs déclarés donnent des pages plus simples que des pages sur mesure.
 - **Charge.** L'hôte de test a deux processeurs. L'effet d'une indexation sur les pages reste à mesurer.
 
