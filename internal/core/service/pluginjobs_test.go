@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	gormstore "github.com/bornholm/lightness/internal/adapter/gorm"
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/policy"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/sdk/plugin/settings"
@@ -433,4 +435,58 @@ func TestPluginJobsRunWhenTheServerStarts(t *testing.T) {
 	e.outcome(model.PluginJobDone)
 	restart()
 	e.quiet()
+}
+
+// A user who changes their objects does not hold back the run in progress: it
+// has a minute first.
+func TestAPersonalChangeLeavesTheRunItsShare(t *testing.T) {
+	e := newJobEnv(t)
+	e.start()
+	e.save("", "Devis", "l1")
+	e.started()
+
+	for range 3 {
+		e.jobs.Changed("library", true)
+	}
+	e.quiet()
+
+	e.mu.Lock()
+	e.now = e.now.Add(time.Minute)
+	e.mu.Unlock()
+	e.jobs.Ask("library") // has the scheduler look at the clock
+	e.started()
+	e.quiet()
+
+	// Later in a run, a change counts at once.
+	e.mu.Lock()
+	e.now = e.now.Add(2 * time.Minute)
+	e.mu.Unlock()
+	e.jobs.Changed("library", true)
+	e.started()
+}
+
+// Settings of the instance the plugin no longer accepts keep its job from
+// running. The page says so once, whatever the clock.
+func TestPluginJobsRefusedByThePolicy(t *testing.T) {
+	e := newJobEnv(t)
+	e.status.Settings = &settings.Settings{Label: "Limites", Fields: []settings.Field{{Name: "files", Label: "Fichiers", Type: settings.FieldInteger, Default: 7}}}
+	e.objects.Principals = func(context.Context, string) (*service.Principal, error) {
+		return &service.Principal{User: &model.User{ID: "alice"}, Policies: policy.Set{Instance: &model.Policy{Document: model.PolicyDocument{
+			Plugins: map[string]model.PluginValues{"library": {"gone": json.RawMessage("1")}},
+		}}}}, nil
+	}
+	if err := e.store.SavePluginObject(t.Context(), &model.PluginObject{PluginID: "library", Type: "collection", OwnerID: "alice", Name: "Notes", Values: `{"location":"l1"}`, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	e.start()
+	first := e.outcome(model.PluginJobFailed)
+	if !strings.Contains(first.Message, "politique de l'instance") {
+		t.Fatalf("job = %+v", first)
+	}
+	e.advance(time.Hour)
+	e.quiet()
+	if again := e.outcome(model.PluginJobFailed); !again.EndedAt.Equal(first.EndedAt) {
+		t.Errorf("recorded again at %v, first at %v", again.EndedAt, first.EndedAt)
+	}
 }

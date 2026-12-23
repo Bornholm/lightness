@@ -20,6 +20,18 @@ import (
 // The pages of the objects exist twice: in the administration for the objects
 // of the instance, and under /objects for the ones of a user.
 func (s *Server) mountPluginObjects() {
+	// Without the right, a user still sees and deletes what they own.
+	allowed := func(next func(http.ResponseWriter, *http.Request, objectPage)) func(http.ResponseWriter, *http.Request, objectPage) {
+		return func(w http.ResponseWriter, r *http.Request, page objectPage) {
+			if page.Refused != "" {
+				flashRedirect(w, r, page.URL, "danger", page.Refused)
+
+				return
+			}
+			next(w, r, page)
+		}
+	}
+
 	mount := func(page string, guard func(http.HandlerFunc) http.Handler, personal bool) {
 		handle := func(pattern string, next func(http.ResponseWriter, *http.Request, objectPage)) {
 			s.mux.Handle(pattern, guard(func(w http.ResponseWriter, r *http.Request) {
@@ -34,11 +46,11 @@ func (s *Server) mountPluginObjects() {
 		}
 
 		handle("GET "+page, s.handleObjects)
-		handle("GET "+page+"/edit", s.handleObjectForm)
-		handle("POST "+page+"/edit", s.handleObjectSave)
+		handle("GET "+page+"/edit", allowed(s.handleObjectForm))
+		handle("POST "+page+"/edit", allowed(s.handleObjectSave))
 		handle("POST "+page+"/delete", s.handleObjectDelete)
 		handle("POST "+page+"/confirm", s.handleObjectConfirm)
-		handle("POST "+page+"/sync", s.handleObjectSync)
+		handle("POST "+page+"/sync", allowed(s.handleObjectSync))
 	}
 
 	mount("/admin/objects/{plugin}/{type}", s.Admin, false)
@@ -129,11 +141,11 @@ func (s *Server) myObjectPages(ctx context.Context, principal *service.Principal
 	var pages []view.SearchItem
 	for _, kind := range s.PluginObjects.PersonalKinds() {
 		if kind.RequirePersonal(principal) != nil {
-			owned, err := s.PluginObjects.List(ctx, kind, principal.User.ID)
+			owned, err := s.PluginObjects.Store.OwnsPluginObjects(ctx, kind.PluginID, kind.ID, principal.User.ID)
 			if err != nil {
-				slog.ErrorContext(ctx, "could not list the objects of a user", slog.Any("error", err))
+				slog.ErrorContext(ctx, "could not look for the objects of a user", slog.Any("error", err))
 			}
-			if len(owned) == 0 {
+			if !owned {
 				continue
 			}
 		}
@@ -251,7 +263,7 @@ func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind objectP
 	}
 
 	data := view.ObjectFormData{
-		Page: s.Page(r, kind.Label, kind.active()), Kind: kind.PluginObjectKind, Personal: kind.Owner != "", Refused: kind.Refused, URL: kind.URL, Locations: locations,
+		Page: s.Page(r, kind.Label, kind.active()), Kind: kind.PluginObjectKind, Personal: kind.Owner != "", URL: kind.URL, Locations: locations,
 		ID: input.ID, Name: input.Name, Enabled: input.Enabled, Inputs: view.ObjectInputs(kind.Fields, input.Values, fault),
 	}
 	if fault != nil {

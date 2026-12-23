@@ -6,6 +6,7 @@ import (
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/google/uuid"
+	"github.com/pkg/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -45,6 +46,37 @@ func (s *Store) SavePluginObject(ctx context.Context, object *model.PluginObject
 	}
 
 	return translate(s.db.WithContext(ctx).Save(object).Error)
+}
+
+// CreateUserPluginObject counts and inserts in one transaction, as
+// CreateUserStorage does.
+func (s *Store) CreateUserPluginObject(ctx context.Context, object *model.PluginObject, limit int) error {
+	if object.OwnerID == "" {
+		return errors.Wrap(port.ErrInvalid, "a personal object has an owner")
+	}
+	if object.ID == "" {
+		object.ID = uuid.NewString()
+	}
+
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&model.PluginObject{}).Where("plugin_id = ? AND owner_id = ?", object.PluginID, object.OwnerID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= int64(limit) {
+			return port.ErrLimitReached
+		}
+
+		return tx.Create(object).Error
+	}))
+}
+
+func (s *Store) OwnsPluginObjects(ctx context.Context, pluginID, objectType, ownerID string) (bool, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&model.PluginObject{}).
+		Where("plugin_id = ? AND type = ? AND owner_id = ?", pluginID, objectType, ownerID).Limit(1).Count(&count).Error
+
+	return count > 0, translate(err)
 }
 
 func (s *Store) DeletePluginObject(ctx context.Context, id string) error {

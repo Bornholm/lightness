@@ -90,8 +90,9 @@ type PluginObjects struct {
 	// Principals gives the rights a user has now, for the objects of users.
 	// Nil, the instance has only its own.
 	Principals func(ctx context.Context, userID string) (*Principal, error)
-	// Changed is told that the objects of a plugin changed. Optional.
-	Changed func(pluginID string)
+	// Changed is told that the objects of a plugin changed, those of a user
+	// when personal is set. Optional.
+	Changed func(pluginID string, personal bool)
 	Now     func() time.Time
 }
 
@@ -103,9 +104,9 @@ func (o *PluginObjects) now() time.Time {
 	return time.Now()
 }
 
-func (o *PluginObjects) changed(pluginID string) {
+func (o *PluginObjects) changed(pluginID, ownerID string) {
 	if o.Changed != nil {
-		o.Changed(pluginID)
+		o.Changed(pluginID, ownerID != "")
 	}
 }
 
@@ -235,20 +236,6 @@ func (o *PluginObjects) Save(ctx context.Context, kind PluginObjectKind, ownerID
 			return nil, err
 		}
 		object = existing
-	} else if ownerID != "" {
-		all, err := o.Store.ListPluginObjects(ctx, kind.PluginID)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		owned := 0
-		for _, other := range all {
-			if other.OwnerID == ownerID {
-				owned++
-			}
-		}
-		if owned >= maxPersonalObjects {
-			return nil, errors.WithStack(&PluginObjectError{Code: FaultTooMany, Message: "too many objects"})
-		}
 	}
 
 	name, values, _, err := o.checkInput(ctx, kind, ownerID, input)
@@ -259,11 +246,19 @@ func (o *PluginObjects) Save(ctx context.Context, kind PluginObjectKind, ownerID
 	object.Name, object.Values = name, string(values)
 	object.Enabled, object.UpdatedAt = input.Enabled, now
 
-	if err := o.Store.SavePluginObject(ctx, object); err != nil {
+	if object.ID == "" && ownerID != "" {
+		err = o.Store.CreateUserPluginObject(ctx, object, maxPersonalObjects)
+	} else {
+		err = o.Store.SavePluginObject(ctx, object)
+	}
+	if errors.Is(err, port.ErrLimitReached) {
+		return nil, errors.WithStack(&PluginObjectError{Code: FaultTooMany, Message: "too many objects"})
+	}
+	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
-	o.changed(kind.PluginID)
+	o.changed(kind.PluginID, ownerID)
 
 	return object, nil
 }
@@ -337,7 +332,7 @@ func (o *PluginObjects) Delete(ctx context.Context, kind PluginObjectKind, owner
 		return errors.WithStack(err)
 	}
 
-	o.changed(kind.PluginID)
+	o.changed(kind.PluginID, ownerID)
 
 	return nil
 }
@@ -354,7 +349,7 @@ func (o *PluginObjects) Confirm(ctx context.Context, kind PluginObjectKind, owne
 		return errors.WithStack(err)
 	}
 
-	o.changed(kind.PluginID)
+	o.changed(kind.PluginID, ownerID)
 
 	return nil
 }

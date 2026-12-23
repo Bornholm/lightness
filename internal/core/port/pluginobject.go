@@ -17,6 +17,11 @@ type PluginObjectStore interface {
 	ListAllPluginObjects(ctx context.Context) ([]model.PluginObject, error)
 	GetPluginObject(ctx context.Context, id string) (*model.PluginObject, error)
 	SavePluginObject(ctx context.Context, object *model.PluginObject) error
+	// CreateUserPluginObject creates an object of a user, or returns
+	// ErrLimitReached when they have limit of them for the plugin.
+	CreateUserPluginObject(ctx context.Context, object *model.PluginObject, limit int) error
+	// OwnsPluginObjects tells whether a user has objects of a type.
+	OwnsPluginObjects(ctx context.Context, pluginID, objectType, ownerID string) (bool, error)
 	// DeletePluginObject removes an object with its state.
 	DeletePluginObject(ctx context.Context, id string) error
 

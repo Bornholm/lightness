@@ -104,7 +104,8 @@ func (s *Server) handleMyReads(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if from := r.URL.Query().Get("from"); from != "" {
-		if data.From, err = s.PersonalStorages.Get(r.Context(), principal, from); err != nil {
+		// A stale link gives the page without the connection.
+		if data.From, err = s.PersonalStorages.Get(r.Context(), principal, from); err != nil && !errors.Is(err, port.ErrNotFound) {
 			s.pageError(w, r, err)
 
 			return

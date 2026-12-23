@@ -141,7 +141,7 @@ func TestPersonalObjects(t *testing.T) {
 	if _, body := page(t, alice, reads+"?from="+storage); !strings.Contains(body, `name="from" value="`+storage+`"`) || strings.Contains(body, davSecret) {
 		t.Error("the form does not take the connection over")
 	}
-	if status, _ := page(t, bob, reads+"?from="+storage); status != http.StatusNotFound {
+	if status, body := page(t, bob, reads+"?from="+storage); status != http.StatusOK || strings.Contains(body, "Mon WebDAV") || strings.Contains(body, `name="from"`) {
 		t.Errorf("the connection of somebody else: %d", status)
 	}
 	form := a.davForm("Mes notes", "")
@@ -220,7 +220,9 @@ func TestPersonalObjects(t *testing.T) {
 		t.Error("the administrator sees the object of a user")
 	}
 	for name, client := range map[string]*testkit.Client{"bob": bob, "the admin": admin} {
-		if status, _ := page(t, client, objects+"/edit?id="+id); status != http.StatusNotFound && name == "bob" {
+		// The role of the administrator does not even give the page.
+		status, body := page(t, client, objects+"/edit?id="+id)
+		if strings.Contains(body, "Mes notes") || name == "bob" && status != http.StatusNotFound {
 			t.Errorf("%s opens the object: %d", name, status)
 		}
 		if res := client.Form(objects+"/delete", url.Values{"id": {id}}); res.StatusCode != http.StatusNotFound {
@@ -235,12 +237,12 @@ func TestPersonalObjects(t *testing.T) {
 
 	// The right goes away: the plugin forgets the object, its owner keeps it.
 	grant(model.Wildcard)
-	alice.Form(objects+"/sync", nil)
+	jobs.Ask("library")
 	runner.wait(t, func(run service.PluginRun) bool { return len(run.Objects) == 0 })
 	if status, body := page(t, alice, objects); status != http.StatusOK || !strings.Contains(body, "Mes notes") || strings.Contains(body, objects+"/edit") {
 		t.Errorf("after the loss of the right: %d", status)
 	}
-	if res := alice.Form(objects+"/edit", object("Encore")); res.StatusCode == http.StatusOK && !strings.Contains(flashOf(res), "ne permet pas") {
+	if res := alice.Form(objects+"/edit", object("Encore")); res.StatusCode != http.StatusOK || !strings.Contains(flashOf(res), "ne permet pas") {
 		t.Errorf("an object without the right: %d %q", res.StatusCode, flashOf(res))
 	}
 	alice.Form(objects+"/delete", url.Values{"id": {id}})

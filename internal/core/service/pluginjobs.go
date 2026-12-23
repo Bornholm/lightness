@@ -47,6 +47,10 @@ const (
 	// pluginJobRetry is how soon a failed run starts again, unless the
 	// interval of the job is shorter.
 	pluginJobRetry = 5 * time.Minute
+	// pluginJobShare is how long a run goes on after a user changes an object
+	// of theirs: nobody holds back the work of the others by changing theirs
+	// again and again.
+	pluginJobShare = time.Minute
 	// pluginPreviewTimeout bounds a preview: somebody waits for it.
 	pluginPreviewTimeout = time.Minute
 )
@@ -69,7 +73,11 @@ type PluginJobs struct {
 
 type pluginRun struct {
 	cancel   context.CancelFunc
+	started  time.Time
 	replaced bool
+	// stale is set when the objects changed and the run may go on for its
+	// share of time.
+	stale bool
 }
 
 func (j *PluginJobs) init() {
@@ -93,9 +101,38 @@ func (j *PluginJobs) Ask(pluginID string) {
 }
 
 // Changed has the job of a plugin start again with its objects as they are
-// now. What the run in progress did is not lost: a job resumes.
-func (j *PluginJobs) Changed(pluginID string) {
+// now. What the run in progress did is not lost: a job resumes. After a
+// personal change, the run in progress first gets its share of time.
+func (j *PluginJobs) Changed(pluginID string, personal bool) {
+	if personal {
+		j.mu.Lock()
+		if run := j.runs[pluginID]; run != nil && j.Objects.now().Before(run.started.Add(pluginJobShare)) {
+			run.stale = true
+		}
+		stale := j.runs[pluginID] != nil && j.runs[pluginID].stale
+		j.mu.Unlock()
+		if stale {
+			j.ask(pluginID, false)
+
+			return
+		}
+	}
+
 	j.ask(pluginID, true)
+}
+
+// replaceStale stops the runs that had their share since a personal change.
+func (j *PluginJobs) replaceStale() {
+	now := j.Objects.now()
+
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, run := range j.runs {
+		if run.stale && !now.Before(run.started.Add(pluginJobShare)) {
+			run.stale, run.replaced = false, true
+			run.cancel()
+		}
+	}
 }
 
 func (j *PluginJobs) ask(pluginID string, replace bool) {
@@ -139,6 +176,7 @@ func (j *PluginJobs) Run(ctx context.Context) {
 	defer j.running.Wait()
 
 	for {
+		j.replaceStale()
 		j.start(ctx)
 
 		select {
@@ -174,7 +212,7 @@ func (j *PluginJobs) start(ctx context.Context) {
 
 func (j *PluginJobs) startOne(ctx context.Context, plugin PluginStatus) {
 	runCtx, cancel := context.WithCancel(ctx)
-	run := &pluginRun{cancel: cancel}
+	run := &pluginRun{cancel: cancel, started: j.Objects.now()}
 
 	// The run is known before its objects are read: a change from here on
 	// stops it, and asks for another one.
@@ -201,12 +239,7 @@ func (j *PluginJobs) startOne(ctx context.Context, plugin PluginStatus) {
 	var refusal *RemoteFailure
 	refused := errors.As(err, &refusal)
 	if refused {
-		now := j.Objects.now()
-		job := &model.PluginJob{
-			PluginID: plugin.ID, StartedAt: now, EndedAt: now, Outcome: model.PluginJobFailed,
-			Message: "la politique de l'instance contient des réglages que ce plugin n'accepte plus, enregistrez-la de nouveau",
-		}
-		if err := j.Objects.Store.SavePluginJob(ctx, job); err != nil {
+		if err := j.recordRefusal(ctx, plugin.ID); err != nil {
 			j.log().ErrorContext(ctx, "plugin job not recorded", slog.String("plugin", plugin.ID), slog.Any("error", err))
 		}
 	}
@@ -235,6 +268,29 @@ func (j *PluginJobs) startOne(ctx context.Context, plugin PluginStatus) {
 		defer cancel()
 		j.run(runCtx, plugin, run, objects, locations)
 	}()
+}
+
+// recordRefusal notes once that the settings of the policy keep a job from
+// running.
+func (j *PluginJobs) recordRefusal(ctx context.Context, pluginID string) error {
+	const message = "la politique de l'instance contient des réglages que ce plugin n'accepte plus, enregistrez-la de nouveau"
+
+	last, err := j.Objects.Store.GetPluginJob(ctx, pluginID)
+	if err == nil && last.Outcome == model.PluginJobFailed && last.Message == message {
+		return nil
+	}
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
+		return errors.WithStack(err)
+	}
+
+	job := &model.PluginJob{PluginID: pluginID, Outcome: model.PluginJobFailed, Message: message}
+	if last != nil {
+		job.Objects = last.Objects
+	}
+	job.StartedAt = j.Objects.now()
+	job.EndedAt = job.StartedAt
+
+	return errors.WithStack(j.Objects.Store.SavePluginJob(ctx, job))
 }
 
 // due tells whether the job of a plugin should run now.
