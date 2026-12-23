@@ -223,7 +223,7 @@ limits:
 ```
 
 - `data_dir` is required.
-- `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, it searches by words.
+- `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, or while the directory does not exist, it searches by words.
 - `pdftotext` comes from Poppler. Without it, the plugin reads no PDF.
 - `threads` bounds the processors the model takes, 2 at most by default.
 - `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.
@@ -251,7 +251,9 @@ unshare --user --net --map-current-user true && echo "espaces de noms utilisateu
 
 ### In the container image
 
-The image carries `render-pdf` and `web-search` under `/usr/local/lib/lightness/plugins`, and a descriptor for each in `/etc/lightness/plugins`, with the checksums pinned when the image was built. They start once `LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins`. The `web-search` descriptor expects SearXNG at `http://searxng:8080`, on the ports 80, 443 and 8080. For another address, mount a directory of your own descriptors and point `LIGHTNESS_PLUGINS_DIR` at it: the checksums are in the descriptors of the image.
+The image carries `render-pdf`, `web-search` and `library` under `/usr/local/lib/lightness/plugins`, and a descriptor for each in `/etc/lightness/plugins`, with the checksums pinned when the image was built. They start once `LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins`. The `web-search` descriptor expects SearXNG at `http://searxng:8080`, on the ports 80, 443 and 8080. For another address, mount a directory of your own descriptors and point `LIGHTNESS_PLUGINS_DIR` at it: the checksums are in the descriptors of the image.
+
+`library` keeps its index in `/data/library` and reads PDF files with the `pdftotext` of the image. Mount the directory of an embeddings model on `/models/embeddings`, read-only, for the search by meaning. The model is not in the image, and the plugin downloads nothing.
 
 Docker's default seccomp profile refuses user namespaces to a process without `CAP_SYS_ADMIN`, so the probe fails with `fork/exec /proc/self/exe: operation not permitted`. `misc/docker/seccomp.json` is Docker's default profile with `clone`, `clone3` and `unshare` allowed without conditions. Give it to the container of lightness, and nothing else:
 

@@ -587,6 +587,8 @@ starters:
 
 `starters` holds up to three first messages, 300 characters each. A workspace made from the template shows them while its conversation is empty. A click puts the message in the field, and the user sends it.
 
+`restrictions` cannot name the objects of the plugins. The server ignores such a family and reports it.
+
 ```markdown
 ---
 name: Charte
@@ -809,7 +811,7 @@ The maintenance commands also migrate the database they open. So run `backup` an
 
 ### Knowledge bases, removed in 0.20
 
-Version 0.20 removes the knowledge bases. For an agent that searches documents, declare a remote MCP server that indexes them, such as amoxtli-mcp, and let the roles call its search tool in the server tools families of their policies (see [mcp.md](mcp.md)).
+Version 0.20 removes the knowledge bases. For an agent that searches documents, use the plugin `library` (see [plugins.md](plugins.md#the-library-plugin)), or declare a remote MCP server that indexes them, such as amoxtli-mcp, and let the roles call its search tool in the server tools families of their policies (see [mcp.md](mcp.md)).
 
 The upgrade deletes nothing. These leftovers stay until you remove them:
 
@@ -822,3 +824,9 @@ A forced `restore` empties these tables too. A workspace template in the definit
 Take the files you want to keep out of `kb/` before deleting it. Lightness never writes there again, and a workspace folder still cannot be named `kb`.
 
 The backup schema version goes from 7 to 8: an archive from 0.19 restores only with a 0.19 binary.
+
+### Objects of the plugins, added after 0.27
+
+The backup schema version goes from 8 to 9: an archive from 0.27 restores only with a 0.27 binary. Take a new backup once the upgrade is done.
+
+The image now carries the plugin `library`. If `LIGHTNESS_PLUGINS_DIR` points to `/etc/lightness/plugins`, it starts with the others and keeps its index in `/data/library`. It indexes nothing until someone makes a collection, and no role reads one until its policy allows it. To search by meaning, mount an embeddings model on `/models/embeddings`.

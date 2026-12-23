@@ -948,6 +948,11 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 6. Sauvegarde, reconstruction, documentation, image. Mesure des pages pendant une indexation, puis déploiement.
 7. Ensuite : ODT et ODS, puis DOCX, reclassement par un LLM, images.
 
+#### Avancement
+
+- Étapes 1 à 5 faites. L'étape 6 l'est aussi, sauf le déploiement.
+- Mesure du 23 décembre 2026, dans l'image, avec le modèle retenu, 498 documents (960 Kio) et un conteneur limité à 2 processeurs : l'indexation dure 71 secondes. Pendant ce temps, les trois pages mesurées (accueil, collections, politiques) répondent en moins de 4 ms au 95e centile, contre moins de 3 ms au repos. La mémoire du conteneur reste sous 200 Mio. La machine de mesure est un poste de développement : l'hôte de test reste à mesurer après le déploiement.
+
 #### Critères
 
 | Critère | Test |
@@ -972,7 +977,7 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 - **Bornage.** lightness décide des collections permises, mais c'est le plugin qui filtre l'index commun. Un défaut du plugin peut montrer un extrait d'une autre collection. La suite de conformité et L-06 le contrôlent, et l'opérateur épingle le binaire.
 - **Taille de l'API.** Les étapes 1 à 3 précèdent toute recherche visible. Chaque ajout doit servir à `library` dans cette phase, sinon il attend.
 - **Formulaires.** Des champs déclarés donnent des pages plus simples que des pages sur mesure.
-- **Charge.** L'hôte de test a deux processeurs. L'effet d'une indexation sur les pages reste à mesurer.
+- **Charge.** L'hôte de test a deux processeurs. L'effet d'une indexation sur les pages y reste à mesurer (voir l'avancement).
 
 #### Décisions prises
 

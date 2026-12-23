@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,8 +18,8 @@ import (
 
 // deployment is what the operator sets in the descriptor.
 type deployment struct {
-	// ModelDir is the directory of the embeddings model. Without it, the
-	// search is by words only.
+	// ModelDir is the directory of the embeddings model. Without it, or
+	// when it does not exist, the search is by words only.
 	ModelDir string `json:"model_dir"`
 	// Pdftotext is the path of the command. Without it, no PDF is read.
 	Pdftotext string `json:"pdftotext"`
@@ -104,6 +105,12 @@ func (l *library) openIndex(ctx context.Context, d deployment) (_ *index, err er
 	}()
 
 	space := "words"
+	if _, err := os.Stat(d.ModelDir); d.ModelDir != "" && errors.Is(err, os.ErrNotExist) {
+		// The descriptor names where a model goes, and none is there yet. The
+		// vectors kept from a former one serve again once it is back.
+		slog.Warn("no model in model_dir: the search is by words only")
+		d.ModelDir = ""
+	}
 	if d.ModelDir != "" {
 		if space, err = fingerprint(d.ModelDir); err != nil {
 			return nil, errors.Wrap(err, "read the model")

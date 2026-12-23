@@ -57,6 +57,8 @@ Version 7 added the folder of a workspace and the readable files of a storage lo
 
 Version 8, in 0.20, removed the knowledge bases: their four tables, the bases attached to a workspace, the family of the policies and the `knowledge/` directory of the archive. An archive of version 7 needs a 0.19 binary.
 
+Version 9, after 0.27, added the read-only locations, the objects of the plugins with their state, the runs of their jobs, and what a workspace leaves out. An archive of version 8 needs a binary from 0.20 to 0.27.
+
 ## Backing up
 
 ```sh

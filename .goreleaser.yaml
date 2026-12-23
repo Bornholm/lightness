@@ -65,6 +65,25 @@ builds:
     ldflags:
       - -s -w
 
+  # The simd experiment gives the embeddings model its fast code. The binary
+  # chooses it at run time, from the processor.
+  - id: library
+    dir: plugins/library
+    main: .
+    binary: library
+    env:
+      - CGO_ENABLED=0
+      - GOEXPERIMENT=simd
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+
 archives:
   - ids:
       - lightness

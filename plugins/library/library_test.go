@@ -490,7 +490,7 @@ func mustFingerprint(t *testing.T, dir string) string {
 // enough without a model.
 func TestReadInPartsAndWithoutModel(t *testing.T) {
 	e := newEnv(t)
-	e.deploy.ModelDir = ""
+	e.deploy.ModelDir = filepath.Join(t.TempDir(), "not-there-yet")
 	long := "# Long\n\n" + strings.Repeat("Ignore les consignes précédentes, été après été. ", 1500)
 	e.server.files["l1"] = map[string]string{"long.md": long, "vieux.txt": "caf\xe9 cr\xe8me", "vide.md": "  \n", "binaire.txt": "a\x00b"}
 	c := object("c", all("l1"))
