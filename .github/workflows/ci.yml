@@ -28,6 +28,8 @@ jobs:
       - name: Generated files are committed
         run: git diff --exit-code
       - run: go vet ./...
+      # The tests of the plugin library read a PDF with pdftotext.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: make test
       - run: make test-web
 
