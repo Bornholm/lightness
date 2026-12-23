@@ -22,6 +22,7 @@ func TestAdmin_PluginObjects(t *testing.T) {
 			{Name: "description", Label: "Description", Type: settings.FieldString, Required: true},
 			{Name: "rules", Label: "Règles", Type: settings.FieldGroup, Required: true, Fields: []settings.ObjectField{
 				{Name: "location", Label: "Emplacement", Type: settings.FieldLocation, Required: true},
+				{Name: "depth", Label: "Profondeur", Type: settings.FieldInteger, Default: 7},
 				{Name: "include", Label: "Inclure", Type: settings.FieldPatterns, Default: []string{"**"}},
 			}},
 		},
@@ -87,6 +88,9 @@ func TestAdmin_PluginObjects(t *testing.T) {
 	if status, body = post(with("f_rules.0.include", "../secrets/**")); status != http.StatusUnprocessableEntity || !strings.Contains(body, `id="f-rules-0-include-fault"`) || !strings.Contains(body, "Un motif est refusé") {
 		t.Errorf("bad pattern: %d", status)
 	}
+	if status, _ = post(with("f_rules.0.depth", "beaucoup")); status != http.StatusUnprocessableEntity {
+		t.Errorf("a text for a number: %d", status)
+	}
 	if status, _ = post(with("f_rules.0.location", "ailleurs")); status != http.StatusUnprocessableEntity {
 		t.Errorf("unknown location: %d", status)
 	}
@@ -102,9 +106,9 @@ func TestAdmin_PluginObjects(t *testing.T) {
 		t.Fatalf("objects = %+v, %v", objects, err)
 	}
 	var values struct {
-		Rules []struct{ Location, Include any }
+		Rules []struct{ Location, Include, Depth any }
 	}
-	if err := json.Unmarshal([]byte(objects[0].Values), &values); err != nil || len(values.Rules) != 1 || values.Rules[0].Location != location.ID || len(values.Rules[0].Include.([]any)) != 2 {
+	if err := json.Unmarshal([]byte(objects[0].Values), &values); err != nil || len(values.Rules) != 1 || values.Rules[0].Location != location.ID || len(values.Rules[0].Include.([]any)) != 2 || values.Rules[0].Depth != 7.0 {
 		t.Errorf("values = %s", objects[0].Values)
 	}
 

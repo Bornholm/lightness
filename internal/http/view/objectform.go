@@ -153,7 +153,11 @@ func interval(d time.Duration) string {
 		return "tous les " + strconv.Itoa(int(d/(24*time.Hour))) + " jours"
 	case d%time.Hour == 0:
 		return "toutes les " + strconv.Itoa(int(d/time.Hour)) + " heures"
-	default:
+	case d == time.Minute:
+		return "toutes les minutes"
+	case d%time.Minute == 0:
 		return "toutes les " + strconv.Itoa(int(d/time.Minute)) + " minutes"
+	default:
+		return "toutes les " + strconv.Itoa(int(d/time.Second)) + " secondes"
 	}
 }

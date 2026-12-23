@@ -64,7 +64,7 @@ type Report struct {
 	Counters []Counter
 	// Confirmation asks somebody to accept something. The job does not wait:
 	// a later run finds the key in Object.Confirmed. Nil withdraws the
-	// request.
+	// request, and the answer it had: made again, it needs another answer.
 	Confirmation *Confirmation
 }
 

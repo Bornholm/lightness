@@ -190,7 +190,7 @@ func TestPluginJobsFollowTheIntervalAndTheChanges(t *testing.T) {
 		t.Fatalf("views = %+v, %v", views, err)
 	}
 
-	// The confirmation goes with the next run, and a report keeps it.
+	// The confirmation goes with the next run, and ends once a report no longer asks.
 	if err := e.objects.ConfirmInstance(t.Context(), e.kind, first.ID, "old"); !errors.Is(err, port.ErrConflict) {
 		t.Errorf("another key: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestPluginJobsFollowTheIntervalAndTheChanges(t *testing.T) {
 	run.Report(first.ID, service.PluginReport{State: "warning"})
 	e.runner.next <- nil
 	e.outcome(model.PluginJobDone)
-	if states, _ := e.store.PluginObjectStates(t.Context(), "library"); states[first.ID].Confirmed != "k1" || states[first.ID].Waiting() || states[first.ID].State != "warning" {
+	if states, _ := e.store.PluginObjectStates(t.Context(), "library"); states[first.ID].Confirmed != "" || states[first.ID].Waiting() || states[first.ID].State != "warning" {
 		t.Errorf("states = %+v", states)
 	}
 
@@ -351,5 +351,52 @@ func TestInvalidObjectsAreKeptAside(t *testing.T) {
 	table, err := e.jobs.PreviewInstance(t.Context(), kind, service.PluginObjectInput{Name: "Essai", Values: json.RawMessage(`{"location":"l2","description":"x"}`)})
 	if err != nil || table.Message != "Essai l2" {
 		t.Errorf("table = %+v, %v", table, err)
+	}
+}
+
+// A plugin that is refused runs nothing: no page announces a run.
+func TestPluginJobsOfARefusedPlugin(t *testing.T) {
+	e := newJobEnv(t)
+	e.status.State = service.PluginRefused
+	e.start()
+	e.save("", "Devis", "l1")
+	e.quiet()
+	for deadline := time.Now().Add(5 * time.Second); e.jobs.Running("library"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a run is announced")
+		}
+	}
+}
+
+// An answer counts once: the same request made again needs another one.
+func TestAConfirmationEndsWithItsRequest(t *testing.T) {
+	e := newJobEnv(t)
+	object := e.save("", "Devis", "l1")
+
+	report := func(key string) model.PluginObjectState {
+		t.Helper()
+		if err := e.store.ReportPluginObject(t.Context(), &model.PluginObjectState{ObjectID: object.ID, State: "warning", ConfirmKey: key, ReportedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		states, err := e.store.PluginObjectStates(t.Context(), "library")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return states[object.ID]
+	}
+
+	report("k")
+	if err := e.store.ConfirmPluginObject(t.Context(), object.ID, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if state := report("k"); state.Waiting() || state.Confirmed != "k" {
+		t.Errorf("the answer was lost: %+v", state)
+	}
+	if state := report(""); state.Confirmed != "" {
+		t.Errorf("the answer outlived its request: %+v", state)
+	}
+	if state := report("k"); !state.Waiting() {
+		t.Errorf("the old answer was taken: %+v", state)
 	}
 }

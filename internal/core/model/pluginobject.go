@@ -30,7 +30,8 @@ type PluginObjectState struct {
 	Message  string
 	Counters []PluginCounter `gorm:"serializer:json"`
 	// ConfirmKey names what the plugin asks to confirm, empty for nothing,
-	// and ConfirmMessage says it. Confirmed is the last key accepted.
+	// and ConfirmMessage says it. Confirmed is the key
+	// accepted, until a report no longer asks for it.
 	ConfirmKey     string
 	ConfirmMessage string
 	Confirmed      string

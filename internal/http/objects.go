@@ -236,9 +236,11 @@ func objectValues(r *http.Request, fields []settings.ObjectField, prefix, action
 			values[field.Name] = text == "true"
 
 		case settings.FieldInteger:
-			if n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil {
+			text = strings.TrimSpace(text)
+			if n, err := strconv.ParseInt(text, 10, 64); err == nil {
 				values[field.Name] = n
-			} else {
+			} else if text != "" {
+				// Left empty, the number takes its default.
 				values[field.Name] = text
 			}
 

@@ -147,13 +147,19 @@ func (j *PluginJobs) Run(ctx context.Context) {
 
 // start starts every job that is due and not running.
 func (j *PluginJobs) start(ctx context.Context) {
-	if j.Objects.Plugins == nil {
+	if j.Objects.Plugins == nil || j.Runner == nil {
 		return
 	}
 
 	for _, plugin := range j.Objects.Plugins() {
 		// A plugin that crashed starts again with the call.
 		if plugin.Job == nil || plugin.State == PluginRefused || ctx.Err() != nil {
+			// A refused plugin does not run before the server starts again:
+			// the pages must not announce it.
+			j.mu.Lock()
+			delete(j.asked, plugin.ID)
+			j.mu.Unlock()
+
 			continue
 		}
 
@@ -322,7 +328,7 @@ func jobFault(err error) string {
 // PreviewInstance shows what the job would do with an object of the instance
 // as the form holds it, saved or not.
 func (j *PluginJobs) PreviewInstance(ctx context.Context, kind PluginObjectKind, input PluginObjectInput) (*PluginTable, error) {
-	if kind.Job == nil || !kind.Job.Preview {
+	if kind.Job == nil || !kind.Job.Preview || j.Runner == nil {
 		return nil, errors.WithStack(port.ErrNotFound)
 	}
 

@@ -2,6 +2,7 @@ package view
 
 import (
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/sdk/plugin/settings"
 )
@@ -26,6 +27,17 @@ func TestParseSettingInteger(t *testing.T) {
 		raw, err := ParseSetting(c.field, c.value, "", "")
 		if got := string(raw); (c.want == "") != (err != nil) || got != c.want {
 			t.Errorf("%s = %q: got %s, %v", c.field.Name, c.value, got, err)
+		}
+	}
+}
+
+func TestInterval(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		time.Minute: "toutes les minutes", 90 * time.Second: "toutes les 90 secondes", 15 * time.Minute: "toutes les 15 minutes",
+		time.Hour: "toutes les heures", 48 * time.Hour: "tous les 2 jours",
+	} {
+		if got := interval(d); got != want {
+			t.Errorf("%s = %q, want %q", d, got, want)
 		}
 	}
 }

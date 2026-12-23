@@ -455,7 +455,7 @@ Objects: []plugin.ObjectType{{
 
 A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. Without any, the tool is not offered to the agent, the shell or the conversation. The names of the objects follow the description of the tool, for the model. Never answer from anything else: the server cannot check that for you.
 
-The job receives in `run.Objects` every object in use. Delete what you keep for the others. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`.
+The job receives in `run.Objects` every object in use. Delete what you keep for the others. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`. A report without that key withdraws the request and the answer it had.
 
 `Job.Preview` shows what the job would do with one object, which may not be saved yet. It lists the locations and returns a table. It reads no file, must keep nothing, and may be called during a run.
 

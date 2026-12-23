@@ -80,6 +80,14 @@ func (s *Store) ReportPluginObject(ctx context.Context, state *model.PluginObjec
 			return err
 		}
 
+		// An answer is for one request. Once a report no longer makes that
+		// request, the same key made again later needs an answer of its own.
+		err := tx.Model(&model.PluginObjectState{}).
+			Where("object_id = ? AND confirmed <> ?", state.ObjectID, state.ConfirmKey).Update("confirmed", "").Error
+		if err != nil {
+			return err
+		}
+
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "object_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"state", "message", "counters", "confirm_key", "confirm_message", "reported_at"}),
