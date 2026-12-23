@@ -98,6 +98,10 @@ func inventorySpec(t *testing.T) pluginSpec {
 	return pluginSpec{id: "inventory", binary: "inventory", extra: fmt.Sprintf(`"data_dir": %q`, filepath.Join(t.TempDir(), "data"))}
 }
 
+// StartInventory gives the example plugin to the tests outside the package,
+// which may import the adapters.
+func StartInventory(t *testing.T) *Supervisor { return start(t, Options{}, inventorySpec(t)).sup }
+
 type counted struct {
 	Name       string         `json:"name"`
 	Files      int            `json:"files"`

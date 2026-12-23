@@ -387,7 +387,7 @@ plugin.ServePlugin(plugin.Plugin{
 
 The time limit of the tools does not apply to a job. The CPU limit of the descriptor does: set `limits.cpu_unlimited` for a job that computes a lot.
 
-The server does not run jobs yet. The supervisor can, and the settings that choose their locations come next.
+The locations come from the [read-only locations](operations.md#read-only-locations) of the administrator. The server does not run jobs yet: the settings that choose the locations of a job come next.
 
 ### Declare a tool
 

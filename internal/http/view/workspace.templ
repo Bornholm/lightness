@@ -376,23 +376,28 @@ func (f StorageField) value(config map[string]string) string {
 	return config[f.Key]
 }
 
+// connectorFields are the settings of an administered connector.
+templ connectorFields(kind StorageKind, config map[string]string) {
+	for _, f := range kind.Fields {
+		<label>
+			if f.Secret {
+				{ f.Label } (référence)
+			} else {
+				{ f.Label }
+			}
+			<input type="text" name={ f.name() } value={ f.value(config) } required?={ f.Required }/>
+			if f.Secret {
+				<span class="hint"><code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span>
+			}
+		</label>
+	}
+}
+
 templ storageFields(kind StorageKind, location model.StorageLocation) {
 	<input type="hidden" name="kind" value={ kind.Name }/>
 	<div class="grid">
 		<label>Nom affiché<input type="text" name="name" value={ location.Name } required/></label>
-		for _, f := range kind.Fields {
-			<label>
-				if f.Secret {
-					{ f.Label } (référence)
-				} else {
-					{ f.Label }
-				}
-				<input type="text" name={ f.name() } value={ f.value(location.Config) } required?={ f.Required }/>
-				if f.Secret {
-					<span class="hint"><code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span>
-				}
-			</label>
-		}
+		@connectorFields(kind, location.Config)
 		<label>Quota par workspace (octets)<input type="number" min="0" name="quota_bytes" value={ strconv.FormatInt(location.QuotaBytes, 10) }/><span class="hint">0 : seule la politique du rôle limite.</span></label>
 	</div>
 	@readableFiles(location.ReadableFiles)

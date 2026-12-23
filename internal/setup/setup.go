@@ -395,6 +395,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Onboarding:        onboarding,
 		WorkspaceStore:    store,
 		Storages:          storages,
+		ReadLocations:     store,
 		PersonalStorages:  personal,
 		ShellModules:      modules,
 		Definitions:       &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules, Extensions: extensions},

@@ -27,6 +27,8 @@ type Field struct {
 	// administered location, and sealed in a personal one.
 	Secret   bool
 	Required bool
+	// ReadLabel replaces Label for a read-only location.
+	ReadLabel string
 	// AdminOnly fields do not exist for a personal location.
 	AdminOnly bool
 }
@@ -36,6 +38,9 @@ type Kind struct {
 	Name   string
 	Fields []Field
 	Open   OpenFunc
+	// OpenReader opens a read-only location. Nil, Open does: only a kind
+	// whose Open creates something needs it.
+	OpenReader func(config map[string]string) (port.Reader, error)
 	// Personal tells whether users may create personal locations of this
 	// kind. Only connectors that reach a remote service over HTTPS qualify:
 	// a connector that reads the disk of the server never does.
@@ -121,8 +126,49 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 		return f.openPersonal(ctx, kind, location)
 	}
 
-	resolved := make(map[string]string, len(location.Config))
-	for key, value := range location.Config {
+	resolved, err := f.resolve(ctx, kind, location.Config)
+	if err != nil {
+		return nil, err
+	}
+
+	connector, err := kind.Open(resolved, nil)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return connector, nil
+}
+
+// OpenReader implements port.ReaderFactory.
+func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) (port.Reader, error) {
+	kind, ok := f.kinds[location.Kind]
+	if !ok {
+		return nil, errors.Errorf("unknown storage connector %q", location.Kind)
+	}
+
+	resolved, err := f.resolve(ctx, kind, location.Config)
+	if err != nil {
+		return nil, err
+	}
+
+	if kind.OpenReader != nil {
+		reader, err := kind.OpenReader(resolved)
+
+		return reader, errors.WithStack(err)
+	}
+
+	connector, err := kind.Open(resolved, nil)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return connector, nil
+}
+
+// resolve reads the secrets an administered configuration refers to.
+func (f *Factory) resolve(ctx context.Context, kind Kind, config map[string]string) (map[string]string, error) {
+	resolved := make(map[string]string, len(config))
+	for key, value := range config {
 		resolved[key] = value
 	}
 
@@ -131,7 +177,7 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 			continue
 		}
 
-		ref := location.Config[field.Key+"_ref"]
+		ref := config[field.Key+"_ref"]
 		if ref == "" {
 			continue
 		}
@@ -144,12 +190,7 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 		resolved[field.Key] = value
 	}
 
-	connector, err := kind.Open(resolved, nil)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	return connector, nil
+	return resolved, nil
 }
 
 // openPersonal builds the configuration of a personal location from its
@@ -193,4 +234,7 @@ func (f *Factory) openPersonal(ctx context.Context, kind Kind, location *model.S
 	return connector, nil
 }
 
-var _ port.ConnectorFactory = &Factory{}
+var (
+	_ port.ConnectorFactory = &Factory{}
+	_ port.ReaderFactory    = &Factory{}
+)

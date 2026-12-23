@@ -1,0 +1,199 @@
+package http
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/bornholm/lightness/internal/adapter/storage"
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/internal/http/view"
+	"github.com/pkg/errors"
+)
+
+const readLocationsPage = "/admin/read-locations"
+
+// readCheckTimeout bounds the check of a location, which lists all of it.
+const readCheckTimeout = time.Minute
+
+func (s *Server) mountReadLocations() {
+	s.mux.Handle("GET /admin/read-locations", s.Admin(s.handleReadLocations))
+	s.mux.Handle("POST /admin/read-locations", s.Admin(s.handleReadLocationSave))
+	s.mux.Handle("POST /admin/read-locations/delete", s.Admin(s.handleReadLocationDelete))
+	s.mux.Handle("POST /admin/read-locations/diagnose", s.Admin(s.handleReadLocationDiagnose))
+}
+
+// readKinds returns the connectors with the labels of a read-only location.
+func (s *Server) readKinds() []storage.Kind {
+	kinds := s.Storages.Kinds()
+
+	for i, kind := range kinds {
+		fields := append([]storage.Field(nil), kind.Fields...)
+		for j := range fields {
+			if fields[j].ReadLabel != "" {
+				fields[j].Label = fields[j].ReadLabel
+			}
+		}
+		kinds[i].Fields = fields
+	}
+
+	return kinds
+}
+
+func (s *Server) readKind(name string) (storage.Kind, bool) {
+	for _, kind := range s.readKinds() {
+		if kind.Name == name {
+			return kind, true
+		}
+	}
+
+	return storage.Kind{}, false
+}
+
+func (s *Server) handleReadLocations(w http.ResponseWriter, r *http.Request) {
+	locations, err := s.ReadLocations.ListReadLocations(r.Context())
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	storages, err := s.WorkspaceStore.ListStorages(r.Context())
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	data := view.ReadLocationsData{
+		Page: s.Page(r, "Emplacements en lecture", "read-locations"), Locations: locations,
+		Kinds: viewKinds(s.readKinds()), Storages: storages,
+	}
+	data.FlashKind, data.Flash = flash(r)
+
+	// The connection of a storage location, to start a new one from. Its
+	// configuration refers to its secrets and holds none.
+	if from := r.URL.Query().Get("from"); from != "" {
+		source, err := s.administeredStorage(r, from)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		data.From = &model.ReadLocation{Kind: source.Kind, Config: source.Config, Enabled: true}
+		data.FromName = source.Name
+	}
+
+	render(w, r, http.StatusOK, view.ReadLocations(data))
+}
+
+func (s *Server) handleReadLocationSave(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	location := &model.ReadLocation{Kind: r.PostFormValue("kind"), CreatedAt: now}
+
+	if id := r.PostFormValue("id"); id != "" {
+		existing, err := s.ReadLocations.GetReadLocation(r.Context(), id)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		location = existing
+	}
+
+	kind, ok := s.readKind(location.Kind)
+	if !ok {
+		flashRedirect(w, r, readLocationsPage, "danger", "Type de connecteur inconnu.")
+
+		return
+	}
+
+	location.Name = strings.TrimSpace(r.PostFormValue("name"))
+	location.Enabled = r.PostFormValue("enabled") == "true"
+	location.UpdatedAt = now
+
+	if location.Name == "" {
+		flashRedirect(w, r, readLocationsPage, "danger", "L'emplacement n'a pas de nom.")
+
+		return
+	}
+
+	config, message := connectorConfig(r, kind)
+	if message != "" {
+		flashRedirect(w, r, readLocationsPage, "danger", message)
+
+		return
+	}
+	location.Config = config
+
+	if err := s.ReadLocations.SaveReadLocation(r.Context(), location); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "read_location.save", location.ID, "ok")
+	flashRedirect(w, r, readLocationsPage, "ok", "Emplacement enregistré. Lancez le diagnostic pour le vérifier.")
+}
+
+func (s *Server) handleReadLocationDelete(w http.ResponseWriter, r *http.Request) {
+	location, err := s.ReadLocations.GetReadLocation(r.Context(), r.PostFormValue("id"))
+	if err == nil {
+		err = s.ReadLocations.DeleteReadLocation(r.Context(), location.ID)
+	}
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "read_location.delete", location.ID, "ok")
+	flashRedirect(w, r, readLocationsPage, "ok", "Emplacement retiré. Ses fichiers n'ont pas été touchés.")
+}
+
+func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Request) {
+	location, err := s.ReadLocations.GetReadLocation(r.Context(), r.PostFormValue("id"))
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), readCheckTimeout)
+	defer cancel()
+
+	var check service.ReadCheck
+
+	reader, err := s.Storages.OpenReader(ctx, location)
+	if err == nil {
+		check, err = service.CheckReader(ctx, reader)
+	}
+
+	if err != nil {
+		s.audit(r, "read_location.diagnose", location.ID, "failed")
+
+		// As for a storage location, the cause is for an administrator and
+		// holds no credential.
+		cause := err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			cause = "la lecture de la liste a dépassé une minute."
+		}
+		flashRedirect(w, r, readLocationsPage, "danger", "Diagnostic de « "+location.Name+" » en échec : "+cause)
+
+		return
+	}
+
+	s.audit(r, "read_location.diagnose", location.ID, "ok")
+
+	if check.Files == 0 {
+		flashRedirect(w, r, readLocationsPage, "warn", "« "+location.Name+" » répond, mais ne contient aucun fichier.")
+
+		return
+	}
+
+	flashRedirect(w, r, readLocationsPage, "ok", "Diagnostic de « "+location.Name+" » réussi : "+view.FileCount(check.Files, check.Bytes)+". Rien n'a été écrit.")
+}

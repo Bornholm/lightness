@@ -220,6 +220,16 @@ The server does not watch the folder. A change made there comes back at the next
 
 Who can create a workspace on a location is set in the policies, resource `storages`.
 
+### Read-only locations
+
+A read-only location is a tree of files that the background job of a plugin may read. The administrator manages them in `/admin/read-locations`, apart from the storage locations, whose root is often a directory kept for lightness. They use the same connectors, fields and secret references, and hold no workspace. "Reprendre une connexion" fills the form with the connection of a storage location.
+
+lightness only lists and reads there. The diagnostic lists every file, reads the start of the first one, and says how many there are. It stops after one minute.
+
+A root that does not exist is an error. lightness does not create it, and a plugin does not take its files for deleted. On S3, a prefix without any object cannot be told from an empty one.
+
+A `local-server` root is given by its absolute path. Links are left out, as for a storage location.
+
 ### Personal storage locations
 
 A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is linked from the activity bar and from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.
@@ -693,6 +703,7 @@ The following actions are recorded.
 - Role creation and deletion (`role.save`, `role.delete`).
 - LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.vision`, `llm.model.delete`).
 - Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
+- Read-only locations (`read_location.save`, `read_location.delete`, `read_location.diagnose`).
 - Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
 - Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).

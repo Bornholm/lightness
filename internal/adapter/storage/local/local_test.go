@@ -2,13 +2,16 @@ package local_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/bornholm/lightness/internal/adapter/storage/local"
 	"github.com/bornholm/lightness/internal/adapter/storage/storagetest"
+	"github.com/bornholm/lightness/internal/core/port"
 )
 
 func TestConformance(t *testing.T) {
@@ -164,5 +167,53 @@ func TestScanOfALinkedPrefixInsideTheRoot(t *testing.T) {
 	objects, err := connector.Scan(context.Background(), "notes/")
 	if err != nil || len(objects) != 0 {
 		t.Errorf("unexpected objects %+v, %v", objects, err)
+	}
+}
+
+// A location to read does not create its directory, and a missing one is an
+// error: it must not pass for an empty one.
+func TestReaderCreatesNothing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent")
+
+	reader, err := local.NewReader(missing)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if objects, err := reader.Scan(context.Background(), ""); err == nil {
+		t.Errorf("a missing root was listed: %v", objects)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("the root was created: %v", err)
+	}
+
+	if _, err := local.NewReader("relatif"); err == nil {
+		t.Error("a relative root was accepted")
+	}
+}
+
+// Nobody writes to the pipe: opening it would never return.
+func TestReadOfAPipeIsNotFound(t *testing.T) {
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, "tube"), 0o600); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "dossier"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	reader, err := local.NewReader(root)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	for _, key := range []string{"tube", "dossier"} {
+		if _, err := reader.Read(context.Background(), key); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := reader.Scan(ctx, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("a canceled scan: %v", err)
 	}
 }

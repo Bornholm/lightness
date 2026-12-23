@@ -41,7 +41,8 @@ type Connector interface {
 	// List returns the keys starting with prefix, sorted.
 	List(ctx context.Context, prefix string) ([]string, error)
 	// Scan returns the objects starting with prefix, sorted by key, with
-	// their size and a tag that changes whenever their content does.
+	// their size and a tag that changes whenever their content does. An empty
+	// prefix gives every object, and fails when the root is missing.
 	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
 }
 

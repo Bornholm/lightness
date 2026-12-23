@@ -91,6 +91,7 @@ var models = []any{
 	&model.UserProviderToken{},
 	&model.AuditEntry{},
 	&model.StorageLocation{},
+	&model.ReadLocation{},
 	&model.Workspace{},
 	&model.Revision{},
 	&model.WorkspaceSyncEntry{},

@@ -18,7 +18,7 @@ An archive is a gzip-compressed tar stream. Its entries come in this order.
 2. `tables/<table>/<batch>.jsonl` holds the rows of each table, one JSON object per line, in batches of 500.
 3. `objects/<workspace>/<sha256>` holds each file that the current revision of an active workspace references, once per workspace and per hash.
 
-The whole database is exported, except sessions. The archive therefore holds users, roles, affiliations, policies, the LLM catalog, user tokens, the audit log, storage locations, workspaces with all their revisions, workspace templates, conversations, skills, interactions, extensions with their files, and MCP servers with their tools and the personal credentials of their users.
+The whole database is exported, except sessions. The archive therefore holds users, roles, affiliations, policies, the LLM catalog, user tokens, the audit log, storage locations, read-only locations, workspaces with all their revisions, workspace templates, conversations, skills, interactions, extensions with their files, and MCP servers with their tools and the personal credentials of their users.
 
 ```sh
 tar -xzOf sauvegarde.tar.gz header.json

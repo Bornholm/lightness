@@ -42,3 +42,13 @@ func CheckPrefix(prefix string) error {
 
 	return CheckKey(strings.TrimSuffix(prefix, "/"))
 }
+
+// CheckScanPrefix is CheckPrefix for a listing, which may cover the whole
+// root with an empty prefix. A removal never may.
+func CheckScanPrefix(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+
+	return CheckPrefix(prefix)
+}

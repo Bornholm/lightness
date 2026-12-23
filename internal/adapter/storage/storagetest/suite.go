@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -216,6 +217,24 @@ func Run(t *testing.T, connector port.Connector) {
 
 		if err := connector.DeletePrefix(ctx, "ws/s/"); err != nil {
 			t.Fatalf("%+v", err)
+		}
+	})
+
+	t.Run("Scan of the whole root", func(t *testing.T) {
+		all, err := connector.Scan(ctx, "")
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+
+		// The same as the scan of the only directory there is.
+		under, err := connector.Scan(ctx, "ws/")
+		if err != nil || len(all) == 0 || !slices.Equal(all, under) {
+			t.Errorf("the root holds %+v, its directory %+v, %v", all, under, err)
+		}
+
+		// A removal never takes the whole root.
+		if err := connector.DeletePrefix(ctx, ""); !errors.Is(err, port.ErrInvalid) {
+			t.Errorf("DeletePrefix of the root: expected ErrInvalid, got %v", err)
 		}
 	})
 

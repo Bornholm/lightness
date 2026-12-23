@@ -63,6 +63,8 @@ type Options struct {
 	Renders        *service.Renders
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
+	// ReadLocations are the trees of files the jobs of plugins may read.
+	ReadLocations port.ReadLocationStore
 	// PersonalStorages serves the locations users keep for themselves.
 	PersonalStorages *service.PersonalStorages
 

@@ -235,8 +235,12 @@ func (e *failedJob) Error() string { return "the job failed" }
 // serveJob opens the stream, answers the requests of the plugin and returns
 // when the job ended.
 func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginClient, session *jobSession) error {
-	ctx, cancel := context.WithCancel(ctx)
+	// The deadline of the caller stays here. gRPC would hand it to the plugin,
+	// which could reach it first and pass for a crash.
+	parent := ctx
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	defer cancel()
+	defer context.AfterFunc(parent, cancel)()
 
 	stream, err := pc.RunJob(ctx)
 	if err != nil {
@@ -499,8 +503,14 @@ func fileTag(tag string) string {
 // validFileName refuses what could leave the root of a location. The
 // connectors check their keys too.
 func validFileName(name string) bool {
-	if name == "" || len(name) > maxFileName || !utf8.ValidString(name) || strings.ContainsAny(name, "\\\x00") {
+	if name == "" || len(name) > maxFileName || !utf8.ValidString(name) || strings.Contains(name, `\`) {
 		return false
+	}
+
+	for _, c := range name {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
 	}
 
 	for _, segment := range strings.Split(name, "/") {
