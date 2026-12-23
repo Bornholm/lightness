@@ -53,6 +53,13 @@ func run(ctx context.Context, job *plugin.JobRun) error {
 		return nil
 	case "refused":
 		return refused(ctx, job)
+	case "chatty":
+		go func() {
+			for ctx.Err() == nil && job.Progress("") == nil {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+		return parallel(ctx, job)
 	case "parallel":
 		return parallel(ctx, job)
 	}

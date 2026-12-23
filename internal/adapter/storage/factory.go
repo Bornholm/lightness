@@ -139,6 +139,10 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 	return connector, nil
 }
 
+// readOnly hides the writing methods of a connector, even from a type
+// assertion.
+type readOnly struct{ port.Reader }
+
 // OpenReader implements port.ReaderFactory.
 func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) (port.Reader, error) {
 	kind, ok := f.kinds[location.Kind]
@@ -154,7 +158,7 @@ func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) 
 	if kind.OpenReader != nil {
 		reader, err := kind.OpenReader(resolved)
 
-		return reader, errors.WithStack(err)
+		return readOnly{reader}, errors.WithStack(err)
 	}
 
 	connector, err := kind.Open(resolved, nil)
@@ -162,7 +166,7 @@ func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) 
 		return nil, errors.WithStack(err)
 	}
 
-	return connector, nil
+	return readOnly{connector}, nil
 }
 
 // resolve reads the secrets an administered configuration refers to.

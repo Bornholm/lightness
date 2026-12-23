@@ -382,6 +382,7 @@ plugin.ServePlugin(plugin.Plugin{
 - A run may hold 16 files open. Close each one.
 - One run at a time. The tools answer calls during a run, so protect what both use.
 - Call `run.Progress` during long work that asks the server nothing. The server stops the plugin when a job is silent for 10 minutes.
+- A run whose requests get no answer for 30 minutes fails: the storage is taken for stuck. The plugin keeps running.
 - Return soon after `ctx` ends. If a canceled run is still going 10 seconds after the next one is asked for, the server stops the plugin.
 - The process may die at any point, for its memory for instance. Write to `DataDir` so that the next run can start from what is there.
 

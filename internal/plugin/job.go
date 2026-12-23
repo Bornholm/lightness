@@ -26,19 +26,20 @@ const (
 	jobPageFiles = 1000
 	// maxFileTag is the longest tag sent as it is. A longer one is hashed.
 	maxFileTag = 256
-	// maxJobStalls is how many times JobSilence may go by while the plugin
-	// waits for the server. Past it, a storage is taken for stuck.
+	// maxJobStalls is how many times JobSilence may go by without one answer
+	// to the requests of the plugin, whatever it says meanwhile. Past it, a
+	// storage is taken for stuck: with the default, the run and the next ones
+	// wait for 30 minutes. A listing of a large location may take long.
 	maxJobStalls = 3
+	// maxJobLeftovers is how many requests stuck in a storage a plugin may
+	// leave behind. Past it, its job waits for one of them to end.
+	maxJobLeftovers = 16
 	// maxJobWorkers is how many requests of one run are served at a time.
 	maxJobWorkers = 4
 	// maxJobPending is how many a plugin may send ahead of the answers.
 	maxJobPending = 64
 	// maxJobFiles is how many files one run may hold open.
 	maxJobFiles = 16
-	// jobStopTimeout is how long a canceled run may take to end before the
-	// next one takes the plugin down, and how long the end of a run waits for
-	// a storage that does not let go.
-	jobStopTimeout = 10 * time.Second
 	// maxFileName is the longest name of a file a plugin may ask for.
 	maxFileName = 1024
 )
@@ -73,7 +74,8 @@ type JobFile struct {
 type JobFiles interface {
 	List(ctx context.Context, locationID string) ([]JobFile, error)
 	// Open returns ErrJobFileNotFound for a file that is not there. The end
-	// of ctx must also end the reads of the file.
+	// of ctx ends the reads of the file where the storage allows it: a read
+	// of a network disk that hangs cannot be interrupted.
 	Open(ctx context.Context, locationID, name string) (io.ReadCloser, error)
 }
 
@@ -112,6 +114,10 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 	}
 	defer p.jobMu.Unlock()
 
+	if p.leftovers.Load() >= maxJobLeftovers {
+		return fail(ErrJobFailed, "too many requests are stuck in a location that does not answer")
+	}
+
 	_, pc, client, err := s.ready(ctx, p, "")
 	if err != nil {
 		return err
@@ -135,7 +141,7 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 		return nil
 	}
 
-	if errors.Is(err, errStuckStorage) {
+	if errors.Is(err, errStuckStorage) && ctx.Err() == nil {
 		log.Warn("plugin job stopped", "reason", err.Error(), "duration", time.Since(started))
 		return fail(ErrJobFailed, err.Error())
 	}
@@ -182,7 +188,7 @@ func (s *Supervisor) RunJob(ctx context.Context, pluginID string, run JobRun) er
 // attemptJob serves one run. A run canceled just before may still be ending in
 // the plugin, which then refuses the next one: it gets some time to finish.
 func (s *Supervisor) attemptJob(ctx context.Context, p *proc, pc pluginv1.PluginClient, run JobRun) error {
-	deadline := time.Now().Add(jobStopTimeout)
+	deadline := time.Now().Add(s.opts.JobStop)
 
 	for {
 		session := newJobSession(run)
@@ -293,26 +299,35 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 	defer func() {
 		cancel()
 
+		// Counted until the last request ends, long after the run maybe.
+		p.leftovers.Add(1)
 		ended := make(chan struct{})
 		go func() {
 			requests.Wait()
 			session.close()
+			p.leftovers.Add(-1)
 			close(ended)
 		}()
 
 		select {
 		case <-ended:
-		case <-time.After(jobStopTimeout):
-			s.log.Warn("plugin job left a storage request behind", "plugin", p.desc.ID)
+		case <-time.After(s.opts.JobStop):
+			session.release()
+			s.log.Error("plugin job left a storage request behind", "plugin", p.desc.ID, "left", p.leftovers.Load())
 		}
 	}()
 
 	slots := make(chan struct{}, maxJobWorkers)
 	answered := make(chan struct{}, maxJobPending)
-	pending, stalls := 0, 0
+	pending := 0
 
 	silence := time.NewTimer(s.opts.JobSilence)
 	defer silence.Stop()
+
+	// Runs only while a request waits.
+	stall := time.NewTimer(maxJobStalls * s.opts.JobSilence)
+	stall.Stop()
+	defer stall.Stop()
 
 	for {
 		select {
@@ -324,14 +339,17 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 			if pending == 0 {
 				return &silentJob{after: s.opts.JobSilence}
 			}
-			if stalls++; stalls >= maxJobStalls {
-				return errStuckStorage
-			}
 			silence.Reset(s.opts.JobSilence)
 
+		case <-stall.C:
+			return errStuckStorage
+
 		case <-answered:
-			pending--
-			stalls = 0
+			if pending--; pending > 0 {
+				stall.Reset(maxJobStalls * s.opts.JobSilence)
+			} else {
+				stall.Stop()
+			}
 			silence.Reset(s.opts.JobSilence)
 
 		case in := <-incoming:
@@ -367,7 +385,9 @@ func (s *Supervisor) serveJob(ctx context.Context, p *proc, pc pluginv1.PluginCl
 				if pending >= maxJobPending {
 					return errors.New("the job sent too many requests at once")
 				}
-				pending++
+				if pending++; pending == 1 {
+					stall.Reset(maxJobStalls * s.opts.JobSilence)
+				}
 
 				requests.Add(1)
 				go func() {
@@ -605,6 +625,26 @@ func (f *openFile) close() {
 	if f.reader != nil {
 		_ = f.reader.Close()
 		f.reader = nil
+	}
+}
+
+// release closes the files no request is using, and leaves the others to
+// close.
+func (j *jobSession) release() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	j.closed = true
+	for handle, file := range j.open {
+		if !file.mu.TryLock() {
+			continue
+		}
+		if file.reader != nil {
+			_ = file.reader.Close()
+			file.reader = nil
+		}
+		file.mu.Unlock()
+		delete(j.open, handle)
 	}
 }
 

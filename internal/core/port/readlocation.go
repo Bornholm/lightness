@@ -15,7 +15,8 @@ type Reader interface {
 	// Scan returns the files whose key starts with prefix, as the one of a
 	// Connector does. An empty prefix gives every file of the location, and
 	// fails when its root is missing: a root renamed or not mounted must not
-	// look like an empty one.
+	// look like an empty one. S3 has no directories: only a missing bucket
+	// fails there, not a prefix without objects.
 	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
 }
 

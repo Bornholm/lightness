@@ -173,6 +173,10 @@ type Options struct {
 	// JobSilence is how long a job may go without a sign of life. Past it
 	// the plugin is stopped. Zero means 10 minutes.
 	JobSilence time.Duration
+	// JobStop is how long a canceled run may take to end before the next one
+	// takes the plugin down, and how long the end of a run waits for a
+	// storage that does not let go. Zero means 10 seconds.
+	JobStop time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -193,6 +197,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.JobSilence <= 0 {
 		o.JobSilence = 10 * time.Minute
+	}
+	if o.JobStop <= 0 {
+		o.JobStop = 10 * time.Second
 	}
 
 	return o
@@ -231,6 +238,8 @@ type proc struct {
 
 	// jobMu is held by the run of the job in progress.
 	jobMu sync.Mutex
+	// leftovers counts the runs whose storage requests have not ended yet.
+	leftovers atomic.Int32
 
 	// launchMu serializes the starts of the process.
 	launchMu sync.Mutex

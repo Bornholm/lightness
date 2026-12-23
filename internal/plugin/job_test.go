@@ -280,7 +280,7 @@ func TestSilentJobIsStopped(t *testing.T) {
 	// The answer comes after two periods of silence, before the third.
 	e = probe(t, Options{JobSilence: 400 * time.Millisecond}, "parallel")
 	run := oneLocation(map[string][]byte{"a": []byte("1")})
-	run.Files.(*memoryFiles).delay = time.Second
+	run.Files.(*memoryFiles).delay = 600 * time.Millisecond
 	if err := e.sup.RunJob(context.Background(), "jobprobe", run); err != nil {
 		t.Error(err)
 	}
@@ -289,7 +289,17 @@ func TestSilentJobIsStopped(t *testing.T) {
 func TestStuckStorageDoesNotHoldTheNextRuns(t *testing.T) {
 	t.Parallel()
 
-	e := probe(t, Options{JobSilence: 100 * time.Millisecond}, "parallel")
+	// A plugin that keeps talking does not hide it.
+	for _, mode := range []string{"parallel", "chatty"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			stuckStorage(t, mode)
+		})
+	}
+}
+
+func stuckStorage(t *testing.T, mode string) {
+	e := probe(t, Options{JobSilence: 100 * time.Millisecond, JobStop: 200 * time.Millisecond}, mode)
 	run := oneLocation(map[string][]byte{"a": []byte("1")})
 	files := run.Files.(*memoryFiles)
 	files.stuck = make(chan struct{})
@@ -301,6 +311,15 @@ func TestStuckStorageDoesNotHoldTheNextRuns(t *testing.T) {
 	if err := e.sup.RunJob(context.Background(), "jobprobe", oneLocation(map[string][]byte{"a": []byte("1")})); err != nil {
 		t.Errorf("the next run: %v", err)
 	}
+
+	// What stays stuck is bounded.
+	p := e.sup.find("jobprobe")
+	if n := p.leftovers.Load(); n != 1 {
+		t.Errorf("%d runs left behind", n)
+	}
+	p.leftovers.Add(maxJobLeftovers)
+	_ = jobError(t, e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)), ErrJobFailed)
+	p.leftovers.Add(-maxJobLeftovers)
 	if st := pluginStatus(t, e.sup, "jobprobe"); st.IncidentID != "" {
 		t.Errorf("the plugin was blamed: %s", st.Reason)
 	}
@@ -349,7 +368,7 @@ func TestOneRunAtATimeAndCancel(t *testing.T) {
 func TestRunThatIgnoresItsEndIsKilled(t *testing.T) {
 	t.Parallel()
 
-	e := probe(t, Options{}, "deaf")
+	e := probe(t, Options{JobStop: 500 * time.Millisecond}, "deaf")
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	_ = jobError(t, e.sup.RunJob(ctx, "jobprobe", oneLocation(nil)), ErrCanceled)
