@@ -223,7 +223,7 @@ limits:
 ```
 
 - `data_dir` is required.
-- `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, or while the directory does not exist, it searches by words.
+- `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, or while the directory does not exist or is empty, it searches by words. It reports a model it cannot read as an error.
 - `pdftotext` comes from Poppler. Without it, the plugin reads no PDF.
 - `threads` bounds the processors the model takes, 2 at most by default.
 - `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.

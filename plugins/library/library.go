@@ -19,7 +19,7 @@ import (
 // deployment is what the operator sets in the descriptor.
 type deployment struct {
 	// ModelDir is the directory of the embeddings model. Without it, or
-	// when it does not exist, the search is by words only.
+	// when it does not exist or is empty, the search is by words only.
 	ModelDir string `json:"model_dir"`
 	// Pdftotext is the path of the command. Without it, no PDF is read.
 	Pdftotext string `json:"pdftotext"`
@@ -105,10 +105,9 @@ func (l *library) openIndex(ctx context.Context, d deployment) (_ *index, err er
 	}()
 
 	space := "words"
-	if _, err := os.Stat(d.ModelDir); d.ModelDir != "" && errors.Is(err, os.ErrNotExist) {
-		// The descriptor names where a model goes, and none is there yet. The
-		// vectors kept from a former one serve again once it is back.
-		slog.Warn("no model in model_dir: the search is by words only")
+	missing := d.ModelDir != "" && noModel(d.ModelDir)
+	if missing {
+		slog.Warn("no model in model_dir: the search is by words only", slog.String("model_dir", d.ModelDir))
 		d.ModelDir = ""
 	}
 	if d.ModelDir != "" {
@@ -128,8 +127,11 @@ func (l *library) openIndex(ctx context.Context, d deployment) (_ *index, err er
 
 	// Two models never share an index: another one starts a new directory.
 	name := "index-" + indexFormat + "-" + space
-	if err := l.removeOthers(name); err != nil {
-		return nil, err
+	// The index of a model that is missing serves again once it is back.
+	if !missing {
+		if err := l.removeOthers(name); err != nil {
+			return nil, err
+		}
 	}
 	dir := filepath.Join(l.dir, name)
 
@@ -216,6 +218,15 @@ func (l *library) close() error {
 	l.open = nil
 
 	return err
+}
+
+// noModel tells whether the directory of the model does not exist or is empty:
+// the descriptor names where a model goes, and none is there yet. A model that
+// is there and cannot be read is a mistake to report.
+func noModel(dir string) bool {
+	entries, err := os.ReadDir(dir)
+
+	return errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0
 }
 
 // fingerprint names a model by the content of its files.

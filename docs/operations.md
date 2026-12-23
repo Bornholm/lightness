@@ -587,7 +587,7 @@ starters:
 
 `starters` holds up to three first messages, 300 characters each. A workspace made from the template shows them while its conversation is empty. A click puts the message in the field, and the user sends it.
 
-`restrictions` cannot name the objects of the plugins. The server ignores such a family and reports it.
+`restrictions` cannot name the objects of the plugins. The server refuses a template that does, and reports it.
 
 ```markdown
 ---

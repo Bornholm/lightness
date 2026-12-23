@@ -824,3 +824,40 @@ func TestPreviewWithASilentLocation(t *testing.T) {
 		t.Errorf("preview = %q, %v", table.Message, table.Rows)
 	}
 }
+
+// A model that is missing for a while does not cost its index.
+func TestAModelThatComesBack(t *testing.T) {
+	e := newEnv(t)
+	e.server.files["l1"] = map[string]string{"a.md": "Le toit.", "b.md": "Le chat."}
+	c := object("c", all("l1"))
+	e.sync(c)
+	dir := e.deploy.ModelDir
+
+	e.deploy.ModelDir = t.TempDir()
+	e.restart()
+	e.sync(c)
+	if got := e.paths("toit", c); got != "a.md" {
+		t.Errorf("by words: %q", got)
+	}
+	delete(e.server.files["l1"], "b.md")
+
+	e.deploy.ModelDir, e.server.opened = dir, nil
+	e.restart()
+	e.sync(c)
+	if len(e.server.opened) != 0 {
+		t.Errorf("read again: %q", e.server.opened)
+	}
+	if got := e.search("toit", c).Results; len(got) != 1 || got[0].Path != "a.md" {
+		t.Errorf("results = %+v", got)
+	}
+	if entries, _ := filepath.Glob(filepath.Join(e.dir, "index-*")); len(entries) != 1 {
+		t.Errorf("indexes = %q", entries)
+	}
+
+	// A model that is there and cannot be read is an error.
+	e.deploy.ModelDir = filepath.Join(dir, "weights")
+	e.restart()
+	if err := e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy); err == nil {
+		t.Error("a file taken for a model")
+	}
+}
