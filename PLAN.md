@@ -884,7 +884,7 @@ Prototype jetable du 23 décembre 2026 : le moteur d'amx dans un plugin, lancé 
 - Le débit dépend des documents : un premier lot, avec des fichiers plus longs, donnait environ 205 mots/s en float32 et 655 en int8 AVX-VNNI.
 - Une recherche répond en 11 à 37 ms. Après un redémarrage, l'index se rouvre et la première recherche prend 1,3 à 1,9 s.
 - L'index pesait 8,4 Mio pour 26 documents et 32 000 mots.
-- L'hôte de test a AVX2 et AVX-512, sans VNNI : il prendra le kernel AVX2. À 460 mots/s, un million de mots prend environ 36 minutes, mais ce débit est celui du poste de développement. L'hôte a deux processeurs et environ 650 Mio disponibles. Le débit réel et la gêne pour les pages y restent à mesurer.
+- Sur l'hôte de test (Xeon Silver 4110, kernel AVX2), le même lot passe à 202 mots/s avec 208 Mio au plus, sous un plafond de 450 Mio et en priorité basse, soit environ 1 h 20 par million de mots. Le document le plus long prend 9,3 s. Trois recherches relevées répondent en 29 à 167 ms, et la première après un redémarrage en 3,7 s. L'effet sur le temps de réponse des pages n'est pas mesuré : les 40 requêtes envoyées pendant l'essai ont abouti, mais leurs durées ont été perdues.
 - La pertinence n'a pas été évaluée, seulement constatée sur cinq questions.
 
 Ce que l'isolation actuelle empêche :
