@@ -809,3 +809,18 @@ func TestQuotasOfAPerson(t *testing.T) {
 		t.Errorf("preview = %q, %v", table.Message, err)
 	}
 }
+
+// A location that does not answer hides its own files only.
+func TestPreviewWithASilentLocation(t *testing.T) {
+	server := newEnv(t).server
+	server.files["l2"] = map[string]string{"b.md": "B"}
+	server.down = map[string]bool{"l1": true}
+
+	table, err := preview(t.Context(), server, []plugin.Object{object("", all("l1"), all("l2"))}, map[string]string{"l2": "Autre"}, converter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(table.Message, "Règle 1 : l'emplacement ne répond pas.") || !strings.Contains(table.Message, "Règle 2 : 1 fichier à indexer") || len(table.Rows) != 1 {
+		t.Errorf("preview = %q, %v", table.Message, table.Rows)
+	}
+}

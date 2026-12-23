@@ -400,3 +400,37 @@ func TestAConfirmationEndsWithItsRequest(t *testing.T) {
 		t.Errorf("the old answer was taken: %+v", state)
 	}
 }
+
+// The plugin may have changed while the server was stopped: its job runs once
+// when the server starts, whatever the interval, and not without object.
+func TestPluginJobsRunWhenTheServerStarts(t *testing.T) {
+	e := newJobEnv(t)
+	e.start()
+	object := e.save("", "Devis", "l1")
+	e.started()
+	e.runner.next <- nil
+	e.outcome(model.PluginJobDone)
+
+	restart := func() {
+		e.stop()
+		e.jobs = &service.PluginJobs{Objects: e.objects, Runner: e.runner}
+		e.objects.Changed = e.jobs.Changed
+		e.advance(time.Minute)
+	}
+
+	restart()
+	e.started()
+	e.runner.next <- nil
+	e.outcome(model.PluginJobDone)
+	e.advance(time.Minute)
+	e.quiet()
+
+	if err := e.objects.Delete(t.Context(), e.kind, "", object.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.started()
+	e.runner.next <- nil
+	e.outcome(model.PluginJobDone)
+	restart()
+	e.quiet()
+}

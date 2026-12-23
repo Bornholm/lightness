@@ -237,7 +237,7 @@ A location that an object of a plugin names cannot be deleted. Disable it instea
 A plugin may work on objects that people create, such as an inventory of files. Each type has a page in the administration, under "Plugins", for the objects of the instance. Without a plugin that declares a type, nothing appears.
 
 - The form shows the fields the plugin declares. "Voir l'aperçu" lists what the plugin would do with the values typed, before anything is saved.
-- The background job of the plugin runs at its interval, when an object changes and with "Synchroniser". A change stops the run in progress, and the next one starts at once. A failed run starts again after five minutes, or after the interval if it is shorter.
+- The background job of the plugin runs when the server starts, at its interval, when an object changes and with "Synchroniser". A change stops the run in progress, and the next one starts at once. A failed run starts again after five minutes, or after the interval if it is shorter.
 - A plugin may ask for a confirmation, before it removes many files for instance. The page shows the question. The answer goes with the next run.
 - An object that a new version of the plugin no longer accepts is kept and set aside, with the reason. No job or tool receives it until you correct it.
 

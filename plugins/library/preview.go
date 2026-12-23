@@ -9,7 +9,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// previewRows bounds the files a preview shows.
+// previewRows bounds the files a preview shows, as long as each rule has 5.
 const previewRows = 50
 
 // preview says what each rule keeps, from the list of the files alone.
@@ -37,6 +37,7 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 
 	table := plugin.Table{Columns: []string{"Règle", "Fichier", "Emplacement", "Taille", "Lu"}}
 	listed := map[string][]plugin.FileInfo{}
+	down := map[string]bool{}
 	var lines []string
 	left, over := collections[0].Quota, 0
 	counted := map[string]bool{}
@@ -44,10 +45,15 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 	for i, r := range collections[0].Rules {
 		files, ok := listed[r.Location]
 		if !ok {
-			if files, err = server.List(ctx, r.Location); err != nil {
+			files, err = server.List(ctx, r.Location)
+			if down[r.Location] = errors.Is(err, plugin.ErrLocationUnavailable); err != nil && !down[r.Location] {
 				return plugin.Table{}, err
 			}
 			listed[r.Location] = files
+		}
+		if down[r.Location] {
+			lines = append(lines, fmt.Sprintf("Règle %d : l'emplacement ne répond pas.", i+1))
+			continue
 		}
 
 		kept, unread := 0, 0

@@ -26,7 +26,7 @@ tar -xzOf sauvegarde.tar.gz header.json
 
 ### What is not backed up
 
-- The `data_dir` of the plugins. A plugin builds it again from the objects and the files, with its next job: run "Synchroniser" on the page of its objects rather than wait for the interval.
+- The `data_dir` of the plugins. A plugin builds it again from the objects and the files, with the job that runs when the server starts.
 - Sessions. After a restore, everyone must sign in again.
 - The readable files of the workspace folders (see [Readable and synchronised files](operations.md#readable-and-synchronised-files)), and what the server knew of them. A restore writes back the contents and the manifests in `.lightness/`. When the server starts, it writes the files of each workspace to its folder again. A file the folder still holds, on a personal location for instance, is compared with the workspace: the same content is left alone, another content comes back as a conflict copy, and nothing is removed.
 - The content of old revisions, pending uploads and deleted workspaces. Their rows stay in the database, but nothing visible depends on their content.

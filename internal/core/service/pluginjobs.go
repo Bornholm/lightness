@@ -51,8 +51,8 @@ const (
 	pluginPreviewTimeout = time.Minute
 )
 
-// PluginJobs runs the jobs of the plugins: at their interval, when their
-// objects change, and when somebody asks. One run at a time for each plugin.
+// PluginJobs runs the jobs of the plugins: when the server starts, at their
+// interval, when their objects change, and when somebody asks. One run at a time for each plugin.
 type PluginJobs struct {
 	Objects *PluginObjects
 	Runner  PluginRunner
@@ -63,6 +63,8 @@ type PluginJobs struct {
 	asked   map[string]bool
 	wake    chan struct{}
 	running sync.WaitGroup
+	// since is when the server started.
+	since time.Time
 }
 
 type pluginRun struct {
@@ -127,6 +129,9 @@ func (j *PluginJobs) Run(ctx context.Context) {
 	j.mu.Lock()
 	j.init()
 	wake := j.wake
+	if j.since.IsZero() {
+		j.since = j.Objects.now()
+	}
 	j.mu.Unlock()
 
 	ticker := time.NewTicker(pluginJobTick)
@@ -251,6 +256,10 @@ func (j *PluginJobs) due(ctx context.Context, plugin PluginStatus, objects int, 
 		return true, nil
 	case objects == 0 && last.Objects == 0 && last.Outcome == model.PluginJobDone:
 		return false, nil
+	case objects > 0 && last.EndedAt.Before(j.since):
+		// The plugin may have another version, other settings or an empty
+		// directory: it checks what it has.
+		return true, nil
 	}
 
 	wait := plugin.Job.Interval

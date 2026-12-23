@@ -232,7 +232,7 @@ The job runs every hour and after each change of a collection. It reads only the
 
 The family "Collections de documents personnelles" of the policies bounds the documents of each user, 2,000 files and 500 MiB by default, all their collections together. The plugin leaves out what is over and says so. What it indexed already comes first.
 
-The index lives in `data_dir`. You can delete it while the plugin is stopped: the next run builds it again from the files. Another model starts a new index and removes the former one.
+The index lives in `data_dir`. You can delete it while the plugin is stopped: the next run builds it again from the files. Restart lightness after you add or change the model: the plugin reads it once, then starts a new index and removes the former one. The job fills it when lightness starts, and the agent finds only what it has indexed so far.
 
 The rights of the original folder do not follow a document. A role that reads a collection reads all of it.
 
