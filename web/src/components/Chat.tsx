@@ -4,7 +4,7 @@ import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
 import { parseCommand, suggest, unescapeSlash } from "../lib/commands";
-import { filterModels, modelDetail, modelText } from "../lib/models";
+import { editsText, filterModels, modelDetail, modelText } from "../lib/models";
 import type { CatalogEntry, Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
 import { Icon } from "./Icon";
@@ -535,6 +535,12 @@ function ModelPick() {
     if (!open && field.current && document.activeElement === field.current) field.current.select();
   }, [open]);
 
+  // The arrows drop that selection: it comes back before what one types,
+  // erases or pastes goes in.
+  const reselect = () => {
+    if (!open) field.current?.select();
+  };
+
   const start = () => {
     if (open) return;
     setQuery("");
@@ -574,12 +580,14 @@ function ModelPick() {
         onFocus={start}
         onClick={start}
         onBlur={close}
+        onPaste={reselect}
         onInput={(e) => {
           setQuery((e.target as HTMLInputElement).value);
           setActive(0);
           setOpen(true);
         }}
         onKeyDown={(e) => {
+          if (editsText(e)) reselect();
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             if (!open) return start();
