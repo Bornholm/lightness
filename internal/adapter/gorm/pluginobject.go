@@ -1,0 +1,114 @@
+package gorm
+
+import (
+	"context"
+
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var _ port.PluginObjectStore = (*Store)(nil)
+
+func (s *Store) ListPluginObjects(ctx context.Context, pluginID string) ([]model.PluginObject, error) {
+	var objects []model.PluginObject
+	if err := s.db.WithContext(ctx).Where("plugin_id = ?", pluginID).Order("name").Order("id").Find(&objects).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return objects, nil
+}
+
+func (s *Store) ListAllPluginObjects(ctx context.Context) ([]model.PluginObject, error) {
+	var objects []model.PluginObject
+	if err := s.db.WithContext(ctx).Order("name").Order("id").Find(&objects).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return objects, nil
+}
+
+func (s *Store) GetPluginObject(ctx context.Context, id string) (*model.PluginObject, error) {
+	var object model.PluginObject
+	if err := s.db.WithContext(ctx).First(&object, "id = ?", id).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &object, nil
+}
+
+func (s *Store) SavePluginObject(ctx context.Context, object *model.PluginObject) error {
+	if object.ID == "" {
+		object.ID = uuid.NewString()
+	}
+
+	return translate(s.db.WithContext(ctx).Save(object).Error)
+}
+
+func (s *Store) DeletePluginObject(ctx context.Context, id string) error {
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&model.PluginObjectState{}, "object_id = ?", id).Error; err != nil {
+			return err
+		}
+
+		return tx.Delete(&model.PluginObject{}, "id = ?", id).Error
+	}))
+}
+
+func (s *Store) PluginObjectStates(ctx context.Context, pluginID string) (map[string]model.PluginObjectState, error) {
+	var rows []model.PluginObjectState
+
+	ids := s.db.Model(&model.PluginObject{}).Select("id").Where("plugin_id = ?", pluginID)
+	if err := s.db.WithContext(ctx).Where("object_id IN (?)", ids).Find(&rows).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	states := make(map[string]model.PluginObjectState, len(rows))
+	for _, row := range rows {
+		states[row.ObjectID] = row
+	}
+
+	return states, nil
+}
+
+func (s *Store) ReportPluginObject(ctx context.Context, state *model.PluginObjectState) error {
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&model.PluginObject{}).Where("id = ?", state.ObjectID).Count(&count).Error; err != nil || count == 0 {
+			return err
+		}
+
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "object_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"state", "message", "counters", "confirm_key", "confirm_message", "reported_at"}),
+		}).Create(state).Error
+	}))
+}
+
+func (s *Store) ConfirmPluginObject(ctx context.Context, id, key string) error {
+	res := s.db.WithContext(ctx).Model(&model.PluginObjectState{}).
+		Where("object_id = ? AND confirm_key = ? AND confirm_key <> ''", id, key).Update("confirmed", key)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return port.ErrConflict
+	}
+
+	return nil
+}
+
+func (s *Store) GetPluginJob(ctx context.Context, pluginID string) (*model.PluginJob, error) {
+	var job model.PluginJob
+	if err := s.db.WithContext(ctx).First(&job, "plugin_id = ?", pluginID).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	return &job, nil
+}
+
+func (s *Store) SavePluginJob(ctx context.Context, job *model.PluginJob) error {
+	return translate(s.db.WithContext(ctx).Save(job).Error)
+}

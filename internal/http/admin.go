@@ -63,6 +63,7 @@ func (s *Server) pageWith(r *http.Request, title, active string, st *adminState)
 
 		page.Badges = st.badges()
 		page.Search = st.search()
+		page.Objects = s.objectPages()
 	}
 
 	return page

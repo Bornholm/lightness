@@ -65,6 +65,10 @@ type Options struct {
 	Storages       *storage.Factory
 	// ReadLocations are the trees of files the jobs of plugins may read.
 	ReadLocations port.ReadLocationStore
+	// PluginObjects are what people create for the plugins, and PluginJobs the
+	// jobs that work on them.
+	PluginObjects *service.PluginObjects
+	PluginJobs    *service.PluginJobs
 	// PersonalStorages serves the locations users keep for themselves.
 	PersonalStorages *service.PersonalStorages
 

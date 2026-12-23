@@ -14,6 +14,8 @@ type Page struct {
 	// « Aller à » dialog goes besides the pages.
 	Badges map[string]NavBadge
 	Search []SearchItem
+	// Objects are the pages of the types of objects the plugins declare.
+	Objects []SearchItem
 }
 
 // NavBadge is the count or the state an entry of the navigation shows.
@@ -257,6 +259,12 @@ templ Admin(p Page) {
 						@navLink(p, item)
 					}
 				}
+				if len(p.Objects) > 0 {
+					<p class="side-title">Plugins</p>
+					for _, item := range p.Objects {
+						@navLink(p, navItem{item.URL, item.Label, item.URL})
+					}
+				}
 			</nav>
 			<main id="contenu" class="content">
 				{ children... }
@@ -295,7 +303,7 @@ templ gotoDialog(p Page) {
 				<input type="search" data-goto-input autocomplete="off" spellcheck="false" placeholder="Aller à une page, un rôle, un modèle…" role="combobox" aria-expanded="true" aria-controls="goto-list" aria-autocomplete="list"/>
 			</label>
 			<ul class="goto-list" id="goto-list" role="listbox" aria-label="Destinations">
-				for _, item := range AdminPages() {
+				for _, item := range append(AdminPages(), p.Objects...) {
 					<li role="option" aria-selected="false" data-goto-url={ item.URL }><span>{ item.Label }</span><span class="muted">{ item.Kind }</span></li>
 				}
 				for _, item := range p.Search {

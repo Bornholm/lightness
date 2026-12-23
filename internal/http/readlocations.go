@@ -142,10 +142,29 @@ func (s *Server) handleReadLocationSave(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleReadLocationDelete(w http.ResponseWriter, r *http.Request) {
 	location, err := s.ReadLocations.GetReadLocation(r.Context(), r.PostFormValue("id"))
-	if err == nil {
-		err = s.ReadLocations.DeleteReadLocation(r.Context(), location.ID)
-	}
 	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	using, err := s.PluginObjects.UsingLocation(r.Context(), location.ID)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+	if len(using) > 0 {
+		names := make([]string, 0, len(using))
+		for _, object := range using {
+			names = append(names, "« "+object.Name+" »")
+		}
+		flashRedirect(w, r, readLocationsPage, "danger", "Cet emplacement sert encore à "+strings.Join(names, ", ")+". Désactivez-le plutôt.")
+
+		return
+	}
+
+	if err := s.ReadLocations.DeleteReadLocation(r.Context(), location.ID); err != nil {
 		s.pageError(w, r, err)
 
 		return

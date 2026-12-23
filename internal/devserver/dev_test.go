@@ -58,13 +58,13 @@ import (
 	"testing"
 	"time"
 
-	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/adapter/gotenberg"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	httpserver "github.com/bornholm/lightness/internal/http"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
+	"github.com/bornholm/lightness/internal/setup"
 	"github.com/bornholm/lightness/internal/testkit"
 )
 
@@ -493,7 +493,8 @@ func TestServe(t *testing.T) {
 
 	app := testkit.NewApp(t, func(_ *testkit.App, opts *httpserver.Options) {
 		if plugins != nil {
-			opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
+			setup.UsePlugins(opts, plugins)
+			t.Cleanup(setup.StartJobs(opts.PluginJobs))
 		}
 
 		opts.Storages.Network = testkit.LoopbackGuard(dav.TLS())
@@ -936,6 +937,9 @@ func startPlugins(t *testing.T) *supervisor.Supervisor {
 
 	found = describe("web-search", fmt.Sprintf(`, "network": {"ports": [%s], "allowed_hosts": [%s]}, "settings": {"searxng_url": %q, "language": "fr"}`,
 		strings.Join(ports, ", "), strings.Join(hosts, ", "), searxng)) || found
+
+	// An example of a plugin with objects and a background job.
+	found = describe("inventory", fmt.Sprintf(`, "data_dir": %q`, filepath.Join(t.TempDir(), "inventory"))) || found
 
 	if !found {
 		return nil

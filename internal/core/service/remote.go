@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 
@@ -144,9 +145,21 @@ type PluginStatus struct {
 	// Settings is the family of settings the plugin adds to the policies,
 	// nil when it declares none.
 	Settings *settings.Settings
+	// Objects are the types of objects the plugin declares.
+	Objects []settings.ObjectType
+	// Job is the background job of the plugin, nil when it has none.
+	Job *PluginJobInfo
 	// Network is the access to the network the operator gave the plugin,
 	// nil when it has none.
 	Network *PluginNetwork
+}
+
+// PluginJobInfo is the job a plugin declares.
+type PluginJobInfo struct {
+	Label    string
+	Interval time.Duration
+	// Preview tells whether the job can preview an object.
+	Preview bool
 }
 
 // PluginNetwork is the access to the network of a plugin.

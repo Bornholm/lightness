@@ -52,7 +52,11 @@ func (r *Remote) Plugins() []service.PluginStatus {
 		plugin := service.PluginStatus{
 			ID: status.ID, Version: status.Version, SHA256: status.SHA256, State: string(status.State),
 			Reason: status.Reason, IncidentID: status.IncidentID, Insecure: status.Insecure, Destinations: status.Destinations,
-			Settings: status.Settings, Missing: status.Missing,
+			Settings: status.Settings, Missing: status.Missing, Objects: status.Objects,
+		}
+
+		if job := status.Job; job != nil {
+			plugin.Job = &service.PluginJobInfo{Label: job.Label, Interval: job.Interval, Preview: job.Preview}
 		}
 
 		if network := status.Network; network != nil {
@@ -121,13 +125,13 @@ func translate(err error) error {
 		failure.Kind, failure.Detail = service.RemoteInvalid, call.Message
 	case errors.Is(err, supervisor.ErrRefused):
 		failure.Kind, failure.Detail = service.RemoteRefused, call.Message
-	case errors.Is(err, supervisor.ErrUnknownTool), errors.Is(err, supervisor.ErrUnavailable):
+	case errors.Is(err, supervisor.ErrUnknownTool), errors.Is(err, supervisor.ErrUnavailable), errors.Is(err, supervisor.ErrNoJob), errors.Is(err, supervisor.ErrJobRunning):
 		failure.Kind = service.RemoteUnavailable
 	case errors.Is(err, supervisor.ErrCanceled):
 		failure.Kind = service.RemoteCancelled
 	case errors.Is(err, supervisor.ErrBudgetExceeded):
 		failure.Kind = service.RemoteBudget
-	case errors.Is(err, supervisor.ErrToolFailed):
+	case errors.Is(err, supervisor.ErrToolFailed), errors.Is(err, supervisor.ErrJobFailed):
 		// The tool ran and said no: its message is meant for the model.
 		failure.Kind, failure.Detail = service.RemoteFailed, call.Message
 	default:

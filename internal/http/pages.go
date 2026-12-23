@@ -29,6 +29,7 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("POST /admin/storages/cleanup", s.Admin(s.handleStorageCleanup))
 
 	s.mountReadLocations()
+	s.mountPluginObjects()
 
 	s.mux.Handle("GET /admin/templates", s.Admin(s.handleTemplates))
 	s.mux.Handle("POST /admin/templates/delete", s.Admin(s.handleTemplateDelete))

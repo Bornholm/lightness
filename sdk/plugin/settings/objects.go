@@ -254,7 +254,41 @@ func (f ObjectField) empty() json.RawMessage {
 // the place of the item in a group: "rules.2.location".
 type FieldError struct {
 	Path    string
+	Code    FaultCode
 	Message string
+}
+
+// FaultCode says what kind of fault a value has, for a page in another
+// language than the messages.
+type FaultCode string
+
+const (
+	// FaultInvalid is a value of the wrong type or out of its bounds.
+	FaultInvalid FaultCode = "invalid"
+	// FaultRequired is a missing value.
+	FaultRequired FaultCode = "required"
+	// FaultTooMany is a list with too many items.
+	FaultTooMany FaultCode = "too_many"
+	// FaultPattern is a path pattern that is not valid.
+	FaultPattern FaultCode = "pattern"
+	// FaultUnknown is a value of a field the type does not have.
+	FaultUnknown FaultCode = "unknown"
+)
+
+type fault struct {
+	code    FaultCode
+	message string
+}
+
+func (f *fault) Error() string { return f.message }
+
+func newFieldError(path string, err error) *FieldError {
+	var f *fault
+	if errors.As(err, &f) {
+		return &FieldError{Path: path, Code: f.code, Message: f.message}
+	}
+
+	return &FieldError{Path: path, Code: FaultInvalid, Message: err.Error()}
 }
 
 func (e *FieldError) Error() string { return e.Path + ": " + e.Message }
@@ -294,7 +328,7 @@ func normalizeFields(fields []ObjectField, raw json.RawMessage, path string, loc
 	var values map[string]json.RawMessage
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &values); err != nil {
-			return nil, &FieldError{Path: strings.TrimSuffix(path, "."), Message: "an object is expected"}
+			return nil, &FieldError{Path: strings.TrimSuffix(path, "."), Code: FaultInvalid, Message: "an object is expected"}
 		}
 	}
 
@@ -325,13 +359,13 @@ func normalizeFields(fields []ObjectField, raw json.RawMessage, path string, loc
 		}
 
 		if err := validateObjectValue(field, value, locations); err != nil {
-			return nil, &FieldError{Path: path + field.Name, Message: err.Error()}
+			return nil, newFieldError(path+field.Name, err)
 		}
 		out[field.Name] = value
 	}
 
 	for name := range values {
-		return nil, &FieldError{Path: path + name, Message: "unknown field"}
+		return nil, &FieldError{Path: path + name, Code: FaultUnknown, Message: "unknown field"}
 	}
 
 	encoded, err := json.Marshal(out)
@@ -342,14 +376,14 @@ func normalizeFields(fields []ObjectField, raw json.RawMessage, path string, loc
 func normalizeGroup(field ObjectField, raw json.RawMessage, path string, locations *locationSet) (json.RawMessage, error) {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, &FieldError{Path: path, Message: "a list is expected"}
+		return nil, &FieldError{Path: path, Code: FaultInvalid, Message: "a list is expected"}
 	}
 
 	switch {
 	case len(items) == 0 && field.Required:
-		return nil, &FieldError{Path: path, Message: "at least one item is required"}
+		return nil, &FieldError{Path: path, Code: FaultRequired, Message: "at least one item is required"}
 	case len(items) > maxGroupItems:
-		return nil, &FieldError{Path: path, Message: errors.Errorf("%d items at most", maxGroupItems).Error()}
+		return nil, &FieldError{Path: path, Code: FaultTooMany, Message: errors.Errorf("%d items at most", maxGroupItems).Error()}
 	}
 
 	out := make([]json.RawMessage, 0, len(items))
@@ -378,7 +412,7 @@ func validateObjectValue(field ObjectField, raw json.RawMessage, locations *loca
 			return err
 		}
 		if id == "" && field.Required {
-			return errors.New("a location is required")
+			return &fault{FaultRequired, "a location is required"}
 		}
 		if locations != nil {
 			locations.add(id)
@@ -392,14 +426,14 @@ func validateObjectValue(field ObjectField, raw json.RawMessage, locations *loca
 			return errors.New("a list of patterns is expected")
 		}
 		if len(patterns) == 0 && field.Required {
-			return errors.New("at least one pattern is required")
+			return &fault{FaultRequired, "at least one pattern is required"}
 		}
 		if len(patterns) > maxPatterns {
-			return errors.Errorf("%d patterns at most", maxPatterns)
+			return &fault{FaultTooMany, errors.Errorf("%d patterns at most", maxPatterns).Error()}
 		}
 		for _, pattern := range patterns {
 			if err := CheckPathPattern(pattern); err != nil {
-				return errors.Errorf("%q: %v", pattern, err)
+				return &fault{FaultPattern, errors.Errorf("%q: %v", pattern, err).Error()}
 			}
 		}
 
@@ -417,12 +451,12 @@ func validateObjectValue(field ObjectField, raw json.RawMessage, locations *loca
 	case FieldString:
 		var text string
 		if json.Unmarshal(raw, &text) == nil && strings.TrimSpace(text) == "" {
-			return errors.New("a text is required")
+			return &fault{FaultRequired, "a text is required"}
 		}
 	case FieldStrings:
 		var items []string
 		if json.Unmarshal(raw, &items) == nil && len(items) == 0 {
-			return errors.New("at least one item is required")
+			return &fault{FaultRequired, "at least one item is required"}
 		}
 	}
 

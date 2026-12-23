@@ -228,6 +228,8 @@ tr.refuse td { background: var(--danger-bg); }
 .tag.server, .tag.draft { background: var(--server-bg); color: var(--server-ink); }
 .yes { color: var(--ok); font-weight: 600; }
 .no { color: var(--danger); font-weight: 600; }
+.warn-text { color: var(--warn-ink); font-weight: 600; }
+.field-error { color: var(--danger); font-size: 12px; }
 .muted { color: var(--muted); font-size: 12px; }
 
 .login { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--chrome); }
