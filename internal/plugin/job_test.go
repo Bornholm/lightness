@@ -385,6 +385,11 @@ func TestReleaseClosesIdleFiles(t *testing.T) {
 		t.Error("a file was opened after the run")
 	}
 
+	// A request that comes late does not count, nor clears the mark.
+	if err := session.use("nfs", func() error { return nil }); !errors.Is(err, errStillStuck) || !stuck.has("nfs") {
+		t.Errorf("a late request: %v, stuck = %v", err, stuck.count)
+	}
+
 	close(files.stuck)
 	<-done
 	if stuck.has("nfs") {
@@ -479,6 +484,12 @@ func TestPreview(t *testing.T) {
 		t.Errorf("the preview kept something: %v", got)
 	}
 
+	// A preview is about one object, of a type of the plugin.
+	for _, objects := range [][]Object{nil, {object, object}, {{ID: "o", Type: "other"}}} {
+		_, err := e.sup.PreviewJob(context.Background(), "inventory", JobRun{Files: files, Objects: objects})
+		_ = callError(t, err, ErrRefused)
+	}
+
 	// No preview without a job.
 	e = start(t, Options{}, pluginSpec{id: "counter", binary: "counter"})
 	_, err = e.sup.PreviewJob(context.Background(), "counter", oneLocation(nil))
@@ -493,7 +504,7 @@ func TestReportsAreCheckedAndPreviewsReadNothing(t *testing.T) {
 	run.Objects = []Object{{ID: "o1", Type: "thing", Name: "Un", Values: json.RawMessage(`{"text":"x"}`), Confirmed: "clé-1"}}
 	var got []string
 	run.Report = func(id string, report sdk.Report) {
-		if id != "o1" || len(report.Counters) > maxReportCounters || len([]rune(report.Message)) > maxReportRunes+1 {
+		if id != "o1" || len(report.Counters) > maxReportCounters || len([]rune(report.Message)) > maxReportRunes {
 			t.Errorf("report of %s = %+v", id, report)
 		}
 		line := string(report.State)

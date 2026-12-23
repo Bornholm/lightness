@@ -145,9 +145,22 @@ func (s *Supervisor) runJob(ctx context.Context, pluginID string, run JobRun, ta
 
 	p.mu.Lock()
 	declared := p.job != nil && (table == nil || p.job.Preview)
+	types := map[string]bool{}
+	for _, t := range p.objects {
+		types[t.ID] = true
+	}
 	p.mu.Unlock()
 	if !declared {
 		return fail(ErrNoJob, "")
+	}
+
+	for _, object := range run.Objects {
+		if !types[object.Type] {
+			return fail(ErrRefused, "the plugin declares no object of the type "+object.Type)
+		}
+	}
+	if table != nil && len(run.Objects) != 1 {
+		return fail(ErrRefused, "a preview is about one object")
 	}
 
 	objects, size := objectsToProto(run.Objects)
@@ -491,11 +504,13 @@ var errStillStuck = errors.New("a former request of this location has not ended"
 
 // use calls f, which asks a location of the storage.
 func (j *jobSession) use(location string, f func() error) error {
-	if j.stuck.has(location) {
+	// Under one lock, so that release counts every request there is, and none
+	// starts after it.
+	j.mu.Lock()
+	if j.left || j.stuck.has(location) {
+		j.mu.Unlock()
 		return errStillStuck
 	}
-
-	j.mu.Lock()
 	j.busy[location]++
 	j.mu.Unlock()
 

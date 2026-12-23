@@ -106,7 +106,7 @@ func readTable(table *pluginv1.JobTable) sdk.Table {
 func short(text string, limit int) string {
 	text = strings.ToValidUTF8(text, "�")
 	if utf8.RuneCountInString(text) > limit {
-		text = string([]rune(text)[:limit]) + "…"
+		text = string([]rune(text)[:limit-1]) + "…"
 	}
 
 	return text

@@ -155,6 +155,13 @@ func checkObjectFields(fields []ObjectField, inGroup bool) error {
 
 func checkObjectField(field ObjectField, inGroup bool) error {
 	switch field.Type {
+	case FieldBoolean, FieldInteger, FieldChoice:
+		if field.Required {
+			return errors.Errorf("a field of type %s always has a value: it cannot be required", field.Type)
+		}
+	}
+
+	switch field.Type {
 	case FieldBoolean, FieldInteger, FieldString, FieldChoice, FieldStrings:
 		// The checks of a setting apply. It needs a default, an object
 		// does not.
