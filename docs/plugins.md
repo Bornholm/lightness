@@ -347,6 +347,48 @@ Run by hand, outside lightness, the binary prints "This binary is a plugin" and 
 
 `plugin.DataDir()` returns the durable directory of the plugin, or an empty string when its descriptor gives none. A tool that needs it should say so in its error. Treat the content as a cache: an operator may delete the directory while the plugin is stopped.
 
+### Run a background job
+
+A plugin may declare one job, which the server runs in the background. `plugins/examples/inventory` is a complete example: its job counts the files of each location, and its tool gives the last count.
+
+```go
+plugin.ServePlugin(plugin.Plugin{
+	Tools: tools,
+	Job: &plugin.Job{
+		Label:    "Compter les fichiers des emplacements",
+		Interval: time.Hour,
+		Run: func(ctx context.Context, run *plugin.JobRun) error {
+			for _, location := range run.Locations {
+				files, err := run.List(ctx, location.ID)
+				if errors.Is(err, plugin.ErrLocationUnavailable) {
+					continue // Keep what the last run learned.
+				}
+				if err != nil {
+					return err
+				}
+				// run.Open(ctx, location.ID, files[0].Name) reads a file.
+			}
+
+			return nil
+		},
+	},
+})
+```
+
+- The plugin reads files through the server, by their name in the location. It never learns the address of the storage, holds no secret and needs no network access. It cannot write.
+- Each run receives the full list of its locations. Forget what you stored about a location that is no longer in it. A request for another location, or for a name such as `../x`, fails with `ErrFileRefused`.
+- `ErrLocationUnavailable` says nothing about the files. Do not take them for deleted.
+- `FileInfo.Tag` changes when the content does. Compare it with the tag of the last run to skip the files that did not change.
+- A run may hold 16 files open. Close each one.
+- One run at a time. The tools answer calls during a run, so protect what both use.
+- Call `run.Progress` during long work that asks the server nothing. The server stops the plugin when a job is silent for 10 minutes.
+- Return soon after `ctx` ends. If a canceled run is still going 10 seconds after the next one is asked for, the server stops the plugin.
+- The process may die at any point, for its memory for instance. Write to `DataDir` so that the next run can start from what is there.
+
+The time limit of the tools does not apply to a job. The CPU limit of the descriptor does: set `limits.cpu_unlimited` for a job that computes a lot.
+
+The server does not run jobs yet. The supervisor can, and the settings that choose their locations come next.
+
 ### Declare a tool
 
 `plugin.Serve` takes one or more `plugin.Tool`. An invalid declaration stops the process with a message on standard error.

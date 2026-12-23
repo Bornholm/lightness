@@ -1,0 +1,322 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pkg/errors"
+)
+
+// memoryFiles is a JobFiles in memory.
+type memoryFiles struct {
+	mu        sync.Mutex
+	locations map[string]map[string][]byte
+	down      map[string]bool
+	asked     []string
+	open      atomic.Int32
+	delay     time.Duration
+}
+
+func (m *memoryFiles) wait(ctx context.Context) error {
+	if m.delay == 0 {
+		return nil
+	}
+	select {
+	case <-time.After(m.delay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (m *memoryFiles) List(ctx context.Context, location string) ([]JobFile, error) {
+	if err := m.wait(ctx); err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.asked = append(m.asked, location)
+	if m.down[location] {
+		return nil, errors.New("dial tcp storage.internal: connection refused")
+	}
+
+	var files []JobFile
+	for name, data := range m.locations[location] {
+		files = append(files, JobFile{Name: name, Size: int64(len(data)), Tag: strconv.Itoa(len(data))})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+
+	return files, nil
+}
+
+type countedReader struct {
+	io.Reader
+	open *atomic.Int32
+}
+
+func (r countedReader) Close() error { r.open.Add(-1); return nil }
+
+func (m *memoryFiles) Open(_ context.Context, location, name string) (io.ReadCloser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.asked = append(m.asked, location+":"+name)
+	data, ok := m.locations[location][name]
+	if !ok {
+		return nil, errors.WithStack(ErrJobFileNotFound)
+	}
+	m.open.Add(1)
+
+	return countedReader{Reader: bytes.NewReader(data), open: &m.open}, nil
+}
+
+func inventorySpec(t *testing.T) pluginSpec {
+	return pluginSpec{id: "inventory", binary: "inventory", extra: fmt.Sprintf(`"data_dir": %q`, filepath.Join(t.TempDir(), "data"))}
+}
+
+type counted struct {
+	Name       string         `json:"name"`
+	Files      int            `json:"files"`
+	Bytes      int            `json:"bytes"`
+	Extensions map[string]int `json:"extensions"`
+}
+
+func readInventory(t *testing.T, sup *Supervisor) map[string]counted {
+	t.Helper()
+
+	res, err := sup.Invoke(context.Background(), Call{Tool: "files.inventory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Locations map[string]counted `json:"locations"`
+	}
+	if err := json.Unmarshal(res.JSON, &out); err != nil {
+		t.Fatal(err)
+	}
+
+	return out.Locations
+}
+
+func TestJobReadsItsLocations(t *testing.T) {
+	t.Parallel()
+
+	e := start(t, Options{}, inventorySpec(t))
+	st := pluginStatus(t, e.sup, "inventory")
+	if st.State != StateReady || st.Job == nil || st.Job.Interval != time.Hour || st.Job.Label == "" {
+		t.Fatalf("status = %s (%s), job %+v", st.State, st.Reason, st.Job)
+	}
+
+	big := bytes.Repeat([]byte("x"), 3*jobChunkBytes+17)
+	files := &memoryFiles{locations: map[string]map[string][]byte{
+		"l1": {"Devis/été.ODT": big, "notes.md": []byte("abc"), "exact.bin": big[:jobChunkBytes], "vide.md": nil, "../dehors.md": []byte("never listed")},
+		"l2": {},
+		"l3": {"secret.md": []byte("not given to the run")},
+	}, down: map[string]bool{}}
+	for i := range 2*jobPageFiles + 5 {
+		files.locations["l2"][fmt.Sprintf("f%05d.txt", i)] = []byte("1")
+	}
+
+	run := JobRun{Files: files, Locations: []JobLocation{{ID: "l1", Name: "Partage"}, {ID: "l2", Name: "Lot"}}}
+	if err := e.sup.RunJob(context.Background(), "inventory", run); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readInventory(t, e.sup)
+	if len(got) != 2 {
+		t.Fatalf("locations = %v", got)
+	}
+	if l1 := got["l1"]; l1.Name != "Partage" || l1.Files != 4 || l1.Bytes != len(big)+3+jobChunkBytes || l1.Extensions[".odt"] != 1 || l1.Extensions[".md"] != 2 {
+		t.Errorf("l1 = %+v", l1)
+	}
+	if l2 := got["l2"]; l2.Files != 2*jobPageFiles+5 {
+		t.Errorf("l2 = %+v", l2)
+	}
+	if n := files.open.Load(); n != 0 {
+		t.Errorf("%d files left open", n)
+	}
+	for _, asked := range files.asked {
+		if strings.HasPrefix(asked, "l3") || strings.Contains(asked, "..") {
+			t.Errorf("the storage was asked for %s", asked)
+		}
+	}
+
+	// A location that does not answer keeps its count, one no longer given
+	// loses it.
+	files.down["l1"] = true
+	run.Locations = run.Locations[:1]
+	if err := e.sup.RunJob(context.Background(), "inventory", run); err != nil {
+		t.Fatal(err)
+	}
+	if got := readInventory(t, e.sup); len(got) != 1 || got["l1"].Files != 4 {
+		t.Errorf("after the outage: %v", got)
+	}
+
+	if logs := e.logs.String(); strings.Contains(logs, "été") || strings.Contains(logs, "notes.md") {
+		t.Error("the logs name the files")
+	}
+}
+
+func probe(t *testing.T, opts Options, mode string) *env {
+	return start(t, opts, pluginSpec{id: "jobprobe", binary: "jobprobe", extra: fmt.Sprintf(`"settings": {"mode": %q}`, mode)})
+}
+
+func oneLocation(files map[string][]byte) JobRun {
+	return JobRun{Files: &memoryFiles{locations: map[string]map[string][]byte{"here": files, "other": {"a.txt": []byte("hidden")}}}, Locations: []JobLocation{{ID: "here"}}}
+}
+
+func TestJobIsRefusedWhatItWasNotGiven(t *testing.T) {
+	t.Parallel()
+
+	run := oneLocation(map[string][]byte{"a.txt": []byte("a")})
+	if err := probe(t, Options{}, "refused").sup.RunJob(context.Background(), "jobprobe", run); err != nil {
+		t.Error(err)
+	}
+
+	files := run.Files.(*memoryFiles)
+	if n := files.open.Load(); n != 0 {
+		t.Errorf("%d files left open", n)
+	}
+	for _, asked := range files.asked {
+		if asked != "here:a.txt" && asked != "here:absent.txt" {
+			t.Errorf("the storage was asked for %q", asked)
+		}
+	}
+}
+
+func TestJobReadsInParallel(t *testing.T) {
+	t.Parallel()
+
+	files := map[string][]byte{}
+	for i := range 60 {
+		size := i * 40_001
+		files[fmt.Sprintf("f%02d", i)] = bytes.Repeat([]byte(strconv.Itoa(size%10)), size)
+	}
+	if err := probe(t, Options{}, "parallel").sup.RunJob(context.Background(), "jobprobe", oneLocation(files)); err != nil {
+		t.Error(err)
+	}
+}
+
+func jobError(t *testing.T, err, kind error) *CallError {
+	t.Helper()
+
+	ce := callError(t, err, kind)
+	if ce.Plugin != "jobprobe" || !strings.Contains(ce.Error(), "job of the plugin jobprobe") {
+		t.Errorf("error = %v", ce)
+	}
+
+	return ce
+}
+
+func TestJobFailures(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	e := probe(t, Options{}, "fail")
+	if ce := jobError(t, e.sup.RunJob(ctx, "jobprobe", oneLocation(nil)), ErrJobFailed); ce.Message != "nothing to do here" {
+		t.Errorf("message = %q", ce.Message)
+	}
+	if st := pluginStatus(t, e.sup, "jobprobe"); st.State != StateReady {
+		t.Errorf("a failed job took the plugin down: %s", st.Reason)
+	}
+	if strings.Contains(e.logs.String(), "nothing to do here") {
+		t.Error("the message of the plugin was logged")
+	}
+
+	e = probe(t, Options{}, "crash")
+	if ce := jobError(t, e.sup.RunJob(ctx, "jobprobe", oneLocation(nil)), ErrCrashed); ce.IncidentID == "" {
+		t.Error("no incident")
+	}
+
+	e = start(t, Options{}, pluginSpec{id: "counter", binary: "counter"})
+	_ = callError(t, e.sup.RunJob(ctx, "counter", oneLocation(nil)), ErrNoJob)
+	_ = callError(t, e.sup.RunJob(ctx, "absent", oneLocation(nil)), ErrNoJob)
+}
+
+func TestSilentJobIsStopped(t *testing.T) {
+	t.Parallel()
+
+	e := probe(t, Options{JobSilence: 300 * time.Millisecond}, "silent")
+	if ce := jobError(t, e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)), ErrCrashed); !strings.Contains(ce.Message, "no sign of life") {
+		t.Errorf("message = %q", ce.Message)
+	}
+
+	// Saying something is enough.
+	e = probe(t, Options{JobSilence: 400 * time.Millisecond}, "progress")
+	if err := e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)); err != nil {
+		t.Error(err)
+	}
+
+	// So is waiting for the server.
+	e = probe(t, Options{JobSilence: 200 * time.Millisecond}, "parallel")
+	run := oneLocation(map[string][]byte{"a": []byte("1")})
+	run.Files.(*memoryFiles).delay = time.Second
+	if err := e.sup.RunJob(context.Background(), "jobprobe", run); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOneRunAtATimeAndCancel(t *testing.T) {
+	t.Parallel()
+
+	e := probe(t, Options{}, "silent")
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { first <- e.sup.RunJob(ctx, "jobprobe", oneLocation(nil)) }()
+
+	waitFor(t, func() bool { return len(e.logs.records("plugin job started")) == 1 })
+	_ = jobError(t, e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)), ErrJobRunning)
+
+	// The tools answer during a run.
+	if _, err := e.sup.Invoke(context.Background(), Call{Tool: "test.alive"}); err != nil {
+		t.Error(err)
+	}
+
+	cancel()
+	_ = jobError(t, <-first, ErrCanceled)
+	if st := pluginStatus(t, e.sup, "jobprobe"); st.State != StateReady {
+		t.Errorf("canceling took the plugin down: %s", st.Reason)
+	}
+
+	// The next run starts although the first may still be ending.
+	ctx, cancel = context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_ = jobError(t, e.sup.RunJob(ctx, "jobprobe", oneLocation(nil)), ErrCanceled)
+}
+
+func TestRunThatIgnoresItsEndIsKilled(t *testing.T) {
+	t.Parallel()
+
+	e := probe(t, Options{}, "deaf")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_ = jobError(t, e.sup.RunJob(ctx, "jobprobe", oneLocation(nil)), ErrCanceled)
+
+	if ce := jobError(t, e.sup.RunJob(context.Background(), "jobprobe", oneLocation(nil)), ErrCrashed); !strings.Contains(ce.Message, "did not stop") {
+		t.Errorf("message = %q", ce.Message)
+	}
+}
+
+func waitFor(t *testing.T, condition func() bool) {
+	t.Helper()
+
+	for deadline := time.Now().Add(10 * time.Second); !condition(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+	}
+}

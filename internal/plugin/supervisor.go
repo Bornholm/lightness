@@ -114,6 +114,8 @@ type Status struct {
 	// nil when it declares none. It stays known while the plugin is
 	// unavailable, from its last description.
 	Settings *sdk.Settings
+	// Job is the background job of the plugin, nil when it declares none.
+	Job *JobInfo
 }
 
 // File is a file attached to a call or produced by it.
@@ -168,6 +170,9 @@ type Options struct {
 	// 64 MiB.
 	MaxTimeout time.Duration
 	MaxBytes   int64
+	// JobSilence is how long a job may go without a sign of life. Past it
+	// the plugin is stopped. Zero means 10 minutes.
+	JobSilence time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -185,6 +190,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.MaxBytes <= 0 {
 		o.MaxBytes = 64 << 20
+	}
+	if o.JobSilence <= 0 {
+		o.JobSilence = 10 * time.Minute
 	}
 
 	return o
@@ -221,6 +229,9 @@ type proc struct {
 	loadErr error
 	sem     chan struct{}
 
+	// jobMu is held by the run of the job in progress.
+	jobMu sync.Mutex
+
 	// launchMu serializes the starts of the process.
 	launchMu sync.Mutex
 
@@ -232,6 +243,7 @@ type proc struct {
 	tools    map[string]*toolEntry
 	order    []string
 	settings *sdk.Settings
+	job      *JobInfo
 	client   *goplugin.Client
 	rpc      pluginv1.PluginClient
 	workDir  string
@@ -329,6 +341,7 @@ func (s *Supervisor) Plugins() []Status {
 			Insecure:   p.insecure,
 			Settings:   p.settings,
 			Missing:    append([]string(nil), p.missing...),
+			Job:        p.job,
 		}
 		for _, name := range p.order {
 			st.Tools = append(st.Tools, p.tools[name].Tool)
@@ -655,6 +668,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	job, err := checkJob(res.GetJob())
+	if err != nil {
+		fail(err, true)
+		return
+	}
+
 	if conflict := s.claimTools(p, order); conflict != "" {
 		fail(errors.Errorf("tool %s is already declared by the plugin %s", conflict, s.ownerOf(conflict)), true)
 		return
@@ -662,7 +681,7 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 
 	p.mu.Lock()
 	p.state, p.reason, p.insecure = StateReady, "", insecure
-	p.tools, p.order, p.settings = tools, order, settings
+	p.tools, p.order, p.settings, p.job = tools, order, settings, job
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
 
@@ -1058,7 +1077,8 @@ func (s *Supervisor) interrupted(timeout bool, fail func(error, string) *CallErr
 }
 
 // ready returns the tool and a running process, starting the plugin again
-// if it crashed and its backoff elapsed.
+// if it crashed and its backoff elapsed. Without a tool name, for the job, the
+// tool is nil.
 func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntry, pluginv1.PluginClient, *goplugin.Client, error) {
 	unavailable := func(reason string) error {
 		return &CallError{Kind: ErrUnavailable, Plugin: p.desc.ID, Tool: tool, Message: reason}
@@ -1079,7 +1099,7 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 			entry, ok := p.tools[tool]
 			pc, client := p.rpc, p.client
 			p.mu.Unlock()
-			if !ok {
+			if !ok && tool != "" {
 				return nil, nil, nil, &CallError{Kind: ErrUnknownTool, Plugin: p.desc.ID, Tool: tool}
 			}
 

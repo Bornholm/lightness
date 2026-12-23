@@ -362,6 +362,8 @@ type Plugin struct {
 	// sets its fields for the instance and each role, and each call
 	// receives the effective values of its caller.
 	Settings *Settings
+	// Job, when set, is work the server runs in the background.
+	Job *Job
 }
 
 // Serve serves the tools to the lightness server and returns when the server
@@ -382,24 +384,34 @@ func ServePlugin(p Plugin) {
 		}
 	}
 
-	serve(Handshake, p.Tools, p.Settings)
+	if p.Job != nil {
+		job, err := normalizeJob(*p.Job)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "lightness plugin: %v\n", err)
+			os.Exit(1)
+		}
+		p.Job = &job
+	}
+
+	serve(Handshake, p)
 }
 
 // ServeConfig serves the tools with an explicit handshake. It exists for
 // tests that need a plugin speaking another contract version; a plugin calls
 // Serve.
 func ServeConfig(handshake goplugin.HandshakeConfig, tools []Tool) {
-	serve(handshake, tools, nil)
+	serve(handshake, Plugin{Tools: tools})
 }
 
-func serve(handshake goplugin.HandshakeConfig, tools []Tool, settings *Settings) {
-	tools, err := normalize(tools)
+func serve(handshake goplugin.HandshakeConfig, p Plugin) {
+	tools, err := normalize(p.Tools)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lightness plugin: %v\n", err)
 		os.Exit(1)
 	}
 
-	limit := int64(0)
+	// The messages of a job are small, but not smaller than this.
+	limit := int64(2 << 20)
 	for _, tool := range tools {
 		limit = max(limit, tool.MaxInputBytes, tool.MaxOutputBytes)
 	}
@@ -407,7 +419,7 @@ func serve(handshake goplugin.HandshakeConfig, tools []Tool, settings *Settings)
 
 	goplugin.Serve(&goplugin.ServeConfig{
 		HandshakeConfig: handshake,
-		Plugins:         goplugin.PluginSet{PluginName: &GRPCPlugin{Tools: tools, Settings: settings}},
+		Plugins:         goplugin.PluginSet{PluginName: &GRPCPlugin{Tools: tools, Settings: p.Settings, Job: p.Job}},
 		GRPCServer: func(opts []grpc.ServerOption) *grpc.Server {
 			opts = append(opts,
 				grpc.MaxRecvMsgSize(int(limit)),

@@ -6,8 +6,9 @@
 // is refused before any RPC is made.
 //
 // The messages carry only what a tool needs: validated arguments and the files
-// explicitly attached to the call. No token, user identifier or storage path
-// ever crosses this boundary.
+// explicitly attached to the call. A background job also reads the files of the
+// locations the host names for it, by their name in the location. No token,
+// user identifier or address of a storage ever crosses this boundary.
 
 syntax = "proto3";
 
@@ -22,6 +23,15 @@ service Plugin {
 
   // Invoke runs one bounded call of one tool.
   rpc Invoke(InvokeRequest) returns (InvokeResponse);
+
+  // RunJob runs the background job of the plugin, one run at a time. The host
+  // opens the stream and sends start. The plugin then sends its requests for
+  // files, which the host answers in any order, and ends with done. A plugin
+  // that declares no job never receives this call.
+  //
+  // The files go through this stream because the plugin may not open a
+  // connection, not even to the host.
+  rpc RunJob(stream JobHostMessage) returns (stream JobPluginMessage);
 }
 
 message DescribeRequest {}
@@ -35,6 +45,132 @@ message DescribeResponse {
   // per role, for this plugin. Empty when the plugin has none, as for a
   // plugin of an earlier version.
   bytes settings = 3;
+  // The background job of the plugin. Unset when it has none, as for a
+  // plugin of an earlier version.
+  Job job = 4;
+}
+
+// Job declares work the host runs in the background, at an interval and on
+// demand.
+message Job {
+  // What the job does, for the administrator.
+  string label = 1;
+  // The time between two runs when nobody sets another, in seconds.
+  uint32 interval_seconds = 2;
+}
+
+// JobHostMessage goes from the host to the plugin.
+message JobHostMessage {
+  oneof message {
+    // The first message, and only it.
+    JobStart start = 1;
+    JobFiles files = 2;
+    JobOpened opened = 3;
+    JobChunk chunk = 4;
+    JobFailure failure = 5;
+  }
+  // The request this message answers. Zero for start.
+  uint64 request_id = 6;
+}
+
+message JobStart {
+  // The locations the job may read. Every other one is refused.
+  repeated JobLocation locations = 1;
+  // The settings of the descriptor, as in InvokeRequest.
+  bytes deployment = 2;
+}
+
+// JobLocation is a tree of files the host reads for the plugin.
+message JobLocation {
+  // Opaque identifier, the same from one run to the next.
+  string id = 1;
+  string name = 2;
+}
+
+// JobFiles is a part of the files of a location, in the order of their names.
+message JobFiles {
+  repeated JobFile files = 1;
+  // More parts follow for the same request.
+  bool more = 2;
+}
+
+message JobFile {
+  // Path in the location, with "/" between the segments.
+  string name = 1;
+  uint64 size = 2;
+  // Opaque version of the content, compared for equality only.
+  string tag = 3;
+}
+
+message JobOpened {
+  // Names the open file in read and close.
+  uint64 handle = 1;
+}
+
+message JobChunk {
+  bytes data = 1;
+  // The file ends with this chunk. The host closed it.
+  bool last = 2;
+}
+
+message JobFailure {
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    // The file is not there, or no longer.
+    CODE_NOT_FOUND = 1;
+    // The location does not answer, or refuses the host. What the plugin
+    // knows of it stays true as far as anybody can tell.
+    CODE_UNAVAILABLE = 2;
+    // The plugin asked for what the job does not give: another location, an
+    // invalid name, too many open files.
+    CODE_REFUSED = 3;
+  }
+  Code code = 1;
+  string message = 2;
+}
+
+// JobPluginMessage goes from the plugin to the host.
+message JobPluginMessage {
+  oneof message {
+    JobList list = 1;
+    JobOpen open = 2;
+    JobRead read = 3;
+    JobClose close = 4;
+    JobProgress progress = 5;
+    // The last message.
+    JobDone done = 6;
+  }
+  // Chosen by the plugin, unique in the run, for the messages that expect an
+  // answer: list, open and read.
+  uint64 request_id = 7;
+}
+
+message JobList {
+  string location_id = 1;
+}
+
+message JobOpen {
+  string location_id = 1;
+  string name = 2;
+}
+
+message JobRead {
+  uint64 handle = 1;
+}
+
+message JobClose {
+  uint64 handle = 1;
+}
+
+// JobProgress says that the job is alive during work that asks nothing of the
+// host. A job silent for too long is stopped.
+message JobProgress {
+  string message = 1;
+}
+
+message JobDone {
+  // Empty when the job succeeded.
+  string error = 1;
 }
 
 // Effect is what a tool may do outside of computing its answer.

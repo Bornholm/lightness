@@ -3,6 +3,8 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"sync"
+	"time"
 
 	"github.com/bornholm/lightness/sdk/plugin/pluginv1"
 	goplugin "github.com/hashicorp/go-plugin"
@@ -20,11 +22,13 @@ type GRPCPlugin struct {
 	// Settings is the family of settings of the plugin, nil when it has
 	// none.
 	Settings *Settings
+	// Job is the background job of the plugin, nil when it has none.
+	Job *Job
 }
 
 // GRPCServer registers the tools on the gRPC server of the plugin.
 func (p *GRPCPlugin) GRPCServer(_ *goplugin.GRPCBroker, s *grpc.Server) error {
-	srv := &server{tools: make(map[string]Tool, len(p.Tools)), settings: p.Settings}
+	srv := &server{tools: make(map[string]Tool, len(p.Tools)), settings: p.Settings, job: p.Job}
 	for _, tool := range p.Tools {
 		srv.tools[tool.Name] = tool
 		srv.order = append(srv.order, tool.Name)
@@ -64,6 +68,9 @@ type server struct {
 	tools    map[string]Tool
 	order    []string
 	settings *Settings
+	job      *Job
+	// jobMu is held by the run in progress.
+	jobMu sync.Mutex
 }
 
 func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
@@ -76,6 +83,10 @@ func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1
 		}
 
 		res.Settings = settings
+	}
+
+	if s.job != nil {
+		res.Job = &pluginv1.Job{Label: s.job.Label, IntervalSeconds: uint32(s.job.Interval / time.Second)}
 	}
 
 	for _, name := range s.order {
