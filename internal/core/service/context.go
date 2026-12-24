@@ -231,12 +231,19 @@ type contextPlan struct {
 	turnID string
 }
 
+// rawView is the history as the model gets it, with summary in place of
+// the messages it replaces, before any trimming. Compaction decides on it:
+// the summary comes first, and the trimming only picks up what is left.
+func (p contextPlan) rawView(summary string, messages []model.Message) []chat.Message {
+	return keepImages(buildView(p.system, summary, messages), p.vision)
+}
+
 // view is the history as the model gets it, with summary in place of the
 // messages it replaces. When the turn alone is too large, its oldest tool
 // results are replaced by a line that says so; the stored history is never
 // altered.
 func (p contextPlan) view(summary string, messages []model.Message) []chat.Message {
-	view := keepImages(buildView(p.system, summary, messages), p.vision)
+	view := p.rawView(summary, messages)
 
 	return p.trimTurn(view, messages, len(view)-len(messages))
 }
@@ -246,15 +253,24 @@ func (p contextPlan) view(summary string, messages []model.Message) []chat.Messa
 const trimmedToolResult = "[tool result of the current turn left out to fit the model context: it remains in the stored history]"
 
 // trimTurn replaces the oldest tool results of the current turn with
-// trimmedToolResult until the view fits in the budget. The latest results,
-// which show the work as it is now, are kept whole, and a picture
-// contributes its tokens only while it is kept. Messages of the user and
-// of the assistant are never cut: a question too large to send stays
-// blocked.
+// trimmedToolResult until the view fits in the budget. The latest result,
+// which shows the work as it is now, is kept whole: when it does not fit
+// alone the step stays blocked. A replacement that would not shrink the
+// result is skipped. Messages of the user and of the assistant are never
+// cut: a question too large to send stays blocked.
 func (p contextPlan) trimTurn(view []chat.Message, messages []model.Message, offset int) []chat.Message {
 	total := viewTokens(view)
 	if total <= p.budget {
 		return view
+	}
+
+	// The last tool result of the turn is the state of the work: it
+	// stays whole.
+	last := -1
+	for i, message := range messages {
+		if message.TurnID == p.turnID && message.Role == model.RoleTool {
+			last = i
+		}
 	}
 
 	out := slices.Clone(view)
@@ -262,7 +278,7 @@ func (p contextPlan) trimTurn(view []chat.Message, messages []model.Message, off
 		if total <= p.budget {
 			break
 		}
-		if message.TurnID != p.turnID || message.Role != model.RoleTool {
+		if i == last || message.TurnID != p.turnID || message.Role != model.RoleTool {
 			continue
 		}
 
@@ -274,10 +290,17 @@ func (p contextPlan) trimTurn(view []chat.Message, messages []model.Message, off
 		// A picture of the result goes with it, and the line that
 		// replaces its content says enough. The stored message keeps
 		// its pictures.
-		total -= chat.MessageTokens(out[at])
+		before := chat.MessageTokens(out[at])
 		out[at].Content = trimmedToolResult
 		out[at].Images = nil
-		total += chat.MessageTokens(out[at])
+		after := chat.MessageTokens(out[at])
+		if after >= before {
+			out[at] = view[at]
+
+			continue
+		}
+
+		total -= before - after
 	}
 
 	return out
@@ -320,7 +343,7 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		return contextPlan{}, errors.WithStack(err)
 	}
 
-	if viewTokens(plan.view(plan.previous, plan.messages)) > plan.budget {
+	if viewTokens(plan.rawView(plan.previous, plan.messages)) > plan.budget {
 		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2, plan.vision)
 	}
 
@@ -347,10 +370,11 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 
 		view = plan.view(next.Summary, plan.messages[plan.cut:])
 
-		// The compaction is kept only if it lets the request through: a
-		// turn that is blocked anyway must not cost the next ones the
-		// history it summarized.
-		if viewTokens(view) <= plan.budget {
+		// The compaction is kept only if it lets the request through on
+		// its own, before any trimming of the current turn: a summary
+		// that is weak, or a turn that is blocked anyway, must not cost
+		// the next ones the history it summarized.
+		if viewTokens(plan.rawView(next.Summary, plan.messages[plan.cut:])) <= plan.budget {
 			if err := c.Store.SaveCompaction(ctx, next); err != nil {
 				return nil, errors.WithStack(err)
 			}
@@ -559,7 +583,7 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé est vide ou illisible.")
 	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
 		return refuse("Le résumé est trop long.")
-	case viewTokens(plan.view(summary, plan.messages[plan.cut:])) > plan.budget:
+	case viewTokens(plan.rawView(summary, plan.messages[plan.cut:])) > plan.budget:
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
 	}
 

@@ -91,3 +91,69 @@ func TestTrimTurnLeavesTheLatestResults(t *testing.T) {
 		t.Errorf("an oversized question should not fit")
 	}
 }
+
+// The last result of the turn stays whole even when the step is blocked for
+// it, a picture of a trimmed result goes with it, an older turn is never
+// touched and a short result is not lengthened by replacing it.
+func TestTrimTurnKeepsTheLastResultAndOlderTurns(t *testing.T) {
+	big := strings.Repeat("donnée ", 6000)
+
+	// The last result alone is too large: nothing is trimmed, it stays
+	// whole and the view is still too big: the step is blocked as before.
+	alone := []model.Message{
+		{Role: model.RoleUser, TurnID: "current", Content: "lis"},
+		{Role: model.RoleAssistant, TurnID: "current", Content: "je lis", ToolCalls: []model.ToolCallRecord{{ID: "c1", Name: "shell_exec"}}},
+		{Role: model.RoleTool, TurnID: "current", Content: big},
+	}
+	plan := contextPlan{system: "sys", budget: 1000, turnID: "current"}
+	view := plan.view("", alone)
+	if viewTokens(view) <= plan.budget {
+		t.Fatalf("a last result too large should keep the step blocked")
+	}
+	if got := view[len(view)-1].Content; got != big {
+		t.Errorf("the last result was trimmed: %.80q", got)
+	}
+
+	// With vision, a trimmed result loses its picture only on the view,
+	// the stored message keeps it, and an older turn is never trimmed.
+	older := strings.Repeat("ancien ", 4000)
+	messages := []model.Message{
+		{Role: model.RoleUser, TurnID: "old", Content: "avant"},
+		{Role: model.RoleTool, TurnID: "old", Content: older},
+		{Role: model.RoleUser, TurnID: "current", Content: "lis"},
+		{Role: model.RoleAssistant, TurnID: "current", Content: "je lis", ToolCalls: []model.ToolCallRecord{
+			{ID: "c1", Name: "shell_exec"}, {ID: "c2", Name: "shell_exec"},
+		}},
+		{Role: model.RoleTool, TurnID: "current", Content: big + "a", Images: []model.ImageRef{{Path: "shot.png", SHA256: "x", MediaType: "image/png"}}},
+		{Role: model.RoleTool, TurnID: "current", Content: big + "b", Images: []model.ImageRef{{Path: "shot2.png", SHA256: "y", MediaType: "image/png"}}},
+	}
+	plan = contextPlan{system: "sys", budget: 50000, turnID: "current", vision: true}
+	view = plan.view("", messages)
+	if viewTokens(view) > plan.budget {
+		t.Fatalf("the view was not trimmed: %d tokens for a budget of %d", viewTokens(view), plan.budget)
+	}
+	if view[2].Content != older {
+		t.Errorf("a result of an older turn was trimmed")
+	}
+	if len(view[5].Images) != 1 {
+		t.Errorf("the picture of the trimmed result was not left out: %d", len(view[5].Images))
+	}
+	if len(messages[4].Images) != 1 {
+		t.Errorf("the stored result lost its picture")
+	}
+	if len(view[6].Images) != 1 {
+		t.Errorf("the picture of the last result was not kept")
+	}
+
+	// A result shorter than the line that replaces it is left alone.
+	short := contextPlan{system: "sys", budget: 1, turnID: "current"}
+	messages = []model.Message{
+		{Role: model.RoleUser, TurnID: "current", Content: "x"},
+		{Role: model.RoleTool, TurnID: "current", Content: "ok"},
+		{Role: model.RoleTool, TurnID: "current", Content: "ok2"},
+	}
+	view = short.view("", messages)
+	if view[2].Content != "ok" {
+		t.Errorf("a short result was replaced by a longer line: %q", view[2].Content)
+	}
+}

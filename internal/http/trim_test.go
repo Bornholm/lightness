@@ -11,7 +11,7 @@ import (
 
 // A turn whose tool results alone exceed the context still goes through:
 // the oldest results of the turn are left out of the request, the stored
-// history keeps them whole.
+// history keeps them whole, and every call keeps its result message.
 func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 	a := newAgentApp(t, 8000)
 
@@ -21,7 +21,10 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{
 			call("c1", "shell_exec", `{"script":"un"}`),
 			call("c2", "shell_exec", `{"script":"deux"}`),
+		}},
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{
 			call("c3", "shell_exec", `{"script":"trois"}`),
+			call("c4", "shell_exec", `{"script":"quatre"}`),
 		}},
 		testkit.Reply{Content: "réponse finale"},
 	)
@@ -31,8 +34,26 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		t.Fatalf("the first step answered %d: %.300s", out.Status, out.Raw)
 	}
 
-	for i, id := range []string{"c1", "c2", "c3"} {
+	for i, id := range []string{"c1", "c2"} {
 		if status, _, failed := a.result(turn, id, big+string(rune('a'+i))); status != http.StatusOK {
+			t.Fatalf("the result %s answered %d: %+v", id, status, failed)
+		}
+	}
+
+	if out := a.step(turn); out.Status != http.StatusOK {
+		t.Fatalf("the second step answered %d: %.300s", out.Status, out.Raw)
+	}
+
+	// The first round is already too large for the next step: the model
+	// gets placeholders and keeps the pairing of calls and results.
+	second := messagesSent(a.sent(1))
+	if !strings.Contains(fmt.Sprint(second), trimmedNote) {
+		t.Errorf("the second request does not say a result was left out")
+	}
+	checkPairing(t, second)
+
+	for i, id := range []string{"c3", "c4"} {
+		if status, _, failed := a.result(turn, id, big+string(rune('c'+i))); status != http.StatusOK {
 			t.Fatalf("the result %s answered %d: %+v", id, status, failed)
 		}
 	}
@@ -41,20 +62,21 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		t.Fatalf("the step after large results: %d %.500s", out.Status, out.Raw)
 	}
 
-	sent := fmt.Sprint(a.sent(len(a.llm.Calls()) - 1))
-	if !strings.Contains(sent, "tool result of the current turn left out") {
+	final := messagesSent(a.sent(len(a.llm.Calls()) - 1))
+	if !strings.Contains(fmt.Sprint(final), trimmedNote) {
 		t.Errorf("the request does not say a result was left out")
 	}
-	if !strings.Contains(sent, big+"c") {
-		t.Errorf("the latest result of the turn was not sent whole")
+	if !strings.Contains(fmt.Sprint(final), big+"d") {
+		t.Errorf("the last result of the turn was not sent whole")
 	}
+	checkPairing(t, final)
 
 	// The stored history is whole.
 	session := a.session("tab")
-	if len(session.Messages) != 6 {
-		t.Errorf("expected 6 stored messages, got %d", len(session.Messages))
+	if len(session.Messages) != 8 {
+		t.Errorf("expected 8 stored messages, got %d", len(session.Messages))
 	}
-	for i, id := range []string{"c1", "c2", "c3"} {
+	for i, id := range []string{"c1", "c2", "c3", "c4"} {
 		found := false
 		for _, m := range session.Messages {
 			if m.Content == big+string(rune('a'+i)) {
@@ -66,3 +88,48 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		}
 	}
 }
+
+const trimmedNote = "tool result of the current turn left out"
+
+// checkPairing ensures every tool call of an assistant message has its
+// result message in the request, and nothing else.
+func checkPairing(t *testing.T, messages []map[string]any) {
+	t.Helper()
+
+	calls := map[string]bool{}
+	results := map[string]bool{}
+
+	for _, m := range messages {
+		role, _ := m["role"].(string)
+
+		if role == "assistant" {
+			if raw, ok := m["tool_calls"].([]any); ok {
+				for _, item := range raw {
+					call, _ := item.(map[string]any)
+					if id, ok := call["id"].(string); ok {
+						calls[id] = true
+					}
+				}
+			}
+		}
+
+		if role == "tool" {
+			if id, ok := m["tool_call_id"].(string); ok {
+				results[id] = true
+			}
+		}
+	}
+
+	for id := range calls {
+		if !results[id] {
+			t.Errorf("the call %s has no result in the request", id)
+		}
+	}
+	for id := range results {
+		if !calls[id] {
+			t.Errorf("the result %s has no call in the request", id)
+		}
+	}
+}
+
+func messagesSent(messages []map[string]any) []map[string]any { return messages }
