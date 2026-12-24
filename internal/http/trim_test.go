@@ -62,9 +62,8 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		t.Fatalf("the step after large results: %d %.500s", out.Status, out.Raw)
 	}
 
-	// The results of the current turn alone are too large for the context:
-	// no summary would make them fit, so the model is never asked to write
-	// one at every step.
+	// The results of the current turn alone are too large for the context
+	// and there is no history to sum up: the model is asked for no summary.
 	if got := len(a.llm.Calls()); got != 3 {
 		t.Errorf("expected 3 requests and no summary, got %d", got)
 	}
@@ -92,6 +91,75 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("the stored result %s was altered", id)
+		}
+	}
+}
+
+// A history that needs a summary and a current turn whose results alone
+// exceed the context: the old part is summarized once, the summary is kept,
+// the turn is trimmed in the view, and every step goes through.
+func TestCompaction_HistoryAndLargeCurrentTurn(t *testing.T) {
+	a := newAgentApp(t, 8000)
+
+	long := strings.Repeat("donnée ", 660) // about 1300 tokens
+
+	for i := range 3 {
+		a.llm.Script(testkit.Reply{Content: fmt.Sprintf("réponse %d", i)})
+
+		if done := a.step(a.start(fmt.Sprintf("question %d %s", i, long))); done.Text != fmt.Sprintf("réponse %d", i) {
+			t.Fatalf("turn %d: %.300s", i, done.Raw)
+		}
+	}
+
+	before := len(a.llm.Calls())
+	big := strings.Repeat("donnée ", 2000) // about 4000 tokens per result
+
+	a.llm.Script(
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("c1", "shell_exec", `{"script":"un"}`), call("c2", "shell_exec", `{"script":"deux"}`)}},
+		testkit.Reply{Content: "RÉSUMÉ NATIF"},
+		testkit.Reply{Content: "réponse finale"},
+	)
+
+	turn := a.start("Cherche " + long)
+	if out := a.step(turn); out.Status != http.StatusOK {
+		t.Fatalf("the first step answered %d: %.300s", out.Status, out.Raw)
+	}
+
+	for i, id := range []string{"c1", "c2"} {
+		if status, _, failed := a.result(turn, id, big+string(rune('a'+i))); status != http.StatusOK {
+			t.Fatalf("the result %s answered %d: %+v", id, status, failed)
+		}
+	}
+
+	if out := a.step(turn); out.Turn.Status != "done" || out.Text != "réponse finale" {
+		t.Fatalf("the step after large results: %d %.500s", out.Status, out.Raw)
+	}
+
+	// One summary request, then the step itself: never a second summary
+	// for the same kept messages.
+	if got := len(a.llm.Calls()) - before; got != 3 {
+		t.Fatalf("expected a summary request, a tool step and a completion, got %d requests", got)
+	}
+
+	final := fmt.Sprint(a.sent(len(a.llm.Calls()) - 1))
+	if !strings.Contains(final, "RÉSUMÉ NATIF") {
+		t.Errorf("the old history was not summarized in the request")
+	}
+	if !strings.Contains(final, trimmedNote) {
+		t.Errorf("the oldest result of the current turn was not trimmed")
+	}
+	if !strings.Contains(final, big+"b") {
+		t.Errorf("the last result of the current turn was not sent whole")
+	}
+
+	// The summary is stored once, and the stored history is whole.
+	session := a.session("tab")
+	if len(session.Messages) != 11 {
+		t.Errorf("expected 11 stored messages, got %d", len(session.Messages))
+	}
+	for _, m := range session.Messages {
+		if m.Content == trimmedNote {
+			t.Errorf("the stored history was altered")
 		}
 	}
 }

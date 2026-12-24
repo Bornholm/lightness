@@ -229,6 +229,10 @@ type contextPlan struct {
 	// turnID is the turn being composed: its tool results may be left
 	// out of the view when the turn alone is larger than the context.
 	turnID string
+	// keptTooLarge says the messages kept after the cut are already too
+	// large for the budget without any summary: the summary is still
+	// needed for the old part, but it is not what blocks the request.
+	keptTooLarge bool
 }
 
 // rawView is the history as the model gets it, with summary in place of
@@ -348,15 +352,22 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 	}
 
 	// A summary replaces the history it summarizes; it cannot make the
-	// results of the current turn fit. When the messages kept after the
-	// cut are alone too large, there is nothing a summary would gain:
-	// the trimming of the turn will do, and the model is not asked to
-	// write a summary that would be left out at every step.
-	if plan.cut > 0 && viewTokens(buildView("", "", plan.messages[plan.cut:])) > plan.budget {
-		plan.cut = 0
-	}
+	// results of the current turn fit. The messages kept after the cut
+	// may already be too large without it: the summary is then written
+	// once (or proposed by an extension), kept for the steps that come,
+	// and the trimming of the turn makes the view fit. Re-creating it
+	// at every step would only cost a request the model that is left
+	// out of the view.
+	plan.keptTooLarge = plan.cut > 0 && viewTokens(plan.keptOnly(plan.cut)) > plan.budget
 
 	return plan, nil
+}
+
+// keptOnly is the view of the messages kept after the cut as they would
+// be sent, without the summary that replaces the old part: the prompt of
+// the system and the pictures count as the model sees them.
+func (p contextPlan) keptOnly(cut int) []chat.Message {
+	return keepImages(buildView(p.system, "", p.messages[cut:]), p.vision)
 }
 
 // compose returns what is sent to the model: the stored history when it
@@ -377,13 +388,17 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 			MaxTokens: plan.maxSummaryTokens(), Resolved: resolved,
 		})
 
-		view = plan.view(next.Summary, plan.messages[plan.cut:])
+		kept := plan.view(next.Summary, plan.messages[plan.cut:])
+		view = kept
 
-		// The compaction is kept only if it lets the request through on
-		// its own, before any trimming of the current turn: a summary
-		// that is weak, or a turn that is blocked anyway, must not cost
-		// the next ones the history it summarized.
-		if viewTokens(plan.rawView(next.Summary, plan.messages[plan.cut:])) <= plan.budget {
+		// The compaction is kept once the view it gives, trimming of the
+		// current turn included, fits the budget: a summary that is
+		// weak enough to leave the request blocked must not cost the
+		// next ones the history it summarized. When the kept messages
+		// alone are too large the summary stays useful: it is kept, and
+		// it is not asked to the model again at the next step as long
+		// as the kept messages are the same.
+		if viewTokens(kept) <= plan.budget && (plan.keptTooLarge || viewTokens(plan.rawView(next.Summary, plan.messages[plan.cut:])) <= plan.budget) {
 			if err := c.Store.SaveCompaction(ctx, next); err != nil {
 				return nil, errors.WithStack(err)
 			}
@@ -592,9 +607,7 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé est vide ou illisible.")
 	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
 		return refuse("Le résumé est trop long.")
-	case viewTokens(buildView("", "", plan.messages[plan.cut:])) > plan.budget:
-		return refuse("Les messages récents, et le tour en cours, sont déjà plus grands que le contexte : un résumé ne les fera pas tenir. Réessayez une fois le tour en cours chargé, ou avec un modèle au contexte plus grand.")
-	case viewTokens(plan.rawView(summary, plan.messages[plan.cut:])) > plan.budget:
+	case !plan.keptTooLarge && viewTokens(plan.rawView(summary, plan.messages[plan.cut:])) > plan.budget:
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
 	}
 
