@@ -247,7 +247,7 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 	}
 
 	found, err := c.list(ctx, prefix)
-	if err != nil {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return nil, err
 	}
 
@@ -258,11 +258,12 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 
 	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
 
-	return objects, nil
+	return objects, err
 }
 
 // list returns the objects under a prefix, named with the configured
-// prefix. The caller checked the prefix.
+// prefix. The caller checked the prefix. An error comes with what was found
+// before it.
 func (c *Connector) list(ctx context.Context, prefix string) ([]minio.ObjectInfo, error) {
 	// Leaving the loop early must stop the goroutine that feeds the channel.
 	ctx, cancel := context.WithCancel(ctx)
@@ -273,7 +274,7 @@ func (c *Connector) list(ctx context.Context, prefix string) ([]minio.ObjectInfo
 	objects := c.client.ListObjects(ctx, c.bucket, minio.ListObjectsOptions{Prefix: c.prefix + prefix, Recursive: true})
 	for object := range objects {
 		if object.Err != nil {
-			return nil, errors.WithStack(object.Err)
+			return found, errors.WithStack(object.Err)
 		}
 
 		found = append(found, object)

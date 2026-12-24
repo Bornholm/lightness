@@ -17,6 +17,9 @@ type Reader interface {
 	// fails when its root is missing: a root renamed or not mounted must not
 	// look like an empty one. S3 has no directories: only a missing bucket
 	// fails there, not a prefix without objects.
+	//
+	// A scan cut by the deadline of ctx returns its error, and may return
+	// the files seen so far with it: enough for a check, never for a job.
 	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
 }
 

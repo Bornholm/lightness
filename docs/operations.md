@@ -235,7 +235,7 @@ Who can create a workspace on a location is set in the policies, resource `stora
 
 A read-only location is a tree of files that the background job of a plugin may read. The administrator manages them in `/admin/read-locations`, apart from the storage locations, whose root is often a directory kept for lightness. They use the same connectors, fields and [secrets](#secrets-typed-in-a-form), and hold no workspace. "Reprendre une connexion" fills the form with the connection of a storage location. A password typed there is reused, without being shown.
 
-lightness only lists and reads there. The diagnostic lists every file, reads the start of the first one, and says how many there are. It stops after one minute.
+lightness only lists and reads there. The diagnostic lists every file, reads the start of the first one, and says how many there are. After 40 seconds of listing, it stops there and says how many files it saw, for `webdav` and `s3`. The job of a plugin has no such limit. On `webdav`, a listing takes one request for each folder, eight at a time.
 
 A root that does not exist is an error. lightness does not create it, and a plugin does not take its files for deleted. On S3, a prefix without any object cannot be told from an empty one.
 

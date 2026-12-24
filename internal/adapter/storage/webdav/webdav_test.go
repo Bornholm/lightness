@@ -3,6 +3,7 @@ package webdav_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/internal/adapter/storage/storagetest"
 	"github.com/bornholm/lightness/internal/adapter/storage/webdav"
@@ -312,5 +314,66 @@ func TestMkcolWhileLocked(t *testing.T) {
 
 	if locked.Load() < 3 {
 		t.Errorf("the locked collection was not asked again: %d MKCOL", locked.Load())
+	}
+}
+
+// slowListing delays the listings, and counts how many run at once.
+func slowListing(delay time.Duration, most *atomic.Int32) func(http.Handler) http.Handler {
+	var now atomic.Int32
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "PROPFIND" {
+				n := now.Add(1)
+				defer now.Add(-1)
+				for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+				}
+				time.Sleep(delay)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// A tree of many collections is read with several requests at once, never more
+// than eight, and a scan cut short gives what it saw with its error.
+func TestScan_ManyCollections(t *testing.T) {
+	var most atomic.Int32
+
+	const delay = 20 * time.Millisecond
+
+	serverURL, dir := newServer(t, slowListing(delay, &most))
+	for i := range 48 {
+		sub := filepath.Join(dir, fmt.Sprintf("d%02d", i), "sous")
+		if err := os.MkdirAll(sub, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "note.md"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "racine.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	objects, err := connector.Scan(t.Context(), "")
+	if err != nil || len(objects) != 49 || objects[0].Key != "d00/sous/note.md" || objects[48].Key != "racine.md" {
+		t.Fatalf("%d objects, %v", len(objects), err)
+	}
+	if n := most.Load(); n < 2 || n > 8 {
+		t.Errorf("%d requests at once", n)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 4*delay)
+	defer cancel()
+
+	objects, err = connector.Scan(ctx, "")
+	if !errors.Is(err, context.DeadlineExceeded) || len(objects) == 0 || len(objects) == 49 {
+		t.Errorf("cut short: %d objects, %v", len(objects), err)
 	}
 }

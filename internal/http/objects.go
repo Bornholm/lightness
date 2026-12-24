@@ -412,7 +412,7 @@ func (s *Server) previewObject(w http.ResponseWriter, r *http.Request, kind obje
 		}
 
 		slog.WarnContext(r.Context(), "plugin preview failed", slog.String("plugin", kind.PluginID), slog.Any("error", err))
-		data.PreviewFault = "L'aperçu a échoué. L'emplacement ne répond peut-être pas : lancez son diagnostic, puis réessayez."
+		data.PreviewFault = "L'aperçu a échoué. L'emplacement ne répond pas, ou contient trop de dossiers pour être lu en une minute : lancez son diagnostic, puis réessayez."
 	})
 }
 
