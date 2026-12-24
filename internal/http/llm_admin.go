@@ -10,7 +10,6 @@ import (
 	"time"
 
 	llmadapter "github.com/bornholm/lightness/internal/adapter/llm"
-	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
@@ -60,11 +59,13 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := view.LLMData{
-		Page:   s.Page(r, "Fournisseurs LLM", "llm"),
-		Kinds:  llmadapter.Kinds,
-		Tab:    view.LLMTab(query.Get("tab")),
-		Filter: query.Get("filter"),
-		New:    query.Get("provider") == "new" || len(providers) == 0,
+		Page:  s.Page(r, "Fournisseurs LLM", "llm"),
+		Kinds: llmadapter.Kinds,
+		// A typed key is sealed.
+		CanSeal: s.canSeal(ctx),
+		Tab:     view.LLMTab(query.Get("tab")),
+		Filter:  query.Get("filter"),
+		New:     query.Get("provider") == "new" || len(providers) == 0,
 	}
 	data.FlashKind, data.Flash = flash(r)
 
@@ -193,8 +194,12 @@ func (s *Server) handleProviderTest(w http.ResponseWriter, r *http.Request) {
 
 // discoveryNote says why a provider gave no list of its models.
 func discoveryNote(err error) string {
+	if cause := sealCause(err); cause != "" {
+		return "La clé n'a pas pu être lue : " + cause
+	}
+
 	if errors.Is(err, port.ErrDiscoveryRefused) {
-		return "Le fournisseur a refusé la clé. Vérifiez sa référence et ses droits."
+		return "Le fournisseur a refusé la clé. Vérifiez-la, ainsi que ses droits."
 	}
 
 	return "Le fournisseur n'a pas donné la liste de ses modèles. Vérifiez son URL de base et sa clé."
@@ -225,18 +230,31 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if section == "" || section == view.TabConnection {
+		var clientSecret string
+
 		provider.Name = strings.TrimSpace(r.PostFormValue("name"))
 		provider.Kind = r.PostFormValue("kind")
 		provider.BaseURL = strings.TrimRight(strings.TrimSpace(r.PostFormValue("base_url")), "/")
 		provider.AuthMode = model.AuthMode(r.PostFormValue("auth_mode"))
-		provider.SecretRef = strings.TrimSpace(r.PostFormValue("secret_ref"))
+
+		key, problem := s.secretRef(r, "secret", "secret_ref", "Clé d'API", provider.SecretRef)
+		if problem == "" {
+			clientSecret, problem = s.secretRef(r, "oauth_client_secret", "oauth_client_secret_ref", "Secret client", provider.OAuth.ClientSecretRef)
+		}
+		if problem != "" {
+			flashRedirect(w, r, providerForm(provider, section), "danger", problem)
+
+			return
+		}
+
+		provider.SecretRef = key
 		provider.Enabled = r.PostFormValue("enabled") == "true"
 		provider.OAuth = model.OAuthClient{
 			Issuer:          strings.TrimSpace(r.PostFormValue("oauth_issuer")),
 			AuthURL:         strings.TrimSpace(r.PostFormValue("oauth_auth_url")),
 			TokenURL:        strings.TrimSpace(r.PostFormValue("oauth_token_url")),
 			ClientID:        strings.TrimSpace(r.PostFormValue("oauth_client_id")),
-			ClientSecretRef: strings.TrimSpace(r.PostFormValue("oauth_client_secret_ref")),
+			ClientSecretRef: clientSecret,
 			Audience:        strings.TrimSpace(r.PostFormValue("oauth_audience")),
 			Scopes:          strings.Fields(r.PostFormValue("oauth_scopes")),
 		}
@@ -255,13 +273,8 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 
 	provider.UpdatedAt = time.Now()
 
-	back := llmURL(provider.ID, section)
-	if provider.ID == "" {
-		back = llmURL("new", "")
-	}
-
 	if problem := providerProblem(provider); problem != "" {
-		flashRedirect(w, r, back, "danger", problem)
+		flashRedirect(w, r, providerForm(provider, section), "danger", problem)
 
 		return
 	}
@@ -288,6 +301,15 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, llmURL(provider.ID, section), "ok", "Fournisseur enregistré.")
 }
 
+// providerForm is the page of the form a refusal goes back to.
+func providerForm(provider *model.LLMProvider, section string) string {
+	if provider.ID == "" {
+		return llmURL("new", "")
+	}
+
+	return llmURL(provider.ID, section)
+}
+
 // providerProblem says what keeps a provider from being saved, or "".
 func providerProblem(provider *model.LLMProvider) string {
 	switch {
@@ -297,16 +319,14 @@ func providerProblem(provider *model.LLMProvider) string {
 		return "Type de fournisseur inconnu."
 	case !absoluteURL(provider.BaseURL):
 		return "L'URL de base doit être absolue."
-	case provider.AuthMode == model.AuthAPIKey && !secret.Valid(provider.SecretRef):
-		return "La référence de la clé doit avoir la forme env:NOM ou file:/chemin. Ne saisissez jamais la clé elle-même."
+	case provider.AuthMode == model.AuthAPIKey && provider.SecretRef == "":
+		return "Saisissez la clé d'API, ou donnez sa référence."
 	case provider.AuthMode == model.AuthUserToken && !llmadapter.SupportsUserToken(provider.Kind):
 		return "Ce type de fournisseur ne s'authentifie pas par jeton Bearer : le mode jeton utilisateur ne s'applique pas."
 	case provider.AuthMode == model.AuthUserToken && provider.OAuth.ClientID == "":
 		return "Le mode jeton utilisateur demande un client OAuth2."
 	case provider.AuthMode == model.AuthUserToken && provider.OAuth.Issuer == "" && (!absoluteURL(provider.OAuth.AuthURL) || !absoluteURL(provider.OAuth.TokenURL)):
 		return "Indiquez l'émetteur, ou les deux URL d'autorisation et de jeton."
-	case provider.OAuth.ClientSecretRef != "" && !secret.Valid(provider.OAuth.ClientSecretRef):
-		return "La référence du secret client doit avoir la forme env:NOM ou file:/chemin."
 	case provider.AuthMode != model.AuthAPIKey && provider.AuthMode != model.AuthUserToken:
 		return "Mode d'authentification inconnu."
 	case provider.SessionHeader != "" && !model.ValidSessionHeader(provider.SessionHeader):

@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -314,7 +313,7 @@ func (s *Server) storageKinds(r *http.Request) []view.StorageKind {
 
 // viewKinds gives the forms of the administered locations what they draw.
 func (s *Server) viewKinds(r *http.Request, known []storage.Kind) []view.StorageKind {
-	canSeal := s.Storages.Sealer != nil && s.Storages.Sealer.Available(r.Context()) == nil
+	canSeal := s.canSeal(r.Context())
 	kinds := make([]view.StorageKind, 0, len(known))
 
 	for _, kind := range known {
@@ -411,72 +410,42 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 }
 
 // connectorConfig reads the settings of an administered connector from a form.
-// A secret is typed, and sealed here, or given by a reference. A typed one
-// replaces the reference, a reference replaces the sealed one, and with neither
-// the sealed one of kept stays. The message says why the form is refused, and
-// never quotes a secret.
+// Kept holds the secrets already sealed. The message says why the form is
+// refused.
 func (s *Server) connectorConfig(r *http.Request, kind storage.Kind, kept map[string][]byte) (config map[string]string, sealed map[string][]byte, message string) {
 	config, sealed = map[string]string{}, map[string][]byte{}
 
 	for _, field := range kind.Fields {
-		key := field.Key
-		if field.Secret {
-			key += "_ref"
+		key, value := field.Key, strings.TrimSpace(r.PostFormValue("config_"+field.Key))
 
-			if typed := r.PostFormValue("secret_" + field.Key); typed != "" {
-				value, err := s.sealTyped(r.Context(), typed)
-				if err != nil {
-					return nil, nil, field.Label + " : " + locationCause(err)
-				}
-				sealed[field.Key] = value
+		if field.Secret {
+			given, message := s.typedSecret(r, "secret_"+field.Key, "config_"+field.Key+"_ref", field.Label)
+			if message != "" {
+				return nil, nil, message
+			}
+
+			if given.Keep {
+				given.Sealed = kept[field.Key]
+			}
+
+			if len(given.Sealed) > 0 {
+				sealed[field.Key] = given.Sealed
 
 				continue
 			}
-		}
 
-		value := strings.TrimSpace(r.PostFormValue("config_" + key))
+			key, value = field.Key+"_ref", given.Ref
+		}
 
 		switch {
-		case value == "" && field.Secret && len(kept[field.Key]) > 0:
-			sealed[field.Key] = kept[field.Key]
-
-			continue
-		case value == "" && field.Required:
+		case value != "":
+			config[key] = value
+		case field.Required:
 			return nil, nil, "Champ obligatoire manquant : " + field.Label + "."
-		case value == "":
-			continue
-		case field.Secret && !strings.HasPrefix(value, "env:") && !strings.HasPrefix(value, "file:"):
-			return nil, nil, field.Label + " : la référence s'écrit env:NOM ou file:/chemin. Pour donner le secret lui-même, utilisez l'autre champ."
 		}
-
-		config[key] = value
 	}
 
 	return config, sealed, ""
-}
-
-func (s *Server) sealTyped(ctx context.Context, typed string) ([]byte, error) {
-	if s.Storages.Sealer == nil {
-		return nil, errors.WithStack(port.ErrNoEncryptionKey)
-	}
-
-	sealed, err := s.Storages.Sealer.Seal(ctx, typed)
-
-	return sealed, errors.WithStack(err)
-}
-
-// locationCause says to an administrator why a location does not work. It may
-// quote a host or a path, which they need. Connectors keep the credentials out
-// of their errors.
-func locationCause(err error) string {
-	switch {
-	case errors.Is(err, port.ErrNoEncryptionKey):
-		return "aucune clé de chiffrement n'est configurée sur l'instance."
-	case errors.Is(err, port.ErrUnsealFailed):
-		return "le secret enregistré ne peut plus être lu, la clé de chiffrement a changé. Saisissez-le de nouveau."
-	default:
-		return err.Error()
-	}
 }
 
 // administeredStorage returns a location the administration manages. A
@@ -536,7 +505,7 @@ func (s *Server) handleStorageDiagnose(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.audit(r, "storage.diagnose", location.ID, "failed")
-		flashRedirect(w, r, page, "danger", "Diagnostic de « "+location.Name+" » en échec : "+locationCause(err))
+		flashRedirect(w, r, page, "danger", "Diagnostic de « "+location.Name+" » en échec : "+adminCause(err))
 
 		return
 	}

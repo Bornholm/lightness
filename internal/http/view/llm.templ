@@ -43,6 +43,8 @@ type LLMData struct {
 	Tab         string
 	Filter      string
 	Kinds       []string
+	// CanSeal tells whether a key can be typed.
+	CanSeal bool
 	// All holds the models declared for the selected provider.
 	All []model.LLMModel
 	// Discovered holds what the provider lists, DiscoveryNote why not.
@@ -162,7 +164,7 @@ func thousands(n int) string {
 	return out
 }
 
-templ connectionFields(p model.LLMProvider, kinds []string) {
+templ connectionFields(p model.LLMProvider, kinds []string, canSeal bool) {
 	<div class="grid">
 		<label>Nom<input type="text" name="name" value={ p.Name } required/></label>
 		<label>
@@ -181,7 +183,7 @@ templ connectionFields(p model.LLMProvider, kinds []string) {
 				<option value="user_token" selected?={ p.AuthMode == model.AuthUserToken }>Jeton de l'utilisateur (OAuth2)</option>
 			</select>
 		</label>
-		<label>Référence de la clé<input type="text" name="secret_ref" value={ p.SecretRef } placeholder="env:MISTRAL_API_KEY"/><span class="hint">Mode clé d'API. <code>env:NOM</code> ou <code>file:/chemin</code>, jamais la clé.</span></label>
+		@secretField(refInput(SecretInput{Name: "secret", RefName: "secret_ref", Label: "Clé d'API", Hint: "Mode clé d'API.", Ref: p.SecretRef, CanSeal: canSeal}))
 	</div>
 	<details open?={ p.AuthMode == model.AuthUserToken }>
 		<summary>Client OAuth2 du mode jeton utilisateur</summary>
@@ -190,7 +192,7 @@ templ connectionFields(p model.LLMProvider, kinds []string) {
 			<label>URL d'autorisation<input type="url" name="oauth_auth_url" value={ p.OAuth.AuthURL }/></label>
 			<label>URL de jeton<input type="url" name="oauth_token_url" value={ p.OAuth.TokenURL }/></label>
 			<label>Client ID<input type="text" name="oauth_client_id" value={ p.OAuth.ClientID }/></label>
-			<label>Référence du secret client<input type="text" name="oauth_client_secret_ref" value={ p.OAuth.ClientSecretRef }/></label>
+			@secretField(refInput(SecretInput{Name: "oauth_client_secret", RefName: "oauth_client_secret_ref", Label: "Secret client", Ref: p.OAuth.ClientSecretRef, Optional: true, CanSeal: canSeal}))
 			<label>Audience<input type="text" name="oauth_audience" value={ p.OAuth.Audience }/></label>
 			<label>Scopes<input type="text" name="oauth_scopes" value={ joinFields(p.OAuth.Scopes) }/><span class="hint">Séparés par des espaces.</span></label>
 		</div>
@@ -266,7 +268,7 @@ templ LLM(d LLMData) {
 					<h2 id="new-title">Nouveau fournisseur</h2>
 					<form method="post" action="/admin/llm/providers" class="stack">
 						@csrf(d.Page)
-						@connectionFields(*d.Selected, d.Kinds)
+						@connectionFields(*d.Selected, d.Kinds, d.CanSeal)
 						<details>
 							<summary>Découverte des modèles</summary>
 							<div class="stack" style="margin-top: 12px">
@@ -300,6 +302,8 @@ templ LLM(d LLMData) {
 								{ d.Selected.Kind } · <span class="mono">{ d.Selected.BaseURL }</span>
 								if d.Selected.AuthMode == model.AuthUserToken {
 									· jeton de chaque utilisateur
+								} else if sealedRef(d.Selected.SecretRef) {
+									· clé enregistrée
 								} else if d.Selected.SecretRef != "" {
 									· clé <span class="mono">{ d.Selected.SecretRef }</span>
 								}
@@ -332,7 +336,7 @@ templ LLM(d LLMData) {
 								@csrf(d.Page)
 								<input type="hidden" name="id" value={ d.Selected.ID }/>
 								<input type="hidden" name="section" value={ TabConnection }/>
-								@connectionFields(*d.Selected, d.Kinds)
+								@connectionFields(*d.Selected, d.Kinds, d.CanSeal)
 								<div><button class="btn primary">Enregistrer la connexion</button></div>
 							</form>
 						case TabDiscovery:

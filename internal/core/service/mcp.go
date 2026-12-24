@@ -280,7 +280,7 @@ func (m *MCP) CheckServer(server *model.MCPServer) error {
 		server.SecretRef = ""
 	case model.MCPAuthStatic:
 		if !validSecretRef(server.SecretRef) {
-			return invalid("La référence du secret doit avoir la forme env:NOM ou file:/chemin. Ne saisissez jamais le secret lui-même.")
+			return invalid("En-têtes fixes : saisissez le secret, ou donnez sa référence sous la forme env:NOM ou file:/chemin.")
 		}
 	case model.MCPAuthUserKey:
 		server.SecretRef = ""
@@ -418,10 +418,12 @@ func (m *MCP) checkOAuth(client *model.OAuthClient) error {
 	return nil
 }
 
+// validSecretRef accepts a sealed secret too: the handler of the form refuses
+// one given as a reference.
 func validSecretRef(ref string) bool {
 	scheme, rest, ok := strings.Cut(ref, ":")
 
-	return ok && rest != "" && (scheme == "env" || scheme == "file")
+	return ok && rest != "" && (scheme == "env" || scheme == "file" || scheme+":" == port.SealedRefPrefix)
 }
 
 func (m *MCP) allowedHost(host string) bool {
@@ -592,6 +594,8 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 		// The identity is the one of the administrator who asks: the
 		// failure says nothing of the server, and is not recorded on it.
 		return errors.WithStack(&RefreshError{Message: refreshNeedsCredential(server)})
+	case errors.Is(err, port.ErrUnsealFailed):
+		return m.refreshFailed(ctx, server, "Le secret enregistré ne peut plus être lu, la clé de chiffrement a changé. Saisissez-le de nouveau.", err, "")
 	case err != nil:
 		return m.refreshFailed(ctx, server, "Le secret du serveur n'a pas pu être lu.", err, "")
 	}

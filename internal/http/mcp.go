@@ -160,7 +160,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := view.MCPData{Page: s.Page(r, "Serveurs MCP", "mcp"), Servers: servers, Variables: service.TemplateVariables}
+	data := view.MCPData{Page: s.Page(r, "Serveurs MCP", "mcp"), Servers: servers, Variables: service.TemplateVariables, CanSeal: s.canSeal(r.Context())}
 
 	if err := s.MCP.PersonalAvailable(r.Context()); err != nil {
 		data.PersonalUnavailable = service.PersonalUnavailable(err)
@@ -237,14 +237,40 @@ func (s *Server) handleMCPServerSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	existing := r.PostFormValue("existing")
+
+	// What is already sealed, for the fields left empty.
+	var (
+		kept            model.MCPServer
+		clientSecretRef string
+	)
+	if existing != "" {
+		stored, err := s.MCP.Store.GetMCPServer(r.Context(), existing)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+		kept = *stored
+	}
+
+	secretRef, problem := s.secretRef(r, "secret", "secret_ref", "Secret", kept.SecretRef)
+	if problem == "" {
+		clientSecretRef, problem = s.secretRef(r, "oauth_client_secret", "oauth_client_secret_ref", "Secret du client", kept.OAuth.ClientSecretRef)
+	}
+	if problem != "" {
+		flashRedirect(w, r, mcpPage, "danger", problem)
+
+		return
+	}
+
 	server := &model.MCPServer{
 		ID: r.PostFormValue("id"), Label: r.PostFormValue("label"), URL: r.PostFormValue("url"),
 		Enabled: r.PostFormValue("enabled") == "true", AuthMode: model.MCPAuthMode(r.PostFormValue("auth_mode")),
-		SecretRef: r.PostFormValue("secret_ref"), Headers: headers,
+		SecretRef: secretRef, Headers: headers,
 		KeyHelp: r.PostFormValue("key_help"), KeyURL: r.PostFormValue("key_url"),
 		OAuth: model.OAuthClient{
 			AuthURL: r.PostFormValue("oauth_auth_url"), TokenURL: r.PostFormValue("oauth_token_url"),
-			ClientID: r.PostFormValue("oauth_client_id"), ClientSecretRef: r.PostFormValue("oauth_client_secret_ref"),
+			ClientID: r.PostFormValue("oauth_client_id"), ClientSecretRef: clientSecretRef,
 			Scopes: strings.Fields(r.PostFormValue("oauth_scopes")),
 		},
 	}

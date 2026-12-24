@@ -120,6 +120,11 @@ type SecretResolver interface {
 	Resolve(ctx context.Context, ref string) (string, error)
 }
 
+// SealedRefPrefix starts a reference that holds the secret itself, sealed with
+// the instance key, in base64. The server writes it when an administrator types
+// a secret: a form refuses one given as a reference.
+const SealedRefPrefix = "sealed:"
+
 var (
 	// ErrNoEncryptionKey means the instance has no key to seal secrets
 	// with: what needs one is unavailable.

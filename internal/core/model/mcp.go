@@ -46,7 +46,8 @@ type MCPServer struct {
 	URL      string      `gorm:"not null"`
 	Enabled  bool        `gorm:"not null"`
 	AuthMode MCPAuthMode `gorm:"not null"`
-	// SecretRef is a reference, env:NAME or file:/path, never the secret.
+	// SecretRef is a reference, env:NAME or file:/path, or the secret sealed
+	// (see port.SealedRefPrefix), never in clear.
 	SecretRef string
 	Headers   []MCPHeader `gorm:"serializer:json"`
 	// KeyHelp and KeyURL tell users of the user_key mode how to get their

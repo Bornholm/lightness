@@ -282,6 +282,12 @@ func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 	return kinds
 }
 
+// catalogSecrets resolves the secrets of the LLM providers and of the MCP
+// servers: a reference, or a secret an administrator typed.
+func catalogSecrets(conf *config.Config, secrets port.SecretResolver) *secret.References {
+	return &secret.References{Resolver: secrets, Sealer: &secret.Sealer{Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef}}
+}
+
 // MCP builds the catalog of the remote MCP servers. Their requests, and
 // those to the token endpoints of the oauth_user mode, go through a network
 // guard: the addresses inside the network of the server are refused, except
@@ -289,14 +295,15 @@ func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 // plain HTTP. The credentials users give are sealed with the token
 // encryption key.
 func MCP(conf *config.Config, store *gormstore.Store, secrets port.SecretResolver) *service.MCP {
+	references := catalogSecrets(conf, secrets)
 	guard := &netguard.Guard{AllowedHosts: conf.MCP.AllowedHosts, PlainHTTP: true}
 
 	return &service.MCP{
 		Store:        store,
 		Client:       &mcpclient.Client{HTTP: guard.Client()},
-		Secrets:      secrets,
-		Sealer:       &secret.Sealer{Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef},
-		OAuth:        &oauthflow.Client{Flow: oauthflow.Flow{HTTP: guard.Client()}, Secrets: secrets},
+		Secrets:      references,
+		Sealer:       references.Sealer,
+		OAuth:        &oauthflow.Client{Flow: oauthflow.Flow{HTTP: guard.Client()}, Secrets: references},
 		AllowedHosts: conf.MCP.AllowedHosts,
 	}
 }
@@ -323,9 +330,13 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		SessionTTL:      conf.Session.TTL,
 	}
 
-	tokens := &llmadapter.UserTokens{Store: store, Secrets: secrets, KeyRef: conf.TokenEncryptionKeyRef}
+	// The secrets of the catalogs may be sealed, the ones of the
+	// configuration are not.
+	references := catalogSecrets(conf, secrets)
 
-	llm := &service.LLM{Store: store, Secrets: secrets, Tokens: tokens, Clients: llmadapter.Factory{}, Discovery: llmadapter.Discovery{}}
+	tokens := &llmadapter.UserTokens{Store: store, Secrets: references, KeyRef: conf.TokenEncryptionKeyRef}
+
+	llm := &service.LLM{Store: store, Secrets: references, Tokens: tokens, Clients: llmadapter.Factory{}, Discovery: llmadapter.Discovery{}}
 
 	storages := Storages(conf, secrets)
 

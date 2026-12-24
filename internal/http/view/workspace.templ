@@ -388,39 +388,14 @@ type StoragesData struct {
 	Flash     string
 }
 
-// secretField draws a secret of an administered connector: typed here, or read
-// from the server by a reference. A typed secret is never sent back.
-templ secretField(kind StorageKind, f StorageField, ref string, kept bool) {
-	<label>
-		{ f.Label }
-		<input
-			type="password"
-			name={ "secret_" + f.Key }
-			value=""
-			autocomplete="new-password"
-			disabled?={ !kind.CanSeal }
-			if kept {
-				placeholder="Inchangé si vide"
-			} else if ref != "" {
-				placeholder="Remplace la référence"
-			}
-		/>
-		if !kind.CanSeal {
-			<span class="hint">Saisie indisponible : aucune clé de chiffrement valide n'est configurée sur l'instance. Donnez une référence.</span>
-		}
-	</label>
-	<label>
-		{ f.Label } (référence)
-		<input type="text" name={ "config_" + f.Key + "_ref" } value={ ref } spellcheck="false"/>
-		<span class="hint">Pour lire le secret sur le serveur plutôt que de le saisir : <code>env:NOM</code> ou <code>file:/chemin</code>.</span>
-	</label>
-}
-
 // connectorFields are the settings of an administered connector.
 templ connectorFields(kind StorageKind, config map[string]string, sealed map[string][]byte) {
 	for _, f := range kind.Fields {
 		if f.Secret {
-			@secretField(kind, f, config[f.Key+"_ref"], len(sealed[f.Key]) > 0)
+			@secretField(SecretInput{
+				Name: "secret_" + f.Key, RefName: "config_" + f.Key + "_ref", Label: f.Label, Ref: config[f.Key+"_ref"],
+				Kept: len(sealed[f.Key]) > 0, Optional: !f.Required, CanSeal: kind.CanSeal,
+			})
 		} else {
 			<label>
 				{ f.Label }

@@ -216,7 +216,7 @@ func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		s.audit(r, "read_location.diagnose", location.ID, "failed")
 
-		cause := locationCause(err)
+		cause := adminCause(err)
 		if errors.Is(err, context.DeadlineExceeded) {
 			cause = "la lecture de la liste a dépassé une minute."
 		}

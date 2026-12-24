@@ -9,7 +9,7 @@ import (
 type AuthMode string
 
 const (
-	// AuthAPIKey uses an instance key, read from a secret reference.
+	// AuthAPIKey uses an instance key, typed or read from a secret reference.
 	AuthAPIKey AuthMode = "api_key"
 	// AuthUserToken sends an access token the user obtained for this
 	// provider. Never the identity token of the lightness session.
@@ -31,7 +31,7 @@ type OAuthClient struct {
 }
 
 // LLMProvider is an upstream the relay can call. It holds references to
-// secrets, never the secrets.
+// secrets, or the secrets sealed (see port.SealedRefPrefix), never in clear.
 type LLMProvider struct {
 	ID   string `gorm:"primaryKey"`
 	Name string `gorm:"not null"`
