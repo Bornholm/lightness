@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,7 +44,7 @@ func extension(name string) string { return strings.ToLower(path.Ext(name)) }
 // supports tells whether files of this name can be read.
 func (c converter) supports(name string) bool {
 	switch extension(name) {
-	case ".md", ".markdown", ".txt":
+	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt":
 		return true
 	case ".pdf":
 		return c.pdftotext != ""
@@ -64,6 +68,8 @@ func (c converter) markdown(ctx context.Context, name string, data []byte) (stri
 		}
 	case ".pdf":
 		text, err = c.pdf(ctx, name, data)
+	case ".docx", ".docm", ".odt":
+		text, err = office(ctx, name, data)
 	default:
 		err = unreadable("format non lu")
 	}
@@ -95,6 +101,31 @@ func decode(data []byte) (string, error) {
 	}
 
 	return strings.ReplaceAll(string(data), "\r\n", "\n"), nil
+}
+
+// formats says which extensions the plugin did not read, the most frequent
+// first.
+func formats(count map[string]int) string {
+	const shown = 8
+
+	order := slices.SortedFunc(maps.Keys(count), func(a, b string) int {
+		return cmp.Or(cmp.Compare(count[b], count[a]), cmp.Compare(a, b))
+	})
+
+	var parts []string
+	rest := 0
+	for _, ext := range order {
+		if ext == "" || len(ext) > 10 || len(parts) == shown {
+			rest += count[ext]
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s (%d)", ext, count[ext]))
+	}
+	if rest > 0 {
+		parts = append(parts, fmt.Sprintf("autres (%d)", rest))
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 func title(name string) string {

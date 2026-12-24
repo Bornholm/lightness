@@ -200,7 +200,7 @@ The counts per turn live in the plugin process. A restart of the plugin starts t
 - `library.search` returns the documents that answer a question, with excerpts and their paths.
 - `library.read` returns the text of a document, 24 KiB at a time.
 
-It reads Markdown, plain text in UTF-8 or Windows-1252, and PDF files with a text layer. It leaves out scanned PDFs, files over 64 MiB and texts over 4 MiB, and the page of the collections counts them. It ignores what is in a `.lightness` directory.
+It reads Markdown, plain text in UTF-8 or Windows-1252, PDF files with a text layer, and DOCX and ODT documents. Of these last two, it keeps the headings, lists, tables and notes, and leaves out the headers, the footers, the table of contents, the comments and the images. It does not read the old `.doc`, spreadsheets, nor documents with a password. It leaves out scanned PDFs, files over 64 MiB and texts over 4 MiB. The page of the collections counts what it left out, and names the extensions it does not read. It ignores what is in a `.lightness` directory.
 
 ```yaml
 # /etc/lightness/plugins/library.yaml

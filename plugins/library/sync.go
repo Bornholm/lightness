@@ -63,7 +63,7 @@ func (l *library) sync(ctx context.Context, server server, objects []plugin.Obje
 	s := &syncer{
 		index: x, server: server, converter: d.converter(), collections: collections, known: known,
 		wanted: map[string]document{}, down: map[string]bool{}, held: map[string]*plugin.Confirmation{},
-		unread: map[string]int{}, over: map[string]int{}, pending: map[string]bool{},
+		unread: map[string]map[string]int{}, over: map[string]int{}, pending: map[string]bool{},
 		stale: map[string]bool{}, silent: map[string]int{},
 	}
 
@@ -83,9 +83,9 @@ type syncer struct {
 	// down are the locations that do not answer.
 	down map[string]bool
 	// held are the removals that wait for somebody, by collection, and unread
-	// counts the files of a format the plugin does not read.
+	// counts the files of a format the plugin does not read, by extension.
 	held   map[string]*plugin.Confirmation
-	unread map[string]int
+	unread map[string]map[string]int
 	// over counts the documents past the quota of a person, by collection.
 	over map[string]int
 	// pending are the documents this run has yet to index.
@@ -175,7 +175,10 @@ func (s *syncer) want(d document) {
 			continue
 		}
 		if !s.converter.supports(d.Name) {
-			s.unread[c.ID]++
+			if s.unread[c.ID] == nil {
+				s.unread[c.ID] = map[string]int{}
+			}
+			s.unread[c.ID][extension(d.Name)]++
 			continue
 		}
 		d.Collections = append(d.Collections, c.ID)
@@ -584,7 +587,11 @@ func (s *syncer) report() error {
 		}
 		count("À indexer", pending)
 		count("Illisibles", faults)
-		count("D'un format non lu", int64(s.unread[c.ID]))
+		unread := 0
+		for _, n := range s.unread[c.ID] {
+			unread += n
+		}
+		count("D'un format non lu", int64(unread))
 		count("Au-delà de la limite", int64(s.over[c.ID]))
 
 		var messages []string
@@ -616,6 +623,9 @@ func (s *syncer) report() error {
 		}
 		if indexed+pending+faults == 0 && len(messages) == 0 {
 			messages = append(messages, "Aucun fichier retenu par les règles.")
+		}
+		if unread > 0 {
+			messages = append(messages, "Formats non lus : "+formats(s.unread[c.ID])+".")
 		}
 		if s.index.byWords {
 			messages = append(messages, "Recherche par mots seulement : aucun modèle n'est installé.")

@@ -37,7 +37,7 @@ test("une collection de documents : règles, aperçu, indexation, recherche par 
     await page.getByLabel("Emplacement").selectOption({ label: "Partage des projets" });
     await page.getByLabel("Fichiers à exclure").fill("**/brouillons/**");
     await page.getByRole("button", { name: "Voir l'aperçu" }).click();
-    await expect(page.getByText(/^Règle 1 : 2 fichiers à indexer .*, 1 non lus\.$/)).toBeVisible();
+    await expect(page.getByText(/^Règle 1 : 2 fichiers à indexer .*, 1 non lus\. Formats non lus : \.jpg \(1\)\.$/)).toBeVisible();
     await expect(page.getByRole("cell", { name: "Projets/durand/devis/maison.md" })).toBeVisible();
     await expect(page.getByRole("cell", { name: /brouillons/ })).toHaveCount(0);
 

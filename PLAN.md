@@ -946,12 +946,15 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 4. Plugin `library` : Markdown, texte, PDF avec du texte, et collections de l'administrateur.
 5. Objets et emplacements personnels.
 6. Sauvegarde, reconstruction, documentation, image. Mesure des pages pendant une indexation, puis déploiement.
-7. Ensuite : ODT et ODS, puis DOCX, reclassement par un LLM, images.
+7. Ensuite : ODT et DOCX, PDF numérisés (OCR), puis tableurs et reclassement par un LLM.
 
 #### Avancement
 
-- Étapes 1 à 5 faites. L'étape 6 l'est aussi, sauf le déploiement.
-- Mesure du 23 décembre 2026, dans l'image, avec le modèle retenu, 498 documents (960 Kio) et un conteneur limité à 2 processeurs : l'indexation dure 71 secondes. Pendant ce temps, les trois pages mesurées (accueil, collections, politiques) répondent en moins de 4 ms au 95e centile, contre moins de 3 ms au repos. La mémoire du conteneur reste sous 200 Mio. La machine de mesure est un poste de développement : l'hôte de test reste à mesurer après le déploiement.
+- Étapes 1 à 6 faites. Le plugin est déployé sur l'instance de test depuis la version 0.28.0.
+- Mesure du 23 décembre 2026, dans l'image, avec le modèle retenu, 498 documents (960 Kio) et un conteneur limité à 2 processeurs : l'indexation dure 71 secondes. Pendant ce temps, les trois pages mesurées (accueil, collections, politiques) répondent en moins de 4 ms au 95e centile, contre moins de 3 ms au repos. La mémoire du conteneur reste sous 200 Mio. La machine de mesure est un poste de développement.
+- Mesure du 24 décembre 2026 sur l'hôte de test (2 processeurs, conteneur limité à 768 Mio) : 102 documents (15,7 Mo) indexés en 15 minutes 22, soit 9 secondes par document. Mémoire du conteneur vers 270 Mio, 454 Mio au plus haut. Pages servies en moins de 5 ms au 95e centile.
+- Un gros emplacement WebDAV dépassait la minute de l'aperçu. Depuis la version 0.30.0, la liste envoie huit requêtes à la fois et n'ouvre que les dossiers visés par les motifs : l'aperçu répond en 9,5 secondes.
+- Étape 7, ODT et DOCX : lecture en Go, sans programme externe. Comparée à pandoc sur une cinquantaine de documents réels, elle garde 97 % des mots. Presque tout l'écart vient des sommaires, laissés de côté, et des numéros de liste. Les plus gros documents (7 Mo) prennent moins de 150 ms. La page des collections nomme les extensions non lues.
 
 #### Critères
 
