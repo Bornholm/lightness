@@ -82,11 +82,14 @@ func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn
 func (g *Guard) Transport() http.RoundTripper {
 	g.once.Do(func() {
 		g.transport = &http.Transport{
-			Proxy:                 nil,
-			DialContext:           g.DialContext,
-			TLSClientConfig:       g.tlsConfig(),
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
+			Proxy:             nil,
+			DialContext:       g.DialContext,
+			TLSClientConfig:   g.tlsConfig(),
+			ForceAttemptHTTP2: true,
+			MaxIdleConns:      100,
+			// As many as a scan of a WebDAV location sends at once, scanRequests
+			// in the webdav connector.
+			MaxIdleConnsPerHost:   8,
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,

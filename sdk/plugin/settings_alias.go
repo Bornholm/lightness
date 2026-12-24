@@ -54,5 +54,9 @@ func CheckObjectTypes(types []ObjectType) error { return settings.CheckObjectTyp
 // FieldPatterns, see settings.MatchPath.
 func MatchPath(pattern, path string) bool { return settings.MatchPath(pattern, path) }
 
+// MatchUnder tells whether a file under a directory may match a pattern, see
+// settings.MatchUnder.
+func MatchUnder(pattern, dir string) bool { return settings.MatchUnder(pattern, dir) }
+
 // Match tells whether value matches pattern, see settings.Match.
 func Match(pattern, value string) bool { return settings.Match(pattern, value) }

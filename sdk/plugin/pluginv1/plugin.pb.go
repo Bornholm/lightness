@@ -1217,8 +1217,11 @@ func (*JobPluginMessage_Report) isJobPluginMessage_Message() {}
 func (*JobPluginMessage_Table) isJobPluginMessage_Message() {}
 
 type JobList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LocationId    string                 `protobuf:"bytes,1,opt,name=location_id,json=locationId,proto3" json:"location_id,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	LocationId string                 `protobuf:"bytes,1,opt,name=location_id,json=locationId,proto3" json:"location_id,omitempty"`
+	// Only the files one of these path patterns matches. Empty means all. A host
+	// that does not know this field answers with every file.
+	Patterns      []string `protobuf:"bytes,2,rep,name=patterns,proto3" json:"patterns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1258,6 +1261,13 @@ func (x *JobList) GetLocationId() string {
 		return x.LocationId
 	}
 	return ""
+}
+
+func (x *JobList) GetPatterns() []string {
+	if x != nil {
+		return x.Patterns
+	}
+	return nil
 }
 
 type JobOpen struct {
@@ -2366,10 +2376,11 @@ const file_lightness_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x05table\x18\t \x01(\v2\x1d.lightness.plugin.v1.JobTableH\x00R\x05table\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\a \x01(\x04R\trequestIdB\t\n" +
-	"\amessage\"*\n" +
+	"\amessage\"F\n" +
 	"\aJobList\x12\x1f\n" +
 	"\vlocation_id\x18\x01 \x01(\tR\n" +
-	"locationId\">\n" +
+	"locationId\x12\x1a\n" +
+	"\bpatterns\x18\x02 \x03(\tR\bpatterns\">\n" +
 	"\aJobOpen\x12\x1f\n" +
 	"\vlocation_id\x18\x01 \x01(\tR\n" +
 	"locationId\x12\x12\n" +

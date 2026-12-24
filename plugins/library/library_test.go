@@ -66,6 +66,8 @@ func (m *wordModel) take() []string {
 type fakeServer struct {
 	files map[string]map[string]string
 	down  map[string]bool
+	// listed are the patterns of the last List.
+	listed []string
 	// opened lists what was read.
 	opened  []string
 	reports map[string]plugin.Report
@@ -74,12 +76,16 @@ type fakeServer struct {
 	closed map[string]bool
 }
 
-func (f *fakeServer) List(_ context.Context, location string) ([]plugin.FileInfo, error) {
+func (f *fakeServer) List(_ context.Context, location string, patterns ...string) ([]plugin.FileInfo, error) {
 	if f.down[location] {
 		return nil, plugin.ErrLocationUnavailable
 	}
 	var files []plugin.FileInfo
+	f.listed = patterns
 	for _, name := range slices.Sorted(maps.Keys(f.files[location])) {
+		if len(patterns) > 0 && !slices.ContainsFunc(patterns, func(p string) bool { return plugin.MatchPath(p, name) }) {
+			continue
+		}
 		content := f.files[location][name]
 		h := fnv.New64a()
 		_, _ = h.Write([]byte(content))

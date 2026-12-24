@@ -15,6 +15,7 @@ import (
 	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 )
 
 // Kind is the name of this connector in a storage location.
@@ -28,7 +29,8 @@ type Options struct {
 	// Username enables Basic authentication when it is not empty.
 	Username string
 	Password string
-	// Client defaults to http.DefaultClient.
+	// Client defaults to defaultClient, which keeps a connection for each
+	// request of a scan.
 	Client *http.Client
 }
 
@@ -43,6 +45,15 @@ type Connector struct {
 	origin string
 	root   []string
 }
+
+// defaultClient keeps a connection for each request of a scan: with the two of
+// http.DefaultClient, HTTP/1.1 would open new ones all along.
+var defaultClient = func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = scanRequests
+
+	return &http.Client{Transport: transport}
+}()
 
 // New opens a connector on a collection, without reaching the server.
 func New(opts Options) (*Connector, error) {
@@ -79,7 +90,7 @@ func New(opts Options) (*Connector, error) {
 
 	client := opts.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultClient
 	}
 
 	return &Connector{
@@ -402,61 +413,119 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 		return nil, err
 	}
 
+	return c.walk(ctx, strings.TrimSuffix(prefix, "/"), func(string) bool { return true })
+}
+
+// Walk implements port.Walker.
+func (c *Connector) Walk(ctx context.Context, enter func(dir string) bool) ([]port.ObjectInfo, error) {
+	return c.walk(ctx, "", enter)
+}
+
+func (c *Connector) walk(ctx context.Context, base string, enter func(dir string) bool) ([]port.ObjectInfo, error) {
 	objects := []port.ObjectInfo{}
-	pending := []string{strings.TrimSuffix(prefix, "/")}
+	level := []string{base}
 
-	for len(pending) > 0 {
-		collection := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
+	var failure error
 
-		resources, err := c.propfind(ctx, c.target(c.segments(collection), true), "1")
-		if err != nil {
-			return nil, err
+	// The collections of a level are read side by side: on a remote service
+	// a tree of a few hundred ones takes minutes one request at a time.
+	for len(level) > 0 && failure == nil {
+		listings := make([]listing, len(level))
+
+		group, groupCtx := errgroup.WithContext(ctx)
+		group.SetLimit(scanRequests)
+
+		for i, collection := range level {
+			group.Go(func() error {
+				var err error
+				listings[i], err = c.scanOne(groupCtx, collection)
+
+				return err
+			})
 		}
 
-		if resources == nil && collection == "" {
-			return nil, errors.New("webdav: the root collection does not exist")
-		}
+		failure = group.Wait()
 
-		for _, resource := range resources {
-			// Only members are kept, which also drops the collection itself
-			// and makes the walk go strictly down.
-			if collection != "" && !strings.HasPrefix(resource.key, collection+"/") {
-				continue
-			}
-
-			if resource.collection {
-				pending = append(pending, resource.key)
-			} else {
-				// Everything the server says of a version: a server whose
-				// ETag stays put, or whose date counts in seconds, is still
-				// caught when another of the three moves. Without an ETag
-				// nor a date, a change of the same size goes unseen.
-				if resource.size < 0 {
-					// A server that keeps getcontentlength to itself still
-					// answers a HEAD.
-					size, err := c.Stat(ctx, resource.key)
-					if errors.Is(err, port.ErrNotFound) {
-						// Removed since the listing.
-						continue
-					}
-					if err != nil {
-						return nil, err
-					}
-
-					resource.size = size
+		level = nil
+		for _, found := range listings {
+			objects = append(objects, found.objects...)
+			for _, collection := range found.collections {
+				if enter(collection) {
+					level = append(level, collection)
 				}
-
-				tag := resource.etag + "|" + resource.modified + "|" + strconv.FormatInt(resource.size, 10)
-
-				objects = append(objects, port.ObjectInfo{Key: resource.key, Size: resource.size, Tag: tag})
 			}
 		}
 	}
 
+	if failure != nil && !errors.Is(failure, context.DeadlineExceeded) {
+		return nil, failure
+	}
+
 	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
 
-	return objects, nil
+	return objects, failure
+}
+
+// scanRequests is how many collections a scan reads at once. The transport of
+// netguard, which personal locations use, keeps as many connections.
+const scanRequests = 8
+
+// listing is what a collection holds itself.
+type listing struct {
+	objects     []port.ObjectInfo
+	collections []string
+}
+
+func (c *Connector) scanOne(ctx context.Context, collection string) (listing, error) {
+	var found listing
+
+	resources, err := c.propfind(ctx, c.target(c.segments(collection), true), "1")
+	if err != nil {
+		return found, err
+	}
+
+	if resources == nil && collection == "" {
+		return found, errors.New("webdav: the root collection does not exist")
+	}
+
+	for _, resource := range resources {
+		// Only members are kept, which also drops the collection itself
+		// and makes the walk go strictly down.
+		if collection != "" && !strings.HasPrefix(resource.key, collection+"/") {
+			continue
+		}
+
+		if resource.collection {
+			found.collections = append(found.collections, resource.key)
+
+			continue
+		}
+
+		if resource.size < 0 {
+			// A server that keeps getcontentlength to itself still
+			// answers a HEAD.
+			size, err := c.Stat(ctx, resource.key)
+			if errors.Is(err, port.ErrNotFound) {
+				// Removed since the listing.
+				continue
+			}
+			if err != nil {
+				return found, err
+			}
+
+			resource.size = size
+		}
+
+		// Everything the server says of a version: a server whose ETag
+		// stays put, or whose date counts in seconds, is still caught when
+		// another of the three moves. Without an ETag nor a date, a change
+		// of the same size goes unseen.
+		tag := resource.etag + "|" + resource.modified + "|" + strconv.FormatInt(resource.size, 10)
+
+		found.objects = append(found.objects, port.ObjectInfo{Key: resource.key, Size: resource.size, Tag: tag})
+	}
+
+	return found, nil
 }
 
 // mkcol creates a collection and, when the server reports them missing, its
@@ -625,7 +694,10 @@ func (c *Connector) propfind(ctx context.Context, target, depth string) ([]resou
 	return resources, nil
 }
 
-var _ port.Connector = &Connector{}
+var (
+	_ port.Connector = &Connector{}
+	_ port.Walker    = &Connector{}
+)
 
 // Definition describes this connector to the factory.
 func Definition() storage.Kind {

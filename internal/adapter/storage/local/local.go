@@ -301,7 +301,15 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 		return nil, err
 	}
 
-	base := strings.TrimSuffix(prefix, "/")
+	return c.walk(ctx, strings.TrimSuffix(prefix, "/"), func(string) bool { return true })
+}
+
+// Walk implements port.Walker.
+func (c *Connector) Walk(ctx context.Context, enter func(dir string) bool) ([]port.ObjectInfo, error) {
+	return c.walk(ctx, "", enter)
+}
+
+func (c *Connector) walk(ctx context.Context, base string, enter func(dir string) bool) ([]port.ObjectInfo, error) {
 	if base == "" {
 		base = "."
 	}
@@ -325,6 +333,10 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 	err = fs.WalkDir(root.FS(), base, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		// Before the error: a directory left out may well be unreadable.
+		if path != base && entry != nil && entry.IsDir() && !enter(path) {
+			return fs.SkipDir
 		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -357,16 +369,19 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return nil, errors.WithStack(err)
 	}
 
 	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
 
-	return objects, nil
+	return objects, errors.WithStack(err)
 }
 
-var _ port.Connector = &Connector{}
+var (
+	_ port.Connector = &Connector{}
+	_ port.Walker    = &Connector{}
+)
 
 // Definition describes this connector to the factory.
 func Definition() storage.Kind {

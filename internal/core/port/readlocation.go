@@ -17,7 +17,19 @@ type Reader interface {
 	// fails when its root is missing: a root renamed or not mounted must not
 	// look like an empty one. S3 has no directories: only a missing bucket
 	// fails there, not a prefix without objects.
+	//
+	// A scan cut by the deadline of ctx returns its error, and may return
+	// the files seen so far with it: enough for a check, never for a job.
 	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
+}
+
+// Walker is a Reader that can leave directories out of a scan.
+type Walker interface {
+	// Walk is Scan on the whole location, without the directories enter
+	// refuses nor what is under them. Enter gets the key of a directory. It
+	// may be called from several goroutines. A storage without directories
+	// gives every file: check the names.
+	Walk(ctx context.Context, enter func(dir string) bool) ([]ObjectInfo, error)
 }
 
 // ReaderFactory opens a location for reading. It creates nothing.

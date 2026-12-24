@@ -30,7 +30,7 @@ const (
 
 // server is what a run asks lightness. A *plugin.JobRun is one.
 type server interface {
-	List(ctx context.Context, locationID string) ([]plugin.FileInfo, error)
+	List(ctx context.Context, locationID string, patterns ...string) ([]plugin.FileInfo, error)
 	Open(ctx context.Context, locationID, name string) (io.ReadCloser, error)
 	Report(objectID string, report plugin.Report) error
 	Progress(message string) error
@@ -128,7 +128,9 @@ func (s *syncer) run(ctx context.Context) error {
 // look lists the locations and decides which documents the collections want.
 func (s *syncer) look(ctx context.Context) error {
 	locations := map[string]bool{}
+	var rules []rule
 	for _, c := range s.collections {
+		rules = append(rules, c.Rules...)
 		for _, r := range c.Rules {
 			locations[r.Location] = true
 		}
@@ -136,7 +138,7 @@ func (s *syncer) look(ctx context.Context) error {
 
 	present := map[string]bool{}
 	for _, location := range slices.Sorted(maps.Keys(locations)) {
-		files, err := s.server.List(ctx, location)
+		files, err := s.server.List(ctx, location, patternsOf(location, rules)...)
 		if errors.Is(err, plugin.ErrLocationUnavailable) {
 			s.down[location] = true
 			continue

@@ -218,7 +218,7 @@ func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Reque
 
 		cause := adminCause(err)
 		if errors.Is(err, context.DeadlineExceeded) {
-			cause = "la lecture de la liste a dépassé une minute."
+			cause = "l'emplacement n'a pas répondu à temps."
 		}
 		flashRedirect(w, r, readLocationsPage, "danger", "Diagnostic de « "+location.Name+" » en échec : "+cause)
 
@@ -233,5 +233,17 @@ func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if check.Partial {
+		flashRedirect(w, r, readLocationsPage, "warn", partialCheck(location.Name, check))
+
+		return
+	}
+
 	flashRedirect(w, r, readLocationsPage, "ok", "Diagnostic de « "+location.Name+" » réussi : "+view.FileCount(check.Files, check.Bytes)+". Rien n'a été écrit.")
+}
+
+// partialCheck says that a location works but was too long to list whole.
+func partialCheck(name string, check service.ReadCheck) string {
+	return "« " + name + " » répond, mais sa liste est trop longue pour le diagnostic : au moins " + view.FileCount(check.Files, check.Bytes) +
+		". Les tâches de fond ont plus de temps, et ne lisent que les dossiers visés par leurs règles. Rien n'a été écrit."
 }

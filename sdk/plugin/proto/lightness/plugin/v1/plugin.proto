@@ -181,6 +181,9 @@ message JobPluginMessage {
 
 message JobList {
   string location_id = 1;
+  // Only the files one of these path patterns matches. Empty means all. A host
+  // that does not know this field answers with every file.
+  repeated string patterns = 2;
 }
 
 message JobOpen {

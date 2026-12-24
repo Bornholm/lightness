@@ -3,9 +3,12 @@ package s3_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/internal/adapter/storage/s3"
 	"github.com/bornholm/lightness/internal/adapter/storage/storagetest"
@@ -99,5 +102,42 @@ func TestNewRefusesIncompleteOptions(t *testing.T) {
 		if _, err := s3.New(opts); !errors.Is(err, port.ErrInvalid) {
 			t.Errorf("%s: expected ErrInvalid, got %v", name, err)
 		}
+	}
+}
+
+// A list cut short gives what it saw, and never passes for a whole one: the
+// files it misses would look removed.
+func TestScan_Deadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("continuation-token") != "" {
+			<-r.Context().Done()
+
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>lightness</Name>`+
+			`<KeyCount>1</KeyCount><MaxKeys>1</MaxKeys><IsTruncated>true</IsTruncated><NextContinuationToken>suite</NextContinuationToken>`+
+			`<Contents><Key>a.md</Key><Size>3</Size><ETag>"x"</ETag><LastModified>2026-12-24T00:00:00.000Z</LastModified></Contents></ListBucketResult>`)
+	}))
+	t.Cleanup(server.Close)
+
+	connector, err := s3.New(s3.Options{
+		Endpoint: strings.TrimPrefix(server.URL, "http://"), Bucket: bucket, AccessKey: "access", SecretKey: "secret", Region: "us-east-1",
+	})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+
+	objects, err := connector.Scan(ctx, "")
+	if !errors.Is(err, context.DeadlineExceeded) || len(objects) != 1 || objects[0].Key != "a.md" {
+		t.Errorf("%+v, %v", objects, err)
+	}
+
+	// The context has ended before the first page.
+	if objects, err := connector.Scan(ctx, ""); err == nil {
+		t.Errorf("no error with %d objects", len(objects))
 	}
 }

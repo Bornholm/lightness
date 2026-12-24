@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ func (m *memoryFiles) wait(ctx context.Context) error {
 	}
 }
 
-func (m *memoryFiles) List(ctx context.Context, location string) ([]JobFile, error) {
+func (m *memoryFiles) List(ctx context.Context, location string, patterns []string) ([]JobFile, error) {
 	if err := m.wait(ctx); err != nil {
 		return nil, err
 	}
@@ -57,6 +58,9 @@ func (m *memoryFiles) List(ctx context.Context, location string) ([]JobFile, err
 
 	var files []JobFile
 	for name, data := range m.locations[location] {
+		if len(patterns) > 0 && !slices.ContainsFunc(patterns, func(p string) bool { return sdk.MatchPath(p, name) }) {
+			continue
+		}
 		files = append(files, JobFile{Name: name, Size: int64(len(data)), Tag: strconv.Itoa(len(data))})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })

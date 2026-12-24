@@ -185,7 +185,7 @@ func (s *Server) handleMyReadDiagnose(w http.ResponseWriter, r *http.Request) {
 		cause, ok := readMessage(err)
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
-			cause = "la lecture de la liste a dépassé une minute."
+			cause = "l'emplacement n'a pas répondu à temps."
 		case !ok:
 			cause = err.Error()
 		}
@@ -198,6 +198,12 @@ func (s *Server) handleMyReadDiagnose(w http.ResponseWriter, r *http.Request) {
 
 	if check.Files == 0 {
 		flashRedirect(w, r, myReadsPage, "warn", "« "+location.Name+" » répond, mais ne contient aucun fichier.")
+
+		return
+	}
+
+	if check.Partial {
+		flashRedirect(w, r, myReadsPage, "warn", partialCheck(location.Name, check))
 
 		return
 	}

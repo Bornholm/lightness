@@ -139,3 +139,27 @@ func TestMatchPath(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchUnder(t *testing.T) {
+	for _, c := range []struct {
+		pattern, dir string
+		want         bool
+	}{
+		{"AO/**", "ao", true},
+		{"AO/**", "AO/2026/x", true},
+		{"AO/**", "Projets", false},
+		{"AO/**", "Projets/AO", false},
+		{"**", "x/y", true},
+		{"**/*.md", "x/y", true},
+		{"*.md", "x", false},
+		{"AO", "AO", false},
+		{"Projets/*/devis/**", "Projets", true},
+		{"Projets/*/devis/**", "Projets/a", true},
+		{"Projets/*/devis/**", "Projets/a/devis", true},
+		{"Projets/*/devis/**", "Projets/a/plans", false},
+	} {
+		if got := MatchUnder(c.pattern, c.dir); got != c.want {
+			t.Errorf("MatchUnder(%q, %q) = %v", c.pattern, c.dir, got)
+		}
+	}
+}
