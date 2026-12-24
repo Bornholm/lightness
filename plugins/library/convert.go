@@ -41,8 +41,8 @@ type converter struct {
 	scans *scans
 	// alive is called before each page the OCR reads, when set.
 	alive func()
-	// unread receives how many scanned pages the OCR left out, when set.
-	unread *int
+	// left receives what the OCR left out, when set.
+	left *leftOut
 }
 
 func extension(name string) string { return strings.ToLower(path.Ext(name)) }
@@ -209,6 +209,14 @@ func (c converter) pdf(ctx context.Context, name string, data []byte) (string, e
 	return out.String(), nil
 }
 
+// leftOut is what the OCR did not read of a document.
+type leftOut struct {
+	pages int
+	// late tells that a slow or loaded machine may be why: another run may
+	// read more.
+	late bool
+}
+
 // scanned reads with the OCR the pages of a PDF that have no text. The ones it
 // could not read are left out and counted: the others are worth having.
 func (c converter) scanned(ctx context.Context, file string, pages []string) ([]string, error) {
@@ -233,14 +241,18 @@ func (c converter) scanned(ctx context.Context, file string, pages []string) ([]
 	}
 
 	var first unreadable
-	unread := max(len(missing)-maxScanPages, 0)
-	missing = missing[:len(missing)-unread]
+	left := leftOut{pages: max(len(missing)-maxScanPages, 0)}
+	missing = missing[:len(missing)-left.pages]
+	if c.left != nil {
+		defer func() { *c.left = left }()
+	}
 	start := time.Now()
 
 	for done, i := range missing {
 		if time.Since(start) > maxScanTime {
 			first = cmp.Or(first, faultScanTooLong)
-			unread += len(missing) - done
+			left.pages += len(missing) - done
+			left.late = true
 			break
 		}
 		if c.alive != nil {
@@ -251,7 +263,8 @@ func (c converter) scanned(ctx context.Context, file string, pages []string) ([]
 		var fault unreadable
 		if errors.As(err, &fault) {
 			first = cmp.Or(first, fault)
-			unread++
+			left.pages++
+			left.late = left.late || fault == faultScanTooLong || fault == faultScanStopped
 			continue
 		}
 		if err != nil {
@@ -259,7 +272,7 @@ func (c converter) scanned(ctx context.Context, file string, pages []string) ([]
 		}
 		if size+len(text) > maxTextBytes {
 			first = cmp.Or(first, "texte trop long")
-			unread += len(missing) - done
+			left.pages += len(missing) - done
 			break
 		}
 		size += len(text)
@@ -268,10 +281,6 @@ func (c converter) scanned(ctx context.Context, file string, pages []string) ([]
 	if !slices.ContainsFunc(pages, func(page string) bool { return !blank(page) }) {
 		return nil, cmp.Or(first, faultScanEmpty)
 	}
-	if c.unread != nil {
-		*c.unread = unread
-	}
-
 	return pages, nil
 }
 

@@ -467,11 +467,24 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 	before, known := s.known[id]
 	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
 
-	text, hash, unread, err := s.fetch(ctx, d)
-	d.Unread = unread
+	text, hash, left, err := s.fetch(ctx, d)
+	d.Unread = left.pages
+	same := known && before.Scans && before.Size == d.Size && before.Tag == d.Tag
+	if left.late {
+		d.Late = 1
+		if same {
+			d.Late = before.Late + 1
+		}
+		d.Retry = d.Late < maxLate
+	}
 	var fault unreadable
+	unread := errors.As(err, &fault)
 
 	switch {
+	case left.late && same && before.indexed() && before.Hash != "" && (unread || left.pages >= before.Unread):
+		// This run did no better than the one before: its text stays.
+		d.Hash, d.Unread = before.Hash, before.Unread
+
 	case errors.Is(err, plugin.ErrFileNotFound):
 		// Removed since the list: the next run sees it.
 		return nil
@@ -479,7 +492,7 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 	case errors.Is(err, plugin.ErrFileRefused):
 		return s.closed(d)
 
-	case errors.As(err, &fault):
+	case unread:
 		if known {
 			if err := s.unfinished(before, true); err != nil {
 				return err
@@ -527,33 +540,33 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 }
 
 // fetch reads a document and turns it into Markdown.
-func (s *syncer) fetch(ctx context.Context, d document) (text, hash string, unread int, err error) {
+func (s *syncer) fetch(ctx context.Context, d document) (text, hash string, left leftOut, err error) {
 	if d.Size > maxFileBytes {
-		return "", "", 0, unreadable("fichier trop gros")
+		return "", "", leftOut{}, unreadable("fichier trop gros")
 	}
 
 	file, err := s.server.Open(ctx, d.Location, d.Name)
 	if err != nil {
-		return "", "", 0, err
+		return "", "", leftOut{}, err
 	}
 	defer file.Close()
 
 	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
 	if err != nil {
-		return "", "", 0, err
+		return "", "", leftOut{}, err
 	}
 	if len(data) > maxFileBytes {
-		return "", "", 0, unreadable("fichier trop gros")
+		return "", "", leftOut{}, unreadable("fichier trop gros")
 	}
 
 	converter := s.converter
-	converter.unread = &unread
+	converter.left = &left
 	if text, err = converter.markdown(ctx, d.Name, data); err != nil {
-		return "", "", 0, err
+		return "", "", left, err
 	}
 	sum := sha256.Sum256([]byte(text))
 
-	return text, hex.EncodeToString(sum[:]), unread, nil
+	return text, hex.EncodeToString(sum[:]), left, nil
 }
 
 // report says where each collection stands.

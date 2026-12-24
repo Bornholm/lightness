@@ -28,6 +28,9 @@ const (
 	// maxScanTime bounds the reading of the scanned pages of one document,
 	// during which the others wait.
 	maxScanTime = 30 * time.Minute
+	// maxLate is how many runs try to read every scanned page of a document
+	// when the machine is what keeps them from it.
+	maxLate = 3
 	// maxRenderTime and maxRenderMemory bound the drawing of a page.
 	maxRenderTime   = time.Minute
 	maxRenderMemory = 256 << 20
@@ -38,6 +41,9 @@ const (
 	faultScanned     = unreadable("PDF sans texte, sans doute numérisé")
 	faultScanEmpty   = unreadable("PDF numérisé sans texte lisible")
 	faultScanTooLong = unreadable("PDF numérisé trop long")
+	// faultScanStopped is the fault of a page whose drawing was killed, for
+	// want of memory most often.
+	faultScanStopped = unreadable("PDF numérisé dont la lecture a été interrompue")
 )
 
 // scans reads the pages of a PDF that hold an image rather than a text.
@@ -135,6 +141,8 @@ func (s *scans) draw(ctx context.Context, file string, number int) (*image.Gray,
 		return nil, errors.WithStack(ctx.Err())
 	case limit.Err() != nil:
 		return nil, faultScanTooLong
+	case err != nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == -1:
+		return nil, faultScanStopped
 	case err != nil:
 		return nil, unreadable("PDF illisible ou protégé")
 	}

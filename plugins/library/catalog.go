@@ -32,6 +32,9 @@ type document struct {
 	Scans bool `json:"scans,omitempty"`
 	// Unread is how many scanned pages the OCR could not read.
 	Unread int `json:"unread,omitempty"`
+	// Late is how many runs a slow or loaded machine kept from reading every
+	// scanned page.
+	Late int `json:"late,omitempty"`
 }
 
 func (d document) indexed() bool { return d.Fault == "" }

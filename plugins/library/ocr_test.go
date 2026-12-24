@@ -8,6 +8,7 @@ import (
 	"image"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -115,16 +116,16 @@ func TestScannedPages(t *testing.T) {
 		t.Errorf("nothing to read: %q", got)
 	}
 	// Past the limit, the first pages are read, and the others counted.
-	unread := 0
-	c.unread = &unread
+	var left leftOut
+	c.left = &left
 	c.scans.read = func(*image.Gray) string { return "lue" }
-	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF(make([]string, maxScanPages+3)...)); err != nil || strings.Count(text, "lue") != maxScanPages || unread != 3 {
-		t.Errorf("too many pages: %d read, %d unread, %v", strings.Count(text, "lue"), unread, err)
+	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF(make([]string, maxScanPages+3)...)); err != nil || strings.Count(text, "lue") != maxScanPages || left != (leftOut{pages: 3}) {
+		t.Errorf("too many pages: %d read, left %+v, %v", strings.Count(text, "lue"), left, err)
 	}
 
 	// The text of the pages is worth more than the scans that do not fit.
 	c.scans.read = func(*image.Gray) string { return strings.Repeat("a", maxTextBytes) }
-	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF("", "Avec du texte")); err != nil || !strings.Contains(text, "Avec du texte") || strings.Contains(text, "aaa") || unread != 1 {
+	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF("", "Avec du texte")); err != nil || !strings.Contains(text, "Avec du texte") || strings.Contains(text, "aaa") || left.pages != 1 {
 		t.Errorf("too much text beside a page: %v", err)
 	}
 	if got := fault(c, scannedPDF("")); got != "texte trop long" {
@@ -205,6 +206,53 @@ func TestScannedDocumentsAreReadLater(t *testing.T) {
 	e.sync(c)
 	if got := e.server.reports["d"]; got.State != plugin.StateWarning || got.Message != "Pages numérisées non lues dans des documents indexés : 1." {
 		t.Errorf("report = %+v", got)
+	}
+}
+
+// A page the machine did not let the plugin read is tried again, a few times.
+func TestScannedPagesCutShortAreTriedAgain(t *testing.T) {
+	pdftotext, pdftoppm := poppler(t)
+	killed := filepath.Join(t.TempDir(), "pdftoppm")
+	if err := os.WriteFile(killed, []byte("#!/bin/sh\nkill -9 $$\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	e.deploy.Pdftotext = pdftotext
+	e.library.scans = &scans{pdftoppm: killed, read: func(*image.Gray) string { return "Le toit" }}
+	e.server.files["l1"] = map[string]string{"scan.pdf": string(scannedPDF("")), "mixte.pdf": string(scannedPDF("Le chat", ""))}
+	c := object("c", all("l1"))
+
+	for run := range maxLate + 1 {
+		e.server.take()
+		e.sync(c)
+		want := 2
+		if run == maxLate {
+			want = 0
+		}
+		if opened := e.server.take(); len(opened) != want {
+			t.Errorf("run %d read %q", run, opened)
+		}
+		if got := e.search("chat", c).Results; len(got) != 1 || got[0].Path != "mixte.pdf" {
+			t.Errorf("run %d: %+v", run, got)
+		}
+	}
+	if got := e.server.reports["c"].Message; !strings.Contains(got, string(faultScanStopped)+" (1)") || !strings.Contains(got, "indexés : 1.") {
+		t.Errorf("report = %q", got)
+	}
+
+	// One more document, that the second run reads in full. The third one has
+	// nothing left to do.
+	e.server.files["l1"]["autre.pdf"] = string(scannedPDF("Le train", ""))
+	e.sync(c)
+	e.library.scans.pdftoppm = pdftoppm
+	e.sync(c)
+	if got := e.search("toit", c).Results; len(got) == 0 || got[0].Path != "autre.pdf" {
+		t.Errorf("read in full: %+v", got)
+	}
+	e.server.take()
+	e.sync(c)
+	if opened := e.server.take(); len(opened) != 0 {
+		t.Errorf("read again: %q", opened)
 	}
 }
 
