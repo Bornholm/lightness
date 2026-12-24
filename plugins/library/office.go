@@ -26,6 +26,9 @@ const (
 	// maxCellRunes is the longest cell a table keeps. Past it, the table is
 	// there for the layout, and its cells are read as paragraphs.
 	maxCellRunes = 500
+	// maxColumns is the widest table kept as one. Every row takes the width of
+	// the widest: without a bound, a small file makes gigabytes.
+	maxColumns = 64
 )
 
 var errTooMuchText = unreadable("texte trop long")
@@ -111,7 +114,7 @@ func elements(ctx context.Context, r io.Reader, start func(xml.StartElement) boo
 				return unreadable("document illisible")
 			}
 			if !start(token) {
-				if err := skip(decoder, bounded); err != nil {
+				if err := skip(ctx, decoder, bounded); err != nil {
 					return err
 				}
 				depth--
@@ -127,8 +130,12 @@ func elements(ctx context.Context, r io.Reader, start func(xml.StartElement) boo
 
 // skip reads to the end of the current element. The Skip of the decoder has no
 // bound.
-func skip(decoder *xml.Decoder, bounded *io.LimitedReader) error {
-	for depth := 1; depth > 0; {
+func skip(ctx context.Context, decoder *xml.Decoder, bounded *io.LimitedReader) error {
+	for depth, count := 1, 1; depth > 0; count++ {
+		if count%4096 == 0 && ctx.Err() != nil {
+			return errors.WithStack(ctx.Err())
+		}
+
 		token, err := decoder.Token()
 		if bounded.N <= 0 {
 			return errTooMuchText
@@ -173,6 +180,8 @@ type table struct {
 	rows [][][]string
 	row  [][]string
 	cell []string
+	// span is how many columns the current cell takes, 0 for one.
+	span int
 }
 
 // officeWriter turns the paragraphs and tables of a document into Markdown.
@@ -264,6 +273,11 @@ func (w *officeWriter) endCell() {
 	if len(w.tables) > 0 {
 		t := w.tables[len(w.tables)-1]
 		t.row, t.cell = append(t.row, t.cell), nil
+		// The cells after a wide one stay in their column.
+		for ; t.span > 1; t.span-- {
+			t.row = append(t.row, nil)
+		}
+		t.span = 0
 	}
 }
 
@@ -309,7 +323,7 @@ func (w *officeWriter) endTable() {
 		w.inList = false
 	}
 
-	if layout || columns < 2 {
+	if layout || columns < 2 || columns > maxColumns {
 		for _, row := range t.rows {
 			for _, cell := range row {
 				for _, text := range cell {
@@ -340,16 +354,15 @@ func (w *officeWriter) endTable() {
 
 // readDOCX reads a document of Word.
 func readDOCX(archive *zip.Reader, w *officeWriter) error {
-	contents, err := wordStyles(archive, w)
-	if err != nil {
-		return err
-	}
-
 	document, err := wordDocument(w.ctx, archive)
 	if err != nil {
 		return err
 	}
 	folder := path.Dir(document)
+	contents, err := wordStyles(archive, path.Join(folder, "styles.xml"), w)
+	if err != nil {
+		return err
+	}
 	for i, name := range []string{document, path.Join(folder, "footnotes.xml"), path.Join(folder, "endnotes.xml")} {
 		reader, err := part(archive, name)
 		if err != nil {
@@ -393,9 +406,9 @@ func wordDocument(ctx context.Context, archive *zip.Reader) (string, error) {
 
 // wordStyles reads the styles that make headings, and returns the ones of the
 // table of contents.
-func wordStyles(archive *zip.Reader, w *officeWriter) (contents map[string]bool, err error) {
+func wordStyles(archive *zip.Reader, name string, w *officeWriter) (contents map[string]bool, err error) {
 	contents = map[string]bool{}
-	reader, err := part(archive, "word/styles.xml")
+	reader, err := part(archive, name)
 	if err != nil || reader == nil {
 		return contents, err
 	}
@@ -439,6 +452,11 @@ func wordStyles(archive *zip.Reader, w *officeWriter) (contents map[string]bool,
 
 	// A style takes the level of the one it is based on.
 	for id := range parents {
+		for parent, steps := parents[id], 0; parent != "" && steps < 20; parent, steps = parents[parent], steps+1 {
+			if contents[parent] {
+				contents[id] = true
+			}
+		}
 		for parent, steps := parents[id], 0; parent != "" && steps < 20; parent, steps = parents[parent], steps+1 {
 			if _, ok := w.titles[id]; ok {
 				break
@@ -496,6 +514,12 @@ func readWordPart(reader io.Reader, w *officeWriter, contents map[string]bool) e
 			w.write("-")
 		case "tbl":
 			w.beginTable()
+		}
+
+		if e.Name.Local == "gridSpan" && len(w.tables) > 0 {
+			if span, err := strconv.Atoi(value); err == nil && span <= maxColumns {
+				w.tables[len(w.tables)-1].span = span
+			}
 		}
 
 		p := w.current()
@@ -589,7 +613,12 @@ func readODT(archive *zip.Reader, w *officeWriter) error {
 
 		switch e.Name.Local {
 		case "tracked-changes", "annotation", "note-citation", "table-of-content", "illustration-index", "table-index",
-			"forms", "script", "scripts", "binary-data", "desc", "title", "covered-table-cell":
+			"alphabetical-index", "object-index", "user-index", "bibliography",
+			"forms", "script", "scripts", "binary-data", "desc", "title":
+			return false
+		case "covered-table-cell":
+			w.endCell()
+
 			return false
 		case "style":
 			// The own style of a paragraph names the one it comes from.

@@ -45,6 +45,7 @@ func word(body string) map[string]string {
 			<w:style w:styleId="Titre1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
 			<w:style w:styleId="Maison"><w:name w:val="Maison"/><w:basedOn w:val="Titre1"/></w:style>
 			<w:style w:styleId="Vieux2"><w:name w:val="Heading 2"/></w:style>
+			<w:style w:styleId="MonSommaire"><w:name w:val="Mon sommaire"/><w:basedOn w:val="TM1"/></w:style>
 			<w:style w:styleId="TM1"><w:name w:val="toc 1"/></w:style></w:styles>`,
 	}
 }
@@ -63,7 +64,15 @@ func TestOfficeReadsDocuments(t *testing.T) {
 	moved := map[string]string{
 		"_rels/.rels": `<Relationships><Relationship Type="http://x/officeDocument" Target="/doc/principal.xml"/></Relationships>`,
 	}
-	moved["doc/principal.xml"] = word(`<w:p><w:r><w:t>Ailleurs</w:t></w:r></w:p>`)["word/document.xml"]
+	elsewhere := word(`<w:p><w:pPr><w:pStyle w:val="Titre1"/></w:pPr><w:r><w:t>Ailleurs</w:t></w:r></w:p>`)
+	moved["doc/principal.xml"], moved["doc/styles.xml"] = elsewhere["word/document.xml"], elsewhere["word/styles.xml"]
+
+	wide := func(n int, text string) string {
+		return `<w:tr>` + strings.Repeat(`<w:tc><w:p><w:r><w:t>`+text+`</w:t></w:r></w:p></w:tc>`, n) + `</w:tr>`
+	}
+	cell := func(properties, text string) string {
+		return `<w:tc><w:tcPr>` + properties + `</w:tcPr><w:p><w:r><w:t>` + text + `</w:t></w:r></w:p></w:tc>`
+	}
 
 	long := strings.TrimSpace(strings.Repeat("mot ", 200))
 
@@ -95,7 +104,16 @@ func TestOfficeReadsDocuments(t *testing.T) {
 				`<mc:Fallback><w:p><w:r><w:t>encadré</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t> ici</w:t></w:r></w:p>`),
 			"# t\n\najouté ici\n\nencadré\n"},
 		"word notes":            {"t.docm", notes, "# t\n\nTexte.\n\nUne note.\n"},
-		"a word part elsewhere": {"t.docx", moved, "# t\n\nAilleurs\n"},
+		"a word part elsewhere": {"t.docx", moved, "# t\n\n## Ailleurs\n"},
+		"word merged cells": {"t.docx", word(`<w:tbl><w:tr>` + cell(`<w:gridSpan w:val="2"/>`, "large") + cell("", "c") + `</w:tr>` + wide(3, "x") + `</w:tbl>`),
+			"# t\n\n| large |  | c |\n| --- | --- | --- |\n| x | x | x |\n"},
+		"a table too wide": {"t.docx", word(`<w:tbl>` + wide(maxColumns+1, "") + wide(1, "x") + wide(maxColumns+1, "y") + `</w:tbl>`),
+			"# t\n\nx" + strings.Repeat("\n\ny", maxColumns+1) + "\n"},
+		"word contents of one's own": {"t.docx", word(`<w:p><w:pPr><w:pStyle w:val="MonSommaire"/></w:pPr><w:r><w:t>Besoin 3</w:t></w:r></w:p><w:p><w:r><w:t>x</w:t></w:r></w:p>`),
+			"# t\n\nx\n"},
+		"odt merged cells": {"t.odt", odt(`<table:table><table:table-row><table:table-cell><text:p>large</text:p></table:table-cell><table:covered-table-cell/>` +
+			`<table:table-cell><text:p>c</text:p></table:table-cell></table:table-row></table:table>`),
+			"# t\n\n| large |  | c |\n| --- | --- | --- |\n"},
 		"odt": {"t.ODT", odt(
 			`<text:tracked-changes><text:p>retiré</text:p></text:tracked-changes><text:p text:style-name="P1">Mémoire</text:p>` +
 				`<text:table-of-content><text:p>Besoin 3</text:p></text:table-of-content>` +
@@ -175,6 +193,12 @@ func TestFormatsAreNamed(t *testing.T) {
 	e.sync(c)
 	if got := e.server.reports["c"].Message; !strings.HasPrefix(got, "Formats non lus : .xlsx (2), .doc (1), autres (1).") {
 		t.Errorf("report: %q", got)
+	}
+
+	images := object("i", rule{Location: "l1", Include: []string{"*.doc"}})
+	e.sync(images)
+	if got := e.server.reports["i"].Message; got != "Formats non lus : .doc (1)." {
+		t.Errorf("nothing it reads: %q", got)
 	}
 
 	table, err := preview(t.Context(), e.server, []plugin.Object{c}, nil, converter{})

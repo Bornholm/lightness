@@ -621,7 +621,7 @@ func (s *syncer) report() error {
 		if pending > 0 && report.State == plugin.StateReady {
 			report.State = plugin.StateWorking
 		}
-		if indexed+pending+faults == 0 && len(messages) == 0 {
+		if indexed+pending+faults+int64(unread) == 0 && len(messages) == 0 {
 			messages = append(messages, "Aucun fichier retenu par les règles.")
 		}
 		if unread > 0 {
