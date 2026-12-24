@@ -388,7 +388,8 @@ func (s *syncer) indexAll(ctx context.Context) error {
 	queues := map[string][]document{}
 	for id, d := range s.wanted {
 		before, ok := s.known[id]
-		if ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag || s.down[d.Location] {
+		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag
+		if unchanged || s.down[d.Location] {
 			continue
 		}
 		queues[d.Location] = append(queues[d.Location], d)

@@ -40,7 +40,9 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 	down := map[string]bool{}
 	var lines []string
 	left, over := collections[0].Quota, 0
-	counted := map[string]bool{}
+	// fits says of each file whether the quota has room for it. Several rules
+	// may keep the same file: it counts once.
+	fits := map[string]bool{}
 
 	for i, r := range collections[0].Rules {
 		files, ok := listed[r.Location]
@@ -56,7 +58,7 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 			continue
 		}
 
-		kept, unread := 0, 0
+		kept, unread, beyond := 0, 0, 0
 		var bytes int64
 		for _, file := range files {
 			if !r.keep(r.Location, file.Name) {
@@ -72,18 +74,22 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 				unread++
 				read = "non, trop gros"
 			default:
-				kept++
-				bytes += file.Size
-				if id := documentID(r.Location, file.Name); collections[0].Group != "" && !counted[id] {
-					counted[id] = true
-					if !left.room(file.Size) {
+				id := documentID(r.Location, file.Name)
+				if _, seen := fits[id]; !seen {
+					if fits[id] = collections[0].Group == "" || left.room(file.Size); !fits[id] {
 						over++
-						read = "non, au-delà de la limite"
 					}
+				}
+				if fits[id] {
+					kept++
+					bytes += file.Size
+				} else {
+					beyond++
+					read = "non, au-delà de la limite"
 				}
 			}
 			// Each rule shows its share.
-			if (kept + unread) <= max(previewRows/len(collections[0].Rules), 5) {
+			if kept+unread+beyond <= max(previewRows/len(collections[0].Rules), 5) {
 				table.Rows = append(table.Rows, []string{itoa(i + 1), file.Name, names[r.Location], size(file.Size), read})
 			}
 		}

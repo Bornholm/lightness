@@ -353,10 +353,11 @@ func TestAbsenceIsNotRemoval(t *testing.T) {
 	c := object("c", all("l1"))
 	e.sync(c)
 
-	e.server.down["l1"] = true
+	files["doc3.md"] += "\nardoise changée\n"
+	e.server.down["l1"], e.server.opened = true, nil
 	e.sync(c)
-	if got := e.server.reports["c"]; got.State != plugin.StateWarning || got.Counters[0].Value != 8 {
-		t.Errorf("report = %+v", got)
+	if got := e.server.reports["c"]; got.State != plugin.StateWarning || got.Counters[0].Value != 8 || len(e.server.opened) != 0 {
+		t.Errorf("report = %+v, opened %q", got, e.server.opened)
 	}
 	// The rules still apply to what is known.
 	e.sync(object("c", rule{Location: "l1", Include: []string{"doc1.md"}}))
@@ -807,6 +808,16 @@ func TestQuotasOfAPerson(t *testing.T) {
 	table, err := preview(t.Context(), e.server, []plugin.Object{small}, nil, converter{})
 	if err != nil || !strings.Contains(table.Message, "laisse de côté 2 fichiers") {
 		t.Errorf("preview = %q, %v", table.Message, err)
+	}
+	// Both rules tell the same of a file, and count only what will be indexed.
+	beyond := 0
+	for _, row := range table.Rows {
+		if row[4] == "non, au-delà de la limite" {
+			beyond++
+		}
+	}
+	if beyond != 4 || strings.Count(table.Message, " : 2 fichiers à indexer (18 o).") != 2 {
+		t.Errorf("preview = %q, %v", table.Message, table.Rows)
 	}
 }
 
