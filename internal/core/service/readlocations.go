@@ -36,8 +36,9 @@ func CheckReader(ctx context.Context, reader port.Reader) (ReadCheck, error) {
 	files, err := reader.Scan(listCtx, "")
 
 	switch {
-	case err != nil && len(files) > 0 && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
-		// The location works, and holds many files.
+	case err != nil && len(files) > 0 && ctx.Err() == nil && listCtx.Err() != nil && errors.Is(err, context.DeadlineExceeded):
+		// The location works, and holds many files. A time limit of the
+		// connector itself is a failure.
 		check.Partial = true
 	case err != nil:
 		return check, errors.Wrap(err, "list")

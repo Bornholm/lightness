@@ -27,7 +27,8 @@ type Reader interface {
 type Walker interface {
 	// Walk is Scan on the whole location, without the directories enter
 	// refuses nor what is under them. Enter gets the key of a directory. It
-	// may be called from several goroutines.
+	// may be called from several goroutines. A storage without directories
+	// gives every file: check the names.
 	Walk(ctx context.Context, enter func(dir string) bool) ([]ObjectInfo, error)
 }
 
