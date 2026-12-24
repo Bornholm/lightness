@@ -31,6 +31,10 @@ func (r *References) Resolve(ctx context.Context, ref string) (string, error) {
 		return "", errors.WithStack(port.ErrUnsealFailed)
 	}
 
+	if r.Sealer == nil {
+		return "", errors.WithStack(port.ErrNoEncryptionKey)
+	}
+
 	value, err := r.Sealer.Open(ctx, sealed)
 
 	return value, errors.WithStack(err)

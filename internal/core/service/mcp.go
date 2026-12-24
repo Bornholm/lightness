@@ -406,7 +406,7 @@ func (m *MCP) checkOAuth(client *model.OAuthClient) error {
 	case client.ClientID == "":
 		return invalid("Compte OAuth personnel : indiquez l'identifiant du client.")
 	case client.ClientSecretRef != "" && !validSecretRef(client.ClientSecretRef):
-		return invalid("La référence du secret du client doit avoir la forme env:NOM ou file:/chemin. Laissez-la vide pour un client public.")
+		return invalid("Compte OAuth personnel : saisissez le secret du client, ou donnez sa référence sous la forme env:NOM ou file:/chemin. Laissez-le vide pour un client public.")
 	}
 
 	for _, endpoint := range []string{client.AuthURL, client.TokenURL} {
