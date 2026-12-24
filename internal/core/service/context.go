@@ -226,12 +226,61 @@ type contextPlan struct {
 	// vision says the model sees images: the others are counted, and
 	// sent, without them.
 	vision bool
+	// turnID is the turn being composed: its tool results may be left
+	// out of the view when the turn alone is larger than the context.
+	turnID string
 }
 
 // view is the history as the model gets it, with summary in place of the
-// messages it replaces.
+// messages it replaces. When the turn alone is too large, its oldest tool
+// results are replaced by a line that says so; the stored history is never
+// altered.
 func (p contextPlan) view(summary string, messages []model.Message) []chat.Message {
-	return keepImages(buildView(p.system, summary, messages), p.vision)
+	view := keepImages(buildView(p.system, summary, messages), p.vision)
+
+	return p.trimTurn(view, messages, len(view)-len(messages))
+}
+
+// trimmedToolResult replaces the content of a tool result of the current
+// turn that the view cannot carry.
+const trimmedToolResult = "[tool result of the current turn left out to fit the model context: it remains in the stored history]"
+
+// trimTurn replaces the oldest tool results of the current turn with
+// trimmedToolResult until the view fits in the budget. The latest results,
+// which show the work as it is now, are kept whole, and a picture
+// contributes its tokens only while it is kept. Messages of the user and
+// of the assistant are never cut: a question too large to send stays
+// blocked.
+func (p contextPlan) trimTurn(view []chat.Message, messages []model.Message, offset int) []chat.Message {
+	total := viewTokens(view)
+	if total <= p.budget {
+		return view
+	}
+
+	out := slices.Clone(view)
+	for i, message := range messages {
+		if total <= p.budget {
+			break
+		}
+		if message.TurnID != p.turnID || message.Role != model.RoleTool {
+			continue
+		}
+
+		at := offset + i
+		if out[at].Content == trimmedToolResult {
+			continue
+		}
+
+		// A picture of the result goes with it, and the line that
+		// replaces its content says enough. The stored message keeps
+		// its pictures.
+		total -= chat.MessageTokens(out[at])
+		out[at].Content = trimmedToolResult
+		out[at].Images = nil
+		total += chat.MessageTokens(out[at])
+	}
+
+	return out
 }
 
 func (p contextPlan) maxSummaryTokens() int { return max(p.budget/4, 256) }
@@ -251,7 +300,7 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		return contextPlan{}, err
 	}
 
-	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens, vision: resolved.Model.Vision}
+	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens, vision: resolved.Model.Vision, turnID: turn.ID}
 	for _, tool := range tools {
 		plan.budget -= 16 + chat.EstimateTokens(tool.Spec.Name) + chat.EstimateTokens(tool.Spec.Description) + chat.EstimateTokens(fmt.Sprint(tool.Spec.Parameters))
 	}
