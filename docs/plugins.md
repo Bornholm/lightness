@@ -200,7 +200,7 @@ The counts per turn live in the plugin process. A restart of the plugin starts t
 - `library.search` returns the documents that answer a question, with excerpts and their paths.
 - `library.read` returns the text of a document, 24 KiB at a time.
 
-It reads Markdown, plain text in UTF-8 or Windows-1252, and PDF files with a text layer. It leaves out scanned PDFs, files over 64 MiB and texts over 4 MiB, and the page of the collections counts them. It ignores what is in a `.lightness` directory.
+It reads Markdown, plain text in UTF-8 or Windows-1252, PDF files, and DOCX and ODT documents. It reads the scanned pages of a PDF with the OCR of [indecis-ocr](https://github.com/beewii/indecis-ocr). Of DOCX and ODT documents, it keeps the headings, lists, tables and notes, and leaves out the headers, the footers, the table of contents, the comments and the images. It does not read the old `.doc`, spreadsheets, nor documents with a password. It leaves out files over 64 MiB and texts over 4 MiB. It reads the first 200 scanned pages of a PDF. The page of the collections counts what it left out, and names the extensions it does not read. It ignores what is in a `.lightness` directory.
 
 ```yaml
 # /etc/lightness/plugins/library.yaml
@@ -211,10 +211,14 @@ version: 1.0.0
 data_dir: /var/lib/lightness-plugins/library
 read_only:
   - /opt/lightness/models/embeddings
+  - /opt/lightness/models/ocr
   - /usr/bin/pdftotext
+  - /usr/bin/pdftoppm
 settings:
   model_dir: /opt/lightness/models/embeddings
   pdftotext: /usr/bin/pdftotext
+  pdftoppm: /usr/bin/pdftoppm
+  ocr_dir: /opt/lightness/models/ocr
   threads: 2
 limits:
   memory_bytes: 274877906944
@@ -225,6 +229,7 @@ limits:
 - `data_dir` is required.
 - `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, or while the directory does not exist or is empty, it searches by words. It reports a model it cannot read as an error.
 - `pdftotext` comes from Poppler. Without it, the plugin reads no PDF.
+- `pdftoppm`, from Poppler too, and `ocr_dir` turn on the OCR. `ocr_dir` holds `det` and `rec`, from the archive `indecis-ocr-models-v0.3.0.tar.gz` of the [releases](https://github.com/beewii/indecis-ocr/releases) of indecis-ocr. Without them, the plugin leaves out the PDFs that have no text at all, and the scanned pages of the others. Once you add the OCR and restart lightness, the next run reads every PDF again, and indexes only the ones whose text changed. The scanned pages of one document take 30 minutes at most. The page of the collections counts the scanned pages the OCR left out. When time or memory ran out, the next two runs try again. The OCR reads printed text well and handwriting badly, and a table loses its columns.
 - `threads` bounds the processors the model takes, 2 at most by default.
 - `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.
 
@@ -253,7 +258,7 @@ unshare --user --net --map-current-user true && echo "espaces de noms utilisateu
 
 The image carries `render-pdf`, `web-search` and `library` under `/usr/local/lib/lightness/plugins`, and a descriptor for each in `/etc/lightness/plugins`, with the checksums pinned when the image was built. They start once `LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins`. The `web-search` descriptor expects SearXNG at `http://searxng:8080`, on the ports 80, 443 and 8080. For another address, mount a directory of your own descriptors and point `LIGHTNESS_PLUGINS_DIR` at it: the checksums are in the descriptors of the image.
 
-`library` keeps its index in `/data/library` and reads PDF files with the `pdftotext` of the image. Mount the directory of an embeddings model on `/models/embeddings`, read-only, for the search by meaning. The model is not in the image, and the plugin downloads nothing.
+`library` keeps its index in `/data/library` and reads PDF files with the Poppler of the image. The image also holds the models of the OCR, under CC BY-SA 4.0, in `/usr/local/share/lightness/ocr`. Mount the directory of an embeddings model on `/models/embeddings`, read-only, for the search by meaning. The model is not in the image, and the plugin downloads nothing.
 
 Docker's default seccomp profile refuses user namespaces to a process without `CAP_SYS_ADMIN`, so the probe fails with `fork/exec /proc/self/exe: operation not permitted`. `misc/docker/seccomp.json` is Docker's default profile with `clone`, `clone3` and `unshare` allowed without conditions. Give it to the container of lightness, and nothing else:
 

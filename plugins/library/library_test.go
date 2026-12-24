@@ -593,7 +593,7 @@ func TestPreviewCountsWhatTheRulesKeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if table.Message != "Règle 1 : 2 fichiers à indexer (3 o), 1 non lus. Règle 2 : 1 fichier à indexer (1 o)." || len(table.Rows) != 4 || table.Rows[0][2] != "Partage" {
+	if table.Message != "Règle 1 : 2 fichiers à indexer (3 o), 1 non lus. Formats non lus : .jpg (1). Règle 2 : 1 fichier à indexer (1 o)." || len(table.Rows) != 4 || table.Rows[0][2] != "Partage" {
 		t.Errorf("table = %+v", table)
 	}
 	if len(server.opened) != 0 {

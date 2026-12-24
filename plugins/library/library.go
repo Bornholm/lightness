@@ -23,12 +23,17 @@ type deployment struct {
 	ModelDir string `json:"model_dir"`
 	// Pdftotext is the path of the command. Without it, no PDF is read.
 	Pdftotext string `json:"pdftotext"`
+	// Pdftoppm is the path of the command, and OCRDir the directory of the
+	// models of indecis-ocr, det and rec. Without both, a scanned PDF is left
+	// out.
+	Pdftoppm string `json:"pdftoppm"`
+	OCRDir   string `json:"ocr_dir"`
 	// Threads bounds the processors the model takes, 2 at most by default.
 	Threads int `json:"threads"`
 }
 
 func (d deployment) converter() converter {
-	if info, err := os.Stat(d.Pdftotext); d.Pdftotext == "" || err != nil || info.IsDir() {
+	if !isFile(d.Pdftotext) {
 		return converter{}
 	}
 
@@ -61,6 +66,23 @@ type library struct {
 
 	mu   sync.Mutex
 	open *index
+
+	scans *scans
+}
+
+// reader returns the converter of a job, with the OCR. A job
+// tries again to open the OCR when the one before it could not.
+func (l *library) reader(d deployment) converter {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.scans == nil {
+		l.scans = openScans(d)
+	}
+	c := d.converter()
+	c.scans = l.scans
+
+	return c
 }
 
 // index is everything the plugin keeps, open.

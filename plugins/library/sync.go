@@ -61,11 +61,13 @@ func (l *library) sync(ctx context.Context, server server, objects []plugin.Obje
 	}
 
 	s := &syncer{
-		index: x, server: server, converter: d.converter(), collections: collections, known: known,
+		index: x, server: server, converter: l.reader(d), collections: collections, known: known,
 		wanted: map[string]document{}, down: map[string]bool{}, held: map[string]*plugin.Confirmation{},
-		unread: map[string]int{}, over: map[string]int{}, pending: map[string]bool{},
+		unread: map[string]map[string]int{}, over: map[string]int{}, pending: map[string]bool{},
 		stale: map[string]bool{}, silent: map[string]int{},
 	}
+
+	s.converter.alive = s.alive
 
 	return s.run(ctx)
 }
@@ -83,9 +85,9 @@ type syncer struct {
 	// down are the locations that do not answer.
 	down map[string]bool
 	// held are the removals that wait for somebody, by collection, and unread
-	// counts the files of a format the plugin does not read.
+	// counts the files of a format the plugin does not read, by extension.
 	held   map[string]*plugin.Confirmation
-	unread map[string]int
+	unread map[string]map[string]int
 	// over counts the documents past the quota of a person, by collection.
 	over map[string]int
 	// pending are the documents this run has yet to index.
@@ -175,7 +177,10 @@ func (s *syncer) want(d document) {
 			continue
 		}
 		if !s.converter.supports(d.Name) {
-			s.unread[c.ID]++
+			if s.unread[c.ID] == nil {
+				s.unread[c.ID] = map[string]int{}
+			}
+			s.unread[c.ID][extension(d.Name)]++
 			continue
 		}
 		d.Collections = append(d.Collections, c.ID)
@@ -390,7 +395,8 @@ func (s *syncer) indexAll(ctx context.Context) error {
 	queues := map[string][]document{}
 	for id, d := range s.wanted {
 		before, ok := s.known[id]
-		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag
+		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag &&
+			(s.converter.scans == nil || before.Scans || extension(d.Name) != ".pdf")
 		if unchanged || s.down[d.Location] {
 			continue
 		}
@@ -459,12 +465,26 @@ func (s *syncer) closed(d document) error {
 func (s *syncer) indexOne(ctx context.Context, d document) error {
 	id := d.id()
 	before, known := s.known[id]
-	d.Hash, d.Fault, d.Retry = "", "", false
+	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
 
-	text, hash, err := s.fetch(ctx, d)
+	text, hash, left, err := s.fetch(ctx, d)
+	d.Unread = left.pages
+	same := known && before.Scans && before.Size == d.Size && before.Tag == d.Tag
+	if left.late {
+		d.Late = 1
+		if same {
+			d.Late = before.Late + 1
+		}
+		d.Retry = d.Late < maxLate
+	}
 	var fault unreadable
+	unread := errors.As(err, &fault)
 
 	switch {
+	case left.late && same && before.indexed() && before.Hash != "" && (unread || left.pages >= before.Unread):
+		// This run did no better than the one before: its text stays.
+		d.Hash, d.Unread = before.Hash, before.Unread
+
 	case errors.Is(err, plugin.ErrFileNotFound):
 		// Removed since the list: the next run sees it.
 		return nil
@@ -472,7 +492,7 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 	case errors.Is(err, plugin.ErrFileRefused):
 		return s.closed(d)
 
-	case errors.As(err, &fault):
+	case unread:
 		if known {
 			if err := s.unfinished(before, true); err != nil {
 				return err
@@ -520,31 +540,33 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 }
 
 // fetch reads a document and turns it into Markdown.
-func (s *syncer) fetch(ctx context.Context, d document) (text, hash string, err error) {
+func (s *syncer) fetch(ctx context.Context, d document) (text, hash string, left leftOut, err error) {
 	if d.Size > maxFileBytes {
-		return "", "", unreadable("fichier trop gros")
+		return "", "", leftOut{}, unreadable("fichier trop gros")
 	}
 
 	file, err := s.server.Open(ctx, d.Location, d.Name)
 	if err != nil {
-		return "", "", err
+		return "", "", leftOut{}, err
 	}
 	defer file.Close()
 
 	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
 	if err != nil {
-		return "", "", err
+		return "", "", leftOut{}, err
 	}
 	if len(data) > maxFileBytes {
-		return "", "", unreadable("fichier trop gros")
+		return "", "", leftOut{}, unreadable("fichier trop gros")
 	}
 
-	if text, err = s.converter.markdown(ctx, d.Name, data); err != nil {
-		return "", "", err
+	converter := s.converter
+	converter.left = &left
+	if text, err = converter.markdown(ctx, d.Name, data); err != nil {
+		return "", "", left, err
 	}
 	sum := sha256.Sum256([]byte(text))
 
-	return text, hex.EncodeToString(sum[:]), nil
+	return text, hex.EncodeToString(sum[:]), left, nil
 }
 
 // report says where each collection stands.
@@ -552,7 +574,7 @@ func (s *syncer) report() error {
 	s.reported = time.Now()
 
 	for _, c := range s.collections {
-		var indexed, bytes, faults, pending, stale int64
+		var indexed, bytes, faults, pending, stale, pages int64
 		reasons := map[string]int{}
 		for id, wanted := range s.wanted {
 			if !slices.Contains(wanted.Collections, c.ID) {
@@ -562,6 +584,7 @@ func (s *syncer) report() error {
 			case ok && d.indexed():
 				indexed++
 				bytes += d.Size
+				pages += int64(d.Unread)
 			case ok && !s.pending[id]:
 				faults++
 				reasons[d.Fault]++
@@ -584,7 +607,11 @@ func (s *syncer) report() error {
 		}
 		count("À indexer", pending)
 		count("Illisibles", faults)
-		count("D'un format non lu", int64(s.unread[c.ID]))
+		unread := 0
+		for _, n := range s.unread[c.ID] {
+			unread += n
+		}
+		count("D'un format non lu", int64(unread))
 		count("Au-delà de la limite", int64(s.over[c.ID]))
 
 		var messages []string
@@ -600,6 +627,10 @@ func (s *syncer) report() error {
 			}
 			messages = append(messages, "Documents laissés de côté : "+strings.Join(parts, ", ")+".")
 		}
+		if pages > 0 {
+			report.State = plugin.StateWarning
+			messages = append(messages, fmt.Sprintf("Pages numérisées non lues dans des documents indexés : %d.", pages))
+		}
 		if stale > 0 {
 			report.State = plugin.StateWarning
 			messages = append(messages, fmt.Sprintf("Documents modifiés que le serveur n'a pas pu relire : %d. Leur version précédente reste consultable.", stale))
@@ -614,8 +645,11 @@ func (s *syncer) report() error {
 		if pending > 0 && report.State == plugin.StateReady {
 			report.State = plugin.StateWorking
 		}
-		if indexed+pending+faults == 0 && len(messages) == 0 {
+		if indexed+pending+faults+int64(unread) == 0 && len(messages) == 0 {
 			messages = append(messages, "Aucun fichier retenu par les règles.")
+		}
+		if unread > 0 {
+			messages = append(messages, "Formats non lus : "+formats(s.unread[c.ID])+".")
 		}
 		if s.index.byWords {
 			messages = append(messages, "Recherche par mots seulement : aucun modèle n'est installé.")

@@ -60,6 +60,7 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 
 		kept, unread, beyond := 0, 0, 0
 		var bytes int64
+		formatsUnread := map[string]int{}
 		for _, file := range files {
 			if !r.keep(r.Location, file.Name) {
 				continue
@@ -69,6 +70,7 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 			switch {
 			case !converter.supports(file.Name):
 				unread++
+				formatsUnread[extension(file.Name)]++
 				read = "non, format non lu"
 			case file.Size > maxFileBytes:
 				unread++
@@ -98,7 +100,11 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 		if unread > 0 {
 			line += fmt.Sprintf(", %d non lus", unread)
 		}
-		lines = append(lines, line+".")
+		line += "."
+		if len(formatsUnread) > 0 {
+			line += " Formats non lus : " + formats(formatsUnread) + "."
+		}
+		lines = append(lines, line)
 	}
 	if over > 0 {
 		lines = append(lines, fmt.Sprintf("La limite de vos collections laisse de côté %s, sans compter ce que contiennent les autres.", plural(over, "fichier")))

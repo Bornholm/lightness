@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,7 +23,7 @@ const (
 	// 600,000 words, an hour of work for the engine.
 	maxFileBytes = 64 << 20
 	maxTextBytes = 4 << 20
-	// maxPDFTime bounds the reading of one PDF.
+	// maxPDFTime bounds the reading of the text layer of one PDF.
 	maxPDFTime = 2 * time.Minute
 )
 
@@ -33,6 +37,12 @@ func (u unreadable) Error() string { return string(u) }
 type converter struct {
 	// pdftotext is the path of the command, empty without it.
 	pdftotext string
+	// scans reads the pages without text, nil without the OCR.
+	scans *scans
+	// alive is called before each page the OCR reads, when set.
+	alive func()
+	// left receives what the OCR left out, when set.
+	left *leftOut
 }
 
 func extension(name string) string { return strings.ToLower(path.Ext(name)) }
@@ -40,7 +50,7 @@ func extension(name string) string { return strings.ToLower(path.Ext(name)) }
 // supports tells whether files of this name can be read.
 func (c converter) supports(name string) bool {
 	switch extension(name) {
-	case ".md", ".markdown", ".txt":
+	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt":
 		return true
 	case ".pdf":
 		return c.pdftotext != ""
@@ -64,6 +74,8 @@ func (c converter) markdown(ctx context.Context, name string, data []byte) (stri
 		}
 	case ".pdf":
 		text, err = c.pdf(ctx, name, data)
+	case ".docx", ".docm", ".odt":
+		text, err = office(ctx, name, data)
 	default:
 		err = unreadable("format non lu")
 	}
@@ -95,6 +107,31 @@ func decode(data []byte) (string, error) {
 	}
 
 	return strings.ReplaceAll(string(data), "\r\n", "\n"), nil
+}
+
+// formats says which extensions the plugin did not read, the most frequent
+// first.
+func formats(count map[string]int) string {
+	const shown = 8
+
+	order := slices.SortedFunc(maps.Keys(count), func(a, b string) int {
+		return cmp.Or(cmp.Compare(count[b], count[a]), cmp.Compare(a, b))
+	})
+
+	var parts []string
+	rest := 0
+	for _, ext := range order {
+		if ext == "" || len(ext) > 10 || len(parts) == shown {
+			rest += count[ext]
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s (%d)", ext, count[ext]))
+	}
+	if rest > 0 {
+		parts = append(parts, fmt.Sprintf("autres (%d)", rest))
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 func title(name string) string {
@@ -155,23 +192,96 @@ func (c converter) pdf(ctx context.Context, name string, data []byte) (string, e
 	}
 
 	text := strings.ToValidUTF8(stdout.String(), "")
-	if strings.TrimSpace(strings.ReplaceAll(text, "\f", "")) == "" {
-		return "", unreadable("PDF sans texte, sans doute numérisé")
+	// A form feed ends each page.
+	pages := strings.Split(strings.TrimSuffix(text, "\f"), "\f")
+	if pages, err = c.scanned(ctx, file.Name(), pages); err != nil {
+		return "", err
 	}
 
 	var out strings.Builder
 	out.WriteString(title(name))
-
-	// A form feed ends each page.
-	number := 0
-	for page := range strings.SplitSeq(text, "\f") {
-		number++
+	for i, page := range pages {
 		if strings.TrimSpace(page) != "" {
-			out.WriteString("## Page " + itoa(number) + "\n\n" + prose(page) + "\n")
+			out.WriteString("## Page " + itoa(i+1) + "\n\n" + prose(page) + "\n")
 		}
 	}
 
 	return out.String(), nil
+}
+
+// leftOut is what the OCR did not read of a document.
+type leftOut struct {
+	pages int
+	// late tells that a slow or loaded machine may be why: another run may
+	// read more.
+	late bool
+}
+
+// scanned reads with the OCR the pages of a PDF that have no text. The ones it
+// could not read are left out and counted: the others are worth having.
+func (c converter) scanned(ctx context.Context, file string, pages []string) ([]string, error) {
+	blank := func(page string) bool { return strings.TrimSpace(page) == "" }
+	var missing []int
+	// The headings of the pages take some room too.
+	size := 64 << 10
+	for i, page := range pages {
+		size += len(page)
+		if blank(page) {
+			missing = append(missing, i)
+		}
+	}
+
+	switch {
+	case len(missing) == 0:
+		return pages, nil
+	case c.scans == nil && len(missing) == len(pages):
+		return nil, faultScanned
+	case c.scans == nil:
+		return pages, nil
+	}
+
+	var first unreadable
+	left := leftOut{pages: max(len(missing)-maxScanPages, 0)}
+	missing = missing[:len(missing)-left.pages]
+	if c.left != nil {
+		defer func() { *c.left = left }()
+	}
+	start := time.Now()
+
+	for done, i := range missing {
+		if time.Since(start) > maxScanTime {
+			first = cmp.Or(first, faultScanTooLong)
+			left.pages += len(missing) - done
+			left.late = true
+			break
+		}
+		if c.alive != nil {
+			c.alive()
+		}
+
+		text, err := c.scans.page(ctx, file, i+1)
+		var fault unreadable
+		if errors.As(err, &fault) {
+			first = cmp.Or(first, fault)
+			left.pages++
+			left.late = left.late || fault == faultScanTooLong || fault == faultScanStopped
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if size+len(text) > maxTextBytes {
+			first = cmp.Or(first, "texte trop long")
+			left.pages += len(missing) - done
+			break
+		}
+		size += len(text)
+		pages[i] = text
+	}
+	if !slices.ContainsFunc(pages, func(page string) bool { return !blank(page) }) {
+		return nil, cmp.Or(first, faultScanEmpty)
+	}
+	return pages, nil
 }
 
 // limited keeps what a command writes up to a size, then stops it.

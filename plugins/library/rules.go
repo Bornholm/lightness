@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -44,9 +45,12 @@ func patternsOf(location string, rules []rule) []string {
 }
 
 // internal tells the files lightness keeps for itself in the folder of a
-// workspace: they are never documents.
+// workspace, and the ones Word and LibreOffice leave next to an open document:
+// they are never documents.
 func internal(name string) bool {
-	return slices.Contains(strings.Split(name, "/"), ".lightness")
+	base := path.Base(name)
+
+	return strings.HasPrefix(base, "~$") || strings.HasPrefix(base, ".~lock.") || slices.Contains(strings.Split(name, "/"), ".lightness")
 }
 
 // collection is an object of the server with its values read.

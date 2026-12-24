@@ -3,6 +3,7 @@ module github.com/bornholm/lightness/plugins/library
 go 1.27.4
 
 require (
+	github.com/beewii/indecis-ocr v0.3.1
 	github.com/blevesearch/bleve/v2 v2.5.0
 	github.com/bornholm/amoxtli v0.20.0
 	github.com/bornholm/genai v0.50.0
@@ -10,6 +11,7 @@ require (
 	github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000000
 	github.com/pkg/errors v0.9.1
 	go.etcd.io/bbolt v1.4.0
+	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.42.0
 )
 
@@ -80,7 +82,6 @@ require (
 	golang.org/x/image v0.44.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
 	google.golang.org/grpc v1.86.0 // indirect
