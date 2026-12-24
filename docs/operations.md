@@ -25,7 +25,7 @@ All configuration goes through variables prefixed with `LIGHTNESS_`. An invalid 
 | `LIGHTNESS_LOGGER_LEVEL` | `info` | Log level, one of `debug`, `info`, `warn` and `error`. An unknown value falls back to `info`. |
 | `LIGHTNESS_LOGGER_FORMAT` | `text` | `json` for JSON logs, any other value for text. Logs go to standard error. |
 | `LIGHTNESS_BOOTSTRAP_ADMINS` | empty | Comma-separated email addresses that get the `admin` role whatever the affiliation rules say. |
-| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens, the secrets of personal storage locations, and the personal keys and OAuth tokens of MCP servers. Needed for providers in user token mode, for personal locations, and for MCP servers in a personal mode. |
+| `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` | empty | Secret reference to the key that encrypts users' LLM tokens, the secrets typed in storage and read-only locations, and the personal keys and OAuth tokens of MCP servers. Needed for providers in user token mode, for personal locations, and for MCP servers in a personal mode. |
 | `LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that personal storage locations may reach even when they resolve to an internal address. See [Network guard](#network-guard). |
 | `LIGHTNESS_MCP_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses that MCP servers may use even when they resolve to an internal address. Only these hosts may use `http://`. The OAuth endpoints of the `oauth_user` mode follow the same list. See [mcp.md](mcp.md#network-guard). |
 | `LIGHTNESS_PLUGINS_DIR` | empty | Directory of the server plugin descriptors. When empty, no plugin starts. See [plugins.md](plugins.md). |
@@ -47,7 +47,7 @@ Without an identity provider, the server starts and writes a warning to its logs
 
 ## Secret references
 
-Neither the configuration nor the database holds a secret. They hold references, which the server resolves when it needs them. There are two forms.
+The configuration holds no secret, only references, which the server resolves when it needs them. The database holds references too, and the secrets typed in a form, encrypted. There are two forms of reference.
 
 - `env:NAME` reads the environment variable `NAME`. A missing variable is an error.
 - `file:/path` reads the file. Trailing line endings are removed.
@@ -58,7 +58,7 @@ printf '%s' "secret-du-client" > /etc/lightness/forge-client-secret
 export LIGHTNESS_IDP_FORGE_CLIENT_SECRET_REF=file:/etc/lightness/forge-client-secret
 ```
 
-The same references serve for LLM provider keys and storage location credentials. The admin forms reject a value that is not of the form `env:` or `file:`. The client secret of an identity provider is read at startup. The others are read on each use, so a changed file applies without a restart.
+The same references serve for LLM provider keys and for the credentials of storage and read-only locations, which an administrator can also [type in the form](#secrets-of-a-location). A reference field rejects a value that is not of the form `env:` or `file:`. The client secret of an identity provider is read at startup. The others are read on each use, so a changed file applies without a restart.
 
 The user token encryption key is 32 bytes, written as 64 hexadecimal digits.
 
@@ -68,7 +68,7 @@ chmod 600 /etc/lightness/token-key
 export LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF=file:/etc/lightness/token-key
 ```
 
-If you lose this key, the tokens and secrets already stored become unreadable. Users will have to link their account to the provider again, and type the secrets of their personal storage locations again.
+If you lose this key, the tokens and secrets already stored become unreadable. Users will have to link their account to the provider again, and type the secrets of their personal storage locations again. An administrator will have to do the same for the secrets typed in the administered locations.
 
 ## Identity providers
 
@@ -184,11 +184,20 @@ A storage location is a place where workspace files live. The administrator mana
 | `s3` | `prefix` | no | Key prefix reserved for lightness, to share a bucket. |
 | `s3` | `region` | no | Service region. |
 | `s3` | `secure` | no | `false` for HTTP. Any other value, or no value, gives HTTPS. |
-| `s3` | `access_key_ref` | yes | Secret reference to the access key. |
-| `s3` | `secret_key_ref` | yes | Secret reference to the secret key. |
+| `s3` | `access_key` | yes | Access key, typed or given by a reference. |
+| `s3` | `secret_key` | yes | Secret key, typed or given by a reference. |
 | `webdav` | `url` | yes | URL of the collection reserved for lightness. It is created on the first write if it does not exist. |
 | `webdav` | `username` | no | User, for Basic authentication. |
-| `webdav` | `password_ref` | no | Secret reference to the password. |
+| `webdav` | `password` | no | Password, typed or given by a reference. |
+
+### Secrets of a location
+
+Each secret has two fields, and one is enough.
+
+- Typed in the form, the server encrypts it with AES-GCM under the key of `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`, as for a personal location, and stores only the encrypted value. The page never shows it again. Its field stays empty, and an empty field keeps the stored value. Without a valid key, the field is disabled.
+- Given by a [reference](#secret-references), the server reads it at each use.
+
+Saving a reference removes the typed secret, and typing a secret removes the reference. With both, the typed one wins.
 
 The quota, in bytes, caps a workspace on this location. Zero leaves the limit to the policy.
 
@@ -222,7 +231,7 @@ Who can create a workspace on a location is set in the policies, resource `stora
 
 ### Read-only locations
 
-A read-only location is a tree of files that the background job of a plugin may read. The administrator manages them in `/admin/read-locations`, apart from the storage locations, whose root is often a directory kept for lightness. They use the same connectors, fields and secret references, and hold no workspace. "Reprendre une connexion" fills the form with the connection of a storage location.
+A read-only location is a tree of files that the background job of a plugin may read. The administrator manages them in `/admin/read-locations`, apart from the storage locations, whose root is often a directory kept for lightness. They use the same connectors, fields and [secrets](#secrets-of-a-location), and hold no workspace. "Reprendre une connexion" fills the form with the connection of a storage location. A password typed there is reused, without being shown.
 
 lightness only lists and reads there. The diagnostic lists every file, reads the start of the first one, and says how many there are. It stops after one minute.
 

@@ -16,8 +16,8 @@ type ReadLocation struct {
 	// Config holds the settings that are not secret and the references to
 	// the secrets. Never a secret.
 	Config map[string]string `gorm:"serializer:json"`
-	// SealedSecrets holds the secrets of a personal location, sealed with the
-	// key of the instance.
+	// SealedSecrets holds the secrets typed in a form, sealed with the key of
+	// the instance.
 	SealedSecrets map[string][]byte `gorm:"serializer:json"`
 	Enabled       bool
 	CreatedAt     time.Time

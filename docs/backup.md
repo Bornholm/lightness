@@ -30,8 +30,8 @@ tar -xzOf sauvegarde.tar.gz header.json
 - Sessions. After a restore, everyone must sign in again.
 - The readable files of the workspace folders (see [Readable and synchronised files](operations.md#readable-and-synchronised-files)), and what the server knew of them. A restore writes back the contents and the manifests in `.lightness/`. When the server starts, it writes the files of each workspace to its folder again. A file the folder still holds, on a personal location for instance, is compared with the workspace: the same content is left alone, another content comes back as a conflict copy, and nothing is removed.
 - The content of old revisions, pending uploads and deleted workspaces. Their rows stay in the database, but nothing visible depends on their content.
-- Secrets. The database holds only `env:` and `file:` references. Back up the files and variables they point to separately.
-- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens, the secrets of personal storage and read-only locations, and the personal keys and OAuth tokens of MCP servers are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
+- The secrets given by a reference. The archive holds only `env:` and `file:` references. Back up the files and variables they point to separately.
+- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens, the secrets typed in storage and read-only locations, and the personal keys and OAuth tokens of MCP servers are exported encrypted. Without the same key, they are unreadable and every user must link their account again. `restore` opens the administered storage locations to write their files: one whose secret was typed needs the same key, and the restore fails without it.
 
 ### Personal storage locations
 
