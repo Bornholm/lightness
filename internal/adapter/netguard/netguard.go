@@ -87,7 +87,8 @@ func (g *Guard) Transport() http.RoundTripper {
 			TLSClientConfig:   g.tlsConfig(),
 			ForceAttemptHTTP2: true,
 			MaxIdleConns:      100,
-			// As many as a scan of a WebDAV location sends at once.
+			// As many as a scan of a WebDAV location sends at once, scanRequests
+			// in the webdav connector.
 			MaxIdleConnsPerHost:   8,
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,

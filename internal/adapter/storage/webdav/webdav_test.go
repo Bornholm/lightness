@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -336,7 +337,7 @@ func slowListing(delay time.Duration, most *atomic.Int32) func(http.Handler) htt
 }
 
 // A tree of many collections is read with several requests at once, never more
-// than eight, and a scan cut short gives what it saw with its error.
+// than eight.
 func TestScan_ManyCollections(t *testing.T) {
 	var most atomic.Int32
 
@@ -369,11 +370,38 @@ func TestScan_ManyCollections(t *testing.T) {
 		t.Errorf("%d requests at once", n)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 4*delay)
+}
+
+// A scan cut short gives what it saw with its error.
+func TestScan_Deadline(t *testing.T) {
+	serverURL, dir := newServer(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/lent") {
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	if err := os.Mkdir(filepath.Join(dir, "lent"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "racine.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	connector, err := webdav.New(webdav.Options{URL: serverURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
-	objects, err = connector.Scan(ctx, "")
-	if !errors.Is(err, context.DeadlineExceeded) || len(objects) == 0 || len(objects) == 49 {
-		t.Errorf("cut short: %d objects, %v", len(objects), err)
+	objects, err := connector.Scan(ctx, "")
+	if !errors.Is(err, context.DeadlineExceeded) || len(objects) != 1 || objects[0].Key != "racine.md" {
+		t.Errorf("%+v, %v", objects, err)
 	}
 }

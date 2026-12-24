@@ -130,9 +130,6 @@ func refused(ctx context.Context, job *plugin.JobRun) error {
 	if _, err := job.List(ctx, location, make([]string, plugin.MaxListPatterns+1)...); !errors.Is(err, plugin.ErrFileRefused) {
 		return errors.Errorf("too many patterns: %v", err)
 	}
-	if files, err := job.List(ctx, location, "A.txt"); err != nil || len(files) != 1 || files[0].Name != "a.txt" {
-		return errors.Errorf("one pattern: %v, %v", files, err)
-	}
 
 	for _, name := range []string{"../a.txt", "/etc/passwd", "a/../../b", "", "a//b", "./a.txt", `..\a.txt`, "a\x00"} {
 		if _, err := job.Open(ctx, location, name); !errors.Is(err, plugin.ErrFileRefused) {
@@ -175,6 +172,13 @@ func parallel(ctx context.Context, job *plugin.JobRun) error {
 	files, err := job.List(ctx, job.Locations[0].ID)
 	if err != nil {
 		return err
+	}
+
+	if len(files) > 0 {
+		one, err := job.List(ctx, job.Locations[0].ID, files[0].Name)
+		if err != nil || len(one) != 1 || one[0] != files[0] {
+			return errors.Errorf("one pattern: %d files, %v", len(one), err)
+		}
 	}
 
 	var wg sync.WaitGroup

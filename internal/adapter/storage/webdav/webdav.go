@@ -29,7 +29,8 @@ type Options struct {
 	// Username enables Basic authentication when it is not empty.
 	Username string
 	Password string
-	// Client defaults to http.DefaultClient.
+	// Client defaults to defaultClient, which keeps a connection for each
+	// request of a scan.
 	Client *http.Client
 }
 
@@ -465,7 +466,8 @@ func (c *Connector) walk(ctx context.Context, base string, enter func(dir string
 	return objects, failure
 }
 
-// scanRequests is how many collections a scan reads at once.
+// scanRequests is how many collections a scan reads at once. The transport of
+// netguard, which personal locations use, keeps as many connections.
 const scanRequests = 8
 
 // listing is what a collection holds itself.

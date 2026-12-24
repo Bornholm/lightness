@@ -280,6 +280,12 @@ func (c *Connector) list(ctx context.Context, prefix string) ([]minio.ObjectInfo
 		found = append(found, object)
 	}
 
+	// The client may close the channel without an error when the context ends:
+	// a list cut short must not look whole.
+	if err := ctx.Err(); err != nil {
+		return found, errors.WithStack(err)
+	}
+
 	return found, nil
 }
 
