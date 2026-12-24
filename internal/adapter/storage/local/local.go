@@ -369,13 +369,13 @@ func (c *Connector) walk(ctx context.Context, base string, enter func(dir string
 
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return nil, errors.WithStack(err)
 	}
 
 	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
 
-	return objects, nil
+	return objects, errors.WithStack(err)
 }
 
 var (

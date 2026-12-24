@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bornholm/lightness/internal/adapter/storage/local"
 	"github.com/bornholm/lightness/internal/adapter/storage/storagetest"
@@ -215,5 +216,35 @@ func TestReadOfAPipeIsNotFound(t *testing.T) {
 	cancel()
 	if _, err := reader.Scan(ctx, ""); !errors.Is(err, context.Canceled) {
 		t.Errorf("a canceled scan: %v", err)
+	}
+}
+
+// A walk cut short gives what it saw with its error.
+func TestWalk_Deadline(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "b"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.md", "b/c.md"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	connector, err := local.New(root)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	objects, err := connector.Walk(ctx, func(string) bool {
+		<-ctx.Done()
+
+		return true
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || len(objects) != 1 || objects[0].Key != "a.md" {
+		t.Errorf("%+v, %v", objects, err)
 	}
 }
