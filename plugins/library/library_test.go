@@ -87,12 +87,17 @@ func (f *fakeServer) List(_ context.Context, location string, patterns ...string
 			continue
 		}
 		content := f.files[location][name]
-		h := fnv.New64a()
-		_, _ = h.Write([]byte(content))
-		files = append(files, plugin.FileInfo{Name: name, Size: int64(len(content)), Tag: fmt.Sprint(h.Sum64())})
+		files = append(files, plugin.FileInfo{Name: name, Size: int64(len(content)), Tag: tag(content)})
 	}
 
 	return files, nil
+}
+
+func tag(content string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(content))
+
+	return fmt.Sprint(h.Sum64())
 }
 
 func (f *fakeServer) Open(_ context.Context, location, name string) (io.ReadCloser, error) {
@@ -876,5 +881,46 @@ func TestAModelThatComesBack(t *testing.T) {
 	e.restart()
 	if err := e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy); err == nil {
 		t.Error("a file taken for a model")
+	}
+}
+
+// A document that stops the plugin does not hold the others back.
+func TestDocumentThatStopsThePlugin(t *testing.T) {
+	e := newEnv(t)
+	e.server.files["l1"] = map[string]string{"lourd.md": "Un document lourd.", "note.md": "Une note."}
+	c := object("c", all("l1"))
+	// stopped does what a run leaves when it dies on the document.
+	stopped := func(content string) {
+		t.Helper()
+		x, err := e.library.index(t.Context(), e.deploy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.catalog.begin(document{Location: "l1", Name: "lourd.md", Size: int64(len(content)), Tag: tag(content)}); err != nil {
+			t.Fatal(err)
+		}
+		e.restart()
+	}
+
+	stopped("Un document lourd.")
+	stopped("Un document lourd.")
+	e.sync(c)
+	if opened := e.server.take(); !slices.Equal(opened, []string{"note.md"}) {
+		t.Errorf("opened %q", opened)
+	}
+	if got := e.server.reports["c"].Message; !strings.Contains(got, string(faultStops)+" (1)") {
+		t.Errorf("report = %q", got)
+	}
+	e.sync(c)
+	if opened := e.server.take(); len(opened) != 0 {
+		t.Errorf("read again: %q", opened)
+	}
+
+	// The file changed: it has two chances again, and one stop is not enough.
+	e.server.files["l1"]["lourd.md"] = "Un document léger."
+	stopped("Un document léger.")
+	e.sync(c)
+	if got := e.search("léger", c).Results; len(got) == 0 || got[0].Path != "lourd.md" {
+		t.Errorf("results = %+v", got)
 	}
 }

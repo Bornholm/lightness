@@ -52,6 +52,7 @@ func documentID(location, name string) string {
 var (
 	bucketDocuments   = []byte("documents")
 	bucketCollections = []byte("collections")
+	bucketStarted     = []byte("started")
 )
 
 // catalog keeps the documents, and the collection of the engine each object
@@ -68,7 +69,7 @@ func openCatalog(path string) (*catalog, error) {
 	}
 
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{bucketDocuments, bucketCollections} {
+		for _, name := range [][]byte{bucketDocuments, bucketCollections, bucketStarted} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -136,6 +137,48 @@ func (c *catalog) save(d document) error {
 func (c *catalog) forget(id string) error {
 	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket(bucketDocuments).Delete([]byte(id))
+	}))
+}
+
+// started is the reading of a document that has not come to an end.
+type started struct {
+	Size  int64  `json:"size"`
+	Tag   string `json:"tag"`
+	Count int    `json:"count"`
+}
+
+// begin notes that the plugin starts on a document, and returns how many times
+// it did without coming to an end, this one included. A changed file counts
+// from one again.
+func (c *catalog) begin(d document) (int, error) {
+	now := started{Size: d.Size, Tag: d.Tag, Count: 1}
+
+	err := c.db.Update(func(tx *bolt.Tx) error {
+		bucket, id := tx.Bucket(bucketStarted), []byte(d.id())
+		if value := bucket.Get(id); value != nil {
+			var before started
+			if err := json.Unmarshal(value, &before); err != nil {
+				return err
+			}
+			if before.Size == d.Size && before.Tag == d.Tag {
+				now.Count += before.Count
+			}
+		}
+		value, err := json.Marshal(now)
+		if err != nil {
+			return err
+		}
+
+		return bucket.Put(id, value)
+	})
+
+	return now.Count, errors.WithStack(err)
+}
+
+// end notes that the plugin is done with a document, whatever came of it.
+func (c *catalog) end(id string) error {
+	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketStarted).Delete([]byte(id))
 	}))
 }
 
