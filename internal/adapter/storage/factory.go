@@ -10,9 +10,9 @@ import (
 	"github.com/pkg/errors"
 )
 
-// OpenFunc builds a connector from the configuration of a location. Values
-// whose key ends with "_ref" are secret references, resolved by the factory
-// before the call and passed under the key without the suffix.
+// OpenFunc builds a connector from the configuration of a location. The
+// factory opens the sealed secrets and resolves the references, whose key ends
+// with "_ref", before the call. Both are passed under the key of the field.
 //
 // Client is nil for an administered location: the connector uses its own
 // default client. For a personal location, it is the guarded client the
@@ -23,8 +23,8 @@ type OpenFunc func(config map[string]string, client *http.Client) (port.Connecto
 type Field struct {
 	Key   string
 	Label string
-	// Secret fields are stored as references, under Key + "_ref", in an
-	// administered location, and sealed in a personal one.
+	// Secret fields are sealed. An administered location may hold a
+	// reference instead, under Key + "_ref".
 	Secret   bool
 	Required bool
 	// ReadLabel replaces Label for a read-only location.
@@ -63,8 +63,8 @@ func (k Kind) PersonalFields() []Field {
 // pass the same conformance suite.
 type Factory struct {
 	Secrets port.SecretResolver
-	// Sealer opens the secrets of personal locations. Nil, personal
-	// locations are unavailable.
+	// Sealer opens the secrets typed in a form. Nil, personal locations are
+	// unavailable and administered ones only have references.
 	Sealer port.SecretSealer
 	// Network gives the client of personal locations. Nil, personal
 	// locations are unavailable.
@@ -126,7 +126,7 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 		return f.openPersonal(ctx, kind, location.Config, location.SealedSecrets)
 	}
 
-	resolved, err := f.resolve(ctx, kind, location.Config)
+	resolved, err := f.resolve(ctx, kind, location.Config, location.SealedSecrets)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) 
 		return readOnly{connector}, nil
 	}
 
-	resolved, err := f.resolve(ctx, kind, location.Config)
+	resolved, err := f.resolve(ctx, kind, location.Config, location.SealedSecrets)
 	if err != nil {
 		return nil, err
 	}
@@ -181,8 +181,9 @@ func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) 
 	return readOnly{connector}, nil
 }
 
-// resolve reads the secrets an administered configuration refers to.
-func (f *Factory) resolve(ctx context.Context, kind Kind, config map[string]string) (map[string]string, error) {
+// resolve reads the secrets of an administered location: the ones typed in the
+// form, and the ones its configuration refers to.
+func (f *Factory) resolve(ctx context.Context, kind Kind, config map[string]string, sealed map[string][]byte) (map[string]string, error) {
 	resolved := make(map[string]string, len(config))
 	for key, value := range config {
 		resolved[key] = value
@@ -190,6 +191,21 @@ func (f *Factory) resolve(ctx context.Context, kind Kind, config map[string]stri
 
 	for _, field := range kind.Fields {
 		if !field.Secret {
+			continue
+		}
+
+		if len(sealed[field.Key]) > 0 {
+			if f.Sealer == nil {
+				return nil, errors.WithStack(port.ErrNoEncryptionKey)
+			}
+
+			value, err := f.Sealer.Open(ctx, sealed[field.Key])
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+
+			resolved[field.Key] = value
+
 			continue
 		}
 

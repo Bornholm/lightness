@@ -24,9 +24,10 @@ type StorageLocation struct {
 	// Config holds the non-secret settings and, for an administered
 	// location, the secret references of the connector. Never a secret.
 	Config map[string]string `gorm:"serializer:json"`
-	// SealedSecrets holds the secrets the owner of a personal location
-	// typed, by field key, encrypted with the instance key. The server
-	// opens them only to connect, and never sends them back.
+	// SealedSecrets holds the secrets typed in a form, by field key,
+	// encrypted with the instance key. The server opens them only to connect,
+	// and never sends them back. An administered location has either a sealed
+	// secret or a reference for a field, not both.
 	SealedSecrets map[string][]byte `gorm:"serializer:json"`
 	// QuotaBytes caps one workspace on this location, 0 for no cap beyond
 	// the policy.

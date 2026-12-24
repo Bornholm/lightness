@@ -13,7 +13,6 @@ import (
 
 	"github.com/bornholm/lightness/internal/adapter/netguard"
 	"github.com/bornholm/lightness/internal/adapter/oauthflow"
-	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/service"
 	mcpclient "github.com/bornholm/lightness/internal/mcp"
 )
@@ -278,5 +277,5 @@ func MCPLoopback(m *service.MCP) {
 
 	m.AllowedHosts = hosts
 	m.Client = &mcpclient.Client{HTTP: guard.Client()}
-	m.OAuth = &oauthflow.Client{Flow: oauthflow.Flow{HTTP: guard.Client()}, Secrets: secret.Resolver{}}
+	m.OAuth = &oauthflow.Client{Flow: oauthflow.Flow{HTTP: guard.Client()}, Secrets: m.Secrets}
 }

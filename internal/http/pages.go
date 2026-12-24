@@ -307,11 +307,13 @@ func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (s *Server) storageKinds() []view.StorageKind {
-	return viewKinds(s.Storages.Kinds())
+func (s *Server) storageKinds(r *http.Request) []view.StorageKind {
+	return s.viewKinds(r, s.Storages.Kinds())
 }
 
-func viewKinds(known []storage.Kind) []view.StorageKind {
+// viewKinds gives the forms of the administered locations what they draw.
+func (s *Server) viewKinds(r *http.Request, known []storage.Kind) []view.StorageKind {
+	canSeal := s.canSeal(r.Context())
 	kinds := make([]view.StorageKind, 0, len(known))
 
 	for _, kind := range known {
@@ -320,7 +322,7 @@ func viewKinds(known []storage.Kind) []view.StorageKind {
 			fields = append(fields, view.StorageField{Key: f.Key, Label: f.Label, Secret: f.Secret, Required: f.Required})
 		}
 
-		kinds = append(kinds, view.StorageKind{Name: kind.Name, Fields: fields})
+		kinds = append(kinds, view.StorageKind{Name: kind.Name, Fields: fields, CanSeal: canSeal})
 	}
 
 	return kinds
@@ -342,7 +344,7 @@ func (s *Server) handleStorages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := view.StoragesData{
-		Page: s.Page(r, "Emplacements de stockage", "storages"), Locations: locations, Kinds: s.storageKinds(), Failed: failed,
+		Page: s.Page(r, "Emplacements de stockage", "storages"), Locations: locations, Kinds: s.storageKinds(r), Failed: failed,
 	}
 	data.FlashKind, data.Flash = flash(r)
 
@@ -389,13 +391,13 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	config, message := connectorConfig(r, kind)
+	config, sealed, message := s.connectorConfig(r, kind, location.SealedSecrets)
 	if message != "" {
 		flashRedirect(w, r, page, "danger", message)
 
 		return
 	}
-	location.Config = config
+	location.Config, location.SealedSecrets = config, sealed
 
 	if err := s.WorkspaceStore.SaveStorage(r.Context(), location); err != nil {
 		s.pageError(w, r, err)
@@ -407,33 +409,43 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, page, "ok", "Emplacement enregistré. Lancez le diagnostic pour le vérifier.")
 }
 
-// connectorConfig reads the settings of an administered connector from a
-// form, with the references to its secrets. The message says why they are
+// connectorConfig reads the settings of an administered connector from a form.
+// Kept holds the secrets already sealed. The message says why the form is
 // refused.
-func connectorConfig(r *http.Request, kind storage.Kind) (map[string]string, string) {
-	config := map[string]string{}
+func (s *Server) connectorConfig(r *http.Request, kind storage.Kind, kept map[string][]byte) (config map[string]string, sealed map[string][]byte, message string) {
+	config, sealed = map[string]string{}, map[string][]byte{}
 
 	for _, field := range kind.Fields {
-		key := field.Key
-		if field.Secret {
-			key += "_ref"
-		}
+		key, value := field.Key, strings.TrimSpace(r.PostFormValue("config_"+field.Key))
 
-		value := strings.TrimSpace(r.PostFormValue("config_" + key))
+		if field.Secret {
+			given, message := s.typedSecret(r, "secret_"+field.Key, "config_"+field.Key+"_ref", field.Label)
+			if message != "" {
+				return nil, nil, message
+			}
+
+			if given.Keep {
+				given.Sealed = kept[field.Key]
+			}
+
+			if len(given.Sealed) > 0 {
+				sealed[field.Key] = given.Sealed
+
+				continue
+			}
+
+			key, value = field.Key+"_ref", given.Ref
+		}
 
 		switch {
-		case value == "" && field.Required:
-			return nil, "Champ obligatoire manquant : " + field.Label + "."
-		case value == "":
-			continue
-		case field.Secret && !strings.HasPrefix(value, "env:") && !strings.HasPrefix(value, "file:"):
-			return nil, field.Label + " : donnez une référence env:NOM ou file:/chemin, jamais le secret."
+		case value != "":
+			config[key] = value
+		case field.Required:
+			return nil, nil, "Champ obligatoire manquant : " + field.Label + "."
 		}
-
-		config[key] = value
 	}
 
-	return config, ""
+	return config, sealed, ""
 }
 
 // administeredStorage returns a location the administration manages. A
@@ -493,9 +505,7 @@ func (s *Server) handleStorageDiagnose(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.audit(r, "storage.diagnose", location.ID, "failed")
-		// The cause may quote a host or a path, which an administrator
-		// needs. Connectors keep credentials out of their errors.
-		flashRedirect(w, r, page, "danger", "Diagnostic de « "+location.Name+" » en échec : "+err.Error())
+		flashRedirect(w, r, page, "danger", "Diagnostic de « "+location.Name+" » en échec : "+adminCause(err))
 
 		return
 	}

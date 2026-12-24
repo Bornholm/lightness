@@ -22,7 +22,7 @@ Open `/admin/mcp` ("Serveurs MCP") and fill in "Nouveau serveur".
 | "Libellé" | The name shown to users, in the confirmation of a call for example. |
 | "URL" | The MCP endpoint, for example `https://amx.exemple.fr/mcp`. |
 | "Authentification" | "Aucune", "En-têtes fixes", "Clé personnelle" or "Compte OAuth personnel". See [Authentication](#authentication). |
-| "Référence du secret" | `env:NAME` or `file:/path`, for "En-têtes fixes" only. |
+| "Secret" | For "En-têtes fixes" only. Typed here, or given in "Secret (référence)" as `env:NAME` or `file:/path`. |
 | "En-têtes" | One `Name: value` line per header. |
 | "Serveur activé" | A disabled server offers no tool and receives no call. |
 
@@ -74,7 +74,7 @@ The argument disappears from the schema shown to the model, and `lightness` sets
 | Mode | What the MCP server receives |
 |---|---|
 | "Aucune" (`none`) | No credentials. For a public or test server. |
-| "En-têtes fixes" (`static`) | Fixed headers, including a secret read from a reference. For an API key shared by the instance. |
+| "En-têtes fixes" (`static`) | Fixed headers, including a secret, typed or read from a reference. For an API key shared by the instance. |
 | "Clé personnelle" (`user_key`) | The key each user saved in "Mes connexions", in the header you chose. |
 | "Compte OAuth personnel" (`oauth_user`) | The OAuth access token of the account each user linked in "Mes connexions", as `Authorization: Bearer`. |
 
@@ -109,7 +109,7 @@ Each user links their own account through the authorization code flow with PKCE 
 | "Endpoint d'autorisation" | Where the browser goes to authorize, for example `https://auth.exemple.fr/authorize`. |
 | "Endpoint de jeton" | Where `lightness` exchanges the code and renews the token. |
 | "Identifiant du client" | The `client_id` registered at the authorization server. |
-| "Référence du secret du client" | `env:NAME` or `file:/path`. Empty for a public client. |
+| "Secret du client" | Typed here, or given in "Secret du client (référence)" as `env:NAME` or `file:/path`. Empty for a public client. |
 | "Scopes" | Separated by spaces. |
 
 There is no discovery of metadata. You copy the endpoints from the documentation of the authorization server.
@@ -141,7 +141,7 @@ Header values and imposed arguments accept variables from a closed list, without
 | `{{workspace.id}}` | ID of the workspace, imposed arguments only. |
 | `{{workspace.name}}` | Name of the workspace, imposed arguments only. |
 | `{{call.id}}` | Correlation ID of the call, also in the audit log. |
-| `{{secret}}` | The secret of the reference, headers only, "En-têtes fixes" only. |
+| `{{secret}}` | The secret of the server, headers only, "En-têtes fixes" only. |
 | `{{user.key}}` | The key of the user, headers only, "Clé personnelle" only. |
 
 An unknown variable makes the declaration fail. A header cannot name the workspace, because "Actualiser" and a connection test run outside any workspace. Bind the workspace to an imposed argument instead. A value with a line break or a character outside printable ASCII is percent-encoded before it is sent. A secret or a personal key with such a character is refused.
@@ -281,7 +281,7 @@ The endpoints of the "Compte OAuth personnel" mode follow the same rules. The to
 
 ### Secrets
 
-The administrator types a reference, `env:NAME` or `file:/path`, never the secret itself. You provision the secret on the host, as for the other secret references (see [Secret references](operations.md#secret-references)). A secret changed on the host is used from the next call.
+The administrator types the secret, which the server stores encrypted (see [Secrets typed in a form](operations.md#secrets-typed-in-a-form)), or gives a reference, `env:NAME` or `file:/path`. For a reference, you provision the secret on the host (see [Secret references](operations.md#secret-references)), and a secret changed there is used from the next call.
 
 The personal modes need the encryption key of `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`, the same as for LLM accounts and personal storage locations. Changing this key makes the saved keys and tokens unreadable. Users then get `reauth_required` and save them again. The state of an OAuth link in progress lives in memory, for 10 minutes. With several instances behind a load balancer, the return of the browser must reach the instance that started the link.
 
@@ -332,7 +332,7 @@ What it expects from the server.
    | "Libellé" | `Base documentaire` |
    | "URL" | `https://amx.interne.exemple.fr/mcp` |
    | "Authentification" | "En-têtes fixes" |
-   | "Référence du secret" | `env:AMX_API_KEY` |
+   | "Secret (référence)" | `env:AMX_API_KEY` |
    | "En-têtes" | empty, so `Authorization: Bearer {{secret}}` is sent |
 
 4. Click "Actualiser", then approve each tool with "Lecture".

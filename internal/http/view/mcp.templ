@@ -14,6 +14,8 @@ type MCPData struct {
 	Page
 	Servers   []service.MCPServerView
 	Variables []string
+	// CanSeal tells whether a secret can be typed.
+	CanSeal bool
 	// PersonalUnavailable says why the personal modes cannot be used.
 	PersonalUnavailable string
 	FlashKind           string
@@ -104,7 +106,7 @@ func variableList(variables []string) string {
 	return strings.Join(out, " ")
 }
 
-templ mcpServerFields(server model.MCPServer, creating bool, variables []string) {
+templ mcpServerFields(server model.MCPServer, creating bool, variables []string, canSeal bool) {
 	<div class="grid">
 		if creating {
 			<label>Identifiant<input type="text" name="id" required pattern="[a-z][a-z0-9\-]{0,31}" placeholder="amx"/><span class="hint">Préfixe des outils et nom de la commande du shell.</span></label>
@@ -120,7 +122,7 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string)
 				<option value="oauth_user" selected?={ server.AuthMode == model.MCPAuthOAuthUser }>Compte OAuth personnel</option>
 			</select>
 		</label>
-		<label>Référence du secret<input type="text" name="secret_ref" value={ server.SecretRef } placeholder="env:AMX_API_KEY"/><span class="hint">Mode « En-têtes fixes ». <code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span></label>
+		@secretField(refInput(SecretInput{Name: "secret", RefName: "secret_ref", Label: "Secret", Hint: "Mode « En-têtes fixes ».", Ref: server.SecretRef, CanSeal: canSeal}))
 	</div>
 	<label>
 		En-têtes
@@ -140,7 +142,7 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string)
 			<label>Endpoint d'autorisation<input type="url" name="oauth_auth_url" value={ server.OAuth.AuthURL } placeholder="https://auth.exemple.fr/authorize"/></label>
 			<label>Endpoint de jeton<input type="url" name="oauth_token_url" value={ server.OAuth.TokenURL } placeholder="https://auth.exemple.fr/token"/></label>
 			<label>Identifiant du client<input type="text" name="oauth_client_id" value={ server.OAuth.ClientID }/></label>
-			<label>Référence du secret du client<input type="text" name="oauth_client_secret_ref" value={ server.OAuth.ClientSecretRef } placeholder="env:AMX_CLIENT_SECRET"/><span class="hint">Vide pour un client public.</span></label>
+			@secretField(refInput(SecretInput{Name: "oauth_client_secret", RefName: "oauth_client_secret_ref", Label: "Secret du client", Hint: "Vide pour un client public.", Ref: server.OAuth.ClientSecretRef, Optional: true, CanSeal: canSeal}))
 			<label>Scopes<input type="text" name="oauth_scopes" value={ strings.Join(server.OAuth.Scopes, " ") }/><span class="hint">Séparés par des espaces.</span></label>
 		</div>
 	</details>
@@ -330,7 +332,7 @@ templ MCP(d MCPData) {
 					<form method="post" action="/admin/mcp/servers" class="stack" style="margin-top: 12px">
 						@csrf(d.Page)
 						<input type="hidden" name="existing" value={ server.ID }/>
-						@mcpServerFields(server.MCPServer, false, d.Variables)
+						@mcpServerFields(server.MCPServer, false, d.Variables, d.CanSeal)
 						<div class="row">
 							<button class="btn primary">Enregistrer</button>
 						</div>
@@ -346,7 +348,7 @@ templ MCP(d MCPData) {
 		<form method="post" action="/admin/mcp/servers" class="card">
 			@csrf(d.Page)
 			<h2>Nouveau serveur</h2>
-			@mcpServerFields(model.MCPServer{Enabled: true, AuthMode: model.MCPAuthStatic}, true, d.Variables)
+			@mcpServerFields(model.MCPServer{Enabled: true, AuthMode: model.MCPAuthStatic}, true, d.Variables, d.CanSeal)
 			<div><button class="btn primary">Ajouter le serveur</button></div>
 		</form>
 	}

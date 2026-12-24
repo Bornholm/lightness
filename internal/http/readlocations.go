@@ -81,12 +81,12 @@ func (s *Server) handleReadLocations(w http.ResponseWriter, r *http.Request) {
 
 	data := view.ReadLocationsData{
 		Page: s.Page(r, "Emplacements en lecture", "read-locations"), Locations: locations,
-		Kinds: viewKinds(s.readKinds()), Storages: storages,
+		Kinds: s.viewKinds(r, s.readKinds()), Storages: storages,
 	}
 	data.FlashKind, data.Flash = flash(r)
 
-	// The connection of a storage location, to start a new one from. Its
-	// configuration refers to its secrets and holds none.
+	// The connection of a storage location, to start a new one from. The page
+	// says which secrets are kept, and never holds one.
 	if from := r.URL.Query().Get("from"); from != "" {
 		source, err := s.administeredStorage(r, from)
 		if err != nil {
@@ -95,8 +95,8 @@ func (s *Server) handleReadLocations(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		data.From = &model.ReadLocation{Kind: source.Kind, Config: source.Config, Enabled: true}
-		data.FromName = source.Name
+		data.From = &model.ReadLocation{Kind: source.Kind, Config: source.Config, SealedSecrets: source.SealedSecrets, Enabled: true}
+		data.FromID, data.FromName = source.ID, source.Name
 	}
 
 	render(w, r, http.StatusOK, view.ReadLocations(data))
@@ -115,6 +115,15 @@ func (s *Server) handleReadLocationSave(w http.ResponseWriter, r *http.Request) 
 		}
 
 		location = existing
+	} else if from := r.PostFormValue("from"); from != "" {
+		source, err := s.administeredStorage(r, from)
+		if err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		location.Kind, location.SealedSecrets = source.Kind, source.SealedSecrets
 	}
 
 	kind, ok := s.readKind(location.Kind)
@@ -134,13 +143,13 @@ func (s *Server) handleReadLocationSave(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	config, message := connectorConfig(r, kind)
+	config, sealed, message := s.connectorConfig(r, kind, location.SealedSecrets)
 	if message != "" {
 		flashRedirect(w, r, readLocationsPage, "danger", message)
 
 		return
 	}
-	location.Config = config
+	location.Config, location.SealedSecrets = config, sealed
 
 	if err := s.ReadLocations.SaveReadLocation(r.Context(), location); err != nil {
 		s.pageError(w, r, err)
@@ -207,9 +216,7 @@ func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		s.audit(r, "read_location.diagnose", location.ID, "failed")
 
-		// As for a storage location, the cause is for an administrator and
-		// holds no credential.
-		cause := err.Error()
+		cause := adminCause(err)
 		if errors.Is(err, context.DeadlineExceeded) {
 			cause = "la lecture de la liste a dépassé une minute."
 		}

@@ -15,6 +15,7 @@ type ReadLocationsData struct {
 	// From is a new location filled with the connection of the storage
 	// location FromName, nil unless one was picked.
 	From      *model.ReadLocation
+	FromID    string
 	FromName  string
 	FlashKind string
 	Flash     string
@@ -34,14 +35,17 @@ templ readLocationFields(kind StorageKind, location model.ReadLocation) {
 	<input type="hidden" name="kind" value={ kind.Name }/>
 	<div class="grid">
 		<label>Nom affiché<input type="text" name="name" value={ location.Name } required/></label>
-		@connectorFields(kind, location.Config)
+		@connectorFields(kind, location.Config, location.SealedSecrets)
 	</div>
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
 }
 
-templ readLocationCreate(d ReadLocationsData, kind StorageKind, location model.ReadLocation) {
+templ readLocationCreate(d ReadLocationsData, kind StorageKind, location model.ReadLocation, from string) {
 	<form method="post" action="/admin/read-locations" class="stack" style="margin-top: 12px">
 		@csrf(d.Page)
+		if from != "" {
+			<input type="hidden" name="from" value={ from }/>
+		}
 		@readLocationFields(kind, location)
 		<div><button class="btn primary">Créer l'emplacement</button></div>
 	</form>
@@ -58,7 +62,7 @@ templ ReadLocations(d ReadLocationsData) {
 			<section class="card">
 				<h2>Nouvel emplacement d'après « { d.FromName } »</h2>
 				<p class="muted">La connexion est reprise. Indiquez le dossier à lire, puis donnez un nom.</p>
-				@readLocationCreate(d, kindOf(d.Kinds, d.From.Kind), *d.From)
+				@readLocationCreate(d, kindOf(d.Kinds, d.From.Kind), *d.From, d.FromID)
 			</section>
 		}
 		for _, location := range d.Locations {
@@ -103,7 +107,7 @@ templ ReadLocations(d ReadLocationsData) {
 		for _, kind := range d.Kinds {
 			<details class="card">
 				<summary>Nouvel emplacement { kind.Name }</summary>
-				@readLocationCreate(d, kind, model.ReadLocation{Enabled: true})
+				@readLocationCreate(d, kind, model.ReadLocation{Enabled: true}, "")
 			</details>
 		}
 		if len(d.Storages) > 0 {

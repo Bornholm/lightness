@@ -373,6 +373,9 @@ type StorageField struct {
 type StorageKind struct {
 	Name   string
 	Fields []StorageField
+	// CanSeal tells whether the instance can keep a secret typed in the form
+	// of an administered location.
+	CanSeal bool
 }
 
 type StoragesData struct {
@@ -385,36 +388,20 @@ type StoragesData struct {
 	Flash     string
 }
 
-func (f StorageField) name() string {
-	if f.Secret {
-		return "config_" + f.Key + "_ref"
-	}
-
-	return "config_" + f.Key
-}
-
-func (f StorageField) value(config map[string]string) string {
-	if f.Secret {
-		return config[f.Key+"_ref"]
-	}
-
-	return config[f.Key]
-}
-
 // connectorFields are the settings of an administered connector.
-templ connectorFields(kind StorageKind, config map[string]string) {
+templ connectorFields(kind StorageKind, config map[string]string, sealed map[string][]byte) {
 	for _, f := range kind.Fields {
-		<label>
-			if f.Secret {
-				{ f.Label } (référence)
-			} else {
+		if f.Secret {
+			@secretField(SecretInput{
+				Name: "secret_" + f.Key, RefName: "config_" + f.Key + "_ref", Label: f.Label, Ref: config[f.Key+"_ref"],
+				Kept: len(sealed[f.Key]) > 0, Optional: !f.Required, CanSeal: kind.CanSeal,
+			})
+		} else {
+			<label>
 				{ f.Label }
-			}
-			<input type="text" name={ f.name() } value={ f.value(config) } required?={ f.Required }/>
-			if f.Secret {
-				<span class="hint"><code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span>
-			}
-		</label>
+				<input type="text" name={ "config_" + f.Key } value={ config[f.Key] } required?={ f.Required }/>
+			</label>
+		}
 	}
 }
 
@@ -422,7 +409,7 @@ templ storageFields(kind StorageKind, location model.StorageLocation) {
 	<input type="hidden" name="kind" value={ kind.Name }/>
 	<div class="grid">
 		<label>Nom affiché<input type="text" name="name" value={ location.Name } required/></label>
-		@connectorFields(kind, location.Config)
+		@connectorFields(kind, location.Config, location.SealedSecrets)
 		<label>Quota par workspace (octets)<input type="number" min="0" name="quota_bytes" value={ strconv.FormatInt(location.QuotaBytes, 10) }/><span class="hint">0 : seule la politique du rôle limite.</span></label>
 	</div>
 	@readableFiles(location.ReadableFiles)
