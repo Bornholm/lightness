@@ -1,0 +1,323 @@
+package view
+
+import (
+	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/service"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
+	"net/url"
+	"strconv"
+)
+
+type ObjectsData struct {
+	Page
+	Kind    service.PluginObjectKind
+	URL     string
+	Objects []service.PluginObjectView
+	// Personal is set for the objects of the user, and Refused says why they
+	// may not make more.
+	Personal bool
+	Refused  string
+	// Job is the last run of the job of the plugin, nil before the first.
+	Job       *model.PluginJob
+	Running   bool
+	FlashKind string
+	Flash     string
+}
+
+type ObjectFormData struct {
+	Page
+	Kind      service.PluginObjectKind
+	Personal  bool
+	URL       string
+	ID        string
+	Name      string
+	Enabled   bool
+	Inputs    []ObjectInput
+	Locations []model.ReadLocation
+	// Fault is about the object as a whole or its name.
+	Fault string
+	// Preview is the table to show, nil unless it was asked for.
+	Preview      *service.PluginTable
+	PreviewFault string
+}
+
+templ jobStatus(d ObjectsData) {
+	<section class="card">
+		<div class="row between">
+			<div class="stack tight">
+				<h2>{ d.Kind.Job.Label }</h2>
+				<span class="muted">
+					Lancée { interval(d.Kind.Job.Interval) } et à chaque modification.
+					if d.Running {
+						Une exécution est en cours ou va commencer.
+					} else if d.Job != nil && !d.Job.EndedAt.IsZero() {
+						Dernière exécution terminée le { shortDate(d.Job.EndedAt) }.
+					}
+				</span>
+			</div>
+			<form method="post" action={ templ.SafeURL(d.URL + "/sync") }>
+				@csrf(d.Page)
+				<button class="btn">Synchroniser</button>
+			</form>
+		</div>
+		if d.Job != nil && d.Job.Outcome == model.PluginJobFailed {
+			if d.Personal {
+				// The message may be about the objects of somebody else.
+				<div class="notice danger" role="status">La dernière exécution a échoué. Elle sera retentée. Si cela dure, prévenez l'administrateur.</div>
+			} else {
+				<div class="notice danger" role="status">La dernière exécution a échoué : { d.Job.Message }.</div>
+			}
+		}
+	</section>
+}
+
+templ objectCard(d ObjectsData, object service.PluginObjectView) {
+	<section class="card">
+		<div class="row between">
+			<div class="stack tight">
+				<h2>{ object.Name }</h2>
+				if len(object.State.Counters) > 0 {
+					<span class="muted">
+						for i, counter := range object.State.Counters {
+							if i > 0 {
+								{ " · " }
+							}
+							{ counterText(counter) }
+						}
+					</span>
+				}
+			</div>
+			if !object.Enabled {
+				<span class="muted">Désactivé</span>
+			} else if object.Invalid == nil {
+				{{ label, class := objectState(object.State.State) }}
+				<span class={ class }>{ label }</span>
+			} else {
+				<span class="no">Mis de côté</span>
+			}
+		</div>
+		if object.Invalid != nil {
+			<div class="notice danger" role="status">Le plugin ne peut plus utiliser cet objet. { ObjectFault(object.Invalid, settings.ObjectField{}) } Il est gardé : modifiez-le pour le remettre en service.</div>
+		} else if object.State.Message != "" {
+			<p class="muted">{ object.State.Message }</p>
+		}
+		if object.Invalid == nil && object.Enabled && object.State.Waiting() {
+			<div class="notice warn" role="status">
+				<p>{ object.State.ConfirmMessage }</p>
+				<form method="post" action={ templ.SafeURL(d.URL + "/confirm") }>
+					@csrf(d.Page)
+					<input type="hidden" name="id" value={ object.ID }/>
+					<input type="hidden" name="key" value={ object.State.ConfirmKey }/>
+					<button class="btn">Confirmer</button>
+				</form>
+			</div>
+		}
+		<div class="row">
+			if d.Refused == "" {
+				<a class="btn" href={ templ.SafeURL(d.URL + "/edit?id=" + url.QueryEscape(object.ID)) }>Modifier</a>
+			}
+			<form method="post" action={ templ.SafeURL(d.URL + "/delete") }>
+				@csrf(d.Page)
+				<input type="hidden" name="id" value={ object.ID }/>
+				<button class="btn danger">Supprimer</button>
+			</form>
+		</div>
+	</section>
+}
+
+// objectsShell is the frame of the pages of objects: the administration, or the
+// space of the user.
+templ objectsShell(p Page, personal bool) {
+	if personal {
+		@Main(p) {
+			{ children... }
+		}
+	} else {
+		@Admin(p) {
+			{ children... }
+		}
+	}
+}
+
+templ Objects(d ObjectsData) {
+	@objectsShell(d.Page, d.Personal) {
+		<div class="row between">
+			<div class="stack tight">
+				<h1>{ d.Kind.Plural }</h1>
+				if d.Kind.Description != "" {
+					<p class="lead">{ d.Kind.Description }</p>
+				}
+			</div>
+			if d.Refused == "" {
+				<a class="btn primary" href={ templ.SafeURL(d.URL + "/edit") }>Créer</a>
+			}
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		if d.Refused != "" {
+			<div class="notice warn" role="status">{ d.Refused } Ceux que vous aviez ne servent plus. Vous pouvez les supprimer.</div>
+		}
+		if d.Personal {
+			<p class="muted">Personne d'autre ne les voit ni ne les utilise. Leurs fichiers viennent de vos <a href="/read-locations">emplacements en lecture</a>.</p>
+		}
+		if d.Kind.Job != nil {
+			@jobStatus(d)
+		}
+		for _, object := range d.Objects {
+			@objectCard(d, object)
+		}
+		if len(d.Objects) == 0 {
+			<p class="lead">Rien pour l'instant.</p>
+		}
+	}
+}
+
+// objectHelp is the help and the fault of a control, which names them.
+templ objectHelp(input ObjectInput) {
+	if input.Field.Help != "" {
+		<span class="hint" id={ input.ID() + "-help" }>{ input.Field.Help }</span>
+	}
+	if input.Fault != "" {
+		<span class="field-error" id={ input.ID() + "-fault" }>{ input.Fault }</span>
+	}
+}
+
+func (i ObjectInput) describedBy() string {
+	ids := ""
+	if i.Field.Help != "" {
+		ids = i.ID() + "-help"
+	}
+	if i.Fault != "" {
+		ids += " " + i.ID() + "-fault"
+	}
+
+	return ids
+}
+
+templ objectInput(input ObjectInput, locations []model.ReadLocation) {
+	switch input.Field.Type {
+		case settings.FieldGroup:
+			<fieldset class="stack" id={ input.ID() }>
+				<legend>{ input.Field.Label }</legend>
+				@objectHelp(input)
+				<input type="hidden" name={ "n_" + input.Path } value={ strconv.Itoa(len(input.Items)) }/>
+				for i, item := range input.Items {
+					<div class="card stack">
+						for _, field := range item {
+							@objectInput(field, locations)
+						}
+						<div><button class="btn" name="action" value={ "remove:" + input.Path + "." + strconv.Itoa(i) } formnovalidate>Retirer cet élément</button></div>
+					</div>
+				}
+				<div><button class="btn" name="action" value={ "add:" + input.Path } formnovalidate>Ajouter un élément</button></div>
+			</fieldset>
+		case settings.FieldBoolean:
+			<div class="stack tight">
+				<label class="inline"><input type="checkbox" id={ input.ID() } name={ "f_" + input.Path } value="true" checked?={ input.Checked } aria-describedby={ input.describedBy() }/> { input.Field.Label }</label>
+				@objectHelp(input)
+			</div>
+		default:
+			<div class="stack tight">
+				<label for={ input.ID() }>{ input.Field.Label }</label>
+				switch input.Field.Type {
+					case settings.FieldLocation:
+						<select id={ input.ID() } name={ "f_" + input.Path } aria-describedby={ input.describedBy() }>
+							<option value="">Choisir un emplacement</option>
+							for _, location := range locations {
+								<option value={ location.ID } selected?={ location.ID == input.Text }>{ location.Name }</option>
+							}
+						</select>
+					case settings.FieldChoice:
+						<select id={ input.ID() } name={ "f_" + input.Path } aria-describedby={ input.describedBy() }>
+							for _, choice := range input.Field.Choices {
+								<option value={ choice.Value } selected?={ choice.Value == input.Text }>{ choice.Label }</option>
+							}
+						</select>
+					case settings.FieldStrings, settings.FieldPatterns:
+						<textarea id={ input.ID() } name={ "f_" + input.Path } rows="3" spellcheck="false" aria-describedby={ input.describedBy() }>{ input.Text }</textarea>
+					case settings.FieldInteger:
+						<input type="text" inputmode="numeric" id={ input.ID() } name={ "f_" + input.Path } value={ input.Text } aria-describedby={ input.describedBy() }/>
+					default:
+						<input type="text" id={ input.ID() } name={ "f_" + input.Path } value={ input.Text } aria-describedby={ input.describedBy() }/>
+				}
+				@objectHelp(input)
+			</div>
+	}
+}
+
+templ ObjectForm(d ObjectFormData) {
+	@objectsShell(d.Page, d.Personal) {
+		<div class="stack tight">
+			<p><a href={ templ.SafeURL(d.URL) }>{ d.Kind.Plural }</a></p>
+			if d.ID == "" {
+				<h1>{ d.Kind.Label } : création</h1>
+			} else {
+				<h1>{ d.Kind.Label } : modification</h1>
+			}
+		</div>
+		if d.Fault != "" {
+			<div class="notice danger" role="alert">{ d.Fault }</div>
+		}
+		if len(d.Locations) == 0 {
+			<div class="notice warn" role="status">Aucun emplacement en lecture. Ajoutez-en un dans <a href={ templ.SafeURL(readLocationsURL(d.Personal)) }>Emplacements en lecture</a>.</div>
+		}
+		<form method="post" action={ templ.SafeURL(d.URL + "/edit") } class="card stack">
+			@csrf(d.Page)
+			<input type="hidden" name="id" value={ d.ID }/>
+			// The first button is the one the Enter key presses.
+			<button class="sr-only" name="action" value="save" tabindex="-1" aria-hidden="true">Enregistrer</button>
+			<label>Nom<input type="text" name="name" value={ d.Name } maxlength="120" required/></label>
+			for _, input := range d.Inputs {
+				@objectInput(input, d.Locations)
+			}
+			<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ d.Enabled }/> Activé</label>
+			<div class="row">
+				<button class="btn primary" name="action" value="save">Enregistrer</button>
+				if d.Kind.Job != nil && d.Kind.Job.Preview {
+					<button class="btn" name="action" value="preview">Voir l'aperçu</button>
+				}
+			</div>
+		</form>
+		if d.PreviewFault != "" {
+			<div class="notice danger" role="alert" id="apercu">{ d.PreviewFault }</div>
+		}
+		if d.Preview != nil {
+			<section class="card stack" id="apercu" aria-labelledby="apercu-titre">
+				<h2 id="apercu-titre">Aperçu</h2>
+				<p class="muted">Rien n'est encore enregistré.</p>
+				if d.Preview.Message != "" {
+					<p role="status">{ d.Preview.Message }</p>
+				}
+				if len(d.Preview.Rows) > 0 {
+					<div class="table-wrap">
+						<table>
+							<thead>
+								<tr>
+									for _, column := range d.Preview.Columns {
+										<th>{ column }</th>
+									}
+								</tr>
+							</thead>
+							<tbody>
+								for _, row := range d.Preview.Rows {
+									<tr>
+										for _, cell := range row {
+											<td>{ cell }</td>
+										}
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			</section>
+		}
+	}
+}
+
+func readLocationsURL(personal bool) string {
+	if personal {
+		return "/read-locations"
+	}
+
+	return "/admin/read-locations"
+}

@@ -398,7 +398,7 @@ func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
 }
 
 func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, error) {
-	if err := storage.CheckPrefix(prefix); err != nil {
+	if err := storage.CheckScanPrefix(prefix); err != nil {
 		return nil, err
 	}
 
@@ -414,10 +414,14 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 			return nil, err
 		}
 
+		if resources == nil && collection == "" {
+			return nil, errors.New("webdav: the root collection does not exist")
+		}
+
 		for _, resource := range resources {
 			// Only members are kept, which also drops the collection itself
 			// and makes the walk go strictly down.
-			if !strings.HasPrefix(resource.key, collection+"/") {
+			if collection != "" && !strings.HasPrefix(resource.key, collection+"/") {
 				continue
 			}
 
@@ -579,7 +583,8 @@ func (c *Connector) propfind(ctx context.Context, target, depth string) ([]resou
 		rootPath += "/" + segment
 	}
 
-	var resources []resource
+	// Never nil: only a missing resource is.
+	resources := []resource{}
 
 	for _, response := range parsed.Responses {
 		// A href is an absolute path or a full URL, percent-encoded.
@@ -627,7 +632,7 @@ func Definition() storage.Kind {
 	return storage.Kind{
 		Name: Kind,
 		Fields: []storage.Field{
-			{Key: "url", Label: "URL de la racine réservée à lightness", Required: true},
+			{Key: "url", Label: "URL de la racine réservée à lightness", ReadLabel: "URL du dossier à lire", Required: true},
 			{Key: "username", Label: "Utilisateur"},
 			{Key: "password", Label: "Mot de passe", Secret: true},
 		},

@@ -33,6 +33,17 @@ const (
 	ResourceCollection ResourceKind = "collection"
 )
 
+// objectKind starts the families of the objects of the plugins.
+const objectKind = "object:"
+
+// ObjectKind is the family of a type of object a plugin declares.
+func ObjectKind(pluginID, objectType string) ResourceKind {
+	return ResourceKind(objectKind + ObjectKey(pluginID, objectType))
+}
+
+// ObjectKey is the key of a type of object in PolicyDocument.Objects.
+func ObjectKey(pluginID, objectType string) string { return pluginID + "/" + objectType }
+
 // RetiredKnowledge is the family of the knowledge bases, removed in 0.20.
 // A definition that still names it loads without it.
 const RetiredKnowledge ResourceKind = "knowledge"
@@ -61,6 +72,10 @@ const Wildcard = "*"
 // do not get them silently.
 const PersonalStorages = "@personal"
 
+// PersonalObjects is the reserved identifier, in the family of a type of
+// object, of the right to create one's own. A wildcard does not grant it.
+const PersonalObjects = "@personal"
+
 // WasmCommand is the reserved identifier, in the shell commands family, of
 // the right to run a WebAssembly module held as a file of the workspace. A
 // wildcard does not grant it: it runs code nobody reviewed, so a role gets
@@ -70,6 +85,10 @@ const WasmCommand = "wasm"
 // Reserved reports whether an identifier stands for a right rather than for
 // one resource, so that a wildcard does not cover it.
 func Reserved(kind ResourceKind, id string) bool {
+	if strings.HasPrefix(string(kind), objectKind) {
+		return id == PersonalObjects
+	}
+
 	switch kind {
 	case ResourceStorage:
 		return id == PersonalStorages
@@ -176,6 +195,9 @@ type PolicyDocument struct {
 	// Plugins holds the values of the families of settings the plugins
 	// declare, by plugin identifier. A plugin left out takes its defaults.
 	Plugins map[string]PluginValues `json:"plugins,omitempty"`
+	// Objects holds the rule of each type of object the plugins declare, by
+	// ObjectKey.
+	Objects map[string]*ListRule `json:"objects,omitempty"`
 }
 
 // PluginValues are the values set for the family of one plugin, by field
@@ -185,6 +207,14 @@ type PluginValues map[string]json.RawMessage
 
 // Rule returns the list rule of a resource kind.
 func (d PolicyDocument) Rule(kind ResourceKind) ListRule {
+	if key, ok := strings.CutPrefix(string(kind), objectKind); ok {
+		if rule := d.Objects[key]; rule != nil {
+			return *rule
+		}
+
+		return ListRule{}
+	}
+
 	switch kind {
 	case ResourceModel:
 		return d.Models

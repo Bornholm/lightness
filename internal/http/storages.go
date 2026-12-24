@@ -68,14 +68,8 @@ func (s *Server) handleMyStorages(w http.ResponseWriter, r *http.Request) {
 		Max:       model.MaxPersonalStorages,
 	}
 
-	for _, kind := range s.PersonalStorages.Kinds {
-		fields := make([]view.StorageField, 0, len(kind.Fields))
-		for _, f := range kind.Fields {
-			fields = append(fields, view.StorageField{Key: f.Key, Label: f.Label, Secret: f.Secret, Required: f.Required})
-		}
-
-		data.Kinds = append(data.Kinds, view.StorageKind{Name: kind.Name, Fields: fields})
-	}
+	data.Kinds = personalKindFields(s.PersonalStorages.Kinds)
+	data.Reads = s.PersonalReads.Offered()
 
 	switch err := s.PersonalStorages.Available(r.Context()); {
 	case errors.Is(err, port.ErrNoEncryptionKey):
@@ -119,27 +113,9 @@ func (s *Server) handleMyStorageSave(w http.ResponseWriter, r *http.Request) {
 		Enabled: r.PostFormValue("enabled") == "true",
 		// Checked by default in the form of a new personal location.
 		ReadableFiles: r.PostFormValue("readable_files") == "true",
-		Values:        map[string]string{},
-		Secrets:       map[string]string{},
 	}
 
-	// The kind of an existing location is read by the service from what
-	// it stores: the fields of every kind are read here.
-	for _, kind := range s.PersonalStorages.Kinds {
-		for _, field := range kind.Fields {
-			if field.Secret {
-				if value := r.PostFormValue("secret_" + field.Key); value != "" {
-					input.Secrets[field.Key] = value
-				}
-
-				continue
-			}
-
-			if value := r.PostFormValue("config_" + field.Key); value != "" {
-				input.Values[field.Key] = value
-			}
-		}
-	}
+	input.Values, input.Secrets = personalConnection(r, s.PersonalStorages.Kinds)
 
 	location, err := s.PersonalStorages.Save(r.Context(), PrincipalFrom(r.Context()), input)
 	if err != nil {

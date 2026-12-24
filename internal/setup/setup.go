@@ -43,6 +43,33 @@ type App struct {
 	Plugins *supervisor.Supervisor
 	// waitFolders waits for the writes to the folders under way.
 	waitFolders func()
+	// stopJobs stops the jobs of the plugins and waits for them.
+	stopJobs func()
+}
+
+// UsePlugins gives the plugins of a supervisor to the server.
+func UsePlugins(opts *httpserver.Options, plugins *supervisor.Supervisor) {
+	remote := &pluginadapter.Remote{Supervisor: plugins}
+	opts.Conversations.Remote = remote
+	opts.PluginObjects.Plugins = remote.Plugins
+	opts.PluginJobs.Runner = &pluginadapter.Jobs{Supervisor: plugins, Readers: opts.Storages, Log: slog.Default()}
+}
+
+// StartJobs runs the jobs of the plugins until the function it returns is
+// called.
+func StartJobs(jobs *service.PluginJobs) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		jobs.Run(ctx)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // foldersGrace bounds the wait for the writes to the folders at shutdown:
@@ -51,6 +78,10 @@ const foldersGrace = 30 * time.Second
 
 // Close releases what the application holds.
 func (a *App) Close() error {
+	if a.stopJobs != nil {
+		a.stopJobs()
+	}
+
 	if a.waitFolders != nil {
 		done := make(chan struct{})
 		go func() {
@@ -188,7 +219,7 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 	}
 
 	if plugins != nil {
-		opts.Conversations.Remote = &pluginadapter.Remote{Supervisor: plugins}
+		UsePlugins(&opts, plugins)
 	}
 
 	app := &App{Store: store, Plugins: plugins, waitFolders: opts.Workspaces.StopFolders}
@@ -208,6 +239,10 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 
 	app.Server = server
 
+	if plugins != nil {
+		app.stopJobs = StartJobs(opts.PluginJobs)
+	}
+
 	return app, nil
 }
 
@@ -224,11 +259,20 @@ func Storages(conf *config.Config, secrets port.SecretResolver) *storage.Factory
 
 // PersonalKinds describes the connectors a user may pick, for the service.
 func PersonalKinds(factory *storage.Factory) []service.StorageKind {
+	return personalKinds(factory, false)
+}
+
+// personalKinds gives the fields their label in a read-only location when read
+// is set.
+func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 	kinds := []service.StorageKind{}
 
 	for _, kind := range factory.PersonalKinds() {
 		fields := []service.StorageField{}
 		for _, field := range kind.PersonalFields() {
+			if read && field.ReadLabel != "" {
+				field.Label = field.ReadLabel
+			}
 			fields = append(fields, service.StorageField{Key: field.Key, Label: field.Label, Secret: field.Secret, Required: field.Required})
 		}
 
@@ -385,7 +429,15 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	// render.pdf, offered once a rendering service is configured.
 	conversations.Instance = service.RenderTools{Renders: renders}
 
+	objects := &service.PluginObjects{Store: store, Locations: store, Principals: access.PrincipalFor}
+	reads := &service.PersonalReads{Store: store, Storages: personal, Readers: storages, Objects: objects, Kinds: personalKinds(storages, true)}
+	jobs := &service.PluginJobs{Objects: objects}
+	objects.Changed = jobs.Changed
+	conversations.Objects = objects
+
 	return httpserver.Options{
+		PluginObjects:     objects,
+		PluginJobs:        jobs,
 		Conversations:     conversations,
 		MCP:               mcp,
 		Extensions:        extensions,
@@ -395,7 +447,9 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		Onboarding:        onboarding,
 		WorkspaceStore:    store,
 		Storages:          storages,
+		ReadLocations:     store,
 		PersonalStorages:  personal,
+		PersonalReads:     reads,
 		ShellModules:      modules,
 		Definitions:       &definitions.Syncer{Dir: conf.DefinitionsDir, Store: store, Modules: modules, Extensions: extensions},
 		BaseURL:           conf.HTTP.BaseURL,

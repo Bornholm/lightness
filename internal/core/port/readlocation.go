@@ -1,0 +1,39 @@
+package port
+
+import (
+	"context"
+	"io"
+
+	"github.com/bornholm/lightness/internal/core/model"
+)
+
+// Reader reads the files of a ReadLocation. It has no way to write.
+type Reader interface {
+	// Read opens a file. It returns ErrNotFound when the key is absent or
+	// names something else than a file.
+	Read(ctx context.Context, key string) (io.ReadCloser, error)
+	// Scan returns the files whose key starts with prefix, as the one of a
+	// Connector does. An empty prefix gives every file of the location, and
+	// fails when its root is missing: a root renamed or not mounted must not
+	// look like an empty one. S3 has no directories: only a missing bucket
+	// fails there, not a prefix without objects.
+	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
+}
+
+// ReaderFactory opens a location for reading. It creates nothing.
+type ReaderFactory interface {
+	OpenReader(ctx context.Context, location *model.ReadLocation) (Reader, error)
+}
+
+// ReadLocationStore persists the read-only locations.
+type ReadLocationStore interface {
+	// ListReadLocations returns the locations of a user, or the ones of the
+	// instance for an empty owner.
+	ListReadLocations(ctx context.Context, ownerID string) ([]model.ReadLocation, error)
+	GetReadLocation(ctx context.Context, id string) (*model.ReadLocation, error)
+	// CreateUserReadLocation refuses a location past the limit of its owner
+	// with ErrLimitReached.
+	CreateUserReadLocation(ctx context.Context, location *model.ReadLocation, limit int) error
+	SaveReadLocation(ctx context.Context, location *model.ReadLocation) error
+	DeleteReadLocation(ctx context.Context, id string) error
+}

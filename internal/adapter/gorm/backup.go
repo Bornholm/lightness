@@ -14,9 +14,10 @@ import (
 )
 
 // schemaVersion identifies the shape of the persisted rows for backups. Bump
-// it when a model changes in a way an older dump cannot be loaded into, so
-// a restore refuses the dump instead of losing columns silently.
-const schemaVersion = 8
+// it when a table is added or a model changes in a way an older dump cannot be
+// loaded into, so a restore refuses the dump, which must hold every table,
+// instead of losing columns silently.
+const schemaVersion = 9
 
 // retiredTables are the tables of the knowledge bases, removed in 0.20. The
 // upgrade leaves them in the database, children first.

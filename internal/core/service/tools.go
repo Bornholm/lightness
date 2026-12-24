@@ -292,6 +292,14 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 			continue
 		}
 
+		objects, usable, err := c.toolObjects(ctx, principal, workspace, remote)
+		if err != nil {
+			return nil, err
+		}
+		if !usable {
+			continue
+		}
+
 		// A name is one tool: a plugin cannot take the name of a tool
 		// of the kernel, or of another plugin, once dots are flattened.
 		if _, taken := findTool(tools, remoteName(remote.Name)); taken {
@@ -299,7 +307,7 @@ func (c *Conversations) Tools(ctx context.Context, principal *Principal, workspa
 		}
 
 		tools = append(tools, Tool{
-			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: remote.Description, Parameters: remote.Input},
+			Spec: chat.ToolSpec{Name: remoteName(remote.Name), Description: describeObjects(remote.Description, c.agentField(remote), objects), Parameters: remote.Input},
 			Side: model.ToolServer, Remote: &remote, Confirm: remote.External(),
 		})
 	}
@@ -454,44 +462,60 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 		return nil, err
 	}
 
+	// Read again for each call: a right withdrawn a moment ago counts.
+	objects, usable, err := c.toolObjects(ctx, principal, workspace, remote)
+	if err != nil {
+		return nil, err
+	}
+	if !usable {
+		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteRefused, Detail: "nothing this tool works on is open to the user in this workspace"})
+	}
+
 	return c.Remote.Invoke(ctx, RemoteInvocation{
-		Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Settings: values, TurnID: turnID,
+		Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Settings: values, TurnID: turnID, Objects: objects,
 	})
 }
 
 // pluginSettings computes the effective settings of the principal for the
-// family of a plugin: the values of the instance and of the role, combined
-// field by field, with the defaults of the plugin. Nil for a plugin that
-// declares no family. A value of a role that an earlier version of the
-// family accepted and this one does not is left out: the value of the
-// instance, or the default, stands for it. Such a value of the instance
-// refuses the call: it may be a ceiling, which the default would lift.
+// family of a plugin, nil for a plugin that declares none.
 func (c *Conversations) pluginSettings(principal *Principal, pluginID string) (json.RawMessage, error) {
 	for _, plugin := range c.Remote.Plugins() {
-		if plugin.ID != pluginID || plugin.Settings == nil {
-			continue
+		if plugin.ID == pluginID {
+			return effectiveSettings(principal, plugin)
 		}
-
-		instance, role := principal.Policies.PluginValues(pluginID)
-
-		values, ignored, err := settings.Effective(*plugin.Settings, instance, role)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		for _, name := range ignored {
-			if strings.HasPrefix(name, "instance.") {
-				return nil, errors.WithStack(&RemoteFailure{
-					Kind:   RemoteRefused,
-					Detail: "the instance policy holds settings for this tool that its plugin no longer accepts: an administrator must save the instance policy again",
-				})
-			}
-		}
-
-		return values, nil
 	}
 
 	return nil, nil
+}
+
+// effectiveSettings combines, field by field, the values of the instance and
+// of the role of the principal, with the defaults of the plugin. A value of a
+// role that an earlier version of the family accepted and this one does not is
+// left out: the value of the instance, or the default, stands for it. Such a
+// value of the instance is a RemoteFailure: it may be a ceiling, which the
+// default would lift.
+func effectiveSettings(principal *Principal, plugin PluginStatus) (json.RawMessage, error) {
+	if plugin.Settings == nil {
+		return nil, nil
+	}
+
+	instance, role := principal.Policies.PluginValues(plugin.ID)
+
+	values, ignored, err := settings.Effective(*plugin.Settings, instance, role)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	for _, name := range ignored {
+		if strings.HasPrefix(name, "instance.") {
+			return nil, errors.WithStack(&RemoteFailure{
+				Kind:   RemoteRefused,
+				Detail: "the instance policy holds settings for this tool that its plugin no longer accepts: an administrator must save the instance policy again",
+			})
+		}
+	}
+
+	return values, nil
 }
 
 func findTool(tools []Tool, name string) (Tool, bool) {

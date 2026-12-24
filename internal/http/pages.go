@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
@@ -18,6 +19,7 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("POST /workspaces", s.Authenticated(s.handleHomeCreate))
 	s.mux.Handle("GET /w/{id}", s.Authenticated(s.handleWorkspaceApp))
 	s.mux.Handle("GET /w/{id}/settings", s.Authenticated(s.handleWorkspacePage))
+	s.mux.Handle("POST /w/{id}/objects", s.Authenticated(s.handleWorkspaceObjectsForm))
 	s.mux.Handle("POST /w/{id}/rename", s.Authenticated(s.handleWorkspaceRenameForm))
 	s.mux.Handle("POST /w/{id}/delete", s.Authenticated(s.handleWorkspaceDeleteForm))
 
@@ -26,6 +28,9 @@ func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("POST /admin/storages/delete", s.Admin(s.handleStorageDelete))
 	s.mux.Handle("POST /admin/storages/diagnose", s.Admin(s.handleStorageDiagnose))
 	s.mux.Handle("POST /admin/storages/cleanup", s.Admin(s.handleStorageCleanup))
+
+	s.mountReadLocations()
+	s.mountPluginObjects()
 
 	s.mux.Handle("GET /admin/templates", s.Admin(s.handleTemplates))
 	s.mux.Handle("POST /admin/templates/delete", s.Admin(s.handleTemplateDelete))
@@ -225,6 +230,12 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 		data.StorageName = location.Name
 	}
 
+	if data.Objects, err = s.PluginObjects.Choices(r.Context(), PrincipalFrom(r.Context()), workspace); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	for _, p := range service.SortedPaths(manifest) {
 		entry := manifest[p]
 		data.Files = append(data.Files, view.FileRow{Path: p, SHA256: entry.SHA256, Size: entry.Size, Dir: entry.Dir})
@@ -254,6 +265,28 @@ func (s *Server) handleWorkspaceRenameForm(w http.ResponseWriter, r *http.Reques
 	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "Workspace renommé.")
 }
 
+func (s *Server) handleWorkspaceObjectsForm(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	_ = r.ParseForm()
+
+	err := s.Workspaces.ChooseObjects(r.Context(), PrincipalFrom(r.Context()), s.PluginObjects, id, r.PostForm["shown"], r.PostForm["used"])
+	if err != nil {
+		message, ok := userMessage(err)
+		if !ok {
+			s.pageError(w, r, err)
+
+			return
+		}
+
+		flashRedirect(w, r, "/w/"+id+"/settings", "danger", message)
+
+		return
+	}
+
+	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "C'est enregistré. L'agent en tient compte dès sa prochaine action.")
+}
+
 func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -275,9 +308,13 @@ func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) storageKinds() []view.StorageKind {
-	kinds := make([]view.StorageKind, 0)
+	return viewKinds(s.Storages.Kinds())
+}
 
-	for _, kind := range s.Storages.Kinds() {
+func viewKinds(known []storage.Kind) []view.StorageKind {
+	kinds := make([]view.StorageKind, 0, len(known))
+
+	for _, kind := range known {
 		fields := make([]view.StorageField, 0, len(kind.Fields))
 		for _, f := range kind.Fields {
 			fields = append(fields, view.StorageField{Key: f.Key, Label: f.Label, Secret: f.Secret, Required: f.Required})
@@ -345,13 +382,36 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 	location.Enabled = r.PostFormValue("enabled") == "true"
 	location.ReadableFiles = r.PostFormValue("readable_files") == "true"
 	location.UpdatedAt = now
-	location.Config = map[string]string{}
 
 	if location.Name == "" {
 		flashRedirect(w, r, page, "danger", "L'emplacement n'a pas de nom.")
 
 		return
 	}
+
+	config, message := connectorConfig(r, kind)
+	if message != "" {
+		flashRedirect(w, r, page, "danger", message)
+
+		return
+	}
+	location.Config = config
+
+	if err := s.WorkspaceStore.SaveStorage(r.Context(), location); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
+	s.audit(r, "storage.save", location.ID, "ok")
+	flashRedirect(w, r, page, "ok", "Emplacement enregistré. Lancez le diagnostic pour le vérifier.")
+}
+
+// connectorConfig reads the settings of an administered connector from a
+// form, with the references to its secrets. The message says why they are
+// refused.
+func connectorConfig(r *http.Request, kind storage.Kind) (map[string]string, string) {
+	config := map[string]string{}
 
 	for _, field := range kind.Fields {
 		key := field.Key
@@ -363,28 +423,17 @@ func (s *Server) handleStorageSave(w http.ResponseWriter, r *http.Request) {
 
 		switch {
 		case value == "" && field.Required:
-			flashRedirect(w, r, page, "danger", "Champ obligatoire manquant : "+field.Label+".")
-
-			return
+			return nil, "Champ obligatoire manquant : " + field.Label + "."
 		case value == "":
 			continue
 		case field.Secret && !strings.HasPrefix(value, "env:") && !strings.HasPrefix(value, "file:"):
-			flashRedirect(w, r, page, "danger", field.Label+" : donnez une référence env:NOM ou file:/chemin, jamais le secret.")
-
-			return
+			return nil, field.Label + " : donnez une référence env:NOM ou file:/chemin, jamais le secret."
 		}
 
-		location.Config[key] = value
+		config[key] = value
 	}
 
-	if err := s.WorkspaceStore.SaveStorage(r.Context(), location); err != nil {
-		s.pageError(w, r, err)
-
-		return
-	}
-
-	s.audit(r, "storage.save", location.ID, "ok")
-	flashRedirect(w, r, page, "ok", "Emplacement enregistré. Lancez le diagnostic pour le vérifier.")
+	return config, ""
 }
 
 // administeredStorage returns a location the administration manages. A

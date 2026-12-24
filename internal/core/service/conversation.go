@@ -88,6 +88,9 @@ type Conversations struct {
 	// MCP servers. Remote and MCP may be nil.
 	ServerTools []ServerTool
 	Remote      RemoteTools
+	// Objects gives the tools of the plugins the objects they work on. May
+	// be nil: a tool that needs one is not offered then.
+	Objects *PluginObjects
 	// Instance are the server tools of the instance itself, such as
 	// render.pdf. It may be nil. Their namespaces hide those of the
 	// plugins and MCP servers.

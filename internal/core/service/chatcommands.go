@@ -213,15 +213,20 @@ func (c *Conversations) chatCommands(ctx context.Context, principal *Principal, 
 		})
 	}
 
-	return append(entries, c.pluginCommands(principal, workspace, taken)...), nil
+	extra, err := c.pluginCommands(ctx, principal, workspace, taken)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(entries, extra...), nil
 }
 
 // pluginCommands lists the commands of the tools of the plugins the role may
 // give the agent. A tool that acts outside the instance needs approved
 // destinations, as for the agent; typing the command is the confirmation.
-func (c *Conversations) pluginCommands(principal *Principal, workspace *model.Workspace, taken map[string]bool) []CommandEntry {
+func (c *Conversations) pluginCommands(ctx context.Context, principal *Principal, workspace *model.Workspace, taken map[string]bool) ([]CommandEntry, error) {
 	if c.Remote == nil {
-		return nil
+		return nil, nil
 	}
 
 	restriction := Restriction(workspace)
@@ -242,6 +247,12 @@ func (c *Conversations) pluginCommands(principal *Principal, workspace *model.Wo
 			continue
 		}
 
+		if _, usable, err := c.toolObjects(ctx, principal, workspace, tool); err != nil {
+			return nil, err
+		} else if !usable {
+			continue
+		}
+
 		taken[command.Name] = true
 		remote := tool
 		entries = append(entries, CommandEntry{
@@ -250,7 +261,7 @@ func (c *Conversations) pluginCommands(principal *Principal, workspace *model.Wo
 		})
 	}
 
-	return entries
+	return entries, nil
 }
 
 // runPluginCommand calls the tool of a command with what was typed, and

@@ -63,8 +63,16 @@ type Options struct {
 	Renders        *service.Renders
 	WorkspaceStore port.WorkspaceStore
 	Storages       *storage.Factory
+	// ReadLocations are the trees of files the jobs of plugins may read.
+	ReadLocations port.ReadLocationStore
+	// PluginObjects are what people create for the plugins, and PluginJobs the
+	// jobs that work on them.
+	PluginObjects *service.PluginObjects
+	PluginJobs    *service.PluginJobs
 	// PersonalStorages serves the locations users keep for themselves.
 	PersonalStorages *service.PersonalStorages
+	// PersonalReads keeps the read-only locations of the users.
+	PersonalReads *service.PersonalReads
 
 	Policies port.PolicyStore
 	LLMStore port.LLMStore
@@ -125,6 +133,7 @@ func New(opts Options) (*Server, error) {
 	s.mountWorkspaces()
 	s.mountWorkspacePages()
 	s.mountPersonalStorages()
+	s.mountPersonalReads()
 	s.mountShellModules()
 	s.mountModuleCollections()
 	s.mountShellTools()

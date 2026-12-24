@@ -41,7 +41,8 @@ type Connector interface {
 	// List returns the keys starting with prefix, sorted.
 	List(ctx context.Context, prefix string) ([]string, error)
 	// Scan returns the objects starting with prefix, sorted by key, with
-	// their size and a tag that changes whenever their content does.
+	// their size and a tag that changes whenever their content does. An empty
+	// prefix gives every object, and fails when the root is missing.
 	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
 }
 
@@ -94,6 +95,9 @@ type WorkspaceStore interface {
 	// UpdateWorkspace saves the mutable descriptive fields: name, model,
 	// status, deletion date.
 	UpdateWorkspace(ctx context.Context, workspace *model.Workspace) error
+	// ExcludeWorkspaceObjects replaces the objects of plugins the agent of a
+	// workspace does not get.
+	ExcludeWorkspaceObjects(ctx context.Context, id string, objects []string) error
 
 	// PublishRevision makes a revision the current one, atomically, if and
 	// only if the workspace is still at baseRevision with leaseEpoch. With

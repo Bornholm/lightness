@@ -45,6 +45,16 @@ func New(root string) (*Connector, error) {
 	return &Connector{root: abs}, nil
 }
 
+// NewReader opens root for reading. Unlike New, it does not create it: each
+// read fails while the directory is missing.
+func NewReader(root string) (port.Reader, error) {
+	if !filepath.IsAbs(root) {
+		return nil, errors.Wrap(port.ErrInvalid, "a directory to read is given by its absolute path")
+	}
+
+	return &Connector{root: filepath.Clean(root)}, nil
+}
+
 // open confines what follows to the root: a link that leads out of it, at
 // any depth, fails instead of being followed.
 func (c *Connector) open() (*os.Root, error) {
@@ -81,6 +91,15 @@ func (c *Connector) Read(_ context.Context, key string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+
+	// Opening a pipe would wait for somebody to write to it.
+	info, err := root.Stat(path)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.WithStack(port.ErrNotFound)
+	}
 
 	// The file stays open once the root is closed.
 	file, err := root.Open(path)
@@ -277,12 +296,15 @@ func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
 	return keys, nil
 }
 
-func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, error) {
-	if err := storage.CheckPrefix(prefix); err != nil {
+func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, error) {
+	if err := storage.CheckScanPrefix(prefix); err != nil {
 		return nil, err
 	}
 
 	base := strings.TrimSuffix(prefix, "/")
+	if base == "" {
+		base = "."
+	}
 
 	root, err := c.open()
 	if err != nil {
@@ -301,6 +323,9 @@ func (c *Connector) Scan(_ context.Context, prefix string) ([]port.ObjectInfo, e
 	var objects []port.ObjectInfo
 
 	err = fs.WalkDir(root.FS(), base, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -347,10 +372,13 @@ var _ port.Connector = &Connector{}
 func Definition() storage.Kind {
 	return storage.Kind{
 		Name:   Kind,
-		Fields: []storage.Field{{Key: "root", Label: "Répertoire racine sur le serveur", Required: true}},
+		Fields: []storage.Field{{Key: "root", Label: "Répertoire racine sur le serveur", ReadLabel: "Répertoire à lire sur le serveur", Required: true}},
 		// Never personal: it reads the disk of the server.
 		Open: func(config map[string]string, _ *http.Client) (port.Connector, error) {
 			return New(config["root"])
+		},
+		OpenReader: func(config map[string]string) (port.Reader, error) {
+			return NewReader(config["root"])
 		},
 	}
 }

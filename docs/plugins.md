@@ -35,10 +35,15 @@ A descriptor is a `.json`, `.yaml` or `.yml` file. Other files and subdirectorie
 | `version` | no | Deployed version, shown in the administration interface. |
 | `user` | no | System account of the plugin, by name or as `uid:gid`. See [Plugin account](#plugin-account). |
 | `limits.cpu_seconds` | no | CPU time over the whole life of the process. Default 3,600. Past it, the kernel kills the process, and the supervisor restarts it on the next call. |
+| `limits.cpu_unlimited` | no | `true` lifts the CPU time limit, for a plugin that works in the background. Excludes `cpu_seconds`. A `cpu_seconds` of 0 means the default. |
 | `limits.memory_bytes` | no | Address space (`RLIMIT_AS`). Default 4 GiB. A Go program reserves more than it uses, so keep at least 1 GiB. |
+| `limits.resident_bytes` | no | Memory the plugin and the processes it started may hold. No cap by default. See [Memory](#memory). |
+| `limits.low_priority` | no | `true` runs the plugin at the lowest CPU priority, nice 19. |
 | `limits.max_processes` | no | Processes and threads (`RLIMIT_NPROC`). Default 256. |
 | `limits.max_open_files` | no | File descriptors. Default 256. |
 | `limits.concurrency` | no | Concurrent calls to the plugin. Default 4. |
+| `data_dir` | no | A directory the plugin keeps between launches. A relative path starts from the descriptor directory. See [Durable files](#durable-files). |
+| `read_only` | no | Absolute paths the plugin may read and run, such as a model or a command. |
 | `destinations` | no | Approved outbound destinations for tools with an external effect. See [Known limitations](#known-limitations). |
 | `network.ports` | no | Gives the plugin network access. TCP ports it may connect to. Default 80 and 443 when `network` is present. See [Network access](#network-access). |
 | `network.allowed_hosts` | no | Internal host names or addresses the plugin may reach, such as a search service next to the server. No scheme, no port. |
@@ -70,6 +75,33 @@ Replace the checksum with the one of the deployed binary.
 sha256sum /opt/lightness/plugins/wordcount
 ```
 
+### Durable files
+
+Without `data_dir`, a plugin keeps nothing: its working directory goes away when it stops. With it, the plugin reads and writes one directory that stays.
+
+- The supervisor creates the directory, readable by the plugin's account alone, when its parent exists. It leaves an existing directory as it is, permissions and owner included: those are yours to set.
+- The plugin cannot run a file of this directory from there, nor create a socket or a device in it. It can still copy a file to its working directory and run it there.
+- The directory must not hold the descriptors, the binary of the plugin, the system libraries or `TMPDIR`. Two plugins cannot share one or nest theirs. The supervisor refuses the plugin otherwise.
+- Do not point it at a directory that holds the data of lightness. The supervisor does not check this. Avoid `/tmp` too, which the system empties.
+- The backup of lightness leaves it out. A plugin must be able to rebuild what it stores.
+
+`read_only` opens more paths of the host for reading and execution, directories with everything below them. A path cannot overlap a `data_dir`, of this plugin or of another: the plugin could then run what was written there. A path cannot overlap the directory of the descriptors either. If a path does not exist, the plugin starts without it. The page `/admin/tools` and the log then give the path. The supervisor looks for the paths again at each launch of the plugin.
+
+Before the plugin runs, the launcher checks from the inside that the data directory takes files and that the plugin cannot write to the read-only paths, whatever their permissions on the host. It does so by creating and removing an empty file named `.lightness-probe-*`, and by opening read-only files for writing without changing them. The plugin is refused if a check fails.
+
+```yaml
+data_dir: /var/lib/lightness-plugins/library
+read_only:
+  - /opt/lightness/models/embeddings
+  - /usr/bin/pdftotext
+```
+
+### Memory
+
+`limits.memory_bytes` bounds the address space, which some programs reserve by the gigabyte without using it. SQLite compiled to WebAssembly is one: each connection reserves 4 GiB. For such a plugin, raise `memory_bytes` and set `resident_bytes`.
+
+On Linux, the supervisor measures the memory every second from the start of the plugin, over the plugin and every process it started. It counts anonymous and shared memory, and what went to swap. It leaves out the pages of mapped files, such as a model read in place, because the kernel takes them back when it needs memory. Past the cap, the supervisor stops the plugin, which starts again on a later call, and `/admin/tools` shows the reason. The supervisor also stops a plugin whose memory it fails to measure five times in a row. Growth faster than one second can go past the cap, so keep a memory limit on the container or the service.
+
 ### Checksum
 
 go-plugin's `SecureConfig` checks the checksum on the open file, and the binary is launched from that same file descriptor. The bytes that were checked are the bytes that run. A binary with a different checksum is never launched. The plugin is then refused with the reason "the checksum of the binary does not match the descriptor".
@@ -93,9 +125,9 @@ On Linux, the supervisor does not launch the binary directly. It re-runs its own
 - New network, PID, IPC and UTS namespaces. The network namespace has no interface, unless the descriptor gives network access. Killing the plugin kills everything it started.
 - The descriptor's `rlimit` limits, plus `RLIMIT_CORE` set to zero.
 - `no_new_privs`.
-- Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
+- Landlock. The plugin can read and execute its binary and the system libraries (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`), read and write its working directory and a few devices, and nothing else but the `data_dir` and the `read_only` paths of its descriptor. Depending on the kernel's Landlock version, TCP connections, abstract Unix sockets and signals outside the domain are also denied.
 - A seccomp filter that blocks `connect`, datagram Unix sockets and `io_uring`. A plugin with network access may connect, and may create stream IPv4 and IPv6 sockets besides its stream Unix sockets. Every other socket stays closed, UDP included.
-- An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`.
+- An emptied environment. The plugin receives only the go-plugin handshake variables and `TMPDIR`, plus `LIGHTNESS_PLUGIN_DATA_DIR` when it has a `data_dir`.
 - An ephemeral working directory, created under `TMPDIR` and deleted when the plugin stops.
 
 At startup, the supervisor launches a probe that applies these controls and checks from the inside that they hold. It checks the limits, the absence of a network interface, the failure of an outbound connection, the seccomp filter, the working directory and the environment. If a control is missing, the plugin is refused with the reason "isolation cannot be applied".
@@ -161,6 +193,49 @@ The counts per turn live in the plugin process. A restart of the plugin starts t
 
 `web.fetch` declares the `read` effect, so the user confirms nothing. The address it reads can carry data: a page that tricks the agent could make it put the content of a file in the address of the next page. Where this matters, restrict the domains.
 
+### The library plugin
+
+`plugins/library` lets the agent search collections of documents. An administrator makes a collection from the files of read-only locations, on the page `/admin/objects/library/collection`, with rules that include and exclude paths. A role reads a collection once its policy allows it. Users cannot change one. With the right `@personal`, a user also makes collections of their own, from their own locations.
+
+- `library.search` returns the documents that answer a question, with excerpts and their paths.
+- `library.read` returns the text of a document, 24 KiB at a time.
+
+It reads Markdown, plain text in UTF-8 or Windows-1252, and PDF files with a text layer. It leaves out scanned PDFs, files over 64 MiB and texts over 4 MiB, and the page of the collections counts them. It ignores what is in a `.lightness` directory.
+
+```yaml
+# /etc/lightness/plugins/library.yaml
+id: library
+path: /opt/lightness/plugins/library
+sha256: "..."
+version: 1.0.0
+data_dir: /var/lib/lightness-plugins/library
+read_only:
+  - /opt/lightness/models/embeddings
+  - /usr/bin/pdftotext
+settings:
+  model_dir: /opt/lightness/models/embeddings
+  pdftotext: /usr/bin/pdftotext
+  threads: 2
+limits:
+  memory_bytes: 274877906944
+  resident_bytes: 734003200
+  cpu_unlimited: true
+```
+
+- `data_dir` is required.
+- `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, or while the directory does not exist or is empty, it searches by words. It reports a model it cannot read as an error.
+- `pdftotext` comes from Poppler. Without it, the plugin reads no PDF.
+- `threads` bounds the processors the model takes, 2 at most by default.
+- `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.
+
+The job runs every hour and after each change of a collection. It reads only the files whose size or tag changed. A change of rules moves documents between collections without computing their vectors again. When a location does not answer, its documents stay. When 5 documents or more, and at least half of a collection, disappear at once, the plugin keeps them until an administrator confirms on the page of the collections.
+
+The family "Collections de documents personnelles" of the policies bounds the documents of each user, 2,000 files and 500 MiB by default, all their collections together. The plugin leaves out what is over and says so. What it indexed already comes first.
+
+The index lives in `data_dir`. You can delete it while the plugin is stopped: the next run builds it again from the files. Restart lightness after you add or change the model: the plugin reads it once, then starts a new index and removes the former one. The job fills it when lightness starts, and the agent finds only what it has indexed so far.
+
+The rights of the original folder do not follow a document. A role that reads a collection reads all of it.
+
 ### Host requirements
 
 - Linux on amd64 or arm64. The seccomp filter exists only for these two architectures. Outside Linux, no control exists and plugins run only in development mode.
@@ -176,7 +251,9 @@ unshare --user --net --map-current-user true && echo "espaces de noms utilisateu
 
 ### In the container image
 
-The image carries `render-pdf` and `web-search` under `/usr/local/lib/lightness/plugins`, and a descriptor for each in `/etc/lightness/plugins`, with the checksums pinned when the image was built. They start once `LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins`. The `web-search` descriptor expects SearXNG at `http://searxng:8080`, on the ports 80, 443 and 8080. For another address, mount a directory of your own descriptors and point `LIGHTNESS_PLUGINS_DIR` at it: the checksums are in the descriptors of the image.
+The image carries `render-pdf`, `web-search` and `library` under `/usr/local/lib/lightness/plugins`, and a descriptor for each in `/etc/lightness/plugins`, with the checksums pinned when the image was built. They start once `LIGHTNESS_PLUGINS_DIR=/etc/lightness/plugins`. The `web-search` descriptor expects SearXNG at `http://searxng:8080`, on the ports 80, 443 and 8080. For another address, mount a directory of your own descriptors and point `LIGHTNESS_PLUGINS_DIR` at it: the checksums are in the descriptors of the image.
+
+`library` keeps its index in `/data/library` and reads PDF files with the `pdftotext` of the image. Mount the directory of an embeddings model on `/models/embeddings`, read-only, for the search by meaning. The model is not in the image, and the plugin downloads nothing.
 
 Docker's default seccomp profile refuses user namespaces to a process without `CAP_SYS_ADMIN`, so the probe fails with `fork/exec /proc/self/exe: operation not permitted`. `misc/docker/seccomp.json` is Docker's default profile with `clone`, `clone3` and `unshare` allowed without conditions. Give it to the container of lightness, and nothing else:
 
@@ -310,6 +387,85 @@ sha256sum ../dist/plugins/wordcount
 A dynamic binary also works, because Landlock allows reading the system libraries. A static binary does not depend on the host.
 
 Run by hand, outside lightness, the binary prints "This binary is a plugin" and exits with code 1. To try it, deploy it on a development server, or write a test like the ones in `plugins/render-pdf/render_test.go`.
+
+### Keep files
+
+`plugin.DataDir()` returns the durable directory of the plugin, or an empty string when its descriptor gives none. A tool that needs it should say so in its error. Treat the content as a cache: an operator may delete the directory while the plugin is stopped.
+
+### Run a background job
+
+A plugin may declare one job, which the server runs in the background. `plugins/examples/inventory` is a complete example: its job counts the files of each location, and its tool gives the last count.
+
+```go
+plugin.ServePlugin(plugin.Plugin{
+	Tools: tools,
+	Job: &plugin.Job{
+		Label:    "Compter les fichiers des emplacements",
+		Interval: time.Hour,
+		Run: func(ctx context.Context, run *plugin.JobRun) error {
+			for _, location := range run.Locations {
+				files, err := run.List(ctx, location.ID)
+				if errors.Is(err, plugin.ErrLocationUnavailable) {
+					continue // Keep what the last run learned.
+				}
+				if err != nil {
+					return err
+				}
+				// run.Open(ctx, location.ID, files[0].Name) reads a file.
+			}
+
+			return nil
+		},
+	},
+})
+```
+
+- The plugin reads files through the server, by their name in the location. It never learns the address of the storage, holds no secret and needs no network access. It cannot write.
+- Each run receives the full list of its locations. Forget what you stored about a location that is no longer in it. A request for another location, or for a name such as `../x`, fails with `ErrFileRefused`.
+- `ErrLocationUnavailable` says nothing about the files. Do not take them for deleted.
+- `FileInfo.Tag` changes when the content does. Compare it with the tag of the last run to skip the files that did not change.
+- A run may hold 16 files open. Close each one.
+- One run at a time. The tools answer calls during a run, so protect what both use.
+- Call `run.Progress` during long work that asks the server nothing. The server stops the plugin when a job is silent for 10 minutes.
+- A run whose requests get no answer for 30 minutes fails: the storage is taken for stuck. One listing may not take longer. The plugin keeps running, and the next runs get `ErrLocationUnavailable` for that location until the old request ends.
+- Return soon after `ctx` ends. If a canceled run is still going 10 seconds after the next one is asked for, the server stops the plugin.
+- The process may die at any point, for its memory for instance. Write to `DataDir` so that the next run can start from what is there.
+
+The time limit of the tools does not apply to a job. The CPU limit of the descriptor does: set `limits.cpu_unlimited` for a job that computes a lot.
+
+The locations come from the [read-only locations](operations.md#read-only-locations) of the administrator. The server does not run jobs yet: the settings that choose the locations of a job come next.
+
+### Declare objects
+
+A plugin may work on objects that people create in lightness, such as an inventory or a collection of documents. The plugin declares the type. lightness keeps the objects, checks their values, and decides who may use them.
+
+```go
+Objects: []plugin.ObjectType{{
+	ID: "inventory", Label: "Inventaire", Plural: "Inventaires",
+	Scopes: []plugin.ObjectScope{plugin.ScopeInstance},
+	Fields: []plugin.ObjectField{
+		{Name: "location", Label: "Emplacement", Type: plugin.FieldLocation, Required: true},
+		{Name: "include", Label: "Fichiers à compter", Type: plugin.FieldPatterns, Default: []string{"**"}},
+	},
+}},
+```
+
+- A field has one of the types of the settings, `FieldListRule` aside, or one of three more. `FieldLocation` names a read-only location. `FieldPatterns` is a list of path patterns. `FieldGroup` is a list of items with fields of their own.
+- In a pattern, `*` and `?` stay within one segment, and a segment `**` stands for any number of directories. Case does not count. Use `plugin.MatchPath` to apply a pattern.
+- `ScopeInstance` objects are created by an administrator. `ScopePersonal` objects belong to one user, who must have the right `@personal` in the family of the type.
+- `ShareWarning` is the text to show where an administrator opens the objects to a role.
+- `AgentField` names a text field that tells the agent what an object is for. Its value follows the name of the object in the description of the tools.
+- Never change the ID of a type.
+
+A tool with an `ObjectType` receives in `call.Objects` the objects the caller may use, at least one. Without any, the tool is not offered to the agent, the shell or the conversation. The names of the objects follow the description of the tool, for the model. Never answer from anything else: the server cannot check that for you.
+
+The job receives in `run.Objects` every object in use. Delete what you keep for the others. `object.Group` is an opaque value, the same for all the objects of one user and empty for the instance. `object.BindSettings` reads the settings the policies give that user. Together they let a plugin bound what each user has it do, without knowing who they are. For each object, `run.Report` sends a state, a message and counters. A report may ask for a confirmation, before many files are removed for instance. The job does not wait: a later run finds the key you gave in `object.Confirmed`. A report without that key withdraws the request and the answer it had.
+
+`Job.Preview` shows what the job would do with one object, which may not be saved yet. It lists the locations and returns a table. It reads no file, must keep nothing, and may be called during a run.
+
+The server keeps 12 counters of a report, and 8 columns and 500 rows of a table. It cuts longer texts.
+
+The page of a type is in the administration, under "Plugins". See [Objects of the plugins](operations.md#objects-of-the-plugins).
 
 ### Declare a tool
 

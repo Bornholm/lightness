@@ -233,6 +233,8 @@ type WorkspaceData struct {
 	Files       []FileRow
 	FlashKind     string
 	Flash         string
+	// Objects are what the role allows among the objects of the plugins.
+	Objects []service.WorkspaceObjects
 }
 
 // WorkspaceApp is the page of the workspace application. The script reads
@@ -312,6 +314,29 @@ templ Workspace(d WorkspaceData) {
 				</table>
 			</div>
 		</section>
+		if len(d.Objects) > 0 {
+			<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/objects") } class="card stack">
+				@csrf(d.Page)
+				<div class="stack tight">
+					<h2>Ce que l'agent peut consulter</h2>
+					<p class="hint">Décochez ce qui ne sert pas dans ce workspace. Ce qui s'ajoute plus tard est utilisé par défaut.</p>
+				</div>
+				for _, choice := range d.Objects {
+					<fieldset>
+						<legend>{ choice.Kind.Plural }</legend>
+						for _, object := range choice.Objects {
+							<input type="hidden" name="shown" value={ object.ID }/>
+							<label class="inline"><input type="checkbox" name="used" value={ object.ID } checked?={ object.Used }/> { object.Name }
+								if object.Personal {
+									<span class="muted">(personnel)</span>
+								}
+							</label>
+						}
+					</fieldset>
+				}
+				<div><button class="btn">Enregistrer</button></div>
+			</form>
+		}
 		<form method="post" action={ templ.SafeURL("/w/" + d.Workspace.ID + "/rename") } class="card">
 			@csrf(d.Page)
 			<h2>Renommer</h2>
@@ -376,23 +401,28 @@ func (f StorageField) value(config map[string]string) string {
 	return config[f.Key]
 }
 
+// connectorFields are the settings of an administered connector.
+templ connectorFields(kind StorageKind, config map[string]string) {
+	for _, f := range kind.Fields {
+		<label>
+			if f.Secret {
+				{ f.Label } (référence)
+			} else {
+				{ f.Label }
+			}
+			<input type="text" name={ f.name() } value={ f.value(config) } required?={ f.Required }/>
+			if f.Secret {
+				<span class="hint"><code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span>
+			}
+		</label>
+	}
+}
+
 templ storageFields(kind StorageKind, location model.StorageLocation) {
 	<input type="hidden" name="kind" value={ kind.Name }/>
 	<div class="grid">
 		<label>Nom affiché<input type="text" name="name" value={ location.Name } required/></label>
-		for _, f := range kind.Fields {
-			<label>
-				if f.Secret {
-					{ f.Label } (référence)
-				} else {
-					{ f.Label }
-				}
-				<input type="text" name={ f.name() } value={ f.value(location.Config) } required?={ f.Required }/>
-				if f.Secret {
-					<span class="hint"><code>env:NOM</code> ou <code>file:/chemin</code>, jamais le secret.</span>
-				}
-			</label>
-		}
+		@connectorFields(kind, location.Config)
 		<label>Quota par workspace (octets)<input type="number" min="0" name="quota_bytes" value={ strconv.FormatInt(location.QuotaBytes, 10) }/><span class="hint">0 : seule la politique du rôle limite.</span></label>
 	</div>
 	@readableFiles(location.ReadableFiles)
@@ -1104,6 +1134,9 @@ templ ServerTools(d ServerToolsData) {
 				}
 				if plugin.Reason != "" {
 					<p class="notice warn">{ plugin.Reason }</p>
+				}
+				if len(plugin.Missing) > 0 {
+					<p class="notice warn">Introuvable sur le serveur : { strings.Join(plugin.Missing, ", ") }. Ce qui en dépend dans le plugin ne marchera pas. Vérifiez <code>read_only</code> dans son descripteur.</p>
 				}
 				if plugin.IncidentID != "" {
 					<p class="muted">Dernier incident : <code>{ plugin.IncidentID }</code></p>

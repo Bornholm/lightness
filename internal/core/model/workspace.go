@@ -91,6 +91,9 @@ type Workspace struct {
 	TemplateVersion int
 	// Restriction narrows the role's rights, as the template asked.
 	Restriction map[ResourceKind][]string `gorm:"serializer:json"`
+	// ExcludedObjects are the objects of plugins the user keeps from the
+	// agent of this workspace, among those the role allows.
+	ExcludedObjects []string `gorm:"serializer:json"`
 	// UsedBytes is the size of the published revision.
 	UsedBytes int64
 

@@ -159,6 +159,19 @@ func (s *Store) UpdateWorkspace(ctx context.Context, workspace *model.Workspace)
 	return nil
 }
 
+func (s *Store) ExcludeWorkspaceObjects(ctx context.Context, id string, objects []string) error {
+	result := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("id = ?", id).
+		Select("excluded_objects").Updates(&model.Workspace{ExcludedObjects: objects})
+	if result.Error != nil {
+		return translate(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return errors.WithStack(port.ErrNotFound)
+	}
+
+	return nil
+}
+
 func (s *Store) PublishRevision(ctx context.Context, revision *model.Revision, baseRevision int, leaseEpoch int64, activate bool) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		updates := map[string]any{

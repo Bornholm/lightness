@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/bornholm/lightness/sdk/plugin"
@@ -82,6 +83,8 @@ type Tool struct {
 	Effects        []Effect
 	// Command makes the tool a command of the conversation too.
 	Command *sdk.Command
+	// ObjectType is the type of the objects the tool requires, empty for none.
+	ObjectType string
 }
 
 // External tells whether the tool declares an effect outside of the server.
@@ -106,10 +109,17 @@ type Status struct {
 	// in insecure development mode.
 	Insecure bool
 	Tools    []Tool
+	// Missing are the read-only paths of the descriptor that did not exist
+	// at the last launch.
+	Missing []string
 	// Settings is the family of settings the plugin adds to the policies,
 	// nil when it declares none. It stays known while the plugin is
 	// unavailable, from its last description.
 	Settings *sdk.Settings
+	// Job is the background job of the plugin, nil when it declares none.
+	Job *JobInfo
+	// Objects are the types of objects of the plugin.
+	Objects []sdk.ObjectType
 }
 
 // File is a file attached to a call or produced by it.
@@ -126,6 +136,8 @@ type Call struct {
 	Arguments     json.RawMessage
 	Attachments   []File
 	CorrelationID string
+	// Objects are the ones the caller may use, of the type the tool requires.
+	Objects []Object
 	// Settings are the effective settings of the caller, a JSON object, for
 	// a plugin that declares a family. Empty otherwise.
 	Settings json.RawMessage
@@ -164,6 +176,13 @@ type Options struct {
 	// 64 MiB.
 	MaxTimeout time.Duration
 	MaxBytes   int64
+	// JobSilence is how long a job may go without a sign of life. Past it
+	// the plugin is stopped. Zero means 10 minutes.
+	JobSilence time.Duration
+	// JobStop is how long a canceled run may take to end before the next one
+	// takes the plugin down, and how long the end of a run waits for a
+	// storage that does not let go. Zero means 10 seconds.
+	JobStop time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -181,6 +200,12 @@ func (o Options) withDefaults() Options {
 	}
 	if o.MaxBytes <= 0 {
 		o.MaxBytes = 64 << 20
+	}
+	if o.JobSilence <= 0 {
+		o.JobSilence = 10 * time.Minute
+	}
+	if o.JobStop <= 0 {
+		o.JobStop = 10 * time.Second
 	}
 
 	return o
@@ -217,6 +242,12 @@ type proc struct {
 	loadErr error
 	sem     chan struct{}
 
+	// jobMu is held by the run of the job in progress, previewMu by the
+	// preview.
+	jobMu, previewMu sync.Mutex
+	// stuck are the locations the job does without for now.
+	stuck stuckLocations
+
 	// launchMu serializes the starts of the process.
 	launchMu sync.Mutex
 
@@ -228,10 +259,22 @@ type proc struct {
 	tools    map[string]*toolEntry
 	order    []string
 	settings *sdk.Settings
+	job      *JobInfo
+	objects  []sdk.ObjectType
 	client   *goplugin.Client
 	rpc      pluginv1.PluginClient
 	workDir  string
+	missing  []string
+	// death is the last recorded end of a process.
+	death    death
 	failedAt time.Time
+}
+
+// death is the end of one process. It outlives the next launch, so that a
+// call the process took down reports why, however fast the plugin restarts.
+type death struct {
+	client           *goplugin.Client
+	incident, reason string
 }
 
 type toolEntry struct {
@@ -314,6 +357,9 @@ func (s *Supervisor) Plugins() []Status {
 			IncidentID: p.incident,
 			Insecure:   p.insecure,
 			Settings:   p.settings,
+			Missing:    append([]string(nil), p.missing...),
+			Job:        p.job,
+			Objects:    p.objects,
 		}
 		for _, name := range p.order {
 			st.Tools = append(st.Tools, p.tools[name].Tool)
@@ -402,6 +448,14 @@ func (s *Supervisor) isolationFor(ctx context.Context, account string) (isolatio
 func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	log := s.log.With("plugin", p.desc.ID)
 
+	missing := missingPaths(p.desc.ReadOnly)
+	if len(missing) > 0 {
+		log.Warn("plugin read-only paths missing", "paths", strings.Join(missing, ", "))
+	}
+	p.mu.Lock()
+	p.missing = missing
+	p.mu.Unlock()
+
 	refuse := func(reason string) {
 		p.mu.Lock()
 		p.state, p.reason = StateRefused, reason
@@ -459,6 +513,18 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	if p.desc.DataDir != "" {
+		err := prepareDataDir(p.desc.DataDir, iso)
+		if err == nil && within(resolvePath(workDir), resolvePath(p.desc.DataDir)) {
+			err = errors.New("data_dir: the directory holds the temporary directory of the server")
+		}
+		if err != nil {
+			_ = os.RemoveAll(workDir)
+			refuse(err.Error())
+			return
+		}
+	}
+
 	report, reportW, err := os.Pipe()
 	if err != nil {
 		_ = os.RemoveAll(workDir)
@@ -483,6 +549,12 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		MaxOpenFiles: uint64(limits.MaxOpenFiles),
 		WorkDir:      workDir,
 		BinaryPath:   p.desc.Path,
+		DataDir:      p.desc.DataDir,
+		Extra:        p.desc.ReadOnly,
+		LowPriority:  limits.LowPriority,
+	}
+	if limits.CPUUnlimited {
+		spec.CPUSeconds = 0
 	}
 	if network := p.desc.Network; network != nil {
 		spec.Network = true
@@ -502,7 +574,11 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		spec.MaxProcesses = 0
 	}
 
-	client := goplugin.NewClient(&goplugin.ClientConfig{
+	// stopped is why the watch of the memory ended a plugin that starts.
+	var stopped atomic.Pointer[string]
+
+	var client *goplugin.Client
+	client = goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  sdk.Handshake,
 		Plugins:          sdk.PluginSet(nil),
 		AllowedProtocols: []goplugin.Protocol{goplugin.ProtocolGRPC},
@@ -520,16 +596,25 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 			}
 
 			env := append(cmd.Env, "TMPDIR="+workDir)
+			if p.desc.DataDir != "" {
+				env = append(env, sdk.DataDirKey+"="+p.desc.DataDir)
+			}
 
 			c, err := iso.launcherCmd(spec, env, reportW, binary)
 			if err != nil {
 				return nil, err
 			}
 
-			return newCmdRunner(p.desc.ID, c, func() {
+			var run *cmdRunner
+			run, err = newCmdRunner(p.desc.ID, c, func() {
 				closeReport()
 				closeBinary()
+				if limits.ResidentBytes > 0 && c.Process != nil {
+					go s.watchMemory(p, client, run, c.Process.Pid, insecure, &stopped)
+				}
 			})
+
+			return run, err
 		},
 	})
 
@@ -545,6 +630,10 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		}
 		if strings.Contains(strings.ToLower(err.Error()), "incompatible api version") {
 			reason, refused = "incompatible contract version: "+err.Error(), true
+		}
+
+		if why := stopped.Load(); why != nil {
+			reason, refused = *why, false
 		}
 
 		if refused {
@@ -597,6 +686,18 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 		return
 	}
 
+	job, err := checkJob(res.GetJob())
+	if err != nil {
+		fail(err, true)
+		return
+	}
+
+	objects, err := checkObjects(res.GetObjects(), tools)
+	if err != nil {
+		fail(err, true)
+		return
+	}
+
 	if conflict := s.claimTools(p, order); conflict != "" {
 		fail(errors.Errorf("tool %s is already declared by the plugin %s", conflict, s.ownerOf(conflict)), true)
 		return
@@ -604,7 +705,7 @@ func (s *Supervisor) launch(ctx context.Context, p *proc) {
 
 	p.mu.Lock()
 	p.state, p.reason, p.insecure = StateReady, "", insecure
-	p.tools, p.order, p.settings = tools, order, settings
+	p.tools, p.order, p.settings, p.job, p.objects = tools, order, settings, job, objects
 	p.client, p.rpc, p.workDir = client, pc, workDir
 	p.mu.Unlock()
 
@@ -634,6 +735,35 @@ func checkSettings(raw []byte) (*sdk.Settings, error) {
 	}
 
 	return &settings, nil
+}
+
+// checkObjects decodes and checks the types of objects a plugin declares, and
+// that its tools name no other.
+func checkObjects(raw []byte, tools map[string]*toolEntry) ([]sdk.ObjectType, error) {
+	var types []sdk.ObjectType
+	if len(raw) > 0 {
+		// As for the settings, an unknown key is not dropped.
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&types); err != nil {
+			return nil, errors.Wrap(err, "invalid types of objects")
+		}
+		if err := sdk.CheckObjectTypes(types); err != nil {
+			return nil, errors.WithStack(err)
+		}
+	}
+
+	known := map[string]bool{"": true}
+	for _, t := range types {
+		known[t.ID] = true
+	}
+	for name, tool := range tools {
+		if !known[tool.ObjectType] {
+			return nil, errors.Errorf("tool %s: unknown type of object %q", name, tool.ObjectType)
+		}
+	}
+
+	return types, nil
 }
 
 func readReport(r *os.File) string {
@@ -735,6 +865,7 @@ func (s *Supervisor) checkTools(pluginID string, declared []*pluginv1.Tool) (map
 				MaxInputBytes:  maxIn,
 				MaxOutputBytes: maxOut,
 				Effects:        effects,
+				ObjectType:     t.GetObjectType(),
 			},
 			input: input,
 		}
@@ -867,6 +998,23 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		return nil, fail(ErrRefused, "the settings of this tool are too large to send to its plugin: an administrator must reduce them")
 	}
 
+	// A tool that works on objects never runs without one: it could take
+	// nothing for everything.
+	objects, objectBytes := objectsToProto(call.Objects)
+	switch {
+	case entry.ObjectType != "" && len(objects) == 0:
+		log.Info("plugin call refused", "kind", "no_object")
+		return nil, fail(ErrRefused, "there is nothing this tool may work on")
+	case objectBytes > sdk.MaxObjectsBytes:
+		log.Warn("plugin call refused", "kind", "objects_too_large", "bytes", objectBytes)
+		return nil, fail(ErrRefused, "the objects of this tool are too large to send to its plugin: an administrator must reduce them")
+	}
+	for _, object := range objects {
+		if object.GetType() != entry.ObjectType {
+			return nil, fail(ErrRefused, "an object of another type was given to this tool")
+		}
+	}
+
 	if err := validateJSON(entry.input, args); err != nil {
 		log.Info("plugin call refused", "kind", "invalid_arguments")
 		return nil, fail(ErrInvalidArguments, err.Error())
@@ -874,7 +1022,7 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 
 	req := &pluginv1.InvokeRequest{
 		Tool: call.Tool, Arguments: args, CorrelationId: call.CorrelationID,
-		Settings: call.Settings, TurnId: call.TurnID, Deployment: p.desc.deployment,
+		Settings: call.Settings, TurnId: call.TurnID, Deployment: p.desc.deployment, Objects: objects,
 	}
 	if p.desc.Network != nil {
 		req.NetworkAllowedHosts = p.desc.Network.AllowedHosts
@@ -906,7 +1054,7 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 		defer func() { <-p.sem }()
 
 		res, err := pc.Invoke(callCtx, req,
-			grpc.MaxCallSendMsgSize(int(entry.MaxInputBytes)+grpcOverhead+contextBytes),
+			grpc.MaxCallSendMsgSize(int(entry.MaxInputBytes)+grpcOverhead+contextBytes+objectBytes),
 			grpc.MaxCallRecvMsgSize(int(entry.MaxOutputBytes)+grpcOverhead),
 		)
 		answers <- answer{res: res, err: err}
@@ -947,8 +1095,12 @@ func (s *Supervisor) Invoke(ctx context.Context, call Call) (*Result, error) {
 			return nil, fail(ErrInvalidOutput, "the plugin does not know the tool it declared")
 		}
 
-		incident := s.crashed(p, client, ans.err, false)
-		e := fail(ErrCrashed, "the plugin stopped during the call")
+		incident, reason := s.crashed(p, client, reasonCrashed, ans.err, false)
+		message := "the plugin stopped during the call"
+		if reason != reasonCrashed {
+			message += ": " + reason
+		}
+		e := fail(ErrCrashed, message)
 		e.IncidentID, e.unanswered = incident, true
 		log.Error("plugin crashed during a call", "incident_id", incident, "duration", duration, "external_effect", e.ExternalEffect)
 
@@ -996,7 +1148,8 @@ func (s *Supervisor) interrupted(timeout bool, fail func(error, string) *CallErr
 }
 
 // ready returns the tool and a running process, starting the plugin again
-// if it crashed and its backoff elapsed.
+// if it crashed and its backoff elapsed. Without a tool name, for the job, the
+// tool is nil.
 func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntry, pluginv1.PluginClient, *goplugin.Client, error) {
 	unavailable := func(reason string) error {
 		return &CallError{Kind: ErrUnavailable, Plugin: p.desc.ID, Tool: tool, Message: reason}
@@ -1008,7 +1161,7 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 			// The process died while no call was running.
 			client := p.client
 			p.mu.Unlock()
-			s.crashed(p, client, errors.New("exited while idle"), true)
+			_, _ = s.crashed(p, client, reasonCrashed, errors.New("exited while idle"), true)
 			p.mu.Lock()
 		}
 
@@ -1017,7 +1170,7 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 			entry, ok := p.tools[tool]
 			pc, client := p.rpc, p.client
 			p.mu.Unlock()
-			if !ok {
+			if !ok && tool != "" {
 				return nil, nil, nil, &CallError{Kind: ErrUnknownTool, Plugin: p.desc.ID, Tool: tool}
 			}
 
@@ -1026,6 +1179,9 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 		reason := p.reason
 		p.mu.Unlock()
 
+		if state == StateRefused && tool == "" {
+			return nil, nil, nil, unavailable(reason)
+		}
 		if state == StateRefused {
 			return nil, nil, nil, &CallError{Kind: ErrUnknownTool, Plugin: p.desc.ID, Tool: tool, Message: reason}
 		}
@@ -1045,22 +1201,29 @@ func (s *Supervisor) ready(ctx context.Context, p *proc, tool string) (*toolEntr
 	}
 }
 
+// reasonCrashed is the reason of a plugin whose process died on its own.
+const reasonCrashed = "crashed"
+
 // crashed records the death of the process of p, once per process, and
-// returns the incident identifier. A process that died while idle may start
+// returns the incident identifier and the recorded reason. A process that died while idle may start
 // again at once; one that died during a call waits for the backoff.
-func (s *Supervisor) crashed(p *proc, client *goplugin.Client, cause error, idle bool) string {
+func (s *Supervisor) crashed(p *proc, client *goplugin.Client, reason string, cause error, idle bool) (string, string) {
 	p.mu.Lock()
 	if p.client != client || client == nil {
 		// Another call already recorded this death.
-		incident := p.incident
+		incident, recorded := p.incident, reasonCrashed
+		if p.death.client == client && client != nil {
+			incident, recorded = p.death.incident, p.death.reason
+		}
 		p.mu.Unlock()
 
-		return incident
+		return incident, recorded
 	}
 
 	incident := uuid.NewString()
 	workDir := p.workDir
-	p.state, p.reason, p.incident, p.failedAt = StateUnavailable, "crashed", incident, time.Now()
+	p.state, p.reason, p.incident, p.failedAt = StateUnavailable, reason, incident, time.Now()
+	p.death = death{client: client, incident: incident, reason: reason}
 	if idle {
 		p.failedAt = time.Time{}
 	}
@@ -1073,7 +1236,7 @@ func (s *Supervisor) crashed(p *proc, client *goplugin.Client, cause error, idle
 
 	go stopProcess(client, workDir)
 
-	return incident
+	return incident, reason
 }
 
 // checkResult checks an answer against the declaration of the tool.

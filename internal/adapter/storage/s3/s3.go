@@ -209,6 +209,10 @@ func (c *Connector) Delete(ctx context.Context, key string) error {
 }
 
 func (c *Connector) DeletePrefix(ctx context.Context, prefix string) error {
+	if err := storage.CheckPrefix(prefix); err != nil {
+		return err
+	}
+
 	found, err := c.list(ctx, prefix)
 	if err != nil {
 		return err
@@ -238,6 +242,10 @@ func (c *Connector) List(ctx context.Context, prefix string) ([]string, error) {
 }
 
 func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, error) {
+	if err := storage.CheckScanPrefix(prefix); err != nil {
+		return nil, err
+	}
+
 	found, err := c.list(ctx, prefix)
 	if err != nil {
 		return nil, err
@@ -254,12 +262,8 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 }
 
 // list returns the objects under a prefix, named with the configured
-// prefix.
+// prefix. The caller checked the prefix.
 func (c *Connector) list(ctx context.Context, prefix string) ([]minio.ObjectInfo, error) {
-	if err := storage.CheckPrefix(prefix); err != nil {
-		return nil, err
-	}
-
 	// Leaving the loop early must stop the goroutine that feeds the channel.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -287,7 +291,7 @@ func Definition() storage.Kind {
 		Fields: []storage.Field{
 			{Key: "endpoint", Label: "Point d'accès (hôte:port)", Required: true},
 			{Key: "bucket", Label: "Bucket", Required: true},
-			{Key: "prefix", Label: "Préfixe réservé à lightness"},
+			{Key: "prefix", Label: "Préfixe réservé à lightness", ReadLabel: "Préfixe à lire"},
 			{Key: "region", Label: "Région"},
 			{Key: "secure", Label: "HTTPS (true ou false)", AdminOnly: true},
 			{Key: "access_key", Label: "Clé d'accès", Secret: true, Required: true},

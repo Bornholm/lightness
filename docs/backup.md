@@ -18,7 +18,7 @@ An archive is a gzip-compressed tar stream. Its entries come in this order.
 2. `tables/<table>/<batch>.jsonl` holds the rows of each table, one JSON object per line, in batches of 500.
 3. `objects/<workspace>/<sha256>` holds each file that the current revision of an active workspace references, once per workspace and per hash.
 
-The whole database is exported, except sessions. The archive therefore holds users, roles, affiliations, policies, the LLM catalog, user tokens, the audit log, storage locations, workspaces with all their revisions, workspace templates, conversations, skills, interactions, extensions with their files, and MCP servers with their tools and the personal credentials of their users.
+The whole database is exported, except sessions. The archive therefore holds users, roles, affiliations, policies, the LLM catalog, user tokens, the audit log, storage locations, read-only locations, the objects of the plugins, workspaces with all their revisions, workspace templates, conversations, skills, interactions, extensions with their files, and MCP servers with their tools and the personal credentials of their users.
 
 ```sh
 tar -xzOf sauvegarde.tar.gz header.json
@@ -26,11 +26,12 @@ tar -xzOf sauvegarde.tar.gz header.json
 
 ### What is not backed up
 
+- The `data_dir` of the plugins. A plugin builds it again from the objects and the files, with the job that runs when the server starts.
 - Sessions. After a restore, everyone must sign in again.
 - The readable files of the workspace folders (see [Readable and synchronised files](operations.md#readable-and-synchronised-files)), and what the server knew of them. A restore writes back the contents and the manifests in `.lightness/`. When the server starts, it writes the files of each workspace to its folder again. A file the folder still holds, on a personal location for instance, is compared with the workspace: the same content is left alone, another content comes back as a conflict copy, and nothing is removed.
 - The content of old revisions, pending uploads and deleted workspaces. Their rows stay in the database, but nothing visible depends on their content.
 - Secrets. The database holds only `env:` and `file:` references. Back up the files and variables they point to separately.
-- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens, the secrets of personal storage locations, and the personal keys and OAuth tokens of MCP servers are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
+- The token encryption key (`LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`). Users' LLM tokens, the secrets of personal storage and read-only locations, and the personal keys and OAuth tokens of MCP servers are exported encrypted. Without the same key, they are unreadable and every user must link their account again.
 
 ### Personal storage locations
 
@@ -55,6 +56,8 @@ Version 5 added the table `mcp_credentials` and the fields of the personal modes
 Version 7 added the folder of a workspace and the readable files of a storage location. An archive of version 6 needs the binary that made it.
 
 Version 8, in 0.20, removed the knowledge bases: their four tables, the bases attached to a workspace, the family of the policies and the `knowledge/` directory of the archive. An archive of version 7 needs a 0.19 binary.
+
+Version 9, after 0.27, added the read-only locations, the objects of the plugins with their state, the runs of their jobs, and what a workspace leaves out. An archive of version 8 needs a binary from 0.20 to 0.27.
 
 ## Backing up
 

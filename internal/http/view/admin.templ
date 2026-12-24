@@ -223,7 +223,12 @@ type PolicyKind struct {
 	InstanceDeny []string
 	// Added holds the identifiers the draft adds to the published version.
 	Added []string
+	// Marked has the form say that it shows this family.
+	Marked bool
 }
+
+// KindMarker names what tells that a form shows a family.
+func KindMarker(key string) string { return key + "_shown" }
 
 type KnownResource struct {
 	ID    string
@@ -559,6 +564,9 @@ templ Policy(d PolicyData) {
 										<th scope="row" class="family">
 											<span>{ kind.Label }</span>
 											<span class="hint">{ kind.Hint }</span>
+											if kind.Marked {
+												<input type="hidden" name={ KindMarker(kind.Key) } value="1"/>
+											}
 										</th>
 										if d.Scope == model.ScopeRole {
 											<td>

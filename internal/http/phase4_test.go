@@ -130,7 +130,8 @@ type phase4Session struct {
 	} `json:"extensions"`
 	Tools []struct {
 		Spec struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
 		} `json:"spec"`
 		Side      string `json:"side"`
 		Extension string `json:"extension"`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 
@@ -41,6 +42,8 @@ type RemoteTool struct {
 	// the user holds no credential: it is not offered to the model, and
 	// its command in the shell says where to give one.
 	Unlinked bool `json:"-"`
+	// ObjectType is the type of object the tool works on, empty for none.
+	ObjectType string `json:"object_type,omitempty"`
 	// Command makes a tool of a plugin a command of the conversation.
 	Command *RemoteCommand `json:"command,omitempty"`
 }
@@ -135,15 +138,30 @@ type PluginStatus struct {
 	IncidentID string
 	// Insecure is true when the plugin runs without the isolation the
 	// supervisor is meant to apply. Development only.
-	Insecure     bool
+	Insecure bool
+	// Missing are the read-only paths the operator gave the plugin that do
+	// not exist on the host.
+	Missing      []string
 	Destinations []string
 	Tools        []RemoteTool
 	// Settings is the family of settings the plugin adds to the policies,
 	// nil when it declares none.
 	Settings *settings.Settings
+	// Objects are the types of objects the plugin declares.
+	Objects []settings.ObjectType
+	// Job is the background job of the plugin, nil when it has none.
+	Job *PluginJobInfo
 	// Network is the access to the network the operator gave the plugin,
 	// nil when it has none.
 	Network *PluginNetwork
+}
+
+// PluginJobInfo is the job a plugin declares.
+type PluginJobInfo struct {
+	Label    string
+	Interval time.Duration
+	// Preview tells whether the job can preview an object.
+	Preview bool
 }
 
 // PluginNetwork is the access to the network of a plugin.
@@ -177,6 +195,8 @@ type RemoteInvocation struct {
 	Settings json.RawMessage
 	// TurnID is the turn the call belongs to, empty outside a turn.
 	TurnID string
+	// Objects are what the caller may use of the type the tool works on.
+	Objects []PluginRunObject
 }
 
 // remoteName is the name of a server tool as the model sees it: providers

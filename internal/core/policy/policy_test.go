@@ -230,3 +230,21 @@ func TestShellCommands_WebAssemblyModules(t *testing.T) {
 		t.Errorf("the wildcard grants the reserved command: %+v", d)
 	}
 }
+
+// The right to one's own objects needs its name, in every family of objects.
+func TestEvaluate_PersonalObjectsNeedTheirName(t *testing.T) {
+	kind := model.ObjectKind("library", "collection")
+	rule := func(allow ...string) Set {
+		return set(model.PolicyDocument{}, model.PolicyDocument{Objects: map[string]*model.ListRule{"library/collection": {Allow: allow}}})
+	}
+
+	if rule(model.Wildcard).Evaluate(kind, model.PersonalObjects, nil).Allowed {
+		t.Error("the wildcard grants personal objects")
+	}
+	if !rule(model.PersonalObjects).Evaluate(kind, model.PersonalObjects, nil).Allowed {
+		t.Error("the name does not grant personal objects")
+	}
+	if !rule(model.Wildcard).Evaluate(kind, "o1", nil).Allowed || rule(model.Wildcard).Evaluate(model.ObjectKind("library", "other"), "o1", nil).Allowed {
+		t.Error("the wildcard covers its own family only")
+	}
+}

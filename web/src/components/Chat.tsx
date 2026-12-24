@@ -536,9 +536,10 @@ function ModelPick() {
   }, [open, current]);
 
   // Closed while it keeps the focus, after Escape or a pick, the field selects
-  // the name it shows: what one types or pastes then replaces it.
+  // the name it shows: what one types or pastes then replaces it. The effect
+  // may come after the first letter: it must not select that one.
   useEffect(() => {
-    if (!open && field.current && document.activeElement === field.current) field.current.select();
+    if (!open && !opened.current && field.current && document.activeElement === field.current) field.current.select();
   }, [open]);
 
   const start = () => {

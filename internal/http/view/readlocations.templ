@@ -1,0 +1,121 @@
+package view
+
+import (
+	"github.com/bornholm/lightness/internal/core/model"
+	"net/url"
+	"strconv"
+)
+
+type ReadLocationsData struct {
+	Page
+	Locations []model.ReadLocation
+	Kinds     []StorageKind
+	// Storages are the storage locations whose connection can be reused.
+	Storages []model.StorageLocation
+	// From is a new location filled with the connection of the storage
+	// location FromName, nil unless one was picked.
+	From      *model.ReadLocation
+	FromName  string
+	FlashKind string
+	Flash     string
+}
+
+// FileCount says how many files a location holds and their size.
+func FileCount(files int, bytes int64) string {
+	size := Bytes(bytes)
+	if files == 1 {
+		return "1 fichier, " + size
+	}
+
+	return strconv.Itoa(files) + " fichiers, " + size
+}
+
+templ readLocationFields(kind StorageKind, location model.ReadLocation) {
+	<input type="hidden" name="kind" value={ kind.Name }/>
+	<div class="grid">
+		<label>Nom affiché<input type="text" name="name" value={ location.Name } required/></label>
+		@connectorFields(kind, location.Config)
+	</div>
+	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
+}
+
+templ readLocationCreate(d ReadLocationsData, kind StorageKind, location model.ReadLocation) {
+	<form method="post" action="/admin/read-locations" class="stack" style="margin-top: 12px">
+		@csrf(d.Page)
+		@readLocationFields(kind, location)
+		<div><button class="btn primary">Créer l'emplacement</button></div>
+	</form>
+}
+
+templ ReadLocations(d ReadLocationsData) {
+	@Admin(d.Page) {
+		<div class="stack tight">
+			<h1>Emplacements en lecture</h1>
+			<p class="lead">Des dossiers que les plugins peuvent parcourir en arrière-plan. lightness y lit les fichiers et n'y écrit jamais.</p>
+		</div>
+		@Flash(d.FlashKind, d.Flash)
+		if d.From != nil {
+			<section class="card">
+				<h2>Nouvel emplacement d'après « { d.FromName } »</h2>
+				<p class="muted">La connexion est reprise. Indiquez le dossier à lire, puis donnez un nom.</p>
+				@readLocationCreate(d, kindOf(d.Kinds, d.From.Kind), *d.From)
+			</section>
+		}
+		for _, location := range d.Locations {
+			<section class="card">
+				<div class="row between">
+					<div class="stack tight">
+						<h2>{ location.Name }</h2>
+						<span class="muted">{ location.Kind } · <code>{ location.ID }</code></span>
+					</div>
+					if location.Enabled {
+						<span class="yes">Activé</span>
+					} else {
+						<span class="no">Désactivé</span>
+					}
+				</div>
+				<div class="row">
+					<form method="post" action="/admin/read-locations/diagnose">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						<button class="btn">Lancer le diagnostic</button>
+					</form>
+					<form method="post" action="/admin/read-locations/delete">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						<button class="btn danger">Retirer l'emplacement</button>
+					</form>
+				</div>
+				<details>
+					<summary>Modifier</summary>
+					<form method="post" action="/admin/read-locations" class="stack" style="margin-top: 12px">
+						@csrf(d.Page)
+						<input type="hidden" name="id" value={ location.ID }/>
+						@readLocationFields(kindOf(d.Kinds, location.Kind), location)
+						<div><button class="btn primary">Enregistrer</button></div>
+					</form>
+				</details>
+			</section>
+		}
+		if len(d.Locations) == 0 {
+			<p class="lead">Aucun emplacement en lecture.</p>
+		}
+		for _, kind := range d.Kinds {
+			<details class="card">
+				<summary>Nouvel emplacement { kind.Name }</summary>
+				@readLocationCreate(d, kind, model.ReadLocation{Enabled: true})
+			</details>
+		}
+		if len(d.Storages) > 0 {
+			<section class="card">
+				<h2>Reprendre une connexion</h2>
+				<p class="muted">Pour lire un autre dossier d'un service déjà déclaré comme emplacement de stockage.</p>
+				<ul>
+					for _, storage := range d.Storages {
+						<li><a href={ templ.SafeURL("/admin/read-locations?from=" + url.QueryEscape(storage.ID)) }>{ storage.Name }</a> <span class="muted">{ storage.Kind }</span></li>
+					}
+				</ul>
+			</section>
+		}
+	}
+}

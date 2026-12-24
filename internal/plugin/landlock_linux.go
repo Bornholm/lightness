@@ -49,7 +49,8 @@ func landlockFS(abi int) uint64 {
 // restrictFilesystem confines the process, and the plugin it becomes, with
 // Landlock: it may read and run its own binary and the shared libraries of
 // the system, read and write its work directory and a few devices, and
-// nothing else. When the ABI allows it, outgoing TCP but to the ports of a
+// nothing else but its durable directory and the read-only paths of its
+// descriptor. When the ABI allows it, outgoing TCP but to the ports of a
 // plugin with network access, incoming TCP, abstract
 // Unix sockets out of the domain, signals out of the domain and connections
 // to named Unix sockets are denied as well. It returns the ABI version, zero
@@ -89,8 +90,18 @@ func restrictFilesystem(spec launchSpec) (int, error) {
 	if err := addRule(ruleset, spec.WorkDir, all); err != nil {
 		return abi, errors.Wrap(err, "allow the work directory")
 	}
-	for _, path := range spec.ReadOnly {
-		if err := addRule(ruleset, path, read); err != nil && !os.IsNotExist(err) {
+	if spec.DataDir != "" {
+		// Plain files and directories: nothing to run, no socket, no device.
+		data := fs &^ (unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR |
+			unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK |
+			unix.LANDLOCK_ACCESS_FS_MAKE_FIFO | unix.LANDLOCK_ACCESS_FS_IOCTL_DEV |
+			unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX)
+		if err := addRule(ruleset, spec.DataDir, data); err != nil {
+			return abi, errors.Wrap(err, "allow the data directory")
+		}
+	}
+	for _, path := range append(append([]string(nil), spec.ReadOnly...), spec.Extra...) {
+		if err := addRule(ruleset, path, read); err != nil && !os.IsNotExist(err) && !os.IsPermission(err) {
 			return abi, errors.Wrapf(err, "allow %s", path)
 		}
 	}

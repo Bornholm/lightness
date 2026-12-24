@@ -220,6 +220,41 @@ The server does not watch the folder. A change made there comes back at the next
 
 Who can create a workspace on a location is set in the policies, resource `storages`.
 
+### Read-only locations
+
+A read-only location is a tree of files that the background job of a plugin may read. The administrator manages them in `/admin/read-locations`, apart from the storage locations, whose root is often a directory kept for lightness. They use the same connectors, fields and secret references, and hold no workspace. "Reprendre une connexion" fills the form with the connection of a storage location.
+
+lightness only lists and reads there. The diagnostic lists every file, reads the start of the first one, and says how many there are. It stops after one minute.
+
+A root that does not exist is an error. lightness does not create it, and a plugin does not take its files for deleted. On S3, a prefix without any object cannot be told from an empty one.
+
+A `local-server` root is given by its absolute path. Links are left out, as for a storage location.
+
+A location that an object of a plugin names cannot be deleted. Disable it instead, or change the object first.
+
+### Objects of the plugins
+
+A plugin may work on objects that people create, such as an inventory of files. Each type has a page in the administration, under "Plugins", for the objects of the instance. Without a plugin that declares a type, nothing appears.
+
+- The form shows the fields the plugin declares. "Voir l'aperçu" lists what the plugin would do with the values typed, before anything is saved.
+- The background job of the plugin runs when the server starts, at its interval, when an object changes and with "Synchroniser". A change stops the run in progress, and the next one starts at once. After a change of a personal object, the run in progress first has a minute to itself. A failed run starts again after five minutes, or after the interval if it is shorter.
+- A plugin may ask for a confirmation, before it removes many files for instance. The page shows the question. The answer goes with the next run.
+- An object that a new version of the plugin no longer accepts is kept and set aside, with the reason. No job or tool receives it until you correct it.
+
+Each type is a family of the policies. A role sees no object until its policy allows it, by name or with `*`. The right is read-only, and is checked at each call. A tool that works on objects does not appear to a role without any.
+
+In the settings of a workspace, the user can take out the objects its agent does not need. A new object is used by default.
+
+#### Personal objects
+
+A plugin may also let users make objects of their own, on a page of the activity bar. The reserved ID `@personal` in the family of the type grants this. `*` does not. The form of the policies shows it as "Créer les siens".
+
+- A personal object serves its owner alone. Nobody else sees it, administrators included.
+- It names only the read-only locations of its owner, in "Mes emplacements en lecture" (`/read-locations`). They take the `s3` and `webdav` types, seal their secrets and go through the [network guard](#network-guard), as personal storage locations do. They need `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`. A user may start one from the connection of their storage location, password included.
+- A user keeps 10 read-only locations and 50 objects of a plugin at most.
+- When the right goes away, the next job leaves the objects out and the plugin forgets them. Their owner still sees and deletes them. The same happens to the objects of a blocked user.
+- A plugin may bound what each user has it work on, in its family of settings. `library` bounds the number of documents and their total size.
+
 ### Personal storage locations
 
 A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is linked from the activity bar and from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.
@@ -552,6 +587,8 @@ starters:
 
 `starters` holds up to three first messages, 300 characters each. A workspace made from the template shows them while its conversation is empty. A click puts the message in the field, and the user sends it.
 
+`restrictions` cannot name the objects of the plugins. The server refuses a template that does, and reports it.
+
 ```markdown
 ---
 name: Charte
@@ -693,6 +730,8 @@ The following actions are recorded.
 - Role creation and deletion (`role.save`, `role.delete`).
 - LLM catalog changes (`llm.provider.save`, `llm.provider.delete`, `llm.model.save`, `llm.model.toggle`, `llm.model.vision`, `llm.model.delete`).
 - Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
+- Read-only locations (`read_location.save`, `read_location.delete`, `read_location.diagnose`).
+- Personal read-only locations (`read_location.personal.save`, `read_location.personal.delete`, `read_location.personal.diagnose`) and personal objects (`plugin_object.personal.save`, `plugin_object.personal.delete`, `plugin_object.personal.confirm`, `plugin_object.personal.sync`), with their ID as target.
 - Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
 - Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).
@@ -772,7 +811,7 @@ The maintenance commands also migrate the database they open. So run `backup` an
 
 ### Knowledge bases, removed in 0.20
 
-Version 0.20 removes the knowledge bases. For an agent that searches documents, declare a remote MCP server that indexes them, such as amoxtli-mcp, and let the roles call its search tool in the server tools families of their policies (see [mcp.md](mcp.md)).
+Version 0.20 removes the knowledge bases. For an agent that searches documents, use the plugin `library` (see [plugins.md](plugins.md#the-library-plugin)), or declare a remote MCP server that indexes them, such as amoxtli-mcp, and let the roles call its search tool in the server tools families of their policies (see [mcp.md](mcp.md)).
 
 The upgrade deletes nothing. These leftovers stay until you remove them:
 
@@ -785,3 +824,9 @@ A forced `restore` empties these tables too. A workspace template in the definit
 Take the files you want to keep out of `kb/` before deleting it. Lightness never writes there again, and a workspace folder still cannot be named `kb`.
 
 The backup schema version goes from 7 to 8: an archive from 0.19 restores only with a 0.19 binary.
+
+### Objects of the plugins, added after 0.27
+
+The backup schema version goes from 8 to 9: an archive from 0.27 restores only with a 0.27 binary. Take a new backup once the upgrade is done.
+
+The image now carries the plugin `library`. If `LIGHTNESS_PLUGINS_DIR` points to `/etc/lightness/plugins`, it starts with the others and keeps its index in `/data/library`. It indexes nothing until someone makes a collection, and no role reads one until its policy allows it. To search by meaning, mount an embeddings model on `/models/embeddings`.

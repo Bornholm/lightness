@@ -3,6 +3,8 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"sync"
+	"time"
 
 	"github.com/bornholm/lightness/sdk/plugin/pluginv1"
 	goplugin "github.com/hashicorp/go-plugin"
@@ -20,11 +22,15 @@ type GRPCPlugin struct {
 	// Settings is the family of settings of the plugin, nil when it has
 	// none.
 	Settings *Settings
+	// Job is the background job of the plugin, nil when it has none.
+	Job *Job
+	// Objects are the types of objects of the plugin.
+	Objects []ObjectType
 }
 
 // GRPCServer registers the tools on the gRPC server of the plugin.
 func (p *GRPCPlugin) GRPCServer(_ *goplugin.GRPCBroker, s *grpc.Server) error {
-	srv := &server{tools: make(map[string]Tool, len(p.Tools)), settings: p.Settings}
+	srv := &server{tools: make(map[string]Tool, len(p.Tools)), settings: p.Settings, job: p.Job, objects: p.Objects}
 	for _, tool := range p.Tools {
 		srv.tools[tool.Name] = tool
 		srv.order = append(srv.order, tool.Name)
@@ -64,6 +70,10 @@ type server struct {
 	tools    map[string]Tool
 	order    []string
 	settings *Settings
+	job      *Job
+	objects  []ObjectType
+	// jobMu is held by the run in progress, previewMu by the preview.
+	jobMu, previewMu sync.Mutex
 }
 
 func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
@@ -76,6 +86,19 @@ func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1
 		}
 
 		res.Settings = settings
+	}
+
+	if s.job != nil {
+		res.Job = &pluginv1.Job{Label: s.job.Label, IntervalSeconds: uint32(s.job.Interval / time.Second), Preview: s.job.Preview != nil}
+	}
+
+	if len(s.objects) > 0 {
+		objects, err := json.Marshal(s.objects)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "encode the types of objects: %v", err)
+		}
+
+		res.Objects = objects
 	}
 
 	for _, name := range s.order {
@@ -108,6 +131,7 @@ func (s *server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1
 
 		res.Tools = append(res.Tools, &pluginv1.Tool{
 			Command:        command,
+			ObjectType:     tool.ObjectType,
 			Name:           tool.Name,
 			Description:    tool.Description,
 			InputSchema:    input,
@@ -140,6 +164,7 @@ func (s *server) Invoke(ctx context.Context, req *pluginv1.InvokeRequest) (*plug
 		TurnID:        req.GetTurnId(),
 		Deployment:    json.RawMessage(req.GetDeployment()),
 		AllowedHosts:  req.GetNetworkAllowedHosts(),
+		Objects:       objectsFromProto(req.GetObjects()),
 	}
 	for _, f := range req.GetAttachments() {
 		call.Attachments = append(call.Attachments, File{Name: f.GetName(), MediaType: f.GetMediaType(), Content: f.GetContent()})

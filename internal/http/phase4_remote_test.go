@@ -25,11 +25,22 @@ type fakePlugins struct {
 	started     chan string
 	// settings is the family of settings of render-pdf, if any.
 	settings *settings.Settings
+	// extra is one plugin more, with its tools.
+	extra *service.PluginStatus
 	// behave decides what a call does.
 	behave func(ctx context.Context, tool string, arguments json.RawMessage) (*service.RemoteResult, error)
 }
 
 func (f *fakePlugins) Tools() []service.RemoteTool {
+	tools := f.baseTools()
+	if f.extra != nil {
+		tools = append(tools, f.extra.Tools...)
+	}
+
+	return tools
+}
+
+func (f *fakePlugins) baseTools() []service.RemoteTool {
 	return []service.RemoteTool{
 		{Name: "documents.render_pdf", Plugin: "render-pdf", Description: "Render Markdown as a PDF.", Input: map[string]any{"type": "object"}, Effects: nil},
 		{Name: "crm.push", Plugin: "crm", Description: "Send a record to the CRM.", Input: map[string]any{"type": "object"}, Effects: []string{service.EffectTransmit}, Destinations: []string{"crm.exemple.fr"}},
@@ -38,14 +49,19 @@ func (f *fakePlugins) Tools() []service.RemoteTool {
 }
 
 func (f *fakePlugins) Plugins() []service.PluginStatus {
-	tools := f.Tools()
+	tools := f.baseTools()
 
-	return []service.PluginStatus{
+	plugins := []service.PluginStatus{
 		{ID: "render-pdf", Version: "1.0.0", SHA256: strings.Repeat("ab", 32), State: service.PluginReady, Tools: tools[:1], Settings: f.settings},
-		{ID: "crm", Version: "0.3.0", SHA256: strings.Repeat("cd", 32), State: service.PluginReady, Insecure: true, Destinations: []string{"crm.exemple.fr"}, Tools: tools[1:2],
+		{ID: "crm", Version: "0.3.0", SHA256: strings.Repeat("cd", 32), State: service.PluginReady, Insecure: true, Missing: []string{"/opt/modele"}, Destinations: []string{"crm.exemple.fr"}, Tools: tools[1:2],
 			Network: &service.PluginNetwork{Ports: []int{443, 8080}, AllowedHosts: []string{"searxng"}}},
 		{ID: "old", Version: "0.1.0", SHA256: strings.Repeat("ef", 32), State: service.PluginRefused, Reason: "contract version 0 is not supported"},
 	}
+	if f.extra != nil {
+		plugins = append(plugins, *f.extra)
+	}
+
+	return plugins
 }
 
 func (f *fakePlugins) Invoke(ctx context.Context, call service.RemoteInvocation) (*service.RemoteResult, error) {
@@ -384,7 +400,7 @@ func TestAdmin_ServerToolsPage(t *testing.T) {
 		t.Fatalf("the page answered %d", status)
 	}
 
-	for _, expected := range []string{"documents.render_pdf", "crm.push", "crm.exemple.fr", "Sans isolation", "contract version 0 is not supported",
+	for _, expected := range []string{"documents.render_pdf", "crm.push", "crm.exemple.fr", "Sans isolation", "Introuvable sur le serveur : /opt/modele.", "contract version 0 is not supported",
 		"Accès au réseau, ports TCP <code>443, 8080</code>", "Hôtes internes admis : <code>searxng</code>", "Réglages dans les politiques : Rendu des documents.",
 	} {
 		if !strings.Contains(page, expected) {

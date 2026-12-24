@@ -1,0 +1,192 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/pkg/errors"
+	"golang.org/x/text/encoding/charmap"
+)
+
+const (
+	// maxFileBytes bounds a file, and maxTextBytes the text it holds: about
+	// 600,000 words, an hour of work for the engine.
+	maxFileBytes = 64 << 20
+	maxTextBytes = 4 << 20
+	// maxPDFTime bounds the reading of one PDF.
+	maxPDFTime = 2 * time.Minute
+)
+
+// unreadable is why a document cannot be indexed. It says so to an
+// administrator, and lasts until the file changes.
+type unreadable string
+
+func (u unreadable) Error() string { return string(u) }
+
+// converter turns the files it knows into Markdown.
+type converter struct {
+	// pdftotext is the path of the command, empty without it.
+	pdftotext string
+}
+
+func extension(name string) string { return strings.ToLower(path.Ext(name)) }
+
+// supports tells whether files of this name can be read.
+func (c converter) supports(name string) bool {
+	switch extension(name) {
+	case ".md", ".markdown", ".txt":
+		return true
+	case ".pdf":
+		return c.pdftotext != ""
+	default:
+		return false
+	}
+}
+
+func (c converter) markdown(ctx context.Context, name string, data []byte) (string, error) {
+	var (
+		text string
+		err  error
+	)
+
+	switch extension(name) {
+	case ".md", ".markdown":
+		text, err = decode(data)
+	case ".txt":
+		if text, err = decode(data); err == nil {
+			text = title(name) + prose(text)
+		}
+	case ".pdf":
+		text, err = c.pdf(ctx, name, data)
+	default:
+		err = unreadable("format non lu")
+	}
+
+	switch {
+	case err != nil:
+		return "", err
+	case strings.TrimSpace(text) == "":
+		return "", unreadable("document vide")
+	case len(text) > maxTextBytes:
+		return "", unreadable("texte trop long")
+	}
+
+	return text, nil
+}
+
+// decode reads a text in UTF-8, or in the encoding old Windows files have.
+func decode(data []byte) (string, error) {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", unreadable("ce n'est pas un texte")
+	}
+	if !utf8.Valid(data) {
+		decoded, err := charmap.Windows1252.NewDecoder().Bytes(data)
+		if err != nil {
+			return "", unreadable("encodage non lu")
+		}
+		data = decoded
+	}
+
+	return strings.ReplaceAll(string(data), "\r\n", "\n"), nil
+}
+
+func title(name string) string {
+	base := path.Base(name)
+
+	return "# " + strings.Join(strings.Fields(strings.TrimSuffix(base, path.Ext(base))), " ") + "\n\n"
+}
+
+// prose keeps a line of plain text from being read as a heading.
+func prose(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if trimmed := strings.TrimLeft(line, " "); strings.HasPrefix(trimmed, "#") {
+			lines[i] = "\\" + trimmed
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// pdf reads the text layer of a PDF, one section for each page.
+func (c converter) pdf(ctx context.Context, name string, data []byte) (string, error) {
+	file, err := os.CreateTemp("", "library-*.pdf")
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	defer os.Remove(file.Name())
+
+	_, err = file.Write(data)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	stdout := &limited{max: maxTextBytes}
+	limit, cancel := context.WithTimeout(ctx, maxPDFTime)
+	defer cancel()
+	cmd := exec.CommandContext(limit, c.pdftotext, "-enc", "UTF-8", "-q", file.Name(), "-")
+	cmd.Stdout = stdout
+
+	err = cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		return "", errors.WithStack(ctx.Err())
+	case limit.Err() != nil:
+		return "", unreadable("PDF trop long à lire")
+	case stdout.full:
+		return "", unreadable("texte trop long")
+	case err != nil:
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return "", unreadable("PDF illisible ou protégé")
+		}
+
+		return "", errors.Wrap(err, "run pdftotext")
+	}
+
+	text := strings.ToValidUTF8(stdout.String(), "")
+	if strings.TrimSpace(strings.ReplaceAll(text, "\f", "")) == "" {
+		return "", unreadable("PDF sans texte, sans doute numérisé")
+	}
+
+	var out strings.Builder
+	out.WriteString(title(name))
+
+	// A form feed ends each page.
+	number := 0
+	for page := range strings.SplitSeq(text, "\f") {
+		number++
+		if strings.TrimSpace(page) != "" {
+			out.WriteString("## Page " + itoa(number) + "\n\n" + prose(page) + "\n")
+		}
+	}
+
+	return out.String(), nil
+}
+
+// limited keeps what a command writes up to a size, then stops it.
+type limited struct {
+	bytes.Buffer
+	max  int
+	full bool
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if l.Len()+len(p) > l.max {
+		l.full = true
+
+		return 0, errors.New("too much text")
+	}
+
+	return l.Buffer.Write(p)
+}

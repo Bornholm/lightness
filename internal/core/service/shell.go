@@ -59,6 +59,12 @@ func (c *Conversations) shellCommands(ctx context.Context, principal *Principal,
 			continue
 		}
 
+		if _, usable, err := c.toolObjects(ctx, principal, workspace, tool); err != nil {
+			return nil, err
+		} else if !usable {
+			continue
+		}
+
 		entry, ok := byName[command]
 		if !ok {
 			entry = &ShellCommand{Name: command, Stdin: true, Description: "server tools of " + sourceName(tool)}

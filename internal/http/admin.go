@@ -55,6 +55,8 @@ func (s *Server) pageWith(r *http.Request, title, active string, st *adminState)
 		Active:    active,
 	}
 
+	page.MyObjects = s.myObjectPages(r.Context(), principal)
+
 	if page.Admin && view.InAdmin(active) {
 		if st == nil {
 			read := s.adminState(r.Context(), principal)
@@ -63,6 +65,7 @@ func (s *Server) pageWith(r *http.Request, title, active string, st *adminState)
 
 		page.Badges = st.badges()
 		page.Search = st.search()
+		page.Objects = s.objectPages()
 	}
 
 	return page
@@ -463,9 +466,16 @@ type PolicyKindSpec struct {
 	Known func(r *http.Request) ([]view.KnownResource, error)
 	// Open tells the family holds identifiers besides the known ones.
 	Open bool
+	// Object is the key of the type of object of a plugin the family is
+	// about, empty for a family of the core.
+	Object string
 }
 
 func (s *Server) policyKinds() []PolicyKindSpec {
+	return append(s.corePolicyKinds(), s.objectPolicyKinds()...)
+}
+
+func (s *Server) corePolicyKinds() []PolicyKindSpec {
 	return []PolicyKindSpec{
 		{
 			Key: "models", Kind: model.ResourceModel, Label: "Modèles LLM", Hint: "Modèles que l'utilisateur peut sélectionner. Pour un fournisseur qui liste ses modèles, cochez-les tous d'un coup ou un par un.",
@@ -628,7 +638,7 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 
 	for _, spec := range s.policyKinds() {
 		rule := *spec.Get(&doc)
-		kind := view.PolicyKind{Key: spec.Key, Kind: string(spec.Kind), Label: spec.Label, Hint: spec.Hint, Rule: rule, Open: spec.Open || spec.Known == nil}
+		kind := view.PolicyKind{Key: spec.Key, Kind: string(spec.Kind), Label: spec.Label, Hint: spec.Hint, Rule: rule, Open: spec.Open || spec.Known == nil, Marked: spec.Object != ""}
 
 		if spec.Known != nil {
 			known, err := spec.Known(r)
@@ -1036,7 +1046,18 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 
 	var doc model.PolicyDocument
 
+	shown := map[string]bool{}
+
 	for _, spec := range s.policyKinds() {
+		// A plugin that came after the form was drawn, or was away then,
+		// keeps its rule.
+		if spec.Object != "" {
+			if r.PostFormValue(view.KindMarker(spec.Key)) == "" {
+				continue
+			}
+			shown[spec.Object] = true
+		}
+
 		rule := spec.Get(&doc)
 
 		// A family comes as the pills kept, the identifiers added, and,
@@ -1066,6 +1087,8 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	doc.Objects = keepObjectRules(doc.Objects, previous.Objects, shown)
 
 	var refused []string
 	if doc.Plugins, refused = s.pluginValues(r, previous.Plugins); len(refused) > 0 {

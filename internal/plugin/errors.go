@@ -36,13 +36,20 @@ var (
 	// ErrRefused means the supervisor refused the call before reaching the
 	// plugin, for a reason Message gives an administrator to fix.
 	ErrRefused = errors.New("call refused")
+	// ErrNoJob means no known plugin of that name declares a job.
+	ErrNoJob = errors.New("no such job")
+	// ErrJobRunning means the job of the plugin is already running.
+	ErrJobRunning = errors.New("job already running")
+	// ErrJobFailed means the job reported its own failure.
+	ErrJobFailed = errors.New("job failed")
 )
 
 // CallError is the failure of a call.
 type CallError struct {
 	// Kind is one of the Err* values of this package.
 	Kind error
-	// Plugin and Tool locate the call. Plugin is empty for an unknown tool.
+	// Plugin and Tool locate the call. Plugin is empty for an unknown tool,
+	// and Tool for a run of the job.
 	Plugin string
 	Tool   string
 	// Message details the failure. It never holds the arguments or the
@@ -64,6 +71,9 @@ type CallError struct {
 
 func (e *CallError) Error() string {
 	msg := fmt.Sprintf("plugin tool %s: %s", e.Tool, e.Kind)
+	if e.Tool == "" {
+		msg = fmt.Sprintf("job of the plugin %s: %s", e.Plugin, e.Kind)
+	}
 	if e.Message != "" {
 		msg += ": " + e.Message
 	}
