@@ -127,7 +127,7 @@ func TestTrimTurnKeepsTheLastResultAndOlderTurns(t *testing.T) {
 		{Role: model.RoleTool, TurnID: "current", Content: big + "a", Images: []model.ImageRef{{Path: "shot.png", SHA256: "x", MediaType: "image/png"}}},
 		{Role: model.RoleTool, TurnID: "current", Content: big + "b", Images: []model.ImageRef{{Path: "shot2.png", SHA256: "y", MediaType: "image/png"}}},
 	}
-	plan = contextPlan{system: "sys", budget: 50000, turnID: "current", vision: true}
+	plan = contextPlan{system: "sys", budget: 21000, turnID: "current", vision: true}
 	view = plan.view("", messages)
 	if viewTokens(view) > plan.budget {
 		t.Fatalf("the view was not trimmed: %d tokens for a budget of %d", viewTokens(view), plan.budget)
@@ -135,7 +135,10 @@ func TestTrimTurnKeepsTheLastResultAndOlderTurns(t *testing.T) {
 	if view[2].Content != older {
 		t.Errorf("a result of an older turn was trimmed")
 	}
-	if len(view[5].Images) != 1 {
+	if view[5].Content != trimmedToolResult {
+		t.Errorf("the oldest result was not trimmed: %.80q", view[5].Content)
+	}
+	if len(view[5].Images) != 0 {
 		t.Errorf("the picture of the trimmed result was not left out: %d", len(view[5].Images))
 	}
 	if len(messages[4].Images) != 1 {

@@ -347,6 +347,15 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2, plan.vision)
 	}
 
+	// A summary replaces the history it summarizes; it cannot make the
+	// results of the current turn fit. When the messages kept after the
+	// cut are alone too large, there is nothing a summary would gain:
+	// the trimming of the turn will do, and the model is not asked to
+	// write a summary that would be left out at every step.
+	if plan.cut > 0 && viewTokens(buildView("", "", plan.messages[plan.cut:])) > plan.budget {
+		plan.cut = 0
+	}
+
 	return plan, nil
 }
 
@@ -583,6 +592,8 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé est vide ou illisible.")
 	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
 		return refuse("Le résumé est trop long.")
+	case viewTokens(buildView("", "", plan.messages[plan.cut:])) > plan.budget:
+		return refuse("Les messages récents, et le tour en cours, sont déjà plus grands que le contexte : un résumé ne les fera pas tenir. Réessayez une fois le tour en cours chargé, ou avec un modèle au contexte plus grand.")
 	case viewTokens(plan.rawView(summary, plan.messages[plan.cut:])) > plan.budget:
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
 	}

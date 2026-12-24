@@ -62,6 +62,13 @@ func TestCompaction_CurrentTurnTooLarge(t *testing.T) {
 		t.Fatalf("the step after large results: %d %.500s", out.Status, out.Raw)
 	}
 
+	// The results of the current turn alone are too large for the context:
+	// no summary would make them fit, so the model is never asked to write
+	// one at every step.
+	if got := len(a.llm.Calls()); got != 3 {
+		t.Errorf("expected 3 requests and no summary, got %d", got)
+	}
+
 	final := messagesSent(a.sent(len(a.llm.Calls()) - 1))
 	if !strings.Contains(fmt.Sprint(final), trimmedNote) {
 		t.Errorf("the request does not say a result was left out")
