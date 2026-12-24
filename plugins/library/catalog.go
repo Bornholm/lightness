@@ -27,6 +27,9 @@ type document struct {
 	Fault string `json:"fault,omitempty"`
 	// Retry has the next run try again even if the file did not change.
 	Retry bool `json:"retry,omitempty"`
+	// Scans tells that the OCR was there when the document was read. A PDF read
+	// without it may miss pages: it is read again once the OCR is there.
+	Scans bool `json:"scans,omitempty"`
 }
 
 func (d document) indexed() bool { return d.Fault == "" }

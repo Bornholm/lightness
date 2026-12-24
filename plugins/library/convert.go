@@ -23,7 +23,7 @@ const (
 	// 600,000 words, an hour of work for the engine.
 	maxFileBytes = 64 << 20
 	maxTextBytes = 4 << 20
-	// maxPDFTime bounds the reading of one PDF.
+	// maxPDFTime bounds the reading of the text layer of one PDF.
 	maxPDFTime = 2 * time.Minute
 )
 
@@ -230,9 +230,21 @@ func (c converter) scanned(ctx context.Context, file string, pages []string) ([]
 		return pages, nil
 	}
 
-	size := 0
+	// The headings of the pages take some room too.
+	size, start := 64<<10, time.Now()
+	for _, page := range pages {
+		size += len(page)
+	}
+	read := slices.Clone(pages)
 	var first unreadable
 	for _, i := range missing {
+		if time.Since(start) > maxScanTime {
+			if whole {
+				return nil, faultScanTooLong
+			}
+
+			return pages, nil
+		}
 		if c.alive != nil {
 			c.alive()
 		}
@@ -247,15 +259,19 @@ func (c converter) scanned(ctx context.Context, file string, pages []string) ([]
 			return nil, err
 		}
 		if size += len(text); size > maxTextBytes {
-			return nil, unreadable("texte trop long")
+			if whole {
+				return nil, unreadable("texte trop long")
+			}
+
+			return pages, nil
 		}
-		pages[i] = text
+		read[i] = text
 	}
-	if !slices.ContainsFunc(pages, func(page string) bool { return !blank(page) }) {
+	if !slices.ContainsFunc(read, func(page string) bool { return !blank(page) }) {
 		return nil, cmp.Or(first, faultScanEmpty)
 	}
 
-	return pages, nil
+	return read, nil
 }
 
 // limited keeps what a command writes up to a size, then stops it.

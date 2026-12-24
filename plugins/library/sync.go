@@ -396,7 +396,7 @@ func (s *syncer) indexAll(ctx context.Context) error {
 	for id, d := range s.wanted {
 		before, ok := s.known[id]
 		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag &&
-			(s.converter.scans == nil || before.Fault != string(faultScanned))
+			(s.converter.scans == nil || before.Scans || extension(d.Name) != ".pdf")
 		if unchanged || s.down[d.Location] {
 			continue
 		}
@@ -465,7 +465,7 @@ func (s *syncer) closed(d document) error {
 func (s *syncer) indexOne(ctx context.Context, d document) error {
 	id := d.id()
 	before, known := s.known[id]
-	d.Hash, d.Fault, d.Retry = "", "", false
+	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
 
 	text, hash, err := s.fetch(ctx, d)
 	var fault unreadable

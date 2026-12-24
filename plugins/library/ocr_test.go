@@ -8,6 +8,7 @@ import (
 	"image"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,6 +121,15 @@ func TestScannedPages(t *testing.T) {
 		t.Errorf("one page with text among many: %v", err)
 	}
 
+	// The text of the pages is worth more than the scans that do not fit.
+	c.scans.read = func(*image.Gray) string { return strings.Repeat("a", maxTextBytes) }
+	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF("", "Avec du texte")); err != nil || !strings.Contains(text, "Avec du texte") || strings.Contains(text, "aaa") {
+		t.Errorf("too much text beside a page: %v", err)
+	}
+	if got := fault(c, scannedPDF("")); got != "texte trop long" {
+		t.Errorf("too much text: %q", got)
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	c.scans.read = func(*image.Gray) string { cancel(); return "x" }
 	if _, err := c.markdown(ctx, "x.pdf", scannedPDF("", "")); !errors.Is(err, context.Canceled) {
@@ -146,7 +156,8 @@ func TestScannedDocumentsAreReadLater(t *testing.T) {
 	pdftotext, pdftoppm := poppler(t)
 	e := newEnv(t)
 	e.deploy.Pdftotext = pdftotext
-	e.server.files["l1"] = map[string]string{"scan.pdf": string(scannedPDF("")), "vide.pdf": string(scannedPDF("", ""))}
+	e.server.files["l1"] = map[string]string{"scan.pdf": string(scannedPDF("")), "vide.pdf": string(scannedPDF("", "")),
+		"mixte.pdf": string(scannedPDF("Le chat", "")), "texte.pdf": string(scannedPDF("Le train")), "note.md": "Une note."}
 	c := object("c", all("l1"))
 
 	e.sync(c)
@@ -157,15 +168,24 @@ func TestScannedDocumentsAreReadLater(t *testing.T) {
 	pages := 0
 	e.library.scansOnce.Do(func() {})
 	e.library.scans = &scans{pdftoppm: pdftoppm, read: func(*image.Gray) string {
-		if pages++; pages == 1 {
+		switch pages++; pages {
+		case 1:
+			return "Le jardin est grand."
+		case 2:
 			return "Le toit en ardoise."
+		default:
+			return ""
 		}
-
-		return ""
 	}}
 	e.server.take()
 	e.sync(c)
-	if got := e.paths("toit", c); got != "scan.pdf" || pages != 3 {
+	if opened := e.server.take(); slices.Contains(opened, "note.md") || len(opened) != 4 {
+		t.Errorf("read again: %q", opened)
+	}
+	if got := e.search("jardin", c).Results[0].Path; got != "mixte.pdf" {
+		t.Errorf("the scanned page of a PDF with text: %q", got)
+	}
+	if got := e.search("toit", c).Results[0].Path; got != "scan.pdf" || pages != 4 {
 		t.Errorf("with the OCR: %q, %d pages", got, pages)
 	}
 	if got := e.server.reports["c"]; got.State != plugin.StateWarning || !strings.Contains(got.Message, string(faultScanEmpty)+" (1)") {

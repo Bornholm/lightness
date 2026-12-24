@@ -25,14 +25,16 @@ const (
 	scanSide = 2339
 	// maxScanPages bounds the pages one document has read: each takes seconds.
 	maxScanPages = 200
+	// maxScanTime bounds the reading of the scanned pages of one document,
+	// during which the others wait.
+	maxScanTime = 30 * time.Minute
 	// maxRenderTime and maxRenderMemory bound the drawing of a page.
 	maxRenderTime   = time.Minute
-	maxRenderMemory = 768 << 20
+	maxRenderMemory = 256 << 20
 )
 
 const (
-	// faultScanned is the fault of a scanned PDF without the OCR. The document
-	// is read again once the OCR is there.
+	// faultScanned is the fault of a scanned PDF without the OCR.
 	faultScanned     = unreadable("PDF sans texte, sans doute numérisé")
 	faultScanEmpty   = unreadable("PDF numérisé sans texte lisible")
 	faultScanTooLong = unreadable("PDF numérisé trop long")
@@ -131,6 +133,8 @@ func (s *scans) draw(ctx context.Context, file string, number int) (*image.Gray,
 	switch {
 	case ctx.Err() != nil:
 		return nil, errors.WithStack(ctx.Err())
+	case limit.Err() != nil:
+		return nil, faultScanTooLong
 	case err != nil:
 		return nil, unreadable("PDF illisible ou protégé")
 	}
