@@ -30,6 +30,8 @@ type document struct {
 	// Scans tells that the OCR was there when the document was read. A PDF read
 	// without it may miss pages: it is read again once the OCR is there.
 	Scans bool `json:"scans,omitempty"`
+	// Unread is how many scanned pages the OCR could not read.
+	Unread int `json:"unread,omitempty"`
 }
 
 func (d document) indexed() bool { return d.Fault == "" }

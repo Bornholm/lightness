@@ -467,7 +467,8 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 	before, known := s.known[id]
 	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
 
-	text, hash, err := s.fetch(ctx, d)
+	text, hash, unread, err := s.fetch(ctx, d)
+	d.Unread = unread
 	var fault unreadable
 
 	switch {
@@ -526,31 +527,33 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 }
 
 // fetch reads a document and turns it into Markdown.
-func (s *syncer) fetch(ctx context.Context, d document) (text, hash string, err error) {
+func (s *syncer) fetch(ctx context.Context, d document) (text, hash string, unread int, err error) {
 	if d.Size > maxFileBytes {
-		return "", "", unreadable("fichier trop gros")
+		return "", "", 0, unreadable("fichier trop gros")
 	}
 
 	file, err := s.server.Open(ctx, d.Location, d.Name)
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	defer file.Close()
 
 	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	if len(data) > maxFileBytes {
-		return "", "", unreadable("fichier trop gros")
+		return "", "", 0, unreadable("fichier trop gros")
 	}
 
-	if text, err = s.converter.markdown(ctx, d.Name, data); err != nil {
-		return "", "", err
+	converter := s.converter
+	converter.unread = &unread
+	if text, err = converter.markdown(ctx, d.Name, data); err != nil {
+		return "", "", 0, err
 	}
 	sum := sha256.Sum256([]byte(text))
 
-	return text, hex.EncodeToString(sum[:]), nil
+	return text, hex.EncodeToString(sum[:]), unread, nil
 }
 
 // report says where each collection stands.
@@ -558,7 +561,7 @@ func (s *syncer) report() error {
 	s.reported = time.Now()
 
 	for _, c := range s.collections {
-		var indexed, bytes, faults, pending, stale int64
+		var indexed, bytes, faults, pending, stale, pages int64
 		reasons := map[string]int{}
 		for id, wanted := range s.wanted {
 			if !slices.Contains(wanted.Collections, c.ID) {
@@ -568,6 +571,7 @@ func (s *syncer) report() error {
 			case ok && d.indexed():
 				indexed++
 				bytes += d.Size
+				pages += int64(d.Unread)
 			case ok && !s.pending[id]:
 				faults++
 				reasons[d.Fault]++
@@ -609,6 +613,10 @@ func (s *syncer) report() error {
 				parts = append(parts, fmt.Sprintf("%s (%d)", reason, reasons[reason]))
 			}
 			messages = append(messages, "Documents laissés de côté : "+strings.Join(parts, ", ")+".")
+		}
+		if pages > 0 {
+			report.State = plugin.StateWarning
+			messages = append(messages, fmt.Sprintf("Pages numérisées non lues dans des documents indexés : %d.", pages))
 		}
 		if stale > 0 {
 			report.State = plugin.StateWarning

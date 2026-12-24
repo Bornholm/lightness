@@ -114,16 +114,17 @@ func TestScannedPages(t *testing.T) {
 	if got := fault(c, scannedPDF("", "")); got != string(faultScanEmpty) {
 		t.Errorf("nothing to read: %q", got)
 	}
-	if got := fault(c, scannedPDF(make([]string, maxScanPages+1)...)); got != string(faultScanTooLong) {
-		t.Errorf("too many pages: %q", got)
-	}
-	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF(append(make([]string, maxScanPages+1), "Avec du texte")...)); err != nil || !strings.Contains(text, "Avec du texte") {
-		t.Errorf("one page with text among many: %v", err)
+	// Past the limit, the first pages are read, and the others counted.
+	unread := 0
+	c.unread = &unread
+	c.scans.read = func(*image.Gray) string { return "lue" }
+	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF(make([]string, maxScanPages+3)...)); err != nil || strings.Count(text, "lue") != maxScanPages || unread != 3 {
+		t.Errorf("too many pages: %d read, %d unread, %v", strings.Count(text, "lue"), unread, err)
 	}
 
 	// The text of the pages is worth more than the scans that do not fit.
 	c.scans.read = func(*image.Gray) string { return strings.Repeat("a", maxTextBytes) }
-	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF("", "Avec du texte")); err != nil || !strings.Contains(text, "Avec du texte") || strings.Contains(text, "aaa") {
+	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF("", "Avec du texte")); err != nil || !strings.Contains(text, "Avec du texte") || strings.Contains(text, "aaa") || unread != 1 {
 		t.Errorf("too much text beside a page: %v", err)
 	}
 	if got := fault(c, scannedPDF("")); got != "texte trop long" {
@@ -166,7 +167,6 @@ func TestScannedDocumentsAreReadLater(t *testing.T) {
 	}
 
 	pages := 0
-	e.library.scansOnce.Do(func() {})
 	e.library.scans = &scans{pdftoppm: pdftoppm, read: func(*image.Gray) string {
 		switch pages++; pages {
 		case 1:
@@ -196,6 +196,15 @@ func TestScannedDocumentsAreReadLater(t *testing.T) {
 	e.sync(c)
 	if opened := e.server.take(); len(opened) != 0 {
 		t.Errorf("read again: %q", opened)
+	}
+
+	// A page the OCR cannot read is counted, beside the text of the others.
+	e.library.scans.read = func(*image.Gray) string { panic("no") }
+	e.server.files["l1"] = map[string]string{"autre.pdf": string(scannedPDF("Le jardin", ""))}
+	c = object("d", all("l1"))
+	e.sync(c)
+	if got := e.server.reports["d"]; got.State != plugin.StateWarning || got.Message != "Pages numérisées non lues dans des documents indexés : 1." {
+		t.Errorf("report = %+v", got)
 	}
 }
 

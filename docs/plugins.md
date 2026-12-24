@@ -200,7 +200,7 @@ The counts per turn live in the plugin process. A restart of the plugin starts t
 - `library.search` returns the documents that answer a question, with excerpts and their paths.
 - `library.read` returns the text of a document, 24 KiB at a time.
 
-It reads Markdown, plain text in UTF-8 or Windows-1252, PDF files, and DOCX and ODT documents. It reads the scanned pages of a PDF with the OCR of [indecis-ocr](https://github.com/beewii/indecis-ocr). Of DOCX and ODT documents, it keeps the headings, lists, tables and notes, and leaves out the headers, the footers, the table of contents, the comments and the images. It does not read the old `.doc`, spreadsheets, nor documents with a password. It leaves out files over 64 MiB, texts over 4 MiB, and PDFs with more than 200 scanned pages and no text. The page of the collections counts what it left out, and names the extensions it does not read. It ignores what is in a `.lightness` directory.
+It reads Markdown, plain text in UTF-8 or Windows-1252, PDF files, and DOCX and ODT documents. It reads the scanned pages of a PDF with the OCR of [indecis-ocr](https://github.com/beewii/indecis-ocr). Of DOCX and ODT documents, it keeps the headings, lists, tables and notes, and leaves out the headers, the footers, the table of contents, the comments and the images. It does not read the old `.doc`, spreadsheets, nor documents with a password. It leaves out files over 64 MiB and texts over 4 MiB. It reads the first 200 scanned pages of a PDF. The page of the collections counts what it left out, and names the extensions it does not read. It ignores what is in a `.lightness` directory.
 
 ```yaml
 # /etc/lightness/plugins/library.yaml
@@ -229,7 +229,7 @@ limits:
 - `data_dir` is required.
 - `model_dir` is the directory of an embeddings model that `indecis` can open. The plugin then also searches by meaning. Without it, or while the directory does not exist or is empty, it searches by words. It reports a model it cannot read as an error.
 - `pdftotext` comes from Poppler. Without it, the plugin reads no PDF.
-- `pdftoppm`, from Poppler too, and `ocr_dir` turn on the OCR. `ocr_dir` holds `det` and `rec`, from the archive `indecis-ocr-models-v0.3.0.tar.gz` of the [releases](https://github.com/beewii/indecis-ocr/releases) of indecis-ocr. Without them, the plugin leaves out the PDFs that have no text at all, and the scanned pages of the others. Once you add the OCR and restart lightness, the next run reads every PDF again, and indexes only the ones whose text changed. The scanned pages of one document take 30 minutes at most. The OCR reads printed text well and handwriting badly, and a table loses its columns.
+- `pdftoppm`, from Poppler too, and `ocr_dir` turn on the OCR. `ocr_dir` holds `det` and `rec`, from the archive `indecis-ocr-models-v0.3.0.tar.gz` of the [releases](https://github.com/beewii/indecis-ocr/releases) of indecis-ocr. Without them, the plugin leaves out the PDFs that have no text at all, and the scanned pages of the others. Once you add the OCR and restart lightness, the next run reads every PDF again, and indexes only the ones whose text changed. The scanned pages of one document take 30 minutes at most. The page of the collections counts the scanned pages the OCR left out. The OCR reads printed text well and handwriting badly, and a table loses its columns.
 - `threads` bounds the processors the model takes, 2 at most by default.
 - `memory_bytes` must be this high because each SQLite connection reserves 4 GiB of address space. `resident_bytes` bounds the memory in use.
 

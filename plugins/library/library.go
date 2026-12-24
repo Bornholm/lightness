@@ -67,13 +67,18 @@ type library struct {
 	mu   sync.Mutex
 	open *index
 
-	scansOnce sync.Once
-	scans     *scans
+	scans *scans
 }
 
-// reader returns the converter of a job, with the OCR, which it opens once.
+// reader returns the converter of a job, with the OCR. A job
+// tries again to open the OCR when the one before it could not.
 func (l *library) reader(d deployment) converter {
-	l.scansOnce.Do(func() { l.scans = openScans(d) })
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.scans == nil {
+		l.scans = openScans(d)
+	}
 	c := d.converter()
 	c.scans = l.scans
 
