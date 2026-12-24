@@ -501,12 +501,26 @@ func CheckPathPattern(pattern string) error {
 // file under Projets, at any depth; "**/*.md" every Markdown file, the ones of
 // the root included.
 func MatchPath(pattern, path string) bool {
-	return matchSegments(strings.Split(strings.ToLower(pattern), "/"), strings.Split(strings.ToLower(path), "/"))
+	reach := reachSegments(pattern, path)
+
+	return reach[len(reach)-1]
 }
 
-// matchSegments keeps, for each segment of the path, the parts of the pattern
-// that may come next: its time does not explode with several "**".
-func matchSegments(pattern, path []string) bool {
+// MatchUnder tells whether a file under a directory, at any depth, may match a
+// pattern: a listing leaves out the directories where none does.
+func MatchUnder(pattern, dir string) bool {
+	reach := reachSegments(pattern, dir)
+
+	// Something of the pattern is left for the names under the directory.
+	return slices.Contains(reach[:len(reach)-1], true)
+}
+
+// reachSegments keeps, for each segment of the path, the parts of the pattern
+// that may come next: its time does not explode with several "**". The last
+// item tells whether the whole pattern matches the whole path.
+func reachSegments(wanted, name string) []bool {
+	pattern, path := strings.Split(strings.ToLower(wanted), "/"), strings.Split(strings.ToLower(name), "/")
+
 	// reach[i] tells whether pattern[:i] matches the segments read so far.
 	reach := make([]bool, len(pattern)+1)
 	reach[0] = true
@@ -535,7 +549,7 @@ func matchSegments(pattern, path []string) bool {
 		open()
 	}
 
-	return reach[len(pattern)]
+	return reach
 }
 
 func matchSegment(pattern, value string) bool {

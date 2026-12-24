@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/bornholm/lightness/sdk/plugin"
 	"github.com/bornholm/lightness/sdk/plugin/pluginv1"
+	"github.com/bornholm/lightness/sdk/plugin/settings"
 	"github.com/pkg/errors"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -73,7 +74,9 @@ type JobFile struct {
 // the locations of that run, and with names that stay under their root. Its
 // methods are called from several goroutines.
 type JobFiles interface {
-	List(ctx context.Context, locationID string) ([]JobFile, error)
+	// List returns the files at least one of the patterns matches, or every
+	// file without patterns.
+	List(ctx context.Context, locationID string, patterns []string) ([]JobFile, error)
 	// Open returns ErrJobFileNotFound for a file that is not there. The end
 	// of ctx ends the reads of the file where the storage allows it: a read
 	// of a network disk that hangs cannot be interrupted.
@@ -565,7 +568,7 @@ func unavailable(err error) *pluginv1.JobHostMessage {
 func (j *jobSession) answer(ctx context.Context, message *pluginv1.JobPluginMessage, send func(*pluginv1.JobHostMessage) error) {
 	switch body := message.GetMessage().(type) {
 	case *pluginv1.JobPluginMessage_List:
-		j.list(ctx, body.List.GetLocationId(), send)
+		j.list(ctx, body.List.GetLocationId(), body.List.GetPatterns(), send)
 	case *pluginv1.JobPluginMessage_Open:
 		_ = send(j.openFile(ctx, body.Open.GetLocationId(), body.Open.GetName()))
 	case *pluginv1.JobPluginMessage_Read:
@@ -575,15 +578,25 @@ func (j *jobSession) answer(ctx context.Context, message *pluginv1.JobPluginMess
 	}
 }
 
-func (j *jobSession) list(ctx context.Context, location string, send func(*pluginv1.JobHostMessage) error) {
+func (j *jobSession) list(ctx context.Context, location string, patterns []string, send func(*pluginv1.JobHostMessage) error) {
 	if !j.allowed[location] {
 		_ = send(refused("this run does not have this location"))
 		return
 	}
+	if len(patterns) > sdk.MaxListPatterns {
+		_ = send(refused("too many patterns"))
+		return
+	}
+	for _, pattern := range patterns {
+		if settings.CheckPathPattern(pattern) != nil {
+			_ = send(refused("invalid pattern"))
+			return
+		}
+	}
 
 	var files []JobFile
 	err := j.use(location, func() (err error) {
-		files, err = j.run.Files.List(ctx, location)
+		files, err = j.run.Files.List(ctx, location, patterns)
 		return err
 	})
 	if err != nil {

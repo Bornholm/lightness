@@ -245,5 +245,5 @@ func (s *Server) handleReadLocationDiagnose(w http.ResponseWriter, r *http.Reque
 // partialCheck says that a location works but was too long to list whole.
 func partialCheck(name string, check service.ReadCheck) string {
 	return "« " + name + " » répond, mais sa liste est trop longue pour le diagnostic : au moins " + view.FileCount(check.Files, check.Bytes) +
-		". Une tâche de plugin la lira en entier, sans cette limite. Choisissez un dossier plus précis si vous n'avez pas besoin de tout. Rien n'a été écrit."
+		". Les tâches de fond ont plus de temps, et ne lisent que les dossiers visés par leurs règles. Rien n'a été écrit."
 }

@@ -143,6 +143,16 @@ func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (po
 // assertion.
 type readOnly struct{ port.Reader }
 
+// Walk implements port.Walker. A connector that has no use for it, such as S3
+// whose listing is flat, gives every file.
+func (r readOnly) Walk(ctx context.Context, enter func(dir string) bool) ([]port.ObjectInfo, error) {
+	if walker, ok := r.Reader.(port.Walker); ok {
+		return walker.Walk(ctx, enter)
+	}
+
+	return r.Scan(ctx, "")
+}
+
 // OpenReader implements port.ReaderFactory.
 func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) (port.Reader, error) {
 	kind, ok := f.kinds[location.Kind]

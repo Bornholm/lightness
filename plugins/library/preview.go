@@ -47,7 +47,7 @@ func preview(ctx context.Context, server server, objects []plugin.Object, names 
 	for i, r := range collections[0].Rules {
 		files, ok := listed[r.Location]
 		if !ok {
-			files, err = server.List(ctx, r.Location)
+			files, err = server.List(ctx, r.Location, patternsOf(r.Location, collections[0].Rules)...)
 			if down[r.Location] = errors.Is(err, plugin.ErrLocationUnavailable); err != nil && !down[r.Location] {
 				return plugin.Table{}, err
 			}

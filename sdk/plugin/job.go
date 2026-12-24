@@ -144,9 +144,16 @@ func (r *JobRun) Progress(message string) error {
 	return r.send(&pluginv1.JobPluginMessage{Message: &pluginv1.JobPluginMessage_Progress{Progress: &pluginv1.JobProgress{Message: message}}})
 }
 
-// List returns the files of a location, sorted by name.
-func (r *JobRun) List(ctx context.Context, locationID string) ([]FileInfo, error) {
-	id, answers, err := r.request(&pluginv1.JobPluginMessage{Message: &pluginv1.JobPluginMessage_List{List: &pluginv1.JobList{LocationId: locationID}}})
+// MaxListPatterns is how many patterns a List takes.
+const MaxListPatterns = 100
+
+// List returns the files of a location, sorted by name. With patterns, as
+// MatchPath reads them, it returns the files at least one matches, and the
+// server skips the folders that hold none: name the folders you want, a large
+// location takes minutes to list whole. The server refuses more than
+// MaxListPatterns. An older one ignores the patterns: check the names.
+func (r *JobRun) List(ctx context.Context, locationID string, patterns ...string) ([]FileInfo, error) {
+	id, answers, err := r.request(&pluginv1.JobPluginMessage{Message: &pluginv1.JobPluginMessage_List{List: &pluginv1.JobList{LocationId: locationID, Patterns: patterns}}})
 	if err != nil {
 		return nil, err
 	}

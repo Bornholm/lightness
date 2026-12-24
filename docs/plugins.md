@@ -422,6 +422,7 @@ plugin.ServePlugin(plugin.Plugin{
 
 - The plugin reads files through the server, by their name in the location. It never learns the address of the storage, holds no secret and needs no network access. It cannot write.
 - Each run receives the full list of its locations. Forget what you stored about a location that is no longer in it. A request for another location, or for a name such as `../x`, fails with `ErrFileRefused`.
+- `run.List(ctx, location.ID, "Projets/**")` returns only the files that match one of the patterns, 100 at most, written as in `FieldPatterns`. The server does not open the folders that cannot match, except on S3, which has none. Check the names all the same: an older server ignores the patterns.
 - `ErrLocationUnavailable` says nothing about the files. Do not take them for deleted.
 - `FileInfo.Tag` changes when the content does. Compare it with the tag of the last run to skip the files that did not change.
 - A run may hold 16 files open. Close each one.

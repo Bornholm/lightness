@@ -124,6 +124,16 @@ func refused(ctx context.Context, job *plugin.JobRun) error {
 	}
 
 	location := job.Locations[0].ID
+	if _, err := job.List(ctx, location, "../**"); !errors.Is(err, plugin.ErrFileRefused) {
+		return errors.Errorf("invalid pattern: %v", err)
+	}
+	if _, err := job.List(ctx, location, make([]string, plugin.MaxListPatterns+1)...); !errors.Is(err, plugin.ErrFileRefused) {
+		return errors.Errorf("too many patterns: %v", err)
+	}
+	if files, err := job.List(ctx, location, "A.txt"); err != nil || len(files) != 1 || files[0].Name != "a.txt" {
+		return errors.Errorf("one pattern: %v, %v", files, err)
+	}
+
 	for _, name := range []string{"../a.txt", "/etc/passwd", "a/../../b", "", "a//b", "./a.txt", `..\a.txt`, "a\x00"} {
 		if _, err := job.Open(ctx, location, name); !errors.Is(err, plugin.ErrFileRefused) {
 			return errors.Errorf("name %q: %v", name, err)

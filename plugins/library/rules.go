@@ -24,6 +24,25 @@ func (r rule) keep(location, name string) bool {
 	return slices.ContainsFunc(r.Include, match) && !slices.ContainsFunc(r.Exclude, match)
 }
 
+// patternsOf returns what to ask of the server for a location: the files its
+// rules may keep. None asks for every file.
+func patternsOf(location string, rules []rule) []string {
+	var patterns []string
+	for _, r := range rules {
+		if r.Location == location {
+			patterns = append(patterns, r.Include...)
+		}
+	}
+	slices.Sort(patterns)
+	patterns = slices.Compact(patterns)
+
+	if len(patterns) > plugin.MaxListPatterns || slices.Contains(patterns, "**") {
+		return nil
+	}
+
+	return patterns
+}
+
 // internal tells the files lightness keeps for itself in the folder of a
 // workspace: they are never documents.
 func internal(name string) bool {

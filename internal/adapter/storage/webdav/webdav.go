@@ -412,8 +412,17 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 		return nil, err
 	}
 
+	return c.walk(ctx, strings.TrimSuffix(prefix, "/"), func(string) bool { return true })
+}
+
+// Walk implements port.Walker.
+func (c *Connector) Walk(ctx context.Context, enter func(dir string) bool) ([]port.ObjectInfo, error) {
+	return c.walk(ctx, "", enter)
+}
+
+func (c *Connector) walk(ctx context.Context, base string, enter func(dir string) bool) ([]port.ObjectInfo, error) {
 	objects := []port.ObjectInfo{}
-	level := []string{strings.TrimSuffix(prefix, "/")}
+	level := []string{base}
 
 	var failure error
 
@@ -439,7 +448,11 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 		level = nil
 		for _, found := range listings {
 			objects = append(objects, found.objects...)
-			level = append(level, found.collections...)
+			for _, collection := range found.collections {
+				if enter(collection) {
+					level = append(level, collection)
+				}
+			}
 		}
 	}
 
@@ -679,7 +692,10 @@ func (c *Connector) propfind(ctx context.Context, target, depth string) ([]resou
 	return resources, nil
 }
 
-var _ port.Connector = &Connector{}
+var (
+	_ port.Connector = &Connector{}
+	_ port.Walker    = &Connector{}
+)
 
 // Definition describes this connector to the factory.
 func Definition() storage.Kind {

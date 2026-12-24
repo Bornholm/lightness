@@ -4,10 +4,12 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	supervisor "github.com/bornholm/lightness/internal/plugin"
+	sdk "github.com/bornholm/lightness/sdk/plugin"
 	"github.com/pkg/errors"
 )
 
@@ -68,13 +70,13 @@ func (f *Files) reader(id string) (port.Reader, error) {
 }
 
 // List implements supervisor.JobFiles.
-func (f *Files) List(ctx context.Context, locationID string) ([]supervisor.JobFile, error) {
+func (f *Files) List(ctx context.Context, locationID string, patterns []string) ([]supervisor.JobFile, error) {
 	reader, err := f.reader(locationID)
 	if err != nil {
 		return nil, err
 	}
 
-	objects, err := reader.Scan(ctx, "")
+	objects, err := scan(ctx, reader, patterns)
 	if err != nil {
 		if ctx.Err() == nil {
 			f.unavailable(locationID, err)
@@ -85,10 +87,27 @@ func (f *Files) List(ctx context.Context, locationID string) ([]supervisor.JobFi
 
 	files := make([]supervisor.JobFile, 0, len(objects))
 	for _, object := range objects {
+		if len(patterns) > 0 && !matchAny(sdk.MatchPath, patterns, object.Key) {
+			continue
+		}
 		files = append(files, supervisor.JobFile{Name: object.Key, Size: object.Size, Tag: object.Tag})
 	}
 
 	return files, nil
+}
+
+// scan lists a location, without the folders where no pattern matches.
+func scan(ctx context.Context, reader port.Reader, patterns []string) ([]port.ObjectInfo, error) {
+	walker, ok := reader.(port.Walker)
+	if !ok || len(patterns) == 0 {
+		return reader.Scan(ctx, "")
+	}
+
+	return walker.Walk(ctx, func(dir string) bool { return matchAny(sdk.MatchUnder, patterns, dir) })
+}
+
+func matchAny(match func(pattern, path string) bool, patterns []string, path string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return match(pattern, path) })
 }
 
 // Open implements supervisor.JobFiles.

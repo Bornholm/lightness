@@ -23,6 +23,14 @@ type Reader interface {
 	Scan(ctx context.Context, prefix string) ([]ObjectInfo, error)
 }
 
+// Walker is a Reader that can leave directories out of a scan.
+type Walker interface {
+	// Walk is Scan on the whole location, without the directories enter
+	// refuses nor what is under them. Enter gets the key of a directory. It
+	// may be called from several goroutines.
+	Walk(ctx context.Context, enter func(dir string) bool) ([]ObjectInfo, error)
+}
+
 // ReaderFactory opens a location for reading. It creates nothing.
 type ReaderFactory interface {
 	OpenReader(ctx context.Context, location *model.ReadLocation) (Reader, error)
