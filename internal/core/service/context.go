@@ -229,10 +229,6 @@ type contextPlan struct {
 	// turnID is the turn being composed: its tool results may be left
 	// out of the view when the turn alone is larger than the context.
 	turnID string
-	// keptTooLarge says the messages kept after the cut are already too
-	// large for the budget without any summary: the summary is still
-	// needed for the old part, but it is not what blocks the request.
-	keptTooLarge bool
 }
 
 // rawView is the history as the model gets it, with summary in place of
@@ -351,23 +347,20 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2, plan.vision)
 	}
 
-	// A summary replaces the history it summarizes; it cannot make the
-	// results of the current turn fit. The messages kept after the cut
-	// may already be too large without it: the summary is then written
-	// once (or proposed by an extension), kept for the steps that come,
-	// and the trimming of the turn makes the view fit. Re-creating it
-	// at every step would only cost a request the model that is left
-	// out of the view.
-	plan.keptTooLarge = plan.cut > 0 && viewTokens(plan.keptOnly(plan.cut)) > plan.budget
-
 	return plan, nil
 }
 
-// keptOnly is the view of the messages kept after the cut as they would
-// be sent, without the summary that replaces the old part: the prompt of
-// the system and the pictures count as the model sees them.
-func (p contextPlan) keptOnly(cut int) []chat.Message {
-	return keepImages(buildView(p.system, "", p.messages[cut:]), p.vision)
+// fits is the view actually sent once summary replaces the messages before
+// the cut, trimming of the current turn included.
+func (p contextPlan) fits(summary string) bool {
+	return p.cut > 0 && viewTokens(p.view(summary, p.messages[p.cut:])) <= p.budget
+}
+
+// saves says a summary is worth keeping: the request it gives fits the
+// budget. A summary that is weak enough to leave the request blocked
+// must not cost the next ones the history it summarized.
+func (p contextPlan) saves(summary string) bool {
+	return p.fits(summary)
 }
 
 // compose returns what is sent to the model: the stored history when it
@@ -381,7 +374,11 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 
 	view := plan.view(plan.previous, plan.messages)
 
-	if plan.cut > 0 {
+	// A summary is written only when the view without it does not fit:
+	// when the messages already hold with the summary in force, the
+	// next one would replace messages that fit, and be asked again at
+	// every step without ever being kept.
+	if plan.cut > 0 && viewTokens(view) > plan.budget {
 		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
 		next.Summary, next.Strategy = c.summarize(ctx, SummaryRequest{
 			Principal: principal, Workspace: workspace, Previous: plan.previous, Messages: plan.older(),
@@ -391,14 +388,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		kept := plan.view(next.Summary, plan.messages[plan.cut:])
 		view = kept
 
-		// The compaction is kept once the view it gives, trimming of the
-		// current turn included, fits the budget: a summary that is
-		// weak enough to leave the request blocked must not cost the
-		// next ones the history it summarized. When the kept messages
-		// alone are too large the summary stays useful: it is kept, and
-		// it is not asked to the model again at the next step as long
-		// as the kept messages are the same.
-		if viewTokens(kept) <= plan.budget && (plan.keptTooLarge || viewTokens(plan.rawView(next.Summary, plan.messages[plan.cut:])) <= plan.budget) {
+		if plan.saves(next.Summary) {
 			if err := c.Store.SaveCompaction(ctx, next); err != nil {
 				return nil, errors.WithStack(err)
 			}
@@ -607,7 +597,7 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé est vide ou illisible.")
 	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
 		return refuse("Le résumé est trop long.")
-	case !plan.keptTooLarge && viewTokens(plan.rawView(summary, plan.messages[plan.cut:])) > plan.budget:
+	case !plan.fits(summary):
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
 	}
 

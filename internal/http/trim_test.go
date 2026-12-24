@@ -153,6 +153,11 @@ func TestCompaction_HistoryAndLargeCurrentTurn(t *testing.T) {
 	}
 
 	// The summary is stored once, and the stored history is whole.
+	compaction, err := a.Store.LatestCompaction(t.Context(), a.ws)
+	if err != nil || compaction.Summary != "RÉSUMÉ NATIF" {
+		t.Fatalf("the summary was not kept: %+v %+v", compaction, err)
+	}
+
 	session := a.session("tab")
 	if len(session.Messages) != 11 {
 		t.Errorf("expected 11 stored messages, got %d", len(session.Messages))
