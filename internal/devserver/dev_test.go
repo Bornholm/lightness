@@ -950,6 +950,13 @@ func startPlugins(t *testing.T) *supervisor.Supervisor {
 	if pdftotext, err := exec.LookPath("pdftotext"); err == nil {
 		readOnly, librarySettings["pdftotext"] = append(readOnly, pdftotext), pdftotext
 	}
+	// LIGHTNESS_DEV_LIBRARY_OCR names the directory of the models of the OCR.
+	if dir := os.Getenv("LIGHTNESS_DEV_LIBRARY_OCR"); dir != "" {
+		if pdftoppm, err := exec.LookPath("pdftoppm"); err == nil {
+			readOnly = append(readOnly, dir, pdftoppm)
+			librarySettings["ocr_dir"], librarySettings["pdftoppm"] = dir, pdftoppm
+		}
+	}
 	if dir := os.Getenv("LIGHTNESS_DEV_LIBRARY_MODEL"); dir != "" {
 		readOnly, librarySettings["model_dir"] = append(readOnly, dir), dir
 	}

@@ -1,0 +1,201 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/bornholm/lightness/sdk/plugin"
+)
+
+// scannedPDF makes a PDF whose pages hold a text, or a grey square for an
+// empty one.
+func scannedPDF(pages ...string) []byte {
+	var out bytes.Buffer
+	var offsets []int
+	object := func(content string) {
+		offsets = append(offsets, out.Len())
+		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offsets), content)
+	}
+
+	out.WriteString("%PDF-1.4\n")
+	object("<</Type/Catalog/Pages 2 0 R>>")
+	kids := ""
+	for i := range pages {
+		kids += fmt.Sprintf("%d 0 R ", 4+2*i)
+	}
+	object(fmt.Sprintf("<</Type/Pages/Kids[%s]/Count %d>>", kids, len(pages)))
+	object("<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+	for i, text := range pages {
+		drawing := "0.5 g 20 20 100 50 re f"
+		if text != "" {
+			drawing = "BT /F1 12 Tf 20 50 Td (" + text + ") Tj ET"
+		}
+		object(fmt.Sprintf("<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>>>>>", 5+2*i))
+		object(fmt.Sprintf("<</Length %d>>stream\n%s\nendstream", len(drawing), drawing))
+	}
+	xref := out.Len()
+	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
+	for _, offset := range offsets {
+		fmt.Fprintf(&out, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&out, "trailer<</Root 1 0 R/Size %d>>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xref)
+
+	return out.Bytes()
+}
+
+func poppler(t *testing.T) (pdftotext, pdftoppm string) {
+	t.Helper()
+
+	var paths [2]string
+	for i, name := range []string{"pdftotext", "pdftoppm"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Skip(name + " is not installed")
+		}
+		paths[i] = path
+	}
+
+	return paths[0], paths[1]
+}
+
+func TestScannedPages(t *testing.T) {
+	pdftotext, pdftoppm := poppler(t)
+
+	var seen []image.Rectangle
+	answers := []string{"Devis de toiture", "# Total"}
+	alive := 0
+	c := converter{pdftotext: pdftotext, alive: func() { alive++ }, scans: &scans{pdftoppm: pdftoppm, read: func(page *image.Gray) string {
+		// The square of the page is there, grey on white.
+		if page.GrayAt(page.Rect.Dx()/4, page.Rect.Dy()/2).Y > 200 || page.GrayAt(1, 1).Y != 255 {
+			t.Error("the page is not the one drawn")
+		}
+		seen = append(seen, page.Rect)
+		if len(seen) > len(answers) {
+			panic("a page unlike the others")
+		}
+
+		return answers[len(seen)-1]
+	}}}
+
+	text, err := c.markdown(t.Context(), "devis.pdf", scannedPDF("", "Avec du texte", "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# devis\n", "## Page 1\n\nDevis de toiture\n", "## Page 2\n\nAvec du texte", "## Page 3\n\n\\# Total\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is not in %q", want, text)
+		}
+	}
+	if strings.Contains(text, "Page 4") || alive != 3 || len(seen) != 3 || seen[0].Dx() != scanSide {
+		t.Errorf("text = %q, alive %d, pages %v", text, alive, seen)
+	}
+
+	fault := func(c converter, data []byte) string {
+		_, err := c.markdown(t.Context(), "x.pdf", data)
+		var fault unreadable
+		if !errors.As(err, &fault) {
+			t.Errorf("err = %v", err)
+		}
+
+		return string(fault)
+	}
+	if got := fault(c, scannedPDF("")); got != "PDF numérisé que l'OCR ne lit pas" {
+		t.Errorf("a fault of the OCR: %q", got)
+	}
+	c.scans = &scans{pdftoppm: pdftoppm, read: func(*image.Gray) string { return " " }}
+	if got := fault(c, scannedPDF("", "")); got != string(faultScanEmpty) {
+		t.Errorf("nothing to read: %q", got)
+	}
+	if got := fault(c, scannedPDF(make([]string, maxScanPages+1)...)); got != string(faultScanTooLong) {
+		t.Errorf("too many pages: %q", got)
+	}
+	if text, err := c.markdown(t.Context(), "x.pdf", scannedPDF(append(make([]string, maxScanPages+1), "Avec du texte")...)); err != nil || !strings.Contains(text, "Avec du texte") {
+		t.Errorf("one page with text among many: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	c.scans.read = func(*image.Gray) string { cancel(); return "x" }
+	if _, err := c.markdown(ctx, "x.pdf", scannedPDF("", "")); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
+	}
+}
+
+func TestReadPGM(t *testing.T) {
+	// The first pixels look like blanks.
+	img, err := readPGM(bytes.NewBufferString("P5\n2 2\n255\n\n  \t"))
+	if err != nil || !bytes.Equal(img.Pix, []byte("\n  \t")) {
+		t.Errorf("%v, %v", img, err)
+	}
+	for _, bad := range []string{"", "P5\n2 2\n255\nabc", "P5\n9999 2\n255\n", "P5\n-1 2\n255\n", "P6\n1 1\n255\nabc", "P5\n1 1\n65535\nab"} {
+		if _, err := readPGM(bytes.NewBufferString(bad)); err == nil {
+			t.Errorf("%q was read", bad)
+		}
+	}
+}
+
+// The scanned documents left out before are read once the OCR is there, and
+// only once.
+func TestScannedDocumentsAreReadLater(t *testing.T) {
+	pdftotext, pdftoppm := poppler(t)
+	e := newEnv(t)
+	e.deploy.Pdftotext = pdftotext
+	e.server.files["l1"] = map[string]string{"scan.pdf": string(scannedPDF("")), "vide.pdf": string(scannedPDF("", ""))}
+	c := object("c", all("l1"))
+
+	e.sync(c)
+	if got := e.server.reports["c"].Message; !strings.Contains(got, string(faultScanned)+" (2)") {
+		t.Errorf("without the OCR: %q", got)
+	}
+
+	pages := 0
+	e.library.scansOnce.Do(func() {})
+	e.library.scans = &scans{pdftoppm: pdftoppm, read: func(*image.Gray) string {
+		if pages++; pages == 1 {
+			return "Le toit en ardoise."
+		}
+
+		return ""
+	}}
+	e.server.take()
+	e.sync(c)
+	if got := e.paths("toit", c); got != "scan.pdf" || pages != 3 {
+		t.Errorf("with the OCR: %q, %d pages", got, pages)
+	}
+	if got := e.server.reports["c"]; got.State != plugin.StateWarning || !strings.Contains(got.Message, string(faultScanEmpty)+" (1)") {
+		t.Errorf("report = %+v", got)
+	}
+
+	e.server.take()
+	e.sync(c)
+	if opened := e.server.take(); len(opened) != 0 {
+		t.Errorf("read again: %q", opened)
+	}
+}
+
+// LIGHTNESS_TEST_OCR_DIR names the directory of the models of indecis-ocr, and
+// LIGHTNESS_TEST_OCR_PDF a scanned PDF.
+func TestRealOCR(t *testing.T) {
+	dir, file := os.Getenv("LIGHTNESS_TEST_OCR_DIR"), os.Getenv("LIGHTNESS_TEST_OCR_PDF")
+	if dir == "" || file == "" {
+		t.Skip("no models")
+	}
+	pdftotext, pdftoppm := poppler(t)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := newLibrary("").reader(deployment{Pdftotext: pdftotext, Pdftoppm: pdftoppm, OCRDir: dir})
+	text, err := c.markdown(t.Context(), "scan.pdf", data)
+	if err != nil || len(strings.Fields(text)) < 100 {
+		t.Errorf("%d words, %v", len(strings.Fields(text)), err)
+	}
+	t.Log(len(strings.Fields(text)), "words")
+}

@@ -37,6 +37,10 @@ func (u unreadable) Error() string { return string(u) }
 type converter struct {
 	// pdftotext is the path of the command, empty without it.
 	pdftotext string
+	// scans reads the pages without text, nil without the OCR.
+	scans *scans
+	// alive is called before each page the OCR reads, when set.
+	alive func()
 }
 
 func extension(name string) string { return strings.ToLower(path.Ext(name)) }
@@ -186,23 +190,72 @@ func (c converter) pdf(ctx context.Context, name string, data []byte) (string, e
 	}
 
 	text := strings.ToValidUTF8(stdout.String(), "")
-	if strings.TrimSpace(strings.ReplaceAll(text, "\f", "")) == "" {
-		return "", unreadable("PDF sans texte, sans doute numérisé")
+	// A form feed ends each page.
+	pages := strings.Split(strings.TrimSuffix(text, "\f"), "\f")
+	if pages, err = c.scanned(ctx, file.Name(), pages); err != nil {
+		return "", err
 	}
 
 	var out strings.Builder
 	out.WriteString(title(name))
-
-	// A form feed ends each page.
-	number := 0
-	for page := range strings.SplitSeq(text, "\f") {
-		number++
+	for i, page := range pages {
 		if strings.TrimSpace(page) != "" {
-			out.WriteString("## Page " + itoa(number) + "\n\n" + prose(page) + "\n")
+			out.WriteString("## Page " + itoa(i+1) + "\n\n" + prose(page) + "\n")
 		}
 	}
 
 	return out.String(), nil
+}
+
+// scanned reads with the OCR the pages of a PDF that have no text.
+func (c converter) scanned(ctx context.Context, file string, pages []string) ([]string, error) {
+	blank := func(page string) bool { return strings.TrimSpace(page) == "" }
+	var missing []int
+	for i, page := range pages {
+		if blank(page) {
+			missing = append(missing, i)
+		}
+	}
+	whole := len(missing) == len(pages)
+
+	switch {
+	case len(missing) == 0:
+		return pages, nil
+	case c.scans == nil && whole:
+		return nil, faultScanned
+	case len(missing) > maxScanPages && whole:
+		return nil, faultScanTooLong
+	case c.scans == nil || len(missing) > maxScanPages:
+		// The pages with text are worth having alone.
+		return pages, nil
+	}
+
+	size := 0
+	var first unreadable
+	for _, i := range missing {
+		if c.alive != nil {
+			c.alive()
+		}
+		text, err := c.scans.page(ctx, file, i+1)
+		var fault unreadable
+		if errors.As(err, &fault) {
+			// The other pages are worth having.
+			first = cmp.Or(first, fault)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if size += len(text); size > maxTextBytes {
+			return nil, unreadable("texte trop long")
+		}
+		pages[i] = text
+	}
+	if !slices.ContainsFunc(pages, func(page string) bool { return !blank(page) }) {
+		return nil, cmp.Or(first, faultScanEmpty)
+	}
+
+	return pages, nil
 }
 
 // limited keeps what a command writes up to a size, then stops it.

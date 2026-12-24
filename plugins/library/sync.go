@@ -61,11 +61,13 @@ func (l *library) sync(ctx context.Context, server server, objects []plugin.Obje
 	}
 
 	s := &syncer{
-		index: x, server: server, converter: d.converter(), collections: collections, known: known,
+		index: x, server: server, converter: l.reader(d), collections: collections, known: known,
 		wanted: map[string]document{}, down: map[string]bool{}, held: map[string]*plugin.Confirmation{},
 		unread: map[string]map[string]int{}, over: map[string]int{}, pending: map[string]bool{},
 		stale: map[string]bool{}, silent: map[string]int{},
 	}
+
+	s.converter.alive = s.alive
 
 	return s.run(ctx)
 }
@@ -393,7 +395,8 @@ func (s *syncer) indexAll(ctx context.Context) error {
 	queues := map[string][]document{}
 	for id, d := range s.wanted {
 		before, ok := s.known[id]
-		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag
+		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag &&
+			(s.converter.scans == nil || before.Fault != string(faultScanned))
 		if unchanged || s.down[d.Location] {
 			continue
 		}
