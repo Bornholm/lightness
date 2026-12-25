@@ -53,8 +53,8 @@ github.com/blevesearch/zapx/v15 v15.4.1 h1:B5IoTMUCEzFdc9FSQbhVOxAY+BO17c05866fN
 github.com/blevesearch/zapx/v15 v15.4.1/go.mod h1:b/MreHjYeQoLjyY2+UaM0hGZZUajEbE0xhnr1A2/Q6Y=
 github.com/blevesearch/zapx/v16 v16.2.2 h1:MifKJVRTEhMTgSlle2bDRTb39BGc9jXFRLPZc6r0Rzk=
 github.com/blevesearch/zapx/v16 v16.2.2/go.mod h1:B9Pk4G1CqtErgQV9DyCSA9Lb7WZe4olYfGw7fVDZ4sk=
-github.com/bornholm/amoxtli v0.20.0 h1:m8FNkljdLqErczRVam+ByRlj9FishNcDxHZ/hTHd6DQ=
-github.com/bornholm/amoxtli v0.20.0/go.mod h1:qEW2PCzpxs/iZVz/UL6k6ChlGkLQJOjLRSUtVbS/JoY=
+github.com/bornholm/amoxtli v0.21.1 h1:bdRs8qSMbI3tI8tFESPDoiJ+oBDKRpDk+3pO7txAq78=
+github.com/bornholm/amoxtli v0.21.1/go.mod h1:qEW2PCzpxs/iZVz/UL6k6ChlGkLQJOjLRSUtVbS/JoY=
 github.com/bornholm/genai v0.50.0 h1:vKcV4JNyGt4q804bHp0RspakdO1whzHLQ7VJLon+iio=
 github.com/bornholm/genai v0.50.0/go.mod h1:lGWEwBkCjUvbx7xkSpQaMKPFZXOtws/iZQiEo4WA4ho=
 github.com/bornholm/go-x v0.0.0-20260127104343-c6737ea35324 h1:urrNBFQGXI3uvAivANnjEBdZVMDfmWn/okKIwDDqJ/w=

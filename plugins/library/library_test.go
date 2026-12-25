@@ -777,8 +777,11 @@ func TestEmptyWordsAreNotLookedFor(t *testing.T) {
 	e.server.files["l1"] = map[string]string{"toit.md": "La toiture de la maison.", "autre.md": "Le chat de la voisine est à la fenêtre."}
 	c := object("c", all("l1"))
 	e.sync(c)
-	if got := e.paths("prix de la toiture", c); got != "toit.md" {
-		t.Errorf("paths = %q", got)
+	// The language of the shortest questions is not detected.
+	for query, want := range map[string]string{"prix de la toiture": "toit.md", "plan de charge": "", "liste des élus": ""} {
+		if got := e.paths(query, c); got != want {
+			t.Errorf("%s = %q", query, got)
+		}
 	}
 }
 

@@ -57,6 +57,9 @@ func openEngine(ctx context.Context, dir string, vectors *embeddings) (_ *engine
 			vectorindex.WithEmbeddingsModel(vectors.cache.model),
 			vectorindex.WithVectorSize(vectors.model.Dimension()),
 			vectorindex.WithMaxWords(500),
+			// The OCR needs the memory more: over 54,000 vectors, a search takes
+			// 29 ms without this cache, and 16 ms with its default 64 MiB.
+			vectorindex.WithVectorCacheSize(-1),
 		)
 		if err != nil {
 			return nil, errors.Wrap(err, "open the vectors")
@@ -86,8 +89,9 @@ func (e *engine) close() error {
 }
 
 // words is the full-text index without the empty words of French in the
-// questions. amoxtli v0.20.0 reads every text as English too, where "à" or
-// "de" are words like others: they would bring up unrelated documents.
+// questions. amoxtli drops the ones of the language it detects, and does not
+// see that a question as short as "plan de charge" is in French: "de" would
+// bring up unrelated documents.
 type words struct{ *fulltextIndex }
 
 // The embedded field cannot have the name of a method.
@@ -165,15 +169,13 @@ func (e *engine) index(ctx context.Context, id, markdown string, collections []s
 }
 
 // move changes the collections of a document. Its vectors are in the cache.
-// SetDocumentCollections of amoxtli v0.20.0 would do it too, but its two
-// indexes read the document at the same time while it loads: a data race.
 func (e *engine) move(ctx context.Context, id string, collections []string, onSection func()) error {
-	markdown, err := e.content(ctx, id)
+	d, err := e.codex.GetDocumentBySource(ctx, source(id))
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 
-	return e.index(ctx, id, markdown, collections, onSection)
+	return errors.WithStack(e.codex.SetDocumentCollections(indexing(ctx, onSection), d.ID(), collectionIDs(collections)...))
 }
 
 func (e *engine) remove(ctx context.Context, id string) error {
