@@ -363,16 +363,35 @@ func (p contextPlan) saves(summary string) bool {
 	return p.fits(summary)
 }
 
+// summaryRoom is how many tokens the kept part of the view leaves for a
+// summary, once the message that carries it is counted.
+func (p contextPlan) summaryRoom() int {
+	return p.budget - viewTokens(p.view("", p.messages[p.cut:])) - summaryEnvelopeTokens
+}
+
+// summaryLimit is the longest summary to ask the model for: bounded by
+// what the view can carry, so a summary paid for is one that is kept.
+func (p contextPlan) summaryLimit() int {
+	return min(p.maxSummaryTokens(), p.summaryRoom())
+}
+
+// minSummaryTokens is the room a summary needs to be worth asking for.
+const minSummaryTokens = 256
+
+// summaryEnvelopeTokens approximates the message carrying a summary: its
+// fixed rounding plus the words introducing it.
+const summaryEnvelopeTokens = 32
+
 // needsSummary says a new summary could make the view fit: the view with
-// the summary in force does not fit, and the kept messages alone do. When
-// the kept messages alone overflow, no summary would help: the step is
-// refused without asking the model for one.
+// the summary in force does not fit, and the kept messages leave enough
+// room for a summary. It also drives Compaction: when the room left is
+// too small for a summary worth keeping, no extension is asked for one.
 func (p contextPlan) needsSummary() bool {
 	if p.cut == 0 || viewTokens(p.view(p.previous, p.messages)) <= p.budget {
 		return false
 	}
 
-	return viewTokens(p.view("", p.messages[p.cut:])) <= p.budget
+	return p.summaryRoom() >= minSummaryTokens
 }
 
 // compose returns what is sent to the model: the stored history when it
@@ -394,7 +413,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
 		next.Summary, next.Strategy = c.summarize(ctx, SummaryRequest{
 			Principal: principal, Workspace: workspace, Previous: plan.previous, Messages: plan.older(),
-			MaxTokens: plan.maxSummaryTokens(), Resolved: resolved,
+			MaxTokens: plan.summaryLimit(), Resolved: resolved,
 		})
 
 		kept := plan.view(next.Summary, plan.messages[plan.cut:])
@@ -572,7 +591,7 @@ func (c *Conversations) Compaction(ctx context.Context, principal *Principal, wo
 
 	return &CompactionRequest{
 		Needed: true, UpToSeq: plan.messages[plan.cut-1].Seq, Previous: plan.previous,
-		Messages: plan.older(), MaxTokens: plan.maxSummaryTokens(),
+		Messages: plan.older(), MaxTokens: plan.summaryLimit(),
 	}, nil
 }
 
@@ -609,7 +628,7 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé ne porte pas sur la partie de l'historique à résumer.")
 	case summary == "" || !utf8.ValidString(summary):
 		return refuse("Le résumé est vide ou illisible.")
-	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
+	case chat.EstimateTokens(summary) > plan.summaryLimit():
 		return refuse("Le résumé est trop long.")
 	case !plan.fits(summary):
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")

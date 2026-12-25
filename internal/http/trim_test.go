@@ -274,6 +274,57 @@ func TestCompaction_RequestIsNotNeededWhenTrimmingSuffices(t *testing.T) {
 	}
 }
 
+// A history over the context whose kept part, even trimmed, leaves no room
+// for a summary: the step is refused without asking the model for one.
+func TestCompaction_NoSummaryAskedWhenNoneCanFit(t *testing.T) {
+	a := newAgentApp(t, 8000)
+
+	manifest := quizManifest("1.0.0", "interactions", "compaction")
+	manifest["contributions"].(map[string]any)["compaction"] = true
+	a.install(pack(t, manifest, nil))
+
+	long := strings.Repeat("donnée ", 660) // about 1300 tokens
+
+	for i := range 3 {
+		a.llm.Script(testkit.Reply{Content: fmt.Sprintf("réponse %d", i)})
+
+		if done := a.step(a.start(fmt.Sprintf("question %d %s", i, long))); done.Text != fmt.Sprintf("réponse %d", i) {
+			t.Fatalf("turn %d: %.300s", i, done.Raw)
+		}
+	}
+
+	// The history overflows the context: cut > 0. The last result of the
+	// turn is never trimmed, and it alone fills the budget.
+	big := strings.Repeat("donnée ", 3000)
+
+	a.llm.Script(
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("c1", "shell_exec", `{"script":"un"}`)}},
+	)
+
+	turn := a.start("Cherche")
+	if out := a.step(turn); out.Status != http.StatusOK {
+		t.Fatalf("the first step answered %d: %.300s", out.Status, out.Raw)
+	}
+
+	if status, _, failed := a.result(turn, "c1", big); status != http.StatusOK {
+		t.Fatalf("the result c1 answered %d: %+v", status, failed)
+	}
+
+	before := len(a.llm.Calls())
+
+	refused := a.step(turn)
+	if refused.Status != http.StatusUnprocessableEntity || refused.Error.Error.Code != "context_too_large" {
+		t.Fatalf("a turn that cannot fit answered %d %.300s", refused.Status, refused.Raw)
+	}
+
+	// Keeping the recent messages and the turn leaves no room for a
+	// summary: none was asked to the model.
+	if calls := len(a.llm.Calls()); calls != before {
+		t.Errorf("a summary was asked although it could not be kept: %d requests", calls-before)
+	}
+
+}
+
 const trimmedNote = "tool result of the current turn left out"
 
 // checkPairing ensures every tool call of an assistant message has its
