@@ -309,6 +309,40 @@ func TestRulesAndFollowUp(t *testing.T) {
 	}
 }
 
+// A document that changes collection keeps its subsections, and leaves the
+// collection it was in.
+func TestMovedDocumentKeepsItsSections(t *testing.T) {
+	for _, meaning := range []bool{false, true} {
+		t.Run(fmt.Sprintf("by meaning %t", meaning), func(t *testing.T) {
+			e := newEnv(t)
+			if !meaning {
+				e.deploy.ModelDir = ""
+			}
+			e.server.files["l1"] = map[string]string{
+				"a.md": "# Travaux\n\nintroduction\n\n## Toiture\n\nardoise\n\n### Faîtage\n\nzinc\n",
+				"b.md": "# Menus\n\npoisson\n",
+			}
+			other := rule{Location: "l1", Include: []string{"b.md"}}
+			first, second := object("first", all("l1")), object("second", other)
+			e.sync(first, second)
+			before := e.search("zinc", first).Results
+			e.server.take()
+
+			// Both collections stay: only the document moves.
+			first, second = object("first", other), object("second", all("l1"))
+			e.sync(first, second)
+			same(t, "opened", e.server.take())
+			after := e.search("zinc", second).Results
+			if len(before) == 0 || len(after) == 0 || !slices.Equal(before[0].Excerpts, after[0].Excerpts) || !strings.HasPrefix(after[0].Excerpts[0], "### Faîtage") {
+				t.Errorf("before %+v, after %+v", before, after)
+			}
+			if got := e.paths("zinc poisson", first); got != "b.md" {
+				t.Errorf("first = %q", got)
+			}
+		})
+	}
+}
+
 // L-06: neither a search nor an identifier leads out of the collections of the
 // call, whatever the rest of the index holds.
 func TestACallStaysInItsCollections(t *testing.T) {
@@ -777,8 +811,11 @@ func TestEmptyWordsAreNotLookedFor(t *testing.T) {
 	e.server.files["l1"] = map[string]string{"toit.md": "La toiture de la maison.", "autre.md": "Le chat de la voisine est à la fenêtre."}
 	c := object("c", all("l1"))
 	e.sync(c)
-	if got := e.paths("prix de la toiture", c); got != "toit.md" {
-		t.Errorf("paths = %q", got)
+	// The language of the shortest questions is not detected.
+	for query, want := range map[string]string{"prix de la toiture": "toit.md", "plan de charge": "", "liste des élus": ""} {
+		if got := e.paths(query, c); got != want {
+			t.Errorf("%s = %q", query, got)
+		}
 	}
 }
 
