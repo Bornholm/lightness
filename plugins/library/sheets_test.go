@@ -285,7 +285,7 @@ func FuzzSpreadsheet(f *testing.F) {
 
 func TestShortSpreadsheetsAreReported(t *testing.T) {
 	e := newEnv(t)
-	rows := strings.Repeat(`<row><c t="str"><v>`+strings.Repeat("a", 60000)+`</v></c><c><v>1</v></c></row>`, 6)
+	rows := strings.Repeat(`<row><c t="str"><v>`+strings.Repeat("a", 30000)+`</v></c><c><v>1</v></c></row>`, 12)
 	e.server.files["l1"] = map[string]string{"a.xlsx": string(archiveOf(t, xlsx(rows)))}
 	c := object("c", all("l1"))
 	// The second run does not read the file again.

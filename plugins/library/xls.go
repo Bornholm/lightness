@@ -75,6 +75,7 @@ func readBIFF(stream []byte, b *workbook) error {
 	var sheets []sheet
 	var used []int
 	codes := map[int]string{}
+	known := map[int]bool{}
 	locked := false
 
 	xlsRecords(stream, 0, func(kind int, body []byte, next int) bool {
@@ -87,7 +88,8 @@ func readBIFF(stream []byte, b *workbook) error {
 			x.since1904 = u16(body, 0) == 1
 		case xlsSheet:
 			// Visible, and a sheet of cells.
-			if u8(body, 4)&3 == 0 && u8(body, 5) == 0 {
+			if at := u32(body, 0); u8(body, 4)&3 == 0 && u8(body, 5) == 0 && !known[at] {
+				known[at] = true
 				sheets = append(sheets, sheet{x.short(body, 6), u32(body, 0)})
 			}
 		case xlsFormat:

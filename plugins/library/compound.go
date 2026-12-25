@@ -88,8 +88,10 @@ func wide(b []byte) string {
 		units[i] = binary.LittleEndian.Uint16(b[2*i:])
 	}
 
-	return string(utf16.Decode(units))
+	return utf16Text(units)
 }
+
+func utf16Text(units []uint16) string { return string(utf16.Decode(units)) }
 
 // narrow reads a text of one byte for each character, in the encoding of
 // Windows in Western Europe.

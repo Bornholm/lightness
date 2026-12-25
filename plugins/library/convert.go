@@ -50,7 +50,7 @@ func extension(name string) string { return strings.ToLower(path.Ext(name)) }
 // supports tells whether files of this name can be read.
 func (c converter) supports(name string) bool {
 	switch extension(name) {
-	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt", ".xlsx", ".xlsm", ".ods", ".xls":
+	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt", ".doc", ".xlsx", ".xlsm", ".ods", ".xls":
 		return true
 	case ".pdf":
 		return c.pdftotext != ""
@@ -76,6 +76,8 @@ func (c converter) markdown(ctx context.Context, name string, data []byte) (stri
 		text, err = c.pdf(ctx, name, data)
 	case ".docx", ".docm", ".odt":
 		text, err = office(ctx, name, data)
+	case ".doc":
+		text, err = oldWord(ctx, name, data)
 	case ".xlsx", ".xlsm", ".ods", ".xls":
 		var short bool
 		if text, short, err = spreadsheet(ctx, name, data); c.left != nil {

@@ -26,6 +26,8 @@ const (
 	maxBlockBytes = 1500
 	// maxSheetColumns is the last column read, a year of days and some more.
 	maxSheetColumns = 512
+	// maxCellBytes is about the longest text Excel takes in a cell.
+	maxCellBytes = 32 << 10
 )
 
 // spreadsheet reads the sheets of an XLSX, ODS or XLS file, one section and its
@@ -100,14 +102,21 @@ func (b *workbook) beginSheet(name string) {
 // row adds a row. Its cells are in the order of the columns.
 func (b *workbook) row(index int, cells []cell) {
 	kept := cells[:0:0]
+	last := -1
 	size := 0
 	for _, c := range cells {
-		c.text = strings.ReplaceAll(strings.Join(strings.Fields(c.text), " "), "|", `\|`)
-		switch {
-		case c.text == "":
-		case c.column >= maxSheetColumns:
-			b.short = true
-		default:
+		if c.column >= maxSheetColumns {
+			b.short = b.short || strings.TrimSpace(cut(c.text, maxCellBytes)) != ""
+
+			break
+		}
+		if c.column <= last {
+			continue
+		}
+		last = c.column
+		b.short = b.short || len(c.text) > maxCellBytes
+		c.text = strings.ReplaceAll(strings.Join(strings.Fields(cut(c.text, maxCellBytes)), " "), "|", `\|`)
+		if c.text != "" {
 			kept = append(kept, c)
 			size += len(c.text) + len(" | ")
 		}
