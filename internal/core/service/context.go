@@ -552,7 +552,10 @@ func (c *Conversations) Compaction(ctx context.Context, principal *Principal, wo
 		return nil, err
 	}
 
-	if plan.cut == 0 {
+	// The question is whether a summary is needed for the next step, and
+	// compose only asks for one when the view without it does not fit:
+	// when the trimming of the current turn is enough, none is needed.
+	if plan.cut == 0 || viewTokens(plan.view(plan.previous, plan.messages)) <= plan.budget {
 		return &CompactionRequest{}, nil
 	}
 

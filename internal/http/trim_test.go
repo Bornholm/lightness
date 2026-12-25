@@ -169,6 +169,61 @@ func TestCompaction_HistoryAndLargeCurrentTurn(t *testing.T) {
 	}
 }
 
+// A history slightly over the context and a current turn whose results
+// exceed it by themselves: trimming the turn is enough, so the model is
+// asked for no summary and none is stored.
+func TestCompaction_TrimmedTurnNeedsNoSummary(t *testing.T) {
+	a := newAgentApp(t, 8000)
+
+	long := strings.Repeat("donnée ", 660) // about 1300 tokens
+
+	for i := range 3 {
+		a.llm.Script(testkit.Reply{Content: fmt.Sprintf("réponse %d", i)})
+
+		if done := a.step(a.start(fmt.Sprintf("question %d %s", i, long))); done.Text != fmt.Sprintf("réponse %d", i) {
+			t.Fatalf("turn %d: %.300s", i, done.Raw)
+		}
+	}
+
+	// The history overflows the context: cut > 0. A very large result,
+	// then a small one: trimming the oldest result alone is enough, so
+	// no summary is needed.
+	big := strings.Repeat("donnée ", 3000)
+	small := "petit résultat"
+
+	a.llm.Script(
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("c1", "shell_exec", `{"script":"un"}`), call("c2", "shell_exec", `{"script":"deux"}`)}},
+		testkit.Reply{Content: "réponse finale"},
+	)
+
+	before := len(a.llm.Calls())
+
+	turn := a.start("Cherche")
+	if out := a.step(turn); out.Status != http.StatusOK {
+		t.Fatalf("the first step answered %d: %.300s", out.Status, out.Raw)
+	}
+
+	if status, _, failed := a.result(turn, "c1", big); status != http.StatusOK {
+		t.Fatalf("the result c1 answered %d: %+v", status, failed)
+	}
+	if status, _, failed := a.result(turn, "c2", small); status != http.StatusOK {
+		t.Fatalf("the result c2 answered %d: %+v", status, failed)
+	}
+
+	if out := a.step(turn); out.Turn.Status != "done" || out.Text != "réponse finale" {
+		t.Fatalf("the step after large results: %d %.300s", out.Status, out.Raw)
+	}
+
+	// Trimming the turn was enough: no summary request, and none stored.
+	if got := len(a.llm.Calls()) - before; got != 2 {
+		t.Fatalf("expected two requests and no summary, got %d", got)
+	}
+
+	if compaction, err := a.Store.LatestCompaction(t.Context(), a.ws); err == nil {
+		t.Errorf("a summary was stored although none was needed: %+v", compaction)
+	}
+}
+
 const trimmedNote = "tool result of the current turn left out"
 
 // checkPairing ensures every tool call of an assistant message has its
