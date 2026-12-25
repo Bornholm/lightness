@@ -89,7 +89,8 @@ type workbook struct {
 	short bool
 }
 
-func (b *workbook) full() bool { return b.out.Len() > maxSheetBytes }
+// full counts the rows not written yet.
+func (b *workbook) full() bool { return b.out.Len()+width(b.header)+b.size > maxSheetBytes }
 
 func (b *workbook) beginSheet(name string) {
 	b.endBlock()
