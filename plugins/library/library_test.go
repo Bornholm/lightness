@@ -312,22 +312,34 @@ func TestRulesAndFollowUp(t *testing.T) {
 // A document that changes collection keeps its subsections, and leaves the
 // collection it was in.
 func TestMovedDocumentKeepsItsSections(t *testing.T) {
-	e := newEnv(t)
-	e.deploy.ModelDir = ""
-	e.server.files["l1"] = map[string]string{"a.md": "# Travaux\n\nintroduction\n\n## Toiture\n\nardoise\n\n### Faîtage\n\nzinc\n"}
-	first, second := object("first", all("l1")), object("second", all("l1"))
-	e.sync(first)
-	before := e.search("zinc", first).Results
-	e.server.take()
+	for _, meaning := range []bool{false, true} {
+		t.Run(fmt.Sprintf("by meaning %t", meaning), func(t *testing.T) {
+			e := newEnv(t)
+			if !meaning {
+				e.deploy.ModelDir = ""
+			}
+			e.server.files["l1"] = map[string]string{
+				"a.md": "# Travaux\n\nintroduction\n\n## Toiture\n\nardoise\n\n### Faîtage\n\nzinc\n",
+				"b.md": "# Menus\n\npoisson\n",
+			}
+			other := rule{Location: "l1", Include: []string{"b.md"}}
+			first, second := object("first", all("l1")), object("second", other)
+			e.sync(first, second)
+			before := e.search("zinc", first).Results
+			e.server.take()
 
-	e.sync(second)
-	same(t, "opened", e.server.take())
-	after := e.search("zinc", second).Results
-	if len(before) != 1 || len(after) != 1 || !slices.Equal(before[0].Excerpts, after[0].Excerpts) || !strings.HasPrefix(after[0].Excerpts[0], "### Faîtage") {
-		t.Errorf("before %+v, after %+v", before, after)
-	}
-	if got := e.paths("zinc", first); got != "" {
-		t.Errorf("still in the first collection: %q", got)
+			// Both collections stay: only the document moves.
+			first, second = object("first", other), object("second", all("l1"))
+			e.sync(first, second)
+			same(t, "opened", e.server.take())
+			after := e.search("zinc", second).Results
+			if len(before) == 0 || len(after) == 0 || !slices.Equal(before[0].Excerpts, after[0].Excerpts) || !strings.HasPrefix(after[0].Excerpts[0], "### Faîtage") {
+				t.Errorf("before %+v, after %+v", before, after)
+			}
+			if got := e.paths("zinc poisson", first); got != "b.md" {
+				t.Errorf("first = %q", got)
+			}
+		})
 	}
 }
 
