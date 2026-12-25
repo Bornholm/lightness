@@ -38,7 +38,7 @@ var errTooMuchText = unreadable("texte trop long")
 // contents, the comments and the text that tracked changes removed.
 func office(ctx context.Context, name string, data []byte) (string, error) {
 	// Word wraps a document with a password in the container of the old .doc.
-	if bytes.HasPrefix(data, []byte("\xd0\xcf\x11\xe0")) {
+	if bytes.HasPrefix(data, compoundMagic) {
 		return "", unreadable("document protégé ou d'un ancien format")
 	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -53,15 +53,8 @@ func office(ctx context.Context, name string, data []byte) (string, error) {
 		err = readDOCX(archive, w)
 	}
 
-	var fault unreadable
-	switch {
-	case ctx.Err() != nil:
-		return "", errors.WithStack(ctx.Err())
-	case errors.As(err, &fault):
-		return "", fault
-	case err != nil:
-		// Everything comes from the bytes of the document.
-		return "", unreadable("document illisible")
+	if err = documentFault(ctx, err); err != nil {
+		return "", err
 	}
 
 	text := strings.TrimSpace(w.out.String())
@@ -70,6 +63,22 @@ func office(ctx context.Context, name string, data []byte) (string, error) {
 	}
 
 	return title(name) + text + "\n", nil
+}
+
+// documentFault turns an error of a reader into what is said of the document:
+// everything comes from its bytes.
+func documentFault(ctx context.Context, err error) error {
+	var fault unreadable
+	switch {
+	case ctx.Err() != nil:
+		return errors.WithStack(ctx.Err())
+	case err == nil:
+		return nil
+	case errors.As(err, &fault):
+		return fault
+	default:
+		return unreadable("document illisible")
+	}
 }
 
 // part opens a part of the archive, nil when it has none of this name.
@@ -354,7 +363,7 @@ func (w *officeWriter) endTable() {
 
 // readDOCX reads a document of Word.
 func readDOCX(archive *zip.Reader, w *officeWriter) error {
-	document, err := wordDocument(w.ctx, archive)
+	document, err := mainPart(w.ctx, archive, "word/document.xml")
 	if err != nil {
 		return err
 	}
@@ -384,22 +393,16 @@ func readDOCX(archive *zip.Reader, w *officeWriter) error {
 	return nil
 }
 
-// wordDocument finds the main part of the archive.
-func wordDocument(ctx context.Context, archive *zip.Reader) (string, error) {
-	document := "word/document.xml"
-	reader, err := part(archive, "_rels/.rels")
-	if err != nil || reader == nil {
-		return document, err
-	}
-	defer reader.Close()
-
-	err = elements(ctx, reader, func(e xml.StartElement) bool {
+// mainPart finds the main part of a document of Word or Excel, the usual one
+// when the archive does not say.
+func mainPart(ctx context.Context, archive *zip.Reader, document string) (string, error) {
+	_, err := eachElement(ctx, archive, "_rels/.rels", func(e xml.StartElement) bool {
 		if e.Name.Local == "Relationship" && strings.HasSuffix(attribute(e, "Type"), "/officeDocument") {
 			document = strings.TrimPrefix(attribute(e, "Target"), "/")
 		}
 
 		return true
-	}, func(xml.Name) {}, func([]byte) {})
+	})
 
 	return document, err
 }
@@ -572,26 +575,27 @@ func readWordPart(reader io.Reader, w *officeWriter, contents map[string]bool) e
 	return err
 }
 
-// readODT reads a text document of LibreOffice.
-func readODT(archive *zip.Reader, w *officeWriter) error {
-	protected := false
-	manifest, err := part(archive, "META-INF/manifest.xml")
-	if err != nil {
+// refuseLocked refuses a document of LibreOffice with a password.
+func refuseLocked(ctx context.Context, archive *zip.Reader) error {
+	locked := false
+	if _, err := eachElement(ctx, archive, "META-INF/manifest.xml", func(e xml.StartElement) bool {
+		locked = locked || e.Name.Local == "encryption-data"
+
+		return true
+	}); err != nil {
 		return err
 	}
-	if manifest != nil {
-		err = elements(w.ctx, manifest, func(e xml.StartElement) bool {
-			protected = protected || e.Name.Local == "encryption-data"
-
-			return true
-		}, func(xml.Name) {}, func([]byte) {})
-		_ = manifest.Close()
-		if err != nil {
-			return err
-		}
-	}
-	if protected {
+	if locked {
 		return unreadable("document protégé")
+	}
+
+	return nil
+}
+
+// readODT reads a text document of LibreOffice.
+func readODT(archive *zip.Reader, w *officeWriter) error {
+	if err := refuseLocked(w.ctx, archive); err != nil {
+		return err
 	}
 
 	reader, err := part(archive, "content.xml")

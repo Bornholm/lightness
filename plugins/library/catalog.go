@@ -32,6 +32,8 @@ type document struct {
 	Scans bool `json:"scans,omitempty"`
 	// Unread is how many scanned pages the OCR could not read.
 	Unread int `json:"unread,omitempty"`
+	// Short tells that the end of a spreadsheet was left out.
+	Short bool `json:"short,omitempty"`
 	// Late is how many runs a slow or loaded machine kept from reading every
 	// scanned page.
 	Late int `json:"late,omitempty"`

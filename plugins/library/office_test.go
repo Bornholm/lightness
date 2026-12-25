@@ -187,11 +187,11 @@ func FuzzOffice(f *testing.F) {
 func TestFormatsAreNamed(t *testing.T) {
 	e := newEnv(t)
 	e.server.files["l1"] = map[string]string{
-		"a.md": "Le toit.", "b.XLSX": "x", "c.xlsx": "x", "d.doc": "x", "sans": "x", "~$offre.docx": "x", ".~lock.offre.odt#": "x",
+		"a.md": "Le toit.", "b.PPTX": "x", "c.pptx": "x", "d.doc": "x", "sans": "x", "~$offre.docx": "x", ".~lock.offre.odt#": "x",
 	}
 	c := object("c", all("l1"))
 	e.sync(c)
-	if got := e.server.reports["c"].Message; !strings.HasPrefix(got, "Formats non lus : .xlsx (2), .doc (1), autres (1).") {
+	if got := e.server.reports["c"].Message; !strings.HasPrefix(got, "Formats non lus : .pptx (2), .doc (1), autres (1).") {
 		t.Errorf("report: %q", got)
 	}
 
@@ -202,7 +202,7 @@ func TestFormatsAreNamed(t *testing.T) {
 	}
 
 	table, err := preview(t.Context(), e.server, []plugin.Object{c}, nil, converter{})
-	if err != nil || !strings.Contains(table.Message, "4 non lus. Formats non lus : .xlsx (2), .doc (1), autres (1).") {
+	if err != nil || !strings.Contains(table.Message, "4 non lus. Formats non lus : .pptx (2), .doc (1), autres (1).") {
 		t.Errorf("preview: %q, %v", table.Message, err)
 	}
 }

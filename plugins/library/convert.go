@@ -50,7 +50,7 @@ func extension(name string) string { return strings.ToLower(path.Ext(name)) }
 // supports tells whether files of this name can be read.
 func (c converter) supports(name string) bool {
 	switch extension(name) {
-	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt":
+	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt", ".xlsx", ".xlsm", ".ods", ".xls":
 		return true
 	case ".pdf":
 		return c.pdftotext != ""
@@ -76,6 +76,11 @@ func (c converter) markdown(ctx context.Context, name string, data []byte) (stri
 		text, err = c.pdf(ctx, name, data)
 	case ".docx", ".docm", ".odt":
 		text, err = office(ctx, name, data)
+	case ".xlsx", ".xlsm", ".ods", ".xls":
+		var short bool
+		if text, short, err = spreadsheet(ctx, name, data); c.left != nil {
+			c.left.short = short
+		}
 	default:
 		err = unreadable("format non lu")
 	}
@@ -209,9 +214,12 @@ func (c converter) pdf(ctx context.Context, name string, data []byte) (string, e
 	return out.String(), nil
 }
 
-// leftOut is what the OCR did not read of a document.
+// leftOut is what was not read of a document: the pages are the ones the OCR
+// left.
 type leftOut struct {
 	pages int
+	// short tells that the end of a spreadsheet was left out.
+	short bool
 	// late tells that a slow or loaded machine may be why: another run may
 	// read more.
 	late bool
