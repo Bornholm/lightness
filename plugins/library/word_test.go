@@ -135,9 +135,14 @@ func TestOldWordParagraphs(t *testing.T) {
 	// The only piece goes past the end of the file.
 	broken, places := oldDocument(0, 0, [2]string{"x\r", text})
 	places[10] = 0xff
-	places[12] = 0xff
 	if got, err := read(broken, places); err == nil || err.Error() != "document illisible" {
 		t.Errorf("a broken place: %q, %v", got, err)
+	}
+	// The document says it is longer than its pieces.
+	missing, places := oldDocument(0, 0, [2]string{"x\r", text})
+	missing[0x4c]++
+	if got, err := read(missing, places); err == nil || err.Error() != "document illisible" {
+		t.Errorf("a missing piece: %q, %v", got, err)
 	}
 	for want, main := range map[string][]byte{
 		"document protégé": locked, "document d'un format trop ancien": old, "document illisible": bare,

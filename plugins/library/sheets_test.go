@@ -319,6 +319,13 @@ func TestHugeSheetsAreCut(t *testing.T) {
 		}
 	}
 
+	// The first rows are there when the list of the texts is too long.
+	many := xlsx(`<row r="1"><c r="A1" t="s"><v>0</v></c></row>`)
+	many["xl/sharedStrings.xml"] = `<sst><si><t>Poste</t></si><si><t>` + strings.Repeat("a", maxPartBytes) + `</t></si></sst>`
+	if text, short, err := spreadsheet(t.Context(), "a.xlsx", archiveOf(t, many)); err != nil || !short || !strings.Contains(text, "Poste") {
+		t.Errorf("many texts: short = %v, %d bytes, %v", short, len(text), err)
+	}
+
 	var cells [][]byte
 	for row := range 40000 {
 		cells = append(cells, record(xlsLabel, uint16(row), uint16(0), uint16(0), uint16(40), uint8(0), strings.Repeat("a", 40)))

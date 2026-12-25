@@ -471,12 +471,18 @@ func readXLSX(archive *zip.Reader, b *workbook) error {
 	if err != nil {
 		return err
 	}
+	// The first texts are the ones of the first rows.
 	words, err := excelStrings(b.ctx, archive, path.Join(folder, "sharedStrings.xml"))
-	if err != nil {
+	if err = b.partial(err); err != nil {
 		return err
 	}
 
 	for _, s := range sheets {
+		if b.full() {
+			b.short = true
+
+			break
+		}
 		b.beginSheet(s.name)
 		if err := readExcelSheet(archive, files[s.relation], b, words, formats, since1904); err != nil {
 			return err

@@ -79,6 +79,13 @@ func readDOC(main, table0, table1 []byte, w *officeWriter) error {
 	if !ok {
 		return unreadable("document illisible")
 	}
+	length := 0
+	for at := 0x4c; at <= 0x64; at += 4 {
+		length += u32(main, at)
+	}
+	if pieces[len(pieces)-1].to < length {
+		return unreadable("document illisible")
+	}
 	d := &doc{
 		main:       main,
 		styles:     docStyles(at(0x00a2)),
@@ -117,8 +124,9 @@ type docPiece struct {
 	size int
 }
 
-// docPieces reads where the text is. Each character has a place of its own, so
-// there are no more of them than there are bytes.
+// docPieces reads where the text is, up to a limit in the main stream. The
+// pieces follow one another without a gap. Each character has a place of its
+// own, so there are no more of them than there are bytes.
 func docPieces(b []byte, limit int) (pieces []docPiece, ok bool) {
 	// Some properties come before the pieces.
 	at := 0
@@ -138,7 +146,7 @@ func docPieces(b []byte, limit int) (pieces []docPiece, ok bool) {
 		if p.offset&0x40000000 != 0 {
 			p.offset, p.size = (p.offset&0x3fffffff)/2, 1
 		}
-		if p.from < last || p.to < p.from || p.to > limit {
+		if p.from != last || p.to < p.from || p.to > limit || p.offset+(p.to-p.from)*p.size > limit {
 			return nil, false
 		}
 		last = p.to

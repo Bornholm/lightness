@@ -520,7 +520,7 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	switch {
 	case left.late && same && before.indexed() && before.Hash != "" && (unread || left.pages >= before.Unread):
 		// This run did no better than the one before: its text stays.
-		d.Hash, d.Unread = before.Hash, before.Unread
+		d.Hash, d.Unread, d.Short = before.Hash, before.Unread, before.Short
 
 	case starts > maxStarts && known && before.Size == d.Size && before.Tag == d.Tag && before.indexed() && before.Hash != "":
 		// The text read before the OCR was there stays too. The text of an
