@@ -434,7 +434,7 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 		message := "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
 		switch {
 		case plan.cut == 0:
-			message = "Ce tour ne tient pas dans le contexte du modèle, même en laissant de côté ses premiers résultats d'outils : il n'y a pas d'historique à résumer. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
+			message = "Ce tour ne tient pas dans le contexte du modèle, et aucun résumé de l'historique n'y changerait rien. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
 		case !plan.needsSummary():
 			message = "Ce tour ne tient pas dans le contexte du modèle, et l'historique n'a pas été résumé : il ne lui resterait pas la place nécessaire. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
 		}
