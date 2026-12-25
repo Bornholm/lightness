@@ -136,11 +136,16 @@ func (c *catalog) save(d document) error {
 
 func (c *catalog) forget(id string) error {
 	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		if err := tx.Bucket(bucketStarted).Delete([]byte(id)); err != nil {
+			return err
+		}
+
 		return tx.Bucket(bucketDocuments).Delete([]byte(id))
 	}))
 }
 
-// started is the reading of a document that has not come to an end.
+// started is the reading of a document that has not come to an end: the
+// process died on it. An error, or a clean stop, is an end.
 type started struct {
 	Size  int64  `json:"size"`
 	Tag   string `json:"tag"`

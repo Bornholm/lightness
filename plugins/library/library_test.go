@@ -916,6 +916,33 @@ func TestDocumentThatStopsThePlugin(t *testing.T) {
 		t.Errorf("read again: %q", opened)
 	}
 
+	// The text the plugin already has stays.
+	x, err := e.library.index(t.Context(), e.deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := document{Location: "l1", Name: "note.md", Size: int64(len("Une note.")), Tag: tag("Une note.")}
+	d, _, err := x.catalog.document(note.id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Late, d.Retry = 1, true
+	if err := x.catalog.save(d); err != nil {
+		t.Fatal(err)
+	}
+	for range maxStarts {
+		if _, err := x.catalog.begin(note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.sync(c)
+	if opened := e.server.take(); len(opened) != 0 {
+		t.Errorf("read again: %q", opened)
+	}
+	if got := e.search("note", c).Results; len(got) != 1 || got[0].Path != "note.md" {
+		t.Errorf("results = %+v", got)
+	}
+
 	// The file changed: it has two chances again, and one stop is not enough.
 	e.server.files["l1"]["lourd.md"] = "Un document léger."
 	stopped("Un document léger.")

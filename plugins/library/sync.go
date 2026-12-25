@@ -478,6 +478,10 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 		return err
 	}
 	defer func() {
+		// The count of a document to leave out stays until the catalog says so.
+		if err != nil && starts > maxStarts {
+			return
+		}
 		if endErr := s.index.catalog.end(id); err == nil {
 			err = endErr
 		}
