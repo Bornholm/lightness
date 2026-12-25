@@ -379,7 +379,7 @@ func (p contextPlan) summaryLimit() int {
 const minSummaryTokens = 256
 
 // summaryEnvelopeTokens approximates the message carrying a summary: its
-// fixed rounding plus the words introducing it.
+// fixed rounding plus the words introducing it, as buildView writes them.
 const summaryEnvelopeTokens = 32
 
 // needsSummary says a new summary could make the view fit: the view with
@@ -431,9 +431,14 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 	}
 
 	if viewTokens(view) > plan.budget {
+		message := "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
+		if !plan.needsSummary() {
+			message = "Ce tour ne tient pas dans le contexte du modèle, et l'historique n'a pas été résumé : il ne lui resterait pas la place nécessaire. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
+		}
+
 		return nil, errors.WithStack(&TurnError{
 			Code:    ContextTooLarge,
-			Message: "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu.",
+			Message: message,
 		})
 	}
 
