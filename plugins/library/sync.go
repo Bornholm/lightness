@@ -679,7 +679,8 @@ func (s *syncer) report() error {
 			messages = append(messages, fmt.Sprintf("Pages numérisées non lues dans des documents indexés : %d.", pages))
 		}
 		if short > 0 {
-			messages = append(messages, fmt.Sprintf("Tableurs trop longs, dont seul le début est indexé : %d.", short))
+			report.State = plugin.StateWarning
+			messages = append(messages, fmt.Sprintf("Tableurs trop grands, indexés en partie : %d.", short))
 		}
 		if stale > 0 {
 			report.State = plugin.StateWarning

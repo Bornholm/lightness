@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/bornholm/lightness/sdk/plugin"
 )
 
 func xlsx(sheets ...string) map[string]string {
@@ -100,7 +102,7 @@ func TestLongTablesAreCut(t *testing.T) {
 	}
 
 	text, short = read(40000)
-	if !short || !strings.HasSuffix(text, "La suite de ce tableur n'est pas dans l'index.\n") || len(text) > maxSheetBytes+2*maxBlockBytes {
+	if !short || !strings.HasSuffix(text, "Une partie de ce tableur n'est pas dans l'index.\n") || len(text) > maxSheetBytes+2*maxBlockBytes {
 		t.Errorf("short = %v, %d bytes", short, len(text))
 	}
 }
@@ -291,8 +293,38 @@ func TestShortSpreadsheetsAreReported(t *testing.T) {
 	// The second run does not read the file again.
 	for range 2 {
 		e.sync(c)
-		if got := e.server.reports["c"].Message; !strings.HasPrefix(got, "Tableurs trop longs, dont seul le début est indexé : 1.") {
-			t.Errorf("report: %q", got)
+		if got := e.server.reports["c"]; got.State != plugin.StateWarning || !strings.HasPrefix(got.Message, "Tableurs trop grands, indexés en partie : 1.") {
+			t.Errorf("report: %+v", got)
 		}
+	}
+}
+
+// A small file may describe a huge sheet.
+func TestHugeSheetsAreCut(t *testing.T) {
+	line := func(rows, column int, text string) map[string]string {
+		return ods(`<table:table table:name="F"><table:table-row table:number-rows-repeated="` + itoa(rows) + `"><table:table-cell table:number-columns-repeated="` + itoa(column) + `"/>` +
+			`<table:table-cell table:number-columns-repeated="600"><text:p>` + text + `</text:p></table:table-cell></table:table-row></table:table>`)
+	}
+	for name, c := range map[string]struct {
+		parts map[string]string
+		empty bool
+	}{
+		"rows past the last column": {line(math.MaxInt32, maxSheetColumns, "a"), true},
+		"rows without end":          {line(math.MaxInt32, 0, "a"), false},
+		"long cells":                {line(3, 0, strings.Repeat("a", maxCellBytes)), false},
+	} {
+		text, short, err := spreadsheet(t.Context(), "a.ods", archiveOf(t, c.parts))
+		if err != nil || !c.empty && !short || (text == "") != c.empty || len(text) > maxTextBytes {
+			t.Errorf("%s: short = %v, %d bytes, %v", name, short, len(text), err)
+		}
+	}
+
+	var cells [][]byte
+	for row := range 40000 {
+		cells = append(cells, record(xlsLabel, uint16(row), uint16(0), uint16(0), uint16(40), uint8(0), strings.Repeat("a", 40)))
+	}
+	b := &workbook{ctx: t.Context()}
+	if err := readBIFF(oldWorkbook(cells...), b); err != nil || !b.short || b.out.Len() > 2*maxSheetBytes {
+		t.Errorf("old: short = %v, %d bytes, %v", b.short, b.out.Len(), err)
 	}
 }

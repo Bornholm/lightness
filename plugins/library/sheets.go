@@ -61,7 +61,7 @@ func spreadsheet(ctx context.Context, name string, data []byte) (text string, sh
 		return "", false, nil
 	}
 	if b.short {
-		text += "\n\nLa suite de ce tableur n'est pas dans l'index."
+		text += "\n\nUne partie de ce tableur n'est pas dans l'index."
 	}
 
 	return title(name) + text + "\n", b.short, nil
@@ -99,8 +99,9 @@ func (b *workbook) beginSheet(name string) {
 	b.name, b.last = strings.Join(strings.Fields(name), " "), 0
 }
 
-// row adds a row. Its cells are in the order of the columns.
-func (b *workbook) row(index int, cells []cell) {
+// row adds a row, whose cells are in the order of the columns. It tells whether
+// it kept something of it.
+func (b *workbook) row(index int, cells []cell) bool {
 	kept := cells[:0:0]
 	last := -1
 	size := 0
@@ -113,6 +114,11 @@ func (b *workbook) row(index int, cells []cell) {
 		if c.column <= last {
 			continue
 		}
+		if size > maxSheetBytes {
+			b.short = true
+
+			break
+		}
 		last = c.column
 		b.short = b.short || len(c.text) > maxCellBytes
 		c.text = strings.ReplaceAll(strings.Join(strings.Fields(cut(c.text, maxCellBytes)), " "), "|", `\|`)
@@ -122,12 +128,12 @@ func (b *workbook) row(index int, cells []cell) {
 		}
 	}
 	if len(kept) == 0 {
-		return
+		return false
 	}
 	if b.full() {
 		b.short = true
 
-		return
+		return false
 	}
 
 	if index > b.last+1 {
@@ -151,6 +157,8 @@ func (b *workbook) row(index int, cells []cell) {
 			b.flush()
 		}
 	}
+
+	return true
 }
 
 func width(cells []cell) int {
@@ -777,8 +785,8 @@ func readODS(archive *zip.Reader, b *workbook) error {
 			column = min(column+copies, maxSheetColumns)
 		case "table-row":
 			if len(cells) > 0 {
-				for i := 1; i <= rows && !b.full(); i++ {
-					b.row(row+i, cells)
+				// A broken file may repeat a row billions of times.
+				for i := 1; i <= rows && b.row(row+i, cells); i++ {
 				}
 			}
 			row += rows

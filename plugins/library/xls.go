@@ -131,7 +131,9 @@ func readBIFF(stream []byte, b *workbook) error {
 			break
 		}
 		b.beginSheet(s.name)
-		b.inOrder(x.sheet(stream, s.at))
+		cells, short := x.sheet(stream, s.at)
+		b.inOrder(cells)
+		b.short = b.short || short
 	}
 
 	return nil
@@ -174,12 +176,15 @@ func (x *xls) number(style int, value float64) string {
 	return formatAt(x.formats, style).show(value, x.since1904)
 }
 
-// sheet reads the cells of a sheet, by row. They come almost in order.
-func (x *xls) sheet(stream []byte, at int) map[int][]cell {
-	rows := map[int][]cell{}
+// sheet reads the cells of a sheet, by row. They come almost in order. It stops
+// well past what the text may hold, and tells it.
+func (x *xls) sheet(stream []byte, at int) (rows map[int][]cell, short bool) {
+	rows = map[int][]cell{}
+	size := 0
 	add := func(row, column int, text string) {
 		if text != "" {
 			rows[row] = append(rows[row], cell{column, text})
+			size += len(text) + len(" | ")
 		}
 	}
 	// A chart inside the sheet has its own start and end.
@@ -187,6 +192,9 @@ func (x *xls) sheet(stream []byte, at int) map[int][]cell {
 	var formula []byte
 
 	xlsRecords(stream, at, func(kind int, body []byte, _ int) bool {
+		if short = size > 2*maxSheetBytes; short {
+			return false
+		}
 		switch kind {
 		case xlsStart:
 			depth++
@@ -247,11 +255,11 @@ func (x *xls) sheet(stream []byte, at int) map[int][]cell {
 		return true
 	})
 
-	return rows
+	return rows, short
 }
 
 func float(b []byte, at int) float64 {
-	return math.Float64frombits(uint64(u32(b, at)) | uint64(u32(b, at+4))<<32)
+	return math.Float64frombits(uint64(uint32(u32(b, at))) | uint64(uint32(u32(b, at+4)))<<32)
 }
 
 // compact reads a number kept in four bytes.
