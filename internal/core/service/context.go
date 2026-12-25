@@ -226,12 +226,84 @@ type contextPlan struct {
 	// vision says the model sees images: the others are counted, and
 	// sent, without them.
 	vision bool
+	// turnID is the turn being composed: its tool results may be left
+	// out of the view when the turn alone is larger than the context.
+	turnID string
+}
+
+// rawView is the history as the model gets it, with summary in place of
+// the messages it replaces, before any trimming. Compaction decides on it:
+// the summary comes first, and the trimming only picks up what is left.
+func (p contextPlan) rawView(summary string, messages []model.Message) []chat.Message {
+	return keepImages(buildView(p.system, summary, messages), p.vision)
 }
 
 // view is the history as the model gets it, with summary in place of the
-// messages it replaces.
+// messages it replaces. When the turn alone is too large, its oldest tool
+// results are replaced by a line that says so; the stored history is never
+// altered.
 func (p contextPlan) view(summary string, messages []model.Message) []chat.Message {
-	return keepImages(buildView(p.system, summary, messages), p.vision)
+	view := p.rawView(summary, messages)
+
+	return p.trimTurn(view, messages, len(view)-len(messages))
+}
+
+// trimmedToolResult replaces the content of a tool result of the current
+// turn that the view cannot carry.
+const trimmedToolResult = "[tool result of the current turn left out to fit the model context: it remains in the stored history]"
+
+// trimTurn replaces the oldest tool results of the current turn with
+// trimmedToolResult until the view fits in the budget. The latest result,
+// which shows the work as it is now, is kept whole: when it does not fit
+// alone the step stays blocked. A replacement that would not shrink the
+// result is skipped. Messages of the user and of the assistant are never
+// cut: a question too large to send stays blocked.
+func (p contextPlan) trimTurn(view []chat.Message, messages []model.Message, offset int) []chat.Message {
+	total := viewTokens(view)
+	if total <= p.budget {
+		return view
+	}
+
+	// The last tool result of the turn is the state of the work: it
+	// stays whole.
+	last := -1
+	for i, message := range messages {
+		if message.TurnID == p.turnID && message.Role == model.RoleTool {
+			last = i
+		}
+	}
+
+	out := slices.Clone(view)
+	for i, message := range messages {
+		if total <= p.budget {
+			break
+		}
+		if i == last || message.TurnID != p.turnID || message.Role != model.RoleTool {
+			continue
+		}
+
+		at := offset + i
+		if out[at].Content == trimmedToolResult {
+			continue
+		}
+
+		// A picture of the result goes with it, and the line that
+		// replaces its content says enough. The stored message keeps
+		// its pictures.
+		before := chat.MessageTokens(out[at])
+		out[at].Content = trimmedToolResult
+		out[at].Images = nil
+		after := chat.MessageTokens(out[at])
+		if after >= before {
+			out[at] = view[at]
+
+			continue
+		}
+
+		total -= before - after
+	}
+
+	return out
 }
 
 func (p contextPlan) maxSummaryTokens() int { return max(p.budget/4, 256) }
@@ -251,7 +323,7 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		return contextPlan{}, err
 	}
 
-	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens, vision: resolved.Model.Vision}
+	plan := contextPlan{system: system, budget: resolved.Model.ContextWindow - resolved.Model.MaxOutputTokens, vision: resolved.Model.Vision, turnID: turn.ID}
 	for _, tool := range tools {
 		plan.budget -= 16 + chat.EstimateTokens(tool.Spec.Name) + chat.EstimateTokens(tool.Spec.Description) + chat.EstimateTokens(fmt.Sprint(tool.Spec.Parameters))
 	}
@@ -271,11 +343,55 @@ func (c *Conversations) plan(ctx context.Context, principal *Principal, workspac
 		return contextPlan{}, errors.WithStack(err)
 	}
 
-	if viewTokens(plan.view(plan.previous, plan.messages)) > plan.budget {
+	if viewTokens(plan.rawView(plan.previous, plan.messages)) > plan.budget {
 		plan.cut = cutPoint(plan.messages, turn.ID, plan.budget/2, plan.vision)
 	}
 
 	return plan, nil
+}
+
+// fits is the view actually sent once summary replaces the messages before
+// the cut, trimming of the current turn included.
+func (p contextPlan) fits(summary string) bool {
+	return p.cut > 0 && viewTokens(p.view(summary, p.messages[p.cut:])) <= p.budget
+}
+
+// saves says a summary is worth keeping: the request it gives fits the
+// budget. A summary that is weak enough to leave the request blocked
+// must not cost the next ones the history it summarized.
+func (p contextPlan) saves(summary string) bool {
+	return p.fits(summary)
+}
+
+// summaryRoom is how many tokens the kept part of the view leaves for a
+// summary, once the message that carries it is counted.
+func (p contextPlan) summaryRoom() int {
+	return p.budget - viewTokens(p.view("", p.messages[p.cut:])) - summaryEnvelopeTokens
+}
+
+// summaryLimit is the longest summary to ask the model for: bounded by
+// what the view can carry, so a summary paid for is one that is kept.
+func (p contextPlan) summaryLimit() int {
+	return min(p.maxSummaryTokens(), p.summaryRoom())
+}
+
+// minSummaryTokens is the room a summary needs to be worth asking for.
+const minSummaryTokens = 256
+
+// summaryEnvelopeTokens approximates the message carrying a summary: its
+// fixed rounding plus the words introducing it, as buildView writes them.
+const summaryEnvelopeTokens = 32
+
+// needsSummary says a new summary could make the view fit: the view with
+// the summary in force does not fit, and the kept messages leave enough
+// room for a summary. It also drives Compaction: when the room left is
+// too small for a summary worth keeping, no extension is asked for one.
+func (p contextPlan) needsSummary() bool {
+	if p.cut == 0 || viewTokens(p.view(p.previous, p.messages)) <= p.budget {
+		return false
+	}
+
+	return p.summaryRoom() >= minSummaryTokens
 }
 
 // compose returns what is sent to the model: the stored history when it
@@ -289,19 +405,21 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 
 	view := plan.view(plan.previous, plan.messages)
 
-	if plan.cut > 0 {
+	// A summary is written only when it could make the view fit: when
+	// the messages already hold with the summary in force, the next one
+	// would replace messages that fit, and when the kept messages alone
+	// overflow, no summary would be kept anyway.
+	if plan.needsSummary() {
 		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
 		next.Summary, next.Strategy = c.summarize(ctx, SummaryRequest{
 			Principal: principal, Workspace: workspace, Previous: plan.previous, Messages: plan.older(),
-			MaxTokens: plan.maxSummaryTokens(), Resolved: resolved,
+			MaxTokens: plan.summaryLimit(), Resolved: resolved,
 		})
 
-		view = plan.view(next.Summary, plan.messages[plan.cut:])
+		kept := plan.view(next.Summary, plan.messages[plan.cut:])
+		view = kept
 
-		// The compaction is kept only if it lets the request through: a
-		// turn that is blocked anyway must not cost the next ones the
-		// history it summarized.
-		if viewTokens(view) <= plan.budget {
+		if plan.saves(next.Summary) {
 			if err := c.Store.SaveCompaction(ctx, next); err != nil {
 				return nil, errors.WithStack(err)
 			}
@@ -313,9 +431,17 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 	}
 
 	if viewTokens(view) > plan.budget {
+		message := "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
+		switch {
+		case plan.cut == 0:
+			message = "Ce tour ne tient pas dans le contexte du modèle, et aucun résumé de l'historique n'y changerait rien. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
+		case !plan.needsSummary():
+			message = "Ce tour ne tient pas dans le contexte du modèle, et l'historique n'a pas été résumé : il ne lui resterait pas la place nécessaire. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu."
+		}
+
 		return nil, errors.WithStack(&TurnError{
 			Code:    ContextTooLarge,
-			Message: "Ce tour ne tient pas dans le contexte du modèle, même après résumé de l'historique. Rien n'a été envoyé. Choisissez un modèle au contexte plus grand, ou reformulez avec moins de contenu.",
+			Message: message,
 		})
 	}
 
@@ -465,13 +591,15 @@ func (c *Conversations) Compaction(ctx context.Context, principal *Principal, wo
 		return nil, err
 	}
 
-	if plan.cut == 0 {
+	// The question is whether a summary is needed for the next step, and
+	// compose only asks for one when it could make the view fit.
+	if !plan.needsSummary() {
 		return &CompactionRequest{}, nil
 	}
 
 	return &CompactionRequest{
 		Needed: true, UpToSeq: plan.messages[plan.cut-1].Seq, Previous: plan.previous,
-		Messages: plan.older(), MaxTokens: plan.maxSummaryTokens(),
+		Messages: plan.older(), MaxTokens: plan.summaryLimit(),
 	}, nil
 }
 
@@ -508,9 +636,9 @@ func (c *Conversations) ProposeCompaction(ctx context.Context, principal *Princi
 		return refuse("Le résumé ne porte pas sur la partie de l'historique à résumer.")
 	case summary == "" || !utf8.ValidString(summary):
 		return refuse("Le résumé est vide ou illisible.")
-	case chat.EstimateTokens(summary) > plan.maxSummaryTokens():
+	case chat.EstimateTokens(summary) > plan.summaryLimit():
 		return refuse("Le résumé est trop long.")
-	case viewTokens(plan.view(summary, plan.messages[plan.cut:])) > plan.budget:
+	case !plan.fits(summary):
 		return refuse("Le résumé ne suffit pas à faire tenir la conversation dans le contexte.")
 	}
 
