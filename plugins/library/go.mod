@@ -3,7 +3,7 @@ module github.com/bornholm/lightness/plugins/library
 go 1.27.4
 
 require (
-	github.com/beewii/indecis-ocr v0.3.1
+	github.com/beewii/indecis-ocr v0.3.2
 	github.com/blevesearch/bleve/v2 v2.5.0
 	github.com/bornholm/amoxtli v0.20.0
 	github.com/bornholm/genai v0.50.0
