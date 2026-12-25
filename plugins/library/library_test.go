@@ -74,6 +74,8 @@ type fakeServer struct {
 	onOpen  func(name string)
 	// closed are the files the server cannot read.
 	closed map[string]bool
+	// refused are the files the server does not let the plugin read.
+	refused map[string]bool
 }
 
 func (f *fakeServer) List(_ context.Context, location string, patterns ...string) ([]plugin.FileInfo, error) {
@@ -87,12 +89,17 @@ func (f *fakeServer) List(_ context.Context, location string, patterns ...string
 			continue
 		}
 		content := f.files[location][name]
-		h := fnv.New64a()
-		_, _ = h.Write([]byte(content))
-		files = append(files, plugin.FileInfo{Name: name, Size: int64(len(content)), Tag: fmt.Sprint(h.Sum64())})
+		files = append(files, plugin.FileInfo{Name: name, Size: int64(len(content)), Tag: tag(content)})
 	}
 
 	return files, nil
+}
+
+func tag(content string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(content))
+
+	return fmt.Sprint(h.Sum64())
 }
 
 func (f *fakeServer) Open(_ context.Context, location, name string) (io.ReadCloser, error) {
@@ -101,6 +108,9 @@ func (f *fakeServer) Open(_ context.Context, location, name string) (io.ReadClos
 	}
 	if f.closed[name] {
 		return nil, plugin.ErrLocationUnavailable
+	}
+	if f.refused[name] {
+		return nil, plugin.ErrFileRefused
 	}
 	content, ok := f.files[location][name]
 	if !ok {
@@ -876,5 +886,105 @@ func TestAModelThatComesBack(t *testing.T) {
 	e.restart()
 	if err := e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy); err == nil {
 		t.Error("a file taken for a model")
+	}
+}
+
+// A document that stops the plugin does not hold the others back.
+func TestDocumentThatStopsThePlugin(t *testing.T) {
+	e := newEnv(t)
+	e.server.files["l1"] = map[string]string{"lourd.md": "Un document lourd."}
+	c := object("c", all("l1"))
+	// stopped does what a run leaves when it dies on the document.
+	stopped := func(content string) {
+		t.Helper()
+		x, err := e.library.index(t.Context(), e.deploy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.catalog.begin(document{Location: "l1", Name: "lourd.md", Size: int64(len(content)), Tag: tag(content)}); err != nil {
+			t.Fatal(err)
+		}
+		e.restart()
+	}
+
+	stopped("Un document lourd.")
+	// What fails in between does not wipe out the first stop, nor adds one.
+	heavy := document{Location: "l1", Name: "lourd.md", Size: int64(len("Un document lourd.")), Tag: tag("Un document lourd.")}
+	count := func(want int) {
+		t.Helper()
+		x, err := e.library.index(t.Context(), e.deploy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts, err := x.catalog.begin(heavy)
+		if err != nil || starts != want {
+			t.Errorf("%d starts, %v", starts, err)
+		}
+		if err := x.catalog.cancel(heavy, starts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.server.closed = map[string]bool{"lourd.md": true}
+	e.sync(c)
+	count(2)
+	e.server.closed, e.server.refused = nil, map[string]bool{"lourd.md": true}
+	e.sync(c)
+	count(2)
+	e.server.refused, e.model.fail = nil, errors.New("no memory")
+	e.sync(c)
+	count(2)
+	e.model.fail = nil
+	e.server.take()
+	stopped("Un document lourd.")
+	e.server.files["l1"]["note.md"] = "Une note."
+	e.sync(c)
+	if opened := e.server.take(); !slices.Equal(opened, []string{"note.md"}) {
+		t.Errorf("opened %q", opened)
+	}
+	if got := e.server.reports["c"].Message; !strings.Contains(got, string(faultStops)+" (1)") {
+		t.Errorf("report = %q", got)
+	}
+	e.sync(c)
+	if opened := e.server.take(); len(opened) != 0 {
+		t.Errorf("read again: %q", opened)
+	}
+
+	count(3)
+
+	// The text the plugin already has stays.
+	x, err := e.library.index(t.Context(), e.deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := document{Location: "l1", Name: "note.md", Size: int64(len("Une note.")), Tag: tag("Une note.")}
+	d, _, err := x.catalog.document(note.id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Late, d.Retry = 1, true
+	if err := x.catalog.save(d); err != nil {
+		t.Fatal(err)
+	}
+	for range maxStarts {
+		if _, err := x.catalog.begin(note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		e.sync(c)
+		if opened := e.server.take(); len(opened) != 0 {
+			t.Errorf("read again: %q", opened)
+		}
+	}
+	if got := e.search("note", c).Results; len(got) != 1 || got[0].Path != "note.md" {
+		t.Errorf("results = %+v", got)
+	}
+
+	// The file changed: it has two chances again, and one stop is not enough.
+	e.server.files["l1"]["lourd.md"] = "Un document léger."
+	stopped("Un document léger.")
+	e.sync(c)
+	if got := e.search("léger", c).Results; len(got) == 0 || got[0].Path != "lourd.md" {
+		t.Errorf("results = %+v", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -23,6 +24,9 @@ const (
 	minRemoved = 5
 	// reportEvery is how often the pages learn where a long run is.
 	reportEvery = 5 * time.Second
+	// maxStarts is how many times the plugin starts on a document that stops
+	// it, before it leaves the document out.
+	maxStarts = 2
 	// maxFaults in a row are not the fault of the documents: they stop the run
 	// when the engine makes them, and leave the location when it does.
 	maxFaults = 3
@@ -389,6 +393,9 @@ func (s *syncer) dropCollections(ctx context.Context) error {
 	return nil
 }
 
+// faultStops is the fault of a document that stopped the plugin.
+const faultStops = unreadable("document trop lourd à lire")
+
 // indexAll indexes the new and changed documents, one of each location in
 // turn: a large location does not hold the others back.
 func (s *syncer) indexAll(ctx context.Context) error {
@@ -462,12 +469,42 @@ func (s *syncer) closed(d document) error {
 	return s.index.catalog.save(d)
 }
 
-func (s *syncer) indexOne(ctx context.Context, d document) error {
+func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	id := d.id()
+	// A document that stops the plugin, for its memory or its time, would do
+	// so at every run, and hold back all the others.
+	starts, err := s.index.catalog.begin(d)
+	if err != nil {
+		return err
+	}
+	start, done := d, false
+	defer func() {
+		var endErr error
+		if done && err == nil {
+			endErr = s.index.catalog.end(id)
+		} else {
+			endErr = s.index.catalog.cancel(start, starts)
+		}
+		if err == nil {
+			err = endErr
+		}
+	}()
+
 	before, known := s.known[id]
+	// Scans holds for a document left out too: without it, a PDF would come back
+	// at every run.
 	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
 
-	text, hash, left, err := s.fetch(ctx, d)
+	var (
+		text, hash string
+		left       leftOut
+	)
+	if starts > maxStarts {
+		slog.Warn("a document stopped the plugin several times", slog.String("location", d.Location), slog.String("name", d.Name))
+		err = faultStops
+	} else {
+		text, hash, left, err = s.fetch(ctx, d)
+	}
 	d.Unread = left.pages
 	same := known && before.Scans && before.Size == d.Size && before.Tag == d.Tag
 	if left.late {
@@ -483,6 +520,11 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 	switch {
 	case left.late && same && before.indexed() && before.Hash != "" && (unread || left.pages >= before.Unread):
 		// This run did no better than the one before: its text stays.
+		d.Hash, d.Unread = before.Hash, before.Unread
+
+	case starts > maxStarts && known && before.Size == d.Size && before.Tag == d.Tag && before.indexed() && before.Hash != "":
+		// The text read before the OCR was there stays too. The text of an
+		// earlier version of the file goes, as for any version it cannot read.
 		d.Hash, d.Unread = before.Hash, before.Unread
 
 	case errors.Is(err, plugin.ErrFileNotFound):
@@ -535,6 +577,8 @@ func (s *syncer) indexOne(ctx context.Context, d document) error {
 	}
 
 	s.known[id] = d
+	// The earlier stops of a document to leave out, or to try again, still count.
+	done = starts <= maxStarts && !d.Retry
 
 	return s.index.catalog.save(d)
 }
