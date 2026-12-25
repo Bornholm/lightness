@@ -328,3 +328,27 @@ func TestHugeSheetsAreCut(t *testing.T) {
 		t.Errorf("old: short = %v, %d bytes, %v", b.short, b.out.Len(), err)
 	}
 }
+
+func TestSizeOfASpreadsheet(t *testing.T) {
+	long := func(n int) []cell { return []cell{{0, strings.Repeat("a", n)}, {1, strings.Repeat("b", n)}} }
+
+	// A last row that does not fit is left out, and told.
+	b := &workbook{ctx: t.Context()}
+	for row := 1; row <= 5; row++ {
+		b.row(row, long(maxCellBytes))
+	}
+	b.endBlock()
+	if !b.short || b.out.Len() > maxSheetBytes+maxBlockBytes {
+		t.Errorf("short = %v, %d bytes", b.short, b.out.Len())
+	}
+
+	// The header written with its rows does not count again.
+	b = &workbook{ctx: t.Context()}
+	b.row(1, long(maxCellBytes))
+	b.row(2, long(2*maxCellBytes/3))
+	b.row(3, long(maxCellBytes))
+	b.row(4, long(maxCellBytes/2))
+	if len(b.rows) != 0 || b.length() != b.out.Len() || b.short {
+		t.Errorf("%d rows left, %d for %d bytes, short = %v", len(b.rows), b.length(), b.out.Len(), b.short)
+	}
+}

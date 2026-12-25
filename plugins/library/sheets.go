@@ -87,12 +87,22 @@ type workbook struct {
 	shown  bool
 	rows   [][]cell
 	size   int
-	// short tells that something was left out.
-	short bool
+	// short tells that something was left out, and closed that a row did not
+	// fit: the ones after it are left out too.
+	short, closed bool
 }
 
-// full counts the rows not written yet.
-func (b *workbook) full() bool { return b.out.Len()+width(b.header)+b.size > maxSheetBytes }
+// length counts the rows not written yet, and the header they go with.
+func (b *workbook) length() int {
+	size := b.out.Len() + b.size
+	if len(b.rows) > 0 || !b.shown {
+		size += width(b.header)
+	}
+
+	return size
+}
+
+func (b *workbook) full() bool { return b.closed || b.length() > maxSheetBytes }
 
 func (b *workbook) beginSheet(name string) {
 	b.endBlock()
@@ -130,8 +140,9 @@ func (b *workbook) row(index int, cells []cell) bool {
 	if len(kept) == 0 {
 		return false
 	}
-	if b.full() {
-		b.short = true
+	// The first row is kept whatever its size, which is bounded above.
+	if length := b.length(); b.full() || length > 0 && length+size > maxSheetBytes {
+		b.short, b.closed = true, true
 
 		return false
 	}

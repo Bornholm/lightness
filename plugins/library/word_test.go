@@ -132,6 +132,13 @@ func TestOldWordParagraphs(t *testing.T) {
 	old, _ := oldDocument(0, 0, [2]string{"x\r", text})
 	old[2] = 0x65
 	bare, _ := oldDocument(0, 0, [2]string{"x\r", text})
+	// The only piece goes past the end of the file.
+	broken, places := oldDocument(0, 0, [2]string{"x\r", text})
+	places[10] = 0xff
+	places[12] = 0xff
+	if got, err := read(broken, places); err == nil || err.Error() != "document illisible" {
+		t.Errorf("a broken place: %q, %v", got, err)
+	}
 	for want, main := range map[string][]byte{
 		"document protégé": locked, "document d'un format trop ancien": old, "document illisible": bare,
 	} {

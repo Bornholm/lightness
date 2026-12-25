@@ -74,8 +74,9 @@ func readDOC(main, table0, table1 []byte, w *officeWriter) error {
 	// at returns one of the parts of the table stream.
 	at := func(offset int) []byte { return span(table, u32(main, offset), u32(main, offset+4)) }
 
-	pieces := docPieces(at(0x01a2), len(main))
-	if len(pieces) == 0 {
+	// A document read in part would look whole: it is refused.
+	pieces, ok := docPieces(at(0x01a2), len(main))
+	if !ok {
 		return unreadable("document illisible")
 	}
 	d := &doc{
@@ -118,19 +119,18 @@ type docPiece struct {
 
 // docPieces reads where the text is. Each character has a place of its own, so
 // there are no more of them than there are bytes.
-func docPieces(b []byte, limit int) []docPiece {
+func docPieces(b []byte, limit int) (pieces []docPiece, ok bool) {
 	// Some properties come before the pieces.
 	at := 0
 	for u8(b, at) == 1 {
 		at += 3 + u16(b, at+1)
 	}
 	if u8(b, at) != 2 {
-		return nil
+		return nil, false
 	}
 	list := span(b, at+5, u32(b, at+1))
 	n := (len(list) - 4) / 12
 
-	var pieces []docPiece
 	last := 0
 	for i := range max(n, 0) {
 		p := docPiece{from: u32(list, 4*i), to: u32(list, 4*i+4), size: 2}
@@ -139,13 +139,13 @@ func docPieces(b []byte, limit int) []docPiece {
 			p.offset, p.size = (p.offset&0x3fffffff)/2, 1
 		}
 		if p.from < last || p.to < p.from || p.to > limit {
-			break
+			return nil, false
 		}
 		last = p.to
 		pieces = append(pieces, p)
 	}
 
-	return pieces
+	return pieces, len(pieces) > 0
 }
 
 // docRun is what applies to a part of the main stream.
