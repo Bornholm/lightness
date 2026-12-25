@@ -309,6 +309,28 @@ func TestRulesAndFollowUp(t *testing.T) {
 	}
 }
 
+// A document that changes collection keeps its subsections, and leaves the
+// collection it was in.
+func TestMovedDocumentKeepsItsSections(t *testing.T) {
+	e := newEnv(t)
+	e.deploy.ModelDir = ""
+	e.server.files["l1"] = map[string]string{"a.md": "# Travaux\n\nintroduction\n\n## Toiture\n\nardoise\n\n### Faîtage\n\nzinc\n"}
+	first, second := object("first", all("l1")), object("second", all("l1"))
+	e.sync(first)
+	before := e.search("zinc", first).Results
+	e.server.take()
+
+	e.sync(second)
+	same(t, "opened", e.server.take())
+	after := e.search("zinc", second).Results
+	if len(before) != 1 || len(after) != 1 || !slices.Equal(before[0].Excerpts, after[0].Excerpts) || !strings.HasPrefix(after[0].Excerpts[0], "### Faîtage") {
+		t.Errorf("before %+v, after %+v", before, after)
+	}
+	if got := e.paths("zinc", first); got != "" {
+		t.Errorf("still in the first collection: %q", got)
+	}
+}
+
 // L-06: neither a search nor an identifier leads out of the collections of the
 // call, whatever the rest of the index holds.
 func TestACallStaysInItsCollections(t *testing.T) {

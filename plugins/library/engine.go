@@ -57,8 +57,9 @@ func openEngine(ctx context.Context, dir string, vectors *embeddings) (_ *engine
 			vectorindex.WithEmbeddingsModel(vectors.cache.model),
 			vectorindex.WithVectorSize(vectors.model.Dimension()),
 			vectorindex.WithMaxWords(500),
-			// The OCR needs the memory more: over 54,000 vectors, a search takes
-			// 29 ms without this cache, and 16 ms with its default 64 MiB.
+			// No cache of the vectors: the OCR needs the memory more. Over 54,000
+			// vectors, a search takes 29 ms without it, and 16 ms with its
+			// default 64 MiB.
 			vectorindex.WithVectorCacheSize(-1),
 		)
 		if err != nil {
@@ -169,13 +170,15 @@ func (e *engine) index(ctx context.Context, id, markdown string, collections []s
 }
 
 // move changes the collections of a document. Its vectors are in the cache.
+// SetDocumentCollections of amoxtli v0.21.1 would do it too, but it loads the
+// document without its subsections, and only the first level would be found.
 func (e *engine) move(ctx context.Context, id string, collections []string, onSection func()) error {
-	d, err := e.codex.GetDocumentBySource(ctx, source(id))
+	markdown, err := e.content(ctx, id)
 	if err != nil {
-		return errors.WithStack(err)
+		return err
 	}
 
-	return errors.WithStack(e.codex.SetDocumentCollections(indexing(ctx, onSection), d.ID(), collectionIDs(collections)...))
+	return e.index(ctx, id, markdown, collections, onSection)
 }
 
 func (e *engine) remove(ctx context.Context, id string) error {
