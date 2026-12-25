@@ -477,18 +477,22 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	if err != nil {
 		return err
 	}
-	start := d
+	start, done := d, false
 	defer func() {
-		if err != nil {
-			if cancelErr := s.index.catalog.cancel(start, starts); cancelErr != nil {
-				warn("the start of a document still counts", cancelErr)
-			}
-			return
+		var endErr error
+		if done && err == nil {
+			endErr = s.index.catalog.end(id)
+		} else {
+			endErr = s.index.catalog.cancel(start, starts)
 		}
-		err = s.index.catalog.end(id)
+		if err == nil {
+			err = endErr
+		}
 	}()
 
 	before, known := s.known[id]
+	// Scans holds for a document left out too: without it, a PDF would come back
+	// at every run.
 	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
 
 	var (
@@ -519,7 +523,8 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 		d.Hash, d.Unread = before.Hash, before.Unread
 
 	case starts > maxStarts && known && before.Size == d.Size && before.Tag == d.Tag && before.indexed() && before.Hash != "":
-		// The text read before the OCR was there stays too.
+		// The text read before the OCR was there stays too. The text of an
+		// earlier version of the file goes, as for any version it cannot read.
 		d.Hash, d.Unread = before.Hash, before.Unread
 
 	case errors.Is(err, plugin.ErrFileNotFound):
@@ -572,6 +577,8 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	}
 
 	s.known[id] = d
+	// The earlier stops of a document to leave out, or to try again, still count.
+	done = starts <= maxStarts && !d.Retry
 
 	return s.index.catalog.save(d)
 }

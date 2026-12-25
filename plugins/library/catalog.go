@@ -180,8 +180,8 @@ func (c *catalog) begin(d document) (int, error) {
 	return now.Count, errors.WithStack(err)
 }
 
-// cancel takes back the last begin of a document, which came to an error: the
-// times the process died on it still count.
+// cancel takes back the last begin of a document, which the plugin did not read
+// to its end: the times the process died on it still count.
 func (c *catalog) cancel(d document, starts int) error {
 	if starts <= 1 {
 		return c.end(d.id())

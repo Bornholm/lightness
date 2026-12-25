@@ -74,6 +74,8 @@ type fakeServer struct {
 	onOpen  func(name string)
 	// closed are the files the server cannot read.
 	closed map[string]bool
+	// refused are the files the server does not let the plugin read.
+	refused map[string]bool
 }
 
 func (f *fakeServer) List(_ context.Context, location string, patterns ...string) ([]plugin.FileInfo, error) {
@@ -106,6 +108,9 @@ func (f *fakeServer) Open(_ context.Context, location, name string) (io.ReadClos
 	}
 	if f.closed[name] {
 		return nil, plugin.ErrLocationUnavailable
+	}
+	if f.refused[name] {
+		return nil, plugin.ErrFileRefused
 	}
 	content, ok := f.files[location][name]
 	if !ok {
@@ -903,23 +908,35 @@ func TestDocumentThatStopsThePlugin(t *testing.T) {
 	}
 
 	stopped("Un document lourd.")
-	// An error in between does not wipe out the first stop, nor adds one.
-	e.server.closed = map[string]bool{"lourd.md": true}
-	_ = e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy)
-	_ = e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy)
-	e.server.closed = nil
-	e.server.files["l1"]["note.md"] = "Une note."
-	x, err := e.library.index(t.Context(), e.deploy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// What fails in between does not wipe out the first stop, nor adds one.
 	heavy := document{Location: "l1", Name: "lourd.md", Size: int64(len("Un document lourd.")), Tag: tag("Un document lourd.")}
-	starts, err := x.catalog.begin(heavy)
-	if err != nil || starts != 2 {
-		t.Fatalf("%d starts, %v", starts, err)
+	count := func(want int) {
+		t.Helper()
+		x, err := e.library.index(t.Context(), e.deploy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts, err := x.catalog.begin(heavy)
+		if err != nil || starts != want {
+			t.Errorf("%d starts, %v", starts, err)
+		}
+		if err := x.catalog.cancel(heavy, starts); err != nil {
+			t.Fatal(err)
+		}
 	}
-	e.restart()
-
+	e.server.closed = map[string]bool{"lourd.md": true}
+	e.sync(c)
+	count(2)
+	e.server.closed, e.server.refused = nil, map[string]bool{"lourd.md": true}
+	e.sync(c)
+	count(2)
+	e.server.refused, e.model.fail = nil, errors.New("no memory")
+	e.sync(c)
+	count(2)
+	e.model.fail = nil
+	e.server.take()
+	stopped("Un document lourd.")
+	e.server.files["l1"]["note.md"] = "Une note."
 	e.sync(c)
 	if opened := e.server.take(); !slices.Equal(opened, []string{"note.md"}) {
 		t.Errorf("opened %q", opened)
@@ -932,8 +949,10 @@ func TestDocumentThatStopsThePlugin(t *testing.T) {
 		t.Errorf("read again: %q", opened)
 	}
 
+	count(3)
+
 	// The text the plugin already has stays.
-	x, err = e.library.index(t.Context(), e.deploy)
+	x, err := e.library.index(t.Context(), e.deploy)
 	if err != nil {
 		t.Fatal(err)
 	}
