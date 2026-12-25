@@ -887,7 +887,7 @@ func TestAModelThatComesBack(t *testing.T) {
 // A document that stops the plugin does not hold the others back.
 func TestDocumentThatStopsThePlugin(t *testing.T) {
 	e := newEnv(t)
-	e.server.files["l1"] = map[string]string{"lourd.md": "Un document lourd.", "note.md": "Une note."}
+	e.server.files["l1"] = map[string]string{"lourd.md": "Un document lourd."}
 	c := object("c", all("l1"))
 	// stopped does what a run leaves when it dies on the document.
 	stopped := func(content string) {
@@ -903,7 +903,23 @@ func TestDocumentThatStopsThePlugin(t *testing.T) {
 	}
 
 	stopped("Un document lourd.")
-	stopped("Un document lourd.")
+	// An error in between does not wipe out the first stop, nor adds one.
+	e.server.closed = map[string]bool{"lourd.md": true}
+	_ = e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy)
+	_ = e.library.sync(t.Context(), e.server, []plugin.Object{c}, e.deploy)
+	e.server.closed = nil
+	e.server.files["l1"]["note.md"] = "Une note."
+	x, err := e.library.index(t.Context(), e.deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heavy := document{Location: "l1", Name: "lourd.md", Size: int64(len("Un document lourd.")), Tag: tag("Un document lourd.")}
+	starts, err := x.catalog.begin(heavy)
+	if err != nil || starts != 2 {
+		t.Fatalf("%d starts, %v", starts, err)
+	}
+	e.restart()
+
 	e.sync(c)
 	if opened := e.server.take(); !slices.Equal(opened, []string{"note.md"}) {
 		t.Errorf("opened %q", opened)
@@ -917,7 +933,7 @@ func TestDocumentThatStopsThePlugin(t *testing.T) {
 	}
 
 	// The text the plugin already has stays.
-	x, err := e.library.index(t.Context(), e.deploy)
+	x, err = e.library.index(t.Context(), e.deploy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,9 +951,11 @@ func TestDocumentThatStopsThePlugin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.sync(c)
-	if opened := e.server.take(); len(opened) != 0 {
-		t.Errorf("read again: %q", opened)
+	for range 2 {
+		e.sync(c)
+		if opened := e.server.take(); len(opened) != 0 {
+			t.Errorf("read again: %q", opened)
+		}
 	}
 	if got := e.search("note", c).Results; len(got) != 1 || got[0].Path != "note.md" {
 		t.Errorf("results = %+v", got)

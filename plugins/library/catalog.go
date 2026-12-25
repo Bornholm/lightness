@@ -145,7 +145,7 @@ func (c *catalog) forget(id string) error {
 }
 
 // started is the reading of a document that has not come to an end: the
-// process died on it. An error, or a clean stop, is an end.
+// process died on it. An error, or a clean stop, does not count.
 type started struct {
 	Size  int64  `json:"size"`
 	Tag   string `json:"tag"`
@@ -180,7 +180,23 @@ func (c *catalog) begin(d document) (int, error) {
 	return now.Count, errors.WithStack(err)
 }
 
-// end notes that the plugin is done with a document, whatever came of it.
+// cancel takes back the last begin of a document, which came to an error: the
+// times the process died on it still count.
+func (c *catalog) cancel(d document, starts int) error {
+	if starts <= 1 {
+		return c.end(d.id())
+	}
+	value, err := json.Marshal(started{Size: d.Size, Tag: d.Tag, Count: starts - 1})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketStarted).Put([]byte(d.id()), value)
+	}))
+}
+
+// end notes that the plugin is done with a document.
 func (c *catalog) end(id string) error {
 	return errors.WithStack(c.db.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket(bucketStarted).Delete([]byte(id))
