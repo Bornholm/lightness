@@ -363,6 +363,18 @@ func (p contextPlan) saves(summary string) bool {
 	return p.fits(summary)
 }
 
+// needsSummary says a new summary could make the view fit: the view with
+// the summary in force does not fit, and the kept messages alone do. When
+// the kept messages alone overflow, no summary would help: the step is
+// refused without asking the model for one.
+func (p contextPlan) needsSummary() bool {
+	if p.cut == 0 || viewTokens(p.view(p.previous, p.messages)) <= p.budget {
+		return false
+	}
+
+	return viewTokens(p.view("", p.messages[p.cut:])) <= p.budget
+}
+
 // compose returns what is sent to the model: the stored history when it
 // fits, otherwise a summary of its old part followed by the recent
 // messages. The stored history is never altered.
@@ -374,11 +386,11 @@ func (c *Conversations) compose(ctx context.Context, principal *Principal, works
 
 	view := plan.view(plan.previous, plan.messages)
 
-	// A summary is written only when the view without it does not fit:
-	// when the messages already hold with the summary in force, the
-	// next one would replace messages that fit, and be asked again at
-	// every step without ever being kept.
-	if plan.cut > 0 && viewTokens(view) > plan.budget {
+	// A summary is written only when it could make the view fit: when
+	// the messages already hold with the summary in force, the next one
+	// would replace messages that fit, and when the kept messages alone
+	// overflow, no summary would be kept anyway.
+	if plan.needsSummary() {
 		next := &model.Compaction{WorkspaceID: workspace.ID, UpToSeq: plan.messages[plan.cut-1].Seq, CreatedAt: c.now()}
 		next.Summary, next.Strategy = c.summarize(ctx, SummaryRequest{
 			Principal: principal, Workspace: workspace, Previous: plan.previous, Messages: plan.older(),
@@ -553,9 +565,8 @@ func (c *Conversations) Compaction(ctx context.Context, principal *Principal, wo
 	}
 
 	// The question is whether a summary is needed for the next step, and
-	// compose only asks for one when the view without it does not fit:
-	// when the trimming of the current turn is enough, none is needed.
-	if plan.cut == 0 || viewTokens(plan.view(plan.previous, plan.messages)) <= plan.budget {
+	// compose only asks for one when it could make the view fit.
+	if !plan.needsSummary() {
 		return &CompactionRequest{}, nil
 	}
 

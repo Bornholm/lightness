@@ -224,6 +224,56 @@ func TestCompaction_TrimmedTurnNeedsNoSummary(t *testing.T) {
 	}
 }
 
+// A history over the context and the current turn kept in the view: the
+// trimming alone makes the request fit, so no extension is asked for a
+// summary either.
+func TestCompaction_RequestIsNotNeededWhenTrimmingSuffices(t *testing.T) {
+	a := newAgentApp(t, 8000)
+
+	manifest := quizManifest("1.0.0", "interactions", "compaction")
+	manifest["contributions"].(map[string]any)["compaction"] = true
+	a.install(pack(t, manifest, nil))
+
+	long := strings.Repeat("donnée ", 660) // about 1300 tokens
+
+	for i := range 3 {
+		a.llm.Script(testkit.Reply{Content: fmt.Sprintf("réponse %d", i)})
+
+		if done := a.step(a.start(fmt.Sprintf("question %d %s", i, long))); done.Text != fmt.Sprintf("réponse %d", i) {
+			t.Fatalf("turn %d: %.300s", i, done.Raw)
+		}
+	}
+
+	// The history overflows the context: cut > 0. The huge result of the
+	// current turn is trimmed in the view, and the trim makes it fit.
+	big := strings.Repeat("donnée ", 3000)
+
+	a.llm.Script(
+		testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("c1", "shell_exec", `{"script":"un"}`), call("c2", "shell_exec", `{"script":"deux"}`)}},
+	)
+
+	turn := a.start("Cherche")
+	if out := a.step(turn); out.Status != http.StatusOK {
+		t.Fatalf("the first step answered %d: %.300s", out.Status, out.Raw)
+	}
+
+	if status, _, failed := a.result(turn, "c1", big); status != http.StatusOK {
+		t.Fatalf("the result c1 answered %d: %+v", status, failed)
+	}
+	if status, _, failed := a.result(turn, "c2", "petit résultat"); status != http.StatusOK {
+		t.Fatalf("the result c2 answered %d: %+v", status, failed)
+	}
+
+	var request struct {
+		Needed bool `json:"needed"`
+	}
+
+	base := "/api/workspaces/" + a.ws + "/turns/" + turn + "/compaction"
+	if status := a.client.JSON(http.MethodGet, base, nil, &request); status != http.StatusOK || request.Needed {
+		t.Fatalf("no summary should be needed: %d needed=%v", status, request.Needed)
+	}
+}
+
 const trimmedNote = "tool result of the current turn left out"
 
 // checkPairing ensures every tool call of an assistant message has its
