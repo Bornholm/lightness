@@ -46,8 +46,9 @@ describe("connect", () => {
     const posted: any[] = [];
     const listeners: Listener[] = [];
     const parent = { postMessage: (message: unknown) => posted.push(message) };
-    (globalThis as any).window = { parent, addEventListener: (_: string, l: Listener) => listeners.push(l) };
-    (globalThis as any).document = { documentElement: { scrollHeight: 307 } };
+    (globalThis as any).window = { parent, innerHeight: 80, addEventListener: (_: string, l: Listener) => listeners.push(l) };
+    const root = { scrollHeight: 307, offsetHeight: 80 };
+    (globalThis as any).document = { documentElement: root };
     const { connect } = await import("../../sdk/extension/src/index");
 
     const connecting = connect({ timeoutMs: 5000 });
@@ -66,6 +67,13 @@ describe("connect", () => {
     expect(order).toEqual(["resize", "ready"]);
     expect(posted.find((m) => m.type === "resize").height).toBe(307);
     expect(renders).toHaveLength(1);
+
+    // The frame has that height now, and scrollHeight cannot go under it: a
+    // content that got shorter is measured on the root.
+    Object.assign((globalThis as any).window, { innerHeight: 307 });
+    root.offsetHeight = 120;
+    lightness.resize();
+    expect(posted.filter((m) => m.type === "resize").at(-1).height).toBe(120);
   });
 
   it("renders a viewer, says it is ready without a height, and renders again on the file event", async () => {

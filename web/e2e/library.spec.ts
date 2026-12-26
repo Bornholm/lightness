@@ -24,7 +24,7 @@ test("une collection de documents : règles, aperçu, indexation, recherche par 
     await signIn(page);
 
     await page.goto(base() + "/admin/read-locations");
-    const create = page.locator("details.card", { hasText: "Nouvel emplacement local-server" });
+    const create = page.locator("details.card", { hasText: "Nouvel emplacement sur le serveur" });
     await create.locator("summary").click();
     await create.getByLabel("Nom affiché").fill("Partage des projets");
     await create.getByLabel("Répertoire à lire sur le serveur").fill(root);

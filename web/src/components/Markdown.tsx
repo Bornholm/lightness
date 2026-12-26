@@ -208,14 +208,14 @@ function nodes(list: Nodes[], scope: Scope): ComponentChildren {
   return list.map((node, i) => render(node, scope, i));
 }
 
-function row(tableRow: TableRow, cell: "th" | "td", align: (string | null | undefined)[], scope: Scope, key: number) {
+function row(tableRow: TableRow, cell: "th" | "td", align: (string | null | undefined)[], scope: Scope, key: number, labels: string[] = []) {
   return (
     <tr key={key}>
       {tableRow.children.map((c, i) => {
         const Cell = cell;
         const a = align[i];
         return (
-          <Cell key={i} style={a ? { textAlign: a } : undefined}>
+          <Cell key={i} style={a ? { textAlign: a } : undefined} data-label={(i > 0 && labels[i]) || undefined}>
             {nodes(c.children, scope)}
           </Cell>
         );
@@ -330,11 +330,14 @@ function render(node: Nodes, scope: Scope, key: number): ComponentChildren {
     case "table": {
       const [head, ...body] = node.children;
       const align = node.align ?? [];
+      // In a narrow box each row is an item of a list, and a cell says its
+      // column.
+      const labels = head ? head.children.map(text) : [];
       return (
-        <div key={key} class="md-table">
+        <div key={key} class="table-wrap">
           <table>
             {head && <thead>{row(head, "th", align, scope, 0)}</thead>}
-            {body.length > 0 && <tbody>{body.map((r, i) => row(r, "td", align, scope, i))}</tbody>}
+            {body.length > 0 && <tbody>{body.map((r, i) => row(r, "td", align, scope, i, labels))}</tbody>}
           </table>
         </div>
       );

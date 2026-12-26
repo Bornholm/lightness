@@ -2,7 +2,7 @@
   "id": "memory",
   "name": "Mémoire",
   "description": "Donne à l'agent une mémoire durable dans les fichiers du workspace (MEMORY.md et memory/), un outil pour retrouver les souvenirs utiles et un panneau pour les consulter.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": [

@@ -2,7 +2,7 @@
   "id": "pdf",
   "name": "Lecteur PDF",
   "description": "Affiche les fichiers PDF du workspace dans l'éditeur, page par page, avec zoom et texte sélectionnable, et en donne le texte et les couleurs à l'agent. Embarque pdf.js et n'utilise aucun réseau.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": [

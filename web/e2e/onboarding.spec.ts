@@ -108,8 +108,9 @@ test("the tour is skipped with Escape, fits a phone, and opens again from the he
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
   await expect(tour(page)).toHaveCount(0);
 
-  const help = page.getByRole("button", { name: "Visite du workspace" });
+  const help = page.getByRole("button", { name: "Menu du workspace" });
   await help.click();
+  await page.getByRole("button", { name: "Visite du workspace" }).click();
   for (const [i, title] of TITLES.entries()) {
     await expect(tour(page)).toHaveAccessibleName(title);
     await expectInside(page);

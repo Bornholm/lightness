@@ -241,7 +241,7 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 
 	_, raw := admin.Raw(http.MethodGet, "/admin/llm", nil)
 	for _, id := range []string{model.DiscoveredID(provider.ID, "a"), model.DiscoveredID(provider.ID, "b")} {
-		if !strings.Contains(string(raw), `<td class="mono">`+id+`</td>`) {
+		if !strings.Contains(string(raw), `class="mono">`+id+`</td>`) {
 			t.Errorf("the administration does not list %s", id)
 		}
 	}

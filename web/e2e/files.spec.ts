@@ -18,21 +18,35 @@ test("folders start folded, hidden files are shown on demand, and the explorer r
   await expect(saveStatus(page)).toHaveText(/Enregistré/);
 
   const folder = (path: string) => page.getByRole("button", { name: `Dossier ${path}`, exact: true });
+  // In the menu of the files, which closes when the choice is made.
   const toggle = page.getByRole("button", { name: "Afficher les fichiers cachés" });
+  const more = page.getByRole("button", { name: "Autres actions sur les fichiers" });
 
   await expect(fileRow(page, "LISEZMOI.md")).toBeVisible();
+
+  // Opened without the focus, as a touch does on Safari, a menu closes when
+  // one presses outside of it.
+  await more.evaluate((el: HTMLElement) => el.click());
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("heading", { name: "Fichiers" }).click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(folder("docs")).toHaveAttribute("aria-expanded", "false");
   await expect(folder("docs/sub")).toHaveCount(0);
   await expect(folder(".cache")).toHaveCount(0);
+  await more.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await more.click();
 
   await folder("docs").click();
   await expect(folder("docs")).toHaveAttribute("aria-expanded", "true");
   await folder("docs/sub").click();
   await expect(fileRow(page, "docs/sub/a.md")).toBeVisible();
 
+  await more.click();
   await toggle.click();
+  await more.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await more.click();
   await expect(folder(".cache")).toBeVisible();
   await expect(fileRow(page, ".cache/z")).toHaveCount(0);
 

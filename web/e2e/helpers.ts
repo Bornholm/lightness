@@ -36,8 +36,15 @@ export async function pickModel(page: Page, field: Locator, label: string) {
   await expect(field).toHaveValue(label);
 }
 
+/** Opens the creation form of the home page. */
+export async function openCreation(page: Page) {
+  await page.getByRole("link", { name: "Nouveau workspace" }).click();
+  await expect(page.getByRole("dialog", { name: "Nouveau workspace" })).toBeVisible();
+}
+
 /** Fills the creation form of the home page and returns the new workspace. */
 export async function createWorkspace(page: Page, creation: Creation): Promise<string> {
+  await openCreation(page);
   await page.getByLabel("Nom", { exact: true }).fill(creation.name);
   if (creation.template) await page.getByLabel("Modèle de workspace").selectOption({ label: creation.template });
   await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), creation.model ?? DEMO_MODEL);

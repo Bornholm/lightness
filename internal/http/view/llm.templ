@@ -187,7 +187,7 @@ templ connectionFields(p model.LLMProvider, kinds []string, canSeal bool) {
 	</div>
 	<details open?={ p.AuthMode == model.AuthUserToken }>
 		<summary>Client OAuth2 du mode jeton utilisateur</summary>
-		<div class="grid" style="margin-top: 12px">
+		<div class="grid">
 			<label>Émetteur (découverte)<input type="url" name="oauth_issuer" value={ p.OAuth.Issuer }/></label>
 			<label>URL d'autorisation<input type="url" name="oauth_auth_url" value={ p.OAuth.AuthURL }/></label>
 			<label>URL de jeton<input type="url" name="oauth_token_url" value={ p.OAuth.TokenURL }/></label>
@@ -202,7 +202,7 @@ templ connectionFields(p model.LLMProvider, kinds []string, canSeal bool) {
 
 templ discoveryFields(p model.LLMProvider) {
 	<label class="inline"><input type="checkbox" name="discover_models" value="true" checked?={ p.DiscoverModels }/> Demander au fournisseur la liste de ses modèles</label>
-	<span class="hint">lightness lit <code>&lt;URL de base&gt;/models</code>. En mode jeton de l'utilisateur, chacun voit les modèles que le fournisseur lui accorde. Autorisez-les dans une politique par « Tous les modèles découverts de ce fournisseur ».</span>
+	<span class="hint">lightness lit <code>&lt;URL de base&gt;/models</code>. En mode jeton de l'utilisateur, chacun voit les modèles que le fournisseur lui accorde. Autorisez-les dans une politique par « Tous les modèles découverts de ce fournisseur ».</span>
 	<div class="grid">
 		<label>Fenêtre de contexte par défaut<input type="number" name="default_context_window" min="0" value={ intValue(p.DefaultContextWindow) }/></label>
 		<label>Sortie maximale par défaut<input type="number" name="default_max_output_tokens" min="0" value={ intValue(p.DefaultMaxOutputTokens) }/><span class="hint">Pour un modèle dont le fournisseur ne donne pas les tailles.</span></label>
@@ -225,12 +225,9 @@ templ modelSwitch(d LLMData, m model.LLMModel, action string, on bool, label str
 
 templ LLM(d LLMData) {
 	@Admin(d.Page) {
-		<div class="page-head">
-			<div class="stack tight">
-				<h1>Fournisseurs LLM</h1>
-			</div>
-			<a class="btn" href="/admin/llm?provider=new">Nouveau fournisseur</a>
-		</div>
+		@pageHead("Fournisseurs LLM", "/admin", "Administration") {
+			@headAction("Nouveau fournisseur", "/admin/llm?provider=new")
+		}
 		@Flash(d.FlashKind, d.Flash)
 		<div class="master-detail wide">
 			<nav class="master" aria-label="Fournisseurs">
@@ -271,13 +268,13 @@ templ LLM(d LLMData) {
 						@connectionFields(*d.Selected, d.Kinds, d.CanSeal)
 						<details>
 							<summary>Découverte des modèles</summary>
-							<div class="stack" style="margin-top: 12px">
+							<div class="stack">
 								@discoveryFields(*d.Selected)
 							</div>
 						</details>
 						<details>
 							<summary>Avancé</summary>
-							<div class="stack" style="margin-top: 12px">
+							<div class="stack">
 								@advancedFields(*d.Selected)
 							</div>
 						</details>
@@ -386,11 +383,11 @@ templ LLM(d LLMData) {
 											for _, m := range d.models() {
 												<tr class={ templ.KV("off", !m.Enabled) }>
 													<td><span class="stack tight"><strong>{ m.Label }</strong><span class="mono muted">{ m.Name }</span></span></td>
-													<td class="num">{ thousands(m.ContextWindow) }</td>
-													<td class="num">{ thousands(m.MaxOutputTokens) }</td>
-													<td>@modelSwitch(d, m, "vision", m.Vision, "Accepte les images")</td>
-													<td>@modelSwitch(d, m, "toggle", m.Enabled, "Activé")</td>
-													<td class="mono muted">{ m.ID }</td>
+													<td data-label="Contexte" class="num">{ thousands(m.ContextWindow) }</td>
+													<td data-label="Sortie max." class="num">{ thousands(m.MaxOutputTokens) }</td>
+													<td data-label="Images">@modelSwitch(d, m, "vision", m.Vision, "Accepte les images")</td>
+													<td data-label="Activé">@modelSwitch(d, m, "toggle", m.Enabled, "Activé")</td>
+													<td data-label="Identifiant" class="mono muted">{ m.ID }</td>
 													<td class="actions">
 														<form method="post" action="/admin/llm/models/delete">
 															@csrf(d.Page)
@@ -420,7 +417,7 @@ templ LLM(d LLMData) {
 								</div>
 								<details id="add-model" class="card" open?={ d.Declare != nil || len(d.All) == 0 && !d.Selected.DiscoverModels }>
 									<summary>Ajouter un modèle</summary>
-									<form method="post" action="/admin/llm/models" class="stack" style="margin-top: 12px">
+									<form method="post" action="/admin/llm/models" class="stack">
 										@csrf(d.Page)
 										<input type="hidden" name="provider_id" value={ d.Selected.ID }/>
 										if d.Declare != nil {
@@ -459,16 +456,16 @@ templ LLM(d LLMData) {
 													for _, m := range d.Discovered {
 														<tr>
 															<td><span class="stack tight"><strong>{ m.Label }</strong><span class="mono muted">{ m.Name }</span></span></td>
-															<td class="num">{ thousands(m.ContextWindow) }</td>
-															<td class="num">{ thousands(m.MaxOutputTokens) }</td>
-															<td>
+															<td data-label="Contexte" class="num">{ thousands(m.ContextWindow) }</td>
+															<td data-label="Sortie max." class="num">{ thousands(m.MaxOutputTokens) }</td>
+															<td data-label="Images">
 																if m.Vision {
 																	<span class="yes">Oui</span>
 																} else {
 																	<span class="muted">Non</span>
 																}
 															</td>
-															<td class="mono">{ m.ID }</td>
+															<td data-label="Identifiant" class="mono">{ m.ID }</td>
 															<td class="actions">
 																if d.declared(m.Name) {
 																	<span class="muted">Déclaré</span>

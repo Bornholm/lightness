@@ -32,7 +32,7 @@ export const TOUR: TourStop[] = [
     anchor: "files",
     view: "files",
     title: "Vos fichiers",
-    text: "Ce que l'agent écrit apparaît dans cette liste. Cliquez sur un nom pour ouvrir le fichier. Pour ajouter les vôtres, utilisez le bouton Importer.",
+    text: "Ce que l'agent écrit apparaît dans cette liste. Cliquez sur un nom pour ouvrir le fichier. Pour ajouter les vôtres, cliquez sur + puis sur Importer.",
   },
   {
     anchor: "terminal",
@@ -44,8 +44,8 @@ export const TOUR: TourStop[] = [
   {
     anchor: "views",
     title: "Afficher ou masquer",
-    text: "Chaque bouton du haut affiche ou masque une partie du workspace. La maison vous ramène à la liste de vos workspaces.",
-    narrowText: "Un onglet par partie du workspace. Pour revoir cette visite, touchez le point d'interrogation en haut.",
+    text: "Chaque bouton affiche ou masque une partie du workspace. La flèche, en haut à gauche, vous ramène à la liste de vos workspaces.",
+    narrowText: "Un onglet par partie du workspace. Pour revoir cette visite, ouvrez le menu en haut à droite.",
   },
 ];
 

@@ -4,7 +4,7 @@
 // "formulaire", "diagramme", "sonde").
 
 import { expect, test, type Page } from "@playwright/test";
-import { DEMO_MODEL, pickModel } from "./helpers";
+import { DEMO_MODEL, pickModel, openCreation } from "./helpers";
 
 const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -16,6 +16,7 @@ async function open(page: Page, name: string): Promise<string> {
   await page.goto(base() + "/");
   await page.getByRole("link", { name: /Continuer avec/ }).click();
   await expect(page.getByRole("heading", { name: "Mes workspaces" })).toBeVisible();
+  await openCreation(page);
   await page.getByLabel("Nom", { exact: true }).fill(`${name} ${Date.now()}`);
   await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
   await page.getByRole("button", { name: "Créer le workspace" }).click();
@@ -52,7 +53,7 @@ test("QCM: the question survives a reload, is answered once, and stays read only
 
   await send(page, "pose-moi un qcm");
   const question = block(page, "ask");
-  await expect(question).toContainText("En attente de votre réponse");
+  await expect(question).toContainText("Réponse attendue");
   let frame = page.frameLocator('iframe[title="QCM : ask"]');
   await expect(frame.getByRole("group", { name: "Quel format préférez-vous pour le rapport ?" })).toBeVisible();
   // The turn waits for the answer: Stop takes the place of Send.
@@ -60,11 +61,25 @@ test("QCM: the question survives a reload, is answered once, and stays read only
   await expect(page.getByRole("button", { name: "Arrêter le tour" })).toBeEnabled();
 
   // The frame is sandboxed without its own origin.
-  await expect(page.locator('iframe[title="QCM : ask"]')).toHaveAttribute("sandbox", "allow-scripts");
+  const box = page.locator('iframe[title="QCM : ask"]');
+  await expect(box).toHaveAttribute("sandbox", "allow-scripts");
+
+  // The frame follows its content, when it grows and when it shrinks.
+  const height = () => box.evaluate((el) => el.clientHeight);
+  const before = await height();
+  await frame.locator("main").evaluate((el) => {
+    const extra = document.createElement("div");
+    extra.id = "extra";
+    extra.style.height = "120px";
+    el.append(extra);
+  });
+  await expect.poll(height).toBeGreaterThan(before + 100);
+  await frame.locator("#extra").evaluate((el) => el.remove());
+  await expect.poll(height).toBe(before);
 
   // After a reload, the question is still there and still waits.
   await page.reload();
-  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  await expect(block(page, "ask")).toContainText("Réponse attendue");
   frame = page.frameLocator('iframe[title="QCM : ask"]');
   await frame.getByRole("radio", { name: "PDF" }).check();
   await frame.getByRole("button", { name: "Répondre" }).click();
@@ -106,7 +121,7 @@ test("form: an invalid answer shows the error and does not resume, a valid one d
   // The refusal of the server, next to the request and in the form.
   await expect(block(page, "ask").getByRole("alert")).toContainText("ne correspond pas");
   await expect(form.getByLabel("Âge (obligatoire)")).toHaveAttribute("aria-invalid", "true");
-  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  await expect(block(page, "ask")).toContainText("Réponse attendue");
   expect((await session(page, id)).turn.status).toBe("waiting_interaction");
   expect(await results(page, id, "form_ask")).toHaveLength(0);
 
@@ -147,7 +162,7 @@ test("fallback: with the frame blocked, the pending request shows and Cancel clo
   const question = block(page, "ask");
   await expect(question).toContainText("ne répond pas", { timeout: 20_000 });
   await expect(question).toContainText("Quel format préférez-vous pour le rapport ?");
-  await expect(question).toContainText("En attente de votre réponse");
+  await expect(question).toContainText("Réponse attendue");
 
   await question.getByRole("button", { name: "Annuler la demande" }).click();
   await expect(question).toContainText("Annulé");

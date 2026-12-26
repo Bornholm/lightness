@@ -28,6 +28,8 @@ func (d MyStoragesData) usable() bool {
 // kindLabel names a connector for people.
 func kindLabel(name string) string {
 	switch name {
+	case "local-server":
+		return "sur le serveur"
 	case "s3":
 		return "S3"
 	case "webdav":
@@ -88,14 +90,34 @@ templ readableFiles(checked bool) {
 		<input type="checkbox" name="readable_files" value="true" checked?={ checked }/>
 		Fichiers lisibles et synchronisés
 	</label>
-	<p class="hint">Les fichiers de chaque nouveau workspace apparaissent sous leur vrai nom dans son dossier, et ce qu'on y change revient dans lightness à l'ouverture du workspace ou avec « Synchroniser ». Les contenus occupent alors deux fois leur taille sur l'emplacement.</p>
+	<p class="hint">Les fichiers de chaque nouveau workspace apparaissent sous leur vrai nom dans son dossier, et ce qu'on y change revient dans lightness à l'ouverture du workspace ou avec « Synchroniser ». Les contenus occupent alors deux fois leur taille sur l'emplacement.</p>
+}
+
+// locationTabs goes from the locations of the workspaces to those lightness
+// only reads.
+templ locationTabs(reads bool) {
+	<nav class="tabs" aria-label="Emplacements">
+		<a
+			href="/storages"
+			if !reads {
+				aria-current="page"
+			}
+		>Pour les workspaces</a>
+		<a
+			href="/read-locations"
+			if reads {
+				aria-current="page"
+			}
+		>En lecture</a>
+	</nav>
 }
 
 templ MyStorages(d MyStoragesData) {
 	@Main(d.Page) {
-		<h1>Mes emplacements</h1>
+		@pageHead("Mes emplacements", "", "")
 		if d.Reads {
-			<p class="muted">Ces emplacements reçoivent des workspaces. Pour des dossiers que lightness lit sans rien y écrire, voyez <a href="/read-locations">Mes emplacements en lecture</a>.</p>
+			@locationTabs(false)
+			<p class="muted">Ces emplacements reçoivent des workspaces. Ceux « En lecture » donnent des dossiers que lightness lit sans rien y écrire.</p>
 		}
 		@Flash(d.FlashKind, d.Flash)
 		if d.Unavailable != "" {
@@ -144,7 +166,7 @@ templ MyStorages(d MyStoragesData) {
 				if d.usable() {
 					<details>
 						<summary>Modifier</summary>
-						<form method="post" action="/storages" class="stack" style="margin-top: 12px">
+						<form method="post" action="/storages" class="stack">
 							@csrf(d.Page)
 							<input type="hidden" name="id" value={ location.ID }/>
 							@personalFields(kindOf(d.Kinds, location.Kind), location)
@@ -155,7 +177,7 @@ templ MyStorages(d MyStoragesData) {
 			</section>
 		}
 		if len(d.Locations) == 0 {
-			<p class="lead">Aucun emplacement personnel.</p>
+			<p class="blank">Aucun emplacement personnel.</p>
 		}
 		if d.usable() {
 			if len(d.Locations) >= d.Max {
@@ -164,7 +186,7 @@ templ MyStorages(d MyStoragesData) {
 				for _, kind := range d.Kinds {
 					<details class="card">
 						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
-						<form method="post" action="/storages" class="stack" style="margin-top: 12px">
+						<form method="post" action="/storages" class="stack">
 							@csrf(d.Page)
 							@personalFields(kind, model.StorageLocation{Enabled: true})
 							<div><button class="btn primary">Créer l'emplacement</button></div>

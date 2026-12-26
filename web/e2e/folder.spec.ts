@@ -4,7 +4,7 @@
 // development server stands in for Nextcloud.
 
 import { expect, request as playwrightRequest, test } from "@playwright/test";
-import { DEMO_MODEL, openTerminal, pickModel, published, saveStatus, signIn, signInNextAs } from "./helpers";
+import { DEMO_MODEL, openTerminal, pickModel, published, saveStatus, signIn, signInNextAs, openCreation } from "./helpers";
 
 interface WebDAV {
   url: string;
@@ -27,7 +27,7 @@ test("the files of a workspace live in its folder and come back from it", async 
   await signInNextAs(page, `flora.${Date.now()}@exemple.fr`);
   try {
     await signIn(page);
-    await page.getByRole("link", { name: "Mes emplacements" }).first().click();
+    await page.getByRole("link", { name: "Stockage" }).first().click();
 
     const location = `Nuage ${Date.now()}`;
     const creation = page.locator("details", { hasText: "Nouvel emplacement WebDAV" });
@@ -42,7 +42,8 @@ test("the files of a workspace live in its folder and come back from it", async 
 
     // D-01: a sub-folder chosen at creation, the name of the workspace
     // turned into a slug with a short identifier.
-    await page.getByRole("link", { name: "Mes workspaces" }).first().click();
+    await page.getByRole("link", { name: "Workspaces" }).first().click();
+    await openCreation(page);
     await page.getByLabel("Nom", { exact: true }).fill("Rapport final");
     await page.getByLabel("Emplacement de stockage").selectOption({ label: location });
     await page.getByLabel("Dossier").fill("Projets/Été 2026");

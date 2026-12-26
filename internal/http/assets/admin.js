@@ -1,12 +1,16 @@
 // lightness: the « Aller à » dialog of the administration. Ctrl K, or a
-// click on the field of the title bar, opens it. Typing filters the
+// click on the field of the sidebar, opens it. Typing filters the
 // destinations, the arrows move between them, Enter opens the one chosen.
 // Without this script the side navigation still leads everywhere.
 (function () {
   "use strict";
+  // The entry of the page shown may be under the edge of the sidebar.
+  var current = document.querySelector('.sidebar [aria-current="page"]');
+  if (current) current.scrollIntoView({ block: "nearest" });
+
   var dialog = document.getElementById("goto");
-  var opener = document.querySelector("[data-goto-open]");
-  if (!dialog || !opener || typeof dialog.showModal !== "function") return;
+  var openers = Array.prototype.slice.call(document.querySelectorAll("[data-goto-open]"));
+  if (!dialog || !openers.length || typeof dialog.showModal !== "function") return;
 
   var input = dialog.querySelector("[data-goto-input]");
   var empty = dialog.querySelector("[data-goto-empty]");
@@ -65,8 +69,10 @@
     if (option) window.location.href = option.getAttribute("data-goto-url");
   }
 
-  opener.hidden = false;
-  opener.addEventListener("click", open);
+  openers.forEach(function (opener) {
+    opener.hidden = false;
+    opener.addEventListener("click", open);
+  });
 
   document.addEventListener("keydown", function (event) {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {

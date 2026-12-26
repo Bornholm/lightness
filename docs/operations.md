@@ -155,7 +155,7 @@ The `admin` role follows policies like any other role. As long as no policy is p
 
 `/admin` opens on an overview. It lists what waits for you: unpublished drafts of policies and affiliations, providers whose model listing fails, extensions to approve. It follows the four steps of the setup, gives four figures (accounts, open workspaces, declared models, refusals over 24 hours) and the latest configuration changes from the audit log.
 
-The side navigation groups the pages under Accès, Modèles et outils, Contenus and Infrastructure. An entry shows a count, or what waits on its page: « brouillon », « N erreurs », « N à approuver ». Ctrl K, or the field of the title bar, opens « Aller à », which finds a page, a role, a provider or a model as you type.
+The side navigation groups the pages under Accès, Modèles et outils, Contenus and Infrastructure. An entry shows a count, or what waits on its page: « brouillon », « N erreurs », « N à approuver ». Ctrl K, or the search field of the navigation, opens « Aller à », which finds a page, a role, a provider or a model as you type.
 
 ## Database
 
@@ -258,7 +258,7 @@ In the settings of a workspace, the user can take out the objects its agent does
 
 #### Personal objects
 
-A plugin may also let users make objects of their own, on a page of the activity bar. The reserved ID `@personal` in the family of the type grants this. `*` does not. The form of the policies shows it as "Créer les siens".
+A plugin may also let users make objects of their own, on a page of the side navigation. The reserved ID `@personal` in the family of the type grants this. `*` does not. The form of the policies shows it as "Créer les siens".
 
 - A personal object serves its owner alone. Nobody else sees it, administrators included.
 - It names only the read-only locations of its owner, in "Mes emplacements en lecture" (`/read-locations`). They take the `s3` and `webdav` types, seal their secrets and go through the [network guard](#network-guard), as personal storage locations do. They need `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`. A user may start one from the connection of their storage location, password included.
@@ -268,7 +268,7 @@ A plugin may also let users make objects of their own, on a page of the activity
 
 ### Personal storage locations
 
-A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is linked from the activity bar and from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.
+A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is « Stockage » in the side navigation, or in the bar at the bottom of a phone. It is also linked from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.
 
 - Only the `s3` and `webdav` types are offered. A personal location never uses `local-server` or any connector that reads the disk of the server.
 - The `s3` type always uses HTTPS. Its `secure` field does not exist for a personal location. The `webdav` URL must start with `https://`.

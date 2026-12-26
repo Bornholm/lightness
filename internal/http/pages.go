@@ -16,6 +16,7 @@ import (
 
 func (s *Server) mountWorkspacePages() {
 	s.mux.Handle("GET /{$}", s.Authenticated(s.handleHome))
+	s.mux.Handle("GET /account", s.Authenticated(s.handleAccount))
 	s.mux.Handle("POST /workspaces", s.Authenticated(s.handleHomeCreate))
 	s.mux.Handle("GET /w/{id}", s.Authenticated(s.handleWorkspaceApp))
 	s.mux.Handle("GET /w/{id}/settings", s.Authenticated(s.handleWorkspacePage))

@@ -2,7 +2,7 @@
   "id": "qcm",
   "name": "QCM",
   "description": "Pose à l'utilisateur une question à choix simple ou multiple, dans la conversation.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": ["interactions"],

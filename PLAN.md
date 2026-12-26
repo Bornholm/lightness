@@ -991,6 +991,46 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 3. Le core reçoit des capacités générales, et le plugin porte les collections, les règles et le suivi.
 4. Les dossiers sont vérifiés toutes les heures par défaut.
 
+### Phase 19 : refonte de l'interface
+
+Une passe sur toutes les pages, à 390 px et à 1440 px avec des noms longs, montre une interface incohérente. En mobile, chaque page de l'administration s'élargit à 680 px environ ou plus. Un libellé de la barre du bas se coupe au milieu d'un mot. Les feuilles de styles emploient cinq arrondis, une douzaine de tailles de texte et une quinzaine de hauteurs de contrôles. `app.css` nomme Inter sans la fournir, et chaque appareil affiche une autre police.
+
+Deux documents Claude Design (décembre 2026) fixent la cible : « Design system lightness » (jetons, 21 composants, règles) et « Refonte de l'interface lightness, mobile et desktop » (38 écrans).
+
+#### Choix
+
+- Le design system est du CSS. `internal/http/assets/app.css` reprend ses jetons et ses classes, et reste la seule source des pages servies et de l'application du workspace. `workspace.css` ne garde que la disposition du workspace. `extensions/shared/base.css` reprend les mêmes valeurs, puisqu'un cadre n'a pas accès aux styles de l'application.
+- Trois arrondis selon le rôle : 4 px dans une ligne, 8 px pour ce qui se touche, 12 px pour ce qui contient. Le rond ne sert qu'à l'avatar, au point d'état, au bouton radio et à l'interrupteur.
+- Deux tailles : 36 px au pointeur, 44 px en tactile, sous `(max-width: 720px), (pointer: coarse)`. Le corps fait 14 px au pointeur et 16 px en tactile.
+- Inter et JetBrains Mono (licence OFL) sont servies par l'instance, en WOFF2, avec leur licence. La politique de contenu n'autorise que l'origine : aucune police ne vient d'un autre site. Les extensions livrées embarquent Inter dans leur paquet.
+- Navigation. Au pointeur, une seule colonne avec libellés : la navigation principale, ou celle de l'administration avec un retour. En mobile, quatre entrées en bas : Workspaces, Documents, Stockage, Compte. « Documents » n'apparaît que si le plugin des collections est là et permis.
+- Une page `/account` réunit le compte, les connexions, le thème, la visite, l'administration et la déconnexion. La barre d'état bleue disparaît. L'état d'enregistrement passe sous le titre du workspace.
+- En mobile, `/admin` montre ce qui attend, puis la liste des pages. Chaque page a un bouton de retour.
+- Un tableau étroit devient une liste, par une requête de conteneur et `data-label`. Aucun tableau ne défile de côté.
+- Un workspace se crée dans un `<dialog>`, présenté en feuille en mobile. Sans script, le lien ouvre le même formulaire par `:target`.
+- Les attributs dont dépendent la visite guidée (`data-tour`), les scripts (`data-*`) et les rôles ARIA restent.
+- Les maquettes montrent trois fonctions qui n'existent pas : la recherche d'un fichier, la recherche d'un workspace et l'historique des révisions. Elles restent hors de cette phase.
+- Affiliations, Connexions, Serveurs MCP et Extensions Web n'ont pas de maquette. Elles suivent les mêmes composants.
+
+#### Étapes
+
+Chaque étape laisse une application utilisable et passe une revue Conclave.
+
+1. Garde-fou : un test de navigateur parcourt toutes les pages à 390 px et à 1440 px avec des noms longs. Il échoue si la page déborde, si un libellé de navigation se coupe, ou si une cible tactile fait moins de 44 px. Il liste d'abord les pages en défaut, et chaque étape en retire.
+2. Fondations : jetons, polices servies, boutons, champs, étiquettes, avis, cartes, listes, tableaux, onglets, icônes.
+3. Cadre des pages : colonne de navigation, barre du bas, barre de titre, page « Compte », fin de la barre d'état.
+4. Pages de l'utilisateur : connexion, accueil, création, réglages, stockage, connexions, collections de documents.
+5. Workspace : en-tête, conversation, appels d'outils, questions, saisie, fichiers, document, terminal, en mobile puis au pointeur.
+6. Administration : accueil, politiques, fournisseurs, journal, utilisateurs, puis les autres pages.
+7. Extensions livrées : `base.css` et les feuilles de chaque extension, avec leur version.
+8. Finitions : thème sombre, axe sur chaque page, visite guidée, captures de la documentation et du guide, et la liste du garde-fou vide.
+
+#### Tests
+
+- Le garde-fou de l'étape 1, dans la suite de navigateur.
+- axe sans erreur grave sur les pages servies aussi, qui aujourd'hui sont seulement signalées.
+- Un test Go refuse, dans les feuilles de styles, une couleur ou un arrondi écrit hors des jetons.
+
 ## 5. Couverture des critères d'acceptation
 
 

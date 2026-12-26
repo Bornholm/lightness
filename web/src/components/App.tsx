@@ -5,7 +5,7 @@ import { resolvePanels } from "../lib/extensions";
 import { Composer, Messages } from "./Chat";
 import { BackgroundFrames, ExtensionPanel, ExtensionsView } from "./Extensions";
 import { type Anchor, Editors, Files } from "./Files";
-import { Header, StatusBar } from "./Header";
+import { Header, SaveBanner } from "./Header";
 import { Icon, type IconName } from "./Icon";
 import { MarkdownFilesContext } from "./Markdown";
 import { ImageCache } from "../lib/imagecache";
@@ -87,12 +87,12 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
     document.getElementById(`tab-${VIEWS[next].id}`)?.focus();
   };
   return (
-    <div class="activity ws-tabs" data-tour="views" role="tablist" aria-label="Vues du workspace" onKeyDown={move}>
+    <div class="ws-tabs" data-tour="views" role="tablist" aria-label="Vues du workspace" onKeyDown={move}>
       {VIEWS.map((v) => (
         <button
           key={v.id}
           id={`tab-${v.id}`}
-          class="activity-item"
+          class="view-button"
           type="button"
           role="tab"
           aria-selected={view === v.id}
@@ -100,8 +100,8 @@ function Tabs({ view, setView }: { view: View; setView: (v: View) => void }) {
           tabIndex={view === v.id ? 0 : -1}
           onClick={() => setView(v.id)}
         >
-          <Icon name={v.icon} size={22} />
-          <span class="activity-label">{v.label}</span>
+          <Icon name={v.icon} size={20} />
+          <span>{v.label}</span>
         </button>
       ))}
     </div>
@@ -159,37 +159,17 @@ interface Shown {
   chat: boolean;
 }
 
-/** The activity bar of the wide view: each button shows or hides a part. */
+/** The views of the wide page, in a column: each button shows or hides a part. */
 function Activity({ shown, toggle }: { shown: Shown; toggle: (view: View) => void }) {
-  const c = useController();
   const pressed = (view: View) => (view === "chat" ? shown.chat : view === "terminal" ? shown.terminal : shown.side === view);
   return (
-    <nav class="activity ws-activity" aria-label="Vues du workspace">
-      <div class="activity-group" data-tour="views">
+    <nav class="ws-activity" aria-label="Vues du workspace">
+      <div class="ws-views" data-tour="views">
         {VIEWS.map((v) => (
-          <button key={v.id} type="button" class="activity-item" aria-pressed={pressed(v.id)} title={v.label} onClick={() => toggle(v.id)}>
-            <Icon name={v.icon} size={22} />
-            <span class="activity-label">{v.label}</span>
+          <button key={v.id} type="button" class="view-button" aria-pressed={pressed(v.id)} aria-label={v.label} title={v.label} onClick={() => toggle(v.id)}>
+            <Icon name={v.icon} size={20} />
           </button>
         ))}
-      </div>
-      <div class="activity-group">
-        {c.config.admin && (
-          <a class="activity-item" href="/admin/affiliations" title="Administration">
-            <Icon name="sliders" size={22} />
-            <span class="activity-label">Administration</span>
-          </a>
-        )}
-        <a class="activity-item" href="/" title="Mes workspaces">
-          <Icon name="home" size={22} />
-          <span class="activity-label">Mes workspaces</span>
-        </a>
-        <form method="post" action="/logout" class="activity-logout">
-          <input type="hidden" name="_csrf" value={c.config.csrf} />
-          <button type="submit" class="activity-item" aria-label="Se déconnecter" title="Se déconnecter">
-            <Icon name="logout" size={22} />
-          </button>
-        </form>
       </div>
     </nav>
   );
@@ -384,11 +364,12 @@ export function App() {
 
   return (
     <MarkdownFilesContext.Provider value={markdownFiles}>
-    <div class="ws" data-narrow={narrow ? "true" : undefined}>
+    <div class="ws" data-narrow={narrow ? "true" : undefined} data-reading={narrow && !hide.editor ? "true" : undefined}>
       <a class="skip" href="#composer">
         Aller au message
       </a>
-      <Header onTour={startTour} />
+      <Header narrow={narrow} onTour={startTour} />
+      <SaveBanner />
       {narrow ? <Tabs view={view} setView={setView} /> : <Activity shown={{ ...shown, chat: chatShown }} toggle={toggle} />}
       <div class="ws-body" ref={bodyRef}>
         {/* Focusable with the extensions: the bar scrolls, and their panels are
@@ -422,8 +403,8 @@ export function App() {
             )}
             {!narrow && (
               <button type="button" class="side-fold" aria-expanded={shown.terminal} aria-controls="terminal-body" onClick={() => toggle("terminal")}>
-                <Icon name="chevron" size={14} />
                 <span>Terminal</span>
+                <Icon name="down" />
               </button>
             )}
             <div id="terminal-body" class="ws-side-terminal-body" hidden={hide.terminalBody}>
@@ -432,29 +413,28 @@ export function App() {
           </div>
           {sized.side && <Splitter label="Largeur de la colonne des fichiers" edge="right" size={() => width(sideRef)} limits={() => [200, width(bodyRef) - 360]} {...resize("side")} />}
         </aside>
-        <div class="ws-center" hidden={hide.editor}>
-          <div class="ws-editor">
-            <Editors open={open} active={file} anchor={anchor} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
-          </div>
-        </div>
         <div class="ws-chat" ref={chatRef} style={sized.chat && layout.chat ? { flex: `0 1 ${layout.chat}px` } : undefined} {...panel("chat")} hidden={hide.chat}>
-          {sized.chat && (
-            <Splitter
-              label="Largeur de la conversation"
-              edge="left"
-              size={() => width(chatRef)}
-              limits={() => [320, width(bodyRef) - (sideRef.current?.hidden ? 0 : width(sideRef)) - 240]}
-              {...resize("chat")}
-            />
-          )}
           <main class="ws-chat-main" aria-label="Conversation">
             <Notice />
             <Messages />
             <Composer />
           </main>
+          {sized.chat && (
+            <Splitter
+              label="Largeur de la conversation"
+              edge="right"
+              size={() => width(chatRef)}
+              limits={() => [320, width(bodyRef) - (sideRef.current?.hidden ? 0 : width(sideRef)) - 240]}
+              {...resize("chat")}
+            />
+          )}
+        </div>
+        <div class="ws-center" hidden={hide.editor}>
+          <div class="ws-editor">
+            <Editors open={open} active={file} anchor={anchor} narrow={narrow} onActivate={setActive} onClose={closeFile} onBack={() => setActive(null)} />
+          </div>
         </div>
       </div>
-      <StatusBar file={file} />
       <BackgroundFrames />
       {touring && <Tour narrow={narrow} show={showForTour} onEnd={endTour} />}
     </div>

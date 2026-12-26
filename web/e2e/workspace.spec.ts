@@ -3,7 +3,7 @@
 // "écris <fichier>: <texte>" with a write_file call.
 
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { DEMO_MODEL, SPARE_MODEL, openTerminal, pickModel } from "./helpers";
+import { DEMO_MODEL, SPARE_MODEL, openTerminal, pickModel, openCreation } from "./helpers";
 
 const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -18,6 +18,7 @@ async function signIn(page: Page) {
 }
 
 async function createWorkspace(page: Page, name: string): Promise<string> {
+  await openCreation(page);
   await page.getByLabel("Nom", { exact: true }).fill(name);
   await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
   await page.getByRole("button", { name: "Créer le workspace" }).click();
@@ -293,13 +294,13 @@ test("the parts of the workspace are resized, and come back at their size", asyn
   await command.press("Enter");
   await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
   const chat = await box(".ws-chat");
-  await drag("Largeur de la conversation", 60, 0);
+  await drag("Largeur de la conversation", -60, 0);
   expect((await box(".ws-chat")).width).toBeCloseTo(chat.width - 60, 0);
 
   // A handle stops where its neighbour would have no room left.
-  await drag("Largeur de la conversation", 2000, 0);
+  await drag("Largeur de la conversation", -2000, 0);
   expect((await box(".ws-chat")).width).toBeCloseTo(320, 0);
-  await drag("Largeur de la conversation", -100, 0);
+  await drag("Largeur de la conversation", 100, 0);
 
   // After a reload the parts are where they were left.
   const before = { side: await box(".ws-side"), terminal: await box(".ws-side-terminal") };
@@ -411,6 +412,7 @@ async function startsOver(field: Locator) {
 
 test("the model field of the creation form starts a new filter when one types after Escape", async ({ page }) => {
   await signIn(page);
+  await openCreation(page);
   const field = page.getByRole("combobox", { name: "Modèle LLM" });
   await field.click();
   await field.fill("appoint");

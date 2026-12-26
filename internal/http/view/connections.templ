@@ -35,7 +35,7 @@ templ connectionState(c service.MCPConnectionView) {
 
 templ Connections(d ConnectionsData) {
 	@Main(d.Page) {
-		<h1>Mes connexions</h1>
+		@pageHead("Mes connexions", "/account", "Compte")
 		@Flash(d.FlashKind, d.Flash)
 		if d.Unavailable != "" {
 			<div class="notice warn" role="status">{ d.Unavailable }</div>
@@ -125,7 +125,7 @@ templ Connections(d ConnectionsData) {
 			</section>
 		}
 		if len(d.Connections) == 0 {
-			<p class="lead">Aucun serveur ne demande de connexion personnelle.</p>
+			<p class="blank">Aucun serveur ne demande de connexion personnelle.</p>
 		}
 	}
 }

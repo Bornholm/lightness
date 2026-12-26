@@ -71,7 +71,7 @@ type AuditData struct {
 	Selected *model.AuditEntry
 	// Missing tells the entry asked for does not exist.
 	Missing bool
-	Related  []model.AuditEntry
+	Related []model.AuditEntry
 }
 
 func categoryLabel(c model.AuditCategory) string {
@@ -138,12 +138,9 @@ func (d AuditData) selected(id string) bool {
 
 templ Audit(d AuditData) {
 	@Admin(d.Page) {
-		<div class="page-head">
-			<div class="stack tight">
-				<h1>Journal d'audit</h1>
-			</div>
+		@pageHead("Journal d'audit", "/admin", "Administration") {
 			<a class="btn" href={ d.Filters.url("format", "csv") } download>Exporter en CSV</a>
-		</div>
+		}
 		<form method="get" action="/admin/audit" class="audit-filters" role="search" aria-label="Filtrer le journal">
 			if d.Filters.Category != "" {
 				<input type="hidden" name="category" value={ string(d.Filters.Category) }/>
@@ -191,7 +188,7 @@ templ Audit(d AuditData) {
 							for _, e := range d.Entries {
 								<tr class={ templ.KV("refuse", e.Category() == model.AuditDenied), templ.KV("selected", d.selected(e.ID)) }>
 									<td class="nowrap"><time datetime={ e.StartedAt.Format(time.RFC3339) } title={ e.StartedAt.Format("02/01/2006 15:04:05") }>{ Ago(d.Now, e.StartedAt) }</time></td>
-									<td>
+									<td data-label="Acteur">
 										<span class="stack tight">
 											<span>{ actorName(d.Names, e.Actor) }</span>
 											if email := actorEmail(d.Names, e.Actor); email != "" {
@@ -199,10 +196,10 @@ templ Audit(d AuditData) {
 											}
 										</span>
 									</td>
-									<td><span class="mono">{ e.Action }</span></td>
-									<td class="mono cell-clip" title={ e.Target }>{ e.Target }</td>
-									<td><span class={ "tag", decisionKind(e) }>{ decisionText(e) }</span></td>
-									<td class="num">{ duration(e.DurationMs) }</td>
+									<td data-label="Action"><span class="mono">{ e.Action }</span></td>
+									<td data-label="Cible" class="mono cell-clip" title={ e.Target }>{ e.Target }</td>
+									<td data-label="Décision"><span class={ "tag", decisionKind(e) }>{ decisionText(e) }</span></td>
+									<td data-label="Durée" class="num">{ duration(e.DurationMs) }</td>
 									<td class="actions">
 										<a class="btn ghost icon" href={ d.Filters.url("entry", e.ID, "before", "") } aria-label={ "Détail de l'entrée " + e.Action + " " + Ago(d.Now, e.StartedAt) } title="Détail">
 											@icon("chevron", "16", "")

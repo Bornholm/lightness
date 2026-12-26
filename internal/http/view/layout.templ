@@ -1,6 +1,10 @@
 package view
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Page is what every signed-in page needs to draw its frame.
 type Page struct {
@@ -57,6 +61,9 @@ const ActiveMyStorages = "my-storages"
 // credentials for MCP servers.
 const ActiveMyConnections = "my-connections"
 
+// ActiveAccount marks the page of the account of the user.
+const ActiveAccount = "account"
+
 // ActiveMyReads marks the page of the read-only locations of the user, and
 // ActiveMyObjects starts the mark of the pages of their objects.
 const (
@@ -70,8 +77,8 @@ func InAdmin(active string) bool {
 }
 
 func inAdmin(active string) bool {
-	return active != "" && active != ActiveMyStorages && active != ActiveMyConnections &&
-		active != ActiveMyReads && !strings.HasPrefix(active, ActiveMyObjects)
+	return active != "" && active != ActiveAccount && active != ActiveMyStorages &&
+		active != ActiveMyConnections && active != ActiveMyReads && !strings.HasPrefix(active, ActiveMyObjects)
 }
 
 // ActiveOverview is the home of the administration.
@@ -126,18 +133,21 @@ var iconPaths = map[string]string{
 	"disk":  `<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>`,
 	// Sliders, not a cog: a cog drawn this small reads as the sun of the theme switch.
 	"sliders": `<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>`,
-	"sun":   `<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/>`,
-	"moon":  `<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>`,
+	"sun":     `<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/>`,
+	"moon":    `<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>`,
 	// An arrow that leaves a frame, to the left.
-	"logout": `<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>`,
+	"logout":  `<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>`,
 	"chevron": `<path d="M9 6l6 6-6 6"/>`,
 	"close":   `<path d="M6 6l12 12M18 6L6 18"/>`,
-	"plus":   `<path d="M12 5v14M5 12h14"/>`,
-	"trash":  `<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>`,
-	"check":  `<path d="M5 12l5 5 9-10"/>`,
-	"search": `<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,
-	"help":  `<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 16.6v.1"/>`,
-	"link":  `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
+	"back":    `<path d="M15 6l-6 6 6 6"/>`,
+	"user":    `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-9 16-9 16 0"/>`,
+	"more":    `<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>`,
+	"plus":    `<path d="M12 5v14M5 12h14"/>`,
+	"trash":   `<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>`,
+	"check":   `<path d="M5 12l5 5 9-10"/>`,
+	"search":  `<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,
+	"help":    `<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 16.6v.1"/>`,
+	"link":    `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
 }
 
 // icon draws a decorative icon: the control that holds it carries the name.
@@ -156,6 +166,7 @@ templ head(title string) {
 		<link rel="stylesheet" href="/assets/app.css"/>
 		<script src="/assets/theme.js"></script>
 		<script src="/assets/typeahead.js" defer></script>
+		<script src="/assets/dialog.js" defer></script>
 	</head>
 }
 
@@ -168,66 +179,145 @@ templ themeToggle() {
 	</button>
 }
 
-templ titlebar(p Page) {
-	<header class="titlebar">
-		<a class="brand" href="/">lightness</a>
-		if inAdmin(p.Active) {
-			<span class="crumb-sep" aria-hidden="true">/</span>
-			<a class="crumb" href="/admin">Administration</a>
-			<div class="spacer"></div>
-			<button type="button" class="goto-open" data-goto-open hidden aria-haspopup="dialog" aria-keyshortcuts="Control+K">
-				@icon("search", "14", "")
-				<span>Aller à une page, un rôle, un modèle…</span>
-				<kbd>Ctrl K</kbd>
-			</button>
+// initials are the letters the avatar of a user shows, two at most. The
+// header of the workspace follows the same rule (Header.tsx).
+func initials(name string) string {
+	name, _, _ = strings.Cut(name, "@")
+
+	letters := ""
+	for i, word := range strings.FieldsFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '.' || r == '_' || r == '-'
+	}) {
+		if i == 2 {
+			break
 		}
-		<div class="spacer"></div>
-		@themeToggle()
+
+		first, _ := utf8.DecodeRuneInString(word)
+		letters += strings.ToUpper(string(first))
+	}
+
+	if letters == "" {
+		return "?"
+	}
+
+	return letters
+}
+
+// shortLabel is the first word of a label a plugin declares: an entry of the
+// bottom bar has the room of one. A word like "Mes" says nothing alone: the
+// label stays whole then, and the bar cuts it.
+func shortLabel(label string) string {
+	short, _, _ := strings.Cut(label, " ")
+	if utf8.RuneCountInString(short) < 4 {
+		return label
+	}
+
+	return short
+}
+
+// pageHead is the title of a page and its actions, the children. On a phone
+// it becomes the bar at the top, with a way back when the page is under
+// another one.
+templ pageHead(title string, backURL string, backLabel string) {
+	<header class="page-head">
+		if backURL != "" {
+			<a class={ "btn quiet icon back", templ.KV("narrow-only", backURL == "/admin" || backURL == "/account") } href={ templ.SafeURL(backURL) } aria-label={ backLabel } title={ backLabel }>
+				@icon("back", "20", "")
+			</a>
+		}
+		<h1>{ title }</h1>
+		<div class="actions">
+			{ children... }
+		</div>
 	</header>
 }
 
-templ activityItem(label string, url string, name string, current bool) {
-	<a
-		class="activity-item"
-		href={ templ.SafeURL(url) }
-		title={ label }
-		if current {
-			aria-current="page"
-		}
-	>
-		@icon(name, "22", "")
-		<span class="activity-label">{ label }</span>
+// headAction is the main action of a page: a button with its words on a wide
+// screen, its icon alone on a phone.
+templ headAction(label string, url string) {
+	<a class="btn primary head-action" href={ templ.SafeURL(url) } aria-label={ label }>
+		@icon("plus", "20", "")
+		<span>{ label }</span>
 	</a>
 }
 
-templ activity(p Page) {
-	<nav class="activity" aria-label="Sections">
-		<div class="activity-group">
-			@activityItem("Mes workspaces", "/", "home", p.Active == "")
-			@activityItem("Mes emplacements", "/storages", "disk", p.Active == ActiveMyStorages || p.Active == ActiveMyReads)
-			for _, item := range p.MyObjects {
-				@activityItem(item.Label, item.URL, "stack", p.Active == ActiveMyObjects+item.URL)
-			}
-			@activityItem("Mes connexions", "/connections", "link", p.Active == ActiveMyConnections)
-			if p.Admin {
-				@activityItem("Administration", "/admin", "sliders", inAdmin(p.Active))
-			}
-		</div>
-		<div class="activity-group activity-end">
-			<form method="post" action="/logout" class="activity-logout">
-				<input type="hidden" name="_csrf" value={ p.CSRFToken }/>
-				<button type="submit" class="activity-item" aria-label="Se déconnecter" title="Se déconnecter">
-					@icon("logout", "22", "")
-				</button>
-			</form>
-		</div>
-	</nav>
+// mainNavItem is one entry of the navigation. Its section is current when it
+// leads to the page shown, or to one above it.
+templ mainNavItem(label string, url string, name string, page bool, section bool) {
+	<a
+		href={ templ.SafeURL(url) }
+		if page {
+			aria-current="page"
+		}
+		if section && !page {
+			aria-current="true"
+		}
+	>
+		@icon(name, "20", "")
+		<span class="nav-label">{ label }</span>
+	</a>
 }
 
-templ statusbar(p Page) {
-	<footer class="statusbar">
-		<span>{ p.UserName } · rôle { p.Role }</span>
-	</footer>
+// accountFoot closes both sidebars: the account, and the way out.
+templ accountFoot(p Page) {
+	<div class="sidebar-foot">
+		<a
+			class="account-link"
+			href="/account"
+			if p.Active == ActiveAccount {
+				aria-current="page"
+			}
+		>
+			<span class="avatar" aria-hidden="true">{ initials(p.UserName) }</span>
+			<span class="account-text">
+				<span>{ p.UserName }</span>
+				<span class="muted">Rôle { p.Role }</span>
+			</span>
+		</a>
+		<form method="post" action="/logout">
+			@csrf(p)
+			<button type="submit" class="btn quiet icon" aria-label="Se déconnecter" title="Se déconnecter">
+				@icon("logout", "20", "")
+			</button>
+		</form>
+	</div>
+}
+
+// sidebar is the navigation of a wide screen, outside the administration.
+templ sidebar(p Page) {
+	<div class="sidebar">
+		<div class="sidebar-head">
+			<a class="brand" href="/">lightness</a>
+			@themeToggle()
+		</div>
+		<nav class="nav" aria-label="Navigation">
+			@mainNavItem("Workspaces", "/", "home", p.Active == "", false)
+			for _, item := range p.MyObjects {
+				@mainNavItem(item.Label, item.URL, "stack", p.Active == ActiveMyObjects+item.URL, false)
+			}
+			@mainNavItem("Stockage", "/storages", "disk", p.Active == ActiveMyStorages, p.Active == ActiveMyReads)
+			@mainNavItem("Connexions", "/connections", "link", p.Active == ActiveMyConnections, false)
+			if p.Admin {
+				@mainNavItem("Administration", "/admin", "sliders", false, false)
+			}
+		</nav>
+		@accountFoot(p)
+	</div>
+}
+
+// tabbar is the navigation of a phone, where a thumb reaches it. What it has
+// no room for is on the page of the account.
+templ tabbar(p Page) {
+	<nav class="tabbar" aria-label="Navigation du bas">
+		@mainNavItem("Workspaces", "/", "home", p.Active == "", false)
+		for i, item := range p.MyObjects {
+			if i == 0 {
+				@mainNavItem(shortLabel(item.Label), item.URL, "stack", p.Active == ActiveMyObjects+item.URL, false)
+			}
+		}
+		@mainNavItem("Stockage", "/storages", "disk", p.Active == ActiveMyStorages, p.Active == ActiveMyReads)
+		@mainNavItem("Compte", "/account", "user", p.Active == ActiveAccount, p.Active == ActiveMyConnections || inAdmin(p.Active))
+	</nav>
 }
 
 // Bare is a page without navigation: sign-in and errors.
@@ -248,14 +338,34 @@ templ Main(p Page) {
 		@head(p.Title)
 		<body class="shell">
 			<a class="skip" href="#contenu">Aller au contenu</a>
-			@titlebar(p)
-			@activity(p)
-			<main id="contenu" class="narrow">
+			@sidebar(p)
+			<main id="contenu" class="page">
 				{ children... }
 			</main>
-			@statusbar(p)
+			@tabbar(p)
 		</body>
 	</html>
+}
+
+// adminLinks lists the pages of the administration by group. It fills the
+// sidebar, and on a phone the page « Vue d'ensemble ».
+templ adminLinks(p Page) {
+	for _, group := range adminNav {
+		<div class="nav-group">
+			<p class="group-title">{ group.Label }</p>
+			for _, item := range group.Items {
+				@navLink(p, item)
+			}
+		</div>
+	}
+	if len(p.Objects) > 0 {
+		<div class="nav-group">
+			<p class="group-title">Plugins</p>
+			for _, item := range p.Objects {
+				@navLink(p, navItem{item.URL, item.Label, item.URL})
+			}
+		</div>
+	}
 }
 
 // Admin is a page of the administration.
@@ -265,27 +375,29 @@ templ Admin(p Page) {
 		@head(p.Title)
 		<body class="shell">
 			<a class="skip" href="#contenu">Aller au contenu</a>
-			@titlebar(p)
-			@activity(p)
-			<nav class="sidenav" aria-label="Administration">
-				@navLink(p, adminOverview)
-				for _, group := range adminNav {
-					<p class="side-title">{ group.Label }</p>
-					for _, item := range group.Items {
-						@navLink(p, item)
-					}
-				}
-				if len(p.Objects) > 0 {
-					<p class="side-title">Plugins</p>
-					for _, item := range p.Objects {
-						@navLink(p, navItem{item.URL, item.Label, item.URL})
-					}
-				}
-			</nav>
-			<main id="contenu" class="content">
+			<div class="sidebar">
+				<div class="sidebar-head">
+					<a class="brand" href="/" title="Quitter l'administration">
+						@icon("back", "20", "")
+						<span>Workspaces</span>
+					</a>
+					@themeToggle()
+				</div>
+				<button type="button" class="goto-open" data-goto-open hidden aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+					@icon("search", "16", "")
+					<span>Aller à</span>
+					<kbd>Ctrl K</kbd>
+				</button>
+				<nav class="nav dense" aria-label="Administration">
+					@navLink(p, adminOverview)
+					@adminLinks(p)
+				</nav>
+				@accountFoot(p)
+			</div>
+			<main id="contenu" class="page">
 				{ children... }
 			</main>
-			@statusbar(p)
+			@tabbar(p)
 			@gotoDialog(p)
 			<script src="/assets/admin.js" defer></script>
 		</body>
@@ -329,6 +441,79 @@ templ gotoDialog(p Page) {
 			<p class="goto-empty muted" data-goto-empty hidden>Rien ne correspond.</p>
 		</form>
 	</dialog>
+}
+
+// AccountData is the page of the account: who is signed in, the theme, and
+// the pages the bottom bar of a phone has no room for.
+type AccountData struct {
+	Page
+	// Recall tells the first steps can come back on the home page.
+	Recall bool
+}
+
+templ accountLink(label string, detail string, url string, name string) {
+	<a class="item" href={ templ.SafeURL(url) }>
+		@icon(name, "20", "")
+		<span class="item-text">
+			<span class="item-title">{ label }</span>
+			if detail != "" {
+				<span class="muted">{ detail }</span>
+			}
+		</span>
+		@icon("chevron", "16", "")
+	</a>
+}
+
+templ Account(d AccountData) {
+	@Main(d.Page) {
+		@pageHead("Compte", "", "")
+		<div class="list">
+			<div class="item">
+				<span class="avatar" aria-hidden="true">{ initials(d.UserName) }</span>
+				<span class="item-text">
+					<span class="item-title">{ d.UserName }</span>
+					<span class="muted">Rôle { d.Role }</span>
+				</span>
+			</div>
+		</div>
+		<div class="list">
+			for i, item := range d.MyObjects {
+				if i > 0 {
+					@accountLink(item.Label, "", item.URL, "stack")
+				}
+			}
+			@accountLink("Connexions", "Vos clés et vos comptes chez les serveurs MCP", "/connections", "link")
+			if d.Admin {
+				@accountLink("Administration", "", "/admin", "sliders")
+			}
+		</div>
+		<section class="stack" data-theme-choices hidden aria-labelledby="theme-titre">
+			<h2 id="theme-titre">Thème</h2>
+			<div class="segments" role="group" aria-labelledby="theme-titre">
+				<button type="button" data-theme-choice="system" aria-pressed="false">Système</button>
+				<button type="button" data-theme-choice="light" aria-pressed="false">Clair</button>
+				<button type="button" data-theme-choice="dark" aria-pressed="false">Sombre</button>
+			</div>
+		</section>
+		<div class="list">
+			if d.Recall {
+				<form method="post" action="/onboarding/recall">
+					@csrf(d.Page)
+					<button type="submit" class="item">
+						@icon("help", "20", "")
+						<span class="item-text">Revoir les premiers pas</span>
+					</button>
+				</form>
+			}
+			<form method="post" action="/logout">
+				@csrf(d.Page)
+				<button type="submit" class="item">
+					@icon("logout", "20", "")
+					<span class="item-text">Se déconnecter</span>
+				</button>
+			</form>
+		</div>
+	}
 }
 
 templ csrf(p Page) {

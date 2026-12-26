@@ -273,6 +273,15 @@ interface Outgoing {
   reject(err: Error): void;
 }
 
+/**
+ * The height of the document. scrollHeight is never less than the height of
+ * the frame, so a content that got shorter is measured on the root.
+ */
+function contentHeight(): number {
+  const root = document.documentElement;
+  return root.scrollHeight > window.innerHeight ? root.scrollHeight : root.offsetHeight;
+}
+
 class Client implements Lightness {
   context!: Context;
   #parent: Window;
@@ -523,7 +532,7 @@ class Client implements Lightness {
   resize(height?: number) {
     // A viewer fills its area: its height is the host's.
     if (this.context.mode === "background" || this.context.mode === "viewer") return;
-    const value = Math.ceil(height ?? document.documentElement.scrollHeight);
+    const value = Math.ceil(height ?? contentHeight());
     if (value === this.#lastHeight) return;
     this.#lastHeight = value;
     this.post({ type: "resize", height: value });

@@ -84,7 +84,7 @@ test("AC-13: analysis of a CSV, then the same workspace on a second device", asy
   // 4. The agent read the file, had the shell list the products, and asks
   // how to group them. The turn waits for the answer.
   const question = block(page, "ask");
-  await expect(question).toContainText("En attente de votre réponse");
+  await expect(question).toContainText("Réponse attendue");
   const qcm = page.frameLocator('iframe[title="QCM : ask"]');
   await expect(qcm.getByRole("group", { name: /Le fichier compte 9 produits \(Café, Carottes, Fraises,/ })).toBeVisible();
   expect((await session(page, id)).turn.status).toBe("waiting_interaction");

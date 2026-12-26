@@ -106,54 +106,58 @@ func actionLabel(action string) string {
 }
 
 var actionLabels = map[string]string{
-	"affiliation.publish":         "a publié les affiliations",
-	"definitions.sync":            "a synchronisé les définitions",
-	"extension.install":           "a installé une extension",
-	"extension.approve":           "a approuvé une extension",
-	"extension.disable":           "a désactivé une extension",
-	"extension.delete":            "a supprimé une extension",
-	"extension.priority":          "a changé la priorité d'une extension",
-	"shell_module.enable":         "a activé un module du shell",
-	"shell_module.disable":        "a désactivé un module du shell",
-	"shell_module.delete":         "a supprimé un module du shell",
-	"llm.model.delete":            "a supprimé un modèle",
-	"llm.model.save":              "a déclaré un modèle",
-	"llm.model.toggle":            "a activé ou désactivé un modèle",
-	"llm.model.vision":            "a changé les images d'un modèle",
-	"llm.provider.delete":         "a supprimé un fournisseur",
-	"llm.provider.save":           "a modifié un fournisseur",
-	"mcp.server.delete":           "a supprimé un serveur MCP",
-	"mcp.server.refresh":          "a relu un serveur MCP",
-	"mcp.server.save":             "a modifié un serveur MCP",
-	"mcp.server.toggle":           "a activé ou désactivé un serveur MCP",
-	"mcp.tool.approve":            "a approuvé un outil MCP",
-	"mcp.tool.suspend":            "a suspendu un outil MCP",
-	"plugin_object.confirm":       "a confirmé une demande d'un plugin",
-	"plugin_object.delete":        "a supprimé un objet d'un plugin",
-	"plugin_object.save":          "a modifié un objet d'un plugin",
-	"plugin_object.sync":          "a lancé la tâche d'un plugin",
-	"policy.publish":              "a publié une politique",
-	"policy.discard":              "a abandonné un brouillon de politique",
-	"policy.restore":              "a restauré une version de politique",
-	"read_location.delete":        "a supprimé un emplacement en lecture",
-	"read_location.diagnose":      "a diagnostiqué un emplacement en lecture",
-	"read_location.save":          "a modifié un emplacement en lecture",
-	"role.delete":                 "a supprimé un rôle",
-	"role.save":                   "a créé un rôle",
-	"skill.delete":                "a supprimé un skill",
-	"storage.delete":              "a supprimé un emplacement",
-	"storage.diagnose":            "a diagnostiqué un emplacement",
-	"storage.save":                "a modifié un emplacement",
-	"template.delete":             "a supprimé un modèle de workspace",
-	"template.example":            "a changé le modèle d'exemple",
-	"user.block":                  "a bloqué un compte",
-	"user.first_steps_reset":      "a relancé l'accueil d'un compte",
-	"user.unblock":                "a débloqué un compte",
+	"affiliation.publish":    "a publié les affiliations",
+	"definitions.sync":       "a synchronisé les définitions",
+	"extension.install":      "a installé une extension",
+	"extension.approve":      "a approuvé une extension",
+	"extension.disable":      "a désactivé une extension",
+	"extension.delete":       "a supprimé une extension",
+	"extension.priority":     "a changé la priorité d'une extension",
+	"shell_module.enable":    "a activé un module du shell",
+	"shell_module.disable":   "a désactivé un module du shell",
+	"shell_module.delete":    "a supprimé un module du shell",
+	"llm.model.delete":       "a supprimé un modèle",
+	"llm.model.save":         "a déclaré un modèle",
+	"llm.model.toggle":       "a activé ou désactivé un modèle",
+	"llm.model.vision":       "a changé les images d'un modèle",
+	"llm.provider.delete":    "a supprimé un fournisseur",
+	"llm.provider.save":      "a modifié un fournisseur",
+	"mcp.server.delete":      "a supprimé un serveur MCP",
+	"mcp.server.refresh":     "a relu un serveur MCP",
+	"mcp.server.save":        "a modifié un serveur MCP",
+	"mcp.server.toggle":      "a activé ou désactivé un serveur MCP",
+	"mcp.tool.approve":       "a approuvé un outil MCP",
+	"mcp.tool.suspend":       "a suspendu un outil MCP",
+	"plugin_object.confirm":  "a confirmé une demande d'un plugin",
+	"plugin_object.delete":   "a supprimé un objet d'un plugin",
+	"plugin_object.save":     "a modifié un objet d'un plugin",
+	"plugin_object.sync":     "a lancé la tâche d'un plugin",
+	"policy.publish":         "a publié une politique",
+	"policy.discard":         "a abandonné un brouillon de politique",
+	"policy.restore":         "a restauré une version de politique",
+	"read_location.delete":   "a supprimé un emplacement en lecture",
+	"read_location.diagnose": "a diagnostiqué un emplacement en lecture",
+	"read_location.save":     "a modifié un emplacement en lecture",
+	"role.delete":            "a supprimé un rôle",
+	"role.save":              "a créé un rôle",
+	"skill.delete":           "a supprimé un skill",
+	"storage.delete":         "a supprimé un emplacement",
+	"storage.diagnose":       "a diagnostiqué un emplacement",
+	"storage.save":           "a modifié un emplacement",
+	"template.delete":        "a supprimé un modèle de workspace",
+	"template.example":       "a changé le modèle d'exemple",
+	"user.block":             "a bloqué un compte",
+	"user.first_steps_reset": "a relancé l'accueil d'un compte",
+	"user.unblock":           "a débloqué un compte",
 }
 
 templ Overview(d OverviewData) {
 	@Admin(d.Page) {
-		<h1>Vue d'ensemble</h1>
+		@pageHead("Vue d'ensemble", "/account", "Compte") {
+			<button type="button" class="btn quiet icon narrow-only" data-goto-open hidden aria-haspopup="dialog" aria-label="Aller à une page, un rôle, un modèle">
+				@icon("search", "20", "")
+			</button>
+		}
 		<section class="stack tight" aria-labelledby="todo-title">
 			<h2 id="todo-title" class="section-title">À traiter</h2>
 			if len(d.Todo) == 0 {
@@ -228,9 +232,9 @@ templ Overview(d OverviewData) {
 						for _, e := range d.Recent {
 							<tr>
 								<td class="nowrap"><time datetime={ e.StartedAt.Format(time.RFC3339) } title={ e.StartedAt.Format("02/01/2006 15:04:05") }>{ Ago(d.Now, e.StartedAt) }</time></td>
-								<td>{ actorName(d.Names, e.Actor) }</td>
-								<td>{ actionLabel(e.Action) }</td>
-								<td class="mono">{ e.Target }</td>
+								<td data-label="Qui">{ actorName(d.Names, e.Actor) }</td>
+								<td data-label="Quoi">{ actionLabel(e.Action) }</td>
+								<td data-label="Cible" class="mono">{ e.Target }</td>
 							</tr>
 						}
 						if len(d.Recent) == 0 {
@@ -240,5 +244,8 @@ templ Overview(d OverviewData) {
 				</table>
 			</div>
 		</section>
+		<nav class="admin-index" aria-label="Pages de l'administration">
+			@adminLinks(d.Page)
+		</nav>
 	}
 }

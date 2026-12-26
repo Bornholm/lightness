@@ -2,7 +2,7 @@
   "id": "diagram",
   "name": "Diagramme",
   "description": "Affiche dans la conversation un graphe (nœuds et liens) ou un diagramme en barres, avec sa version texte.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": ["interactions"],

@@ -38,7 +38,7 @@ func TestAdminOverview(t *testing.T) {
 
 	body := adminPage(t, admin, "/admin")
 	for _, want := range []string{
-		"Vue d'ensemble",
+		"Vue d&#39;ensemble",
 		"Politique du rôle analyst : brouillon v1 non publié",
 		`href="/admin/policies/role/analyst"`,
 		"Mise en route",
