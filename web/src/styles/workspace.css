@@ -345,6 +345,9 @@ h3.md-h { font-size: 16px; line-height: 24px; }
   .ws-heading { flex-direction: column; align-items: stretch; gap: 0; padding: 0 var(--space-1); }
   .ws-title { line-height: 20px; }
   .ws-status { flex: none; font-size: 12px; line-height: 16px; }
+  /* No room for both: what the agent does goes first. */
+  .ws-status:is([data-tone="busy"], [data-tone="waiting"]):has(.status-agent) > [data-save] { position: absolute; clip-path: inset(50%); }
+  .ws-status:is([data-tone="busy"], [data-tone="waiting"]) > .status-agent::before { content: none; }
   .ws-tabs { grid-area: views; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1) var(--space-2) max(var(--space-1), env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
   .view-button { flex-direction: column; gap: 2px; width: auto; height: 52px; font-size: 12px; line-height: 16px; font-weight: 500; }
   .ws-side { flex: 1 1 0; width: auto; min-width: 0; max-width: none; border-right: 0; }

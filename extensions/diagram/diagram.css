@@ -11,8 +11,8 @@ svg { display: block; max-width: 100%; height: auto; font-family: var(--font); }
 .bar.negative { fill: var(--danger); }
 .axis { stroke: var(--line-strong); }
 .text-version:not(.sr-only) { border-top: 1px solid var(--line); padding-top: 8px; }
-.text-version table { border-collapse: collapse; font-size: 14px; }
-.text-version th, .text-version td { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); }
+.text-version table { border-collapse: collapse; width: 100%; }
+.text-version th, .text-version td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
 .text-version td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .text-version ul { margin: 4px 0; padding-left: 20px; }
-.text-version h2 { font-size: 14px; margin-top: 4px; }
+.text-version h2 { margin-top: 4px; }

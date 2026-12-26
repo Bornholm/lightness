@@ -121,7 +121,7 @@ async function showPanel(lightness) {
     return h(
       "li",
       { class: isChosen ? "chosen" : null, "data-system": system.id },
-      h("div", { class: "system-head" }, h("span", { class: "system-name" }, system.title), system.category !== "" ? h("span", { class: "category" }, system.category) : null),
+      h("div", { class: "system-head" }, h("span", { class: "system-name" }, system.title), system.category !== "" ? h("span", { class: "tag" }, system.category) : null),
       h("span", { class: "system-id" }, system.id),
       system.description !== "" ? h("p", { class: "system-description" }, system.description) : null,
       shown && shown.length
@@ -153,7 +153,7 @@ async function showPanel(lightness) {
     systems.sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen));
     mount(
       list,
-      h("ul", { class: "systems" }, systems.slice(0, PAGE).map(item)),
+      h("ul", { class: "items systems" }, systems.slice(0, PAGE).map(item)),
       systems.length > PAGE ? h("p", { class: "hint" }, `${systems.length - PAGE} autres : précisez la recherche.`) : null,
     );
   }

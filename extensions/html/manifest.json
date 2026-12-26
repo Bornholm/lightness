@@ -2,7 +2,7 @@
   "id": "html",
   "name": "Aperçu HTML",
   "description": "Affiche les pages .html et .htm du workspace telles qu'un navigateur les rend, avec leurs feuilles de style, images et scripts, et les recharge à chaque révision publiée.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": ["viewers", "preview"],

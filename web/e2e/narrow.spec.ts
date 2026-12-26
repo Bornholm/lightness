@@ -93,7 +93,7 @@ test("narrow view: separate views, keyboard, no sideways scrolling", async ({ pa
   // An extension question in the thread, answered with the keyboard.
   await send(page, "un qcm");
   const question = block(page, "ask");
-  await expect(question).toContainText("En attente de votre réponse");
+  await expect(question).toContainText("Réponse attendue");
   const qcm = page.frameLocator('iframe[title="QCM : ask"]');
   await expect(qcm.getByRole("radio", { name: "Markdown" })).toBeVisible();
   expect(await overflow(page)).toEqual([]);

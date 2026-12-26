@@ -54,7 +54,7 @@ async function showPanel(lightness) {
         },
       },
       h("span", { class: "memory-name" }, memory.name),
-      h("span", { class: memory.type ? `type type-${memory.type}` : "type" }, memory.type ? TYPE_LABELS[memory.type] : "Sans type"),
+      h("span", { class: "tag" }, memory.type ? TYPE_LABELS[memory.type] : "Sans type"),
       memory.description ? h("span", { class: "memory-description" }, memory.description) : null,
     );
     return h(
@@ -101,7 +101,7 @@ async function showPanel(lightness) {
         ? `${plural(shown.length, "souvenir correspond", "souvenirs correspondent")} à « ${query} »${shown.length > 1 ? ", du plus pertinent au moins pertinent" : ""}.`
         : `Aucun souvenir ne correspond à « ${query} ».`
       : plural(memories.length, "souvenir", "souvenirs");
-    mount(list, shown.length ? h("ul", { class: "memory-list" }, shown.map(item)) : null, notes);
+    mount(list, shown.length ? h("ul", { class: "items" }, shown.map(item)) : null, notes);
   }
 
   async function load(user) {

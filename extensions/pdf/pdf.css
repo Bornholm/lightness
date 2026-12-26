@@ -4,15 +4,13 @@ html, body { height: 100%; }
 body { overflow: hidden; }
 main { height: 100%; padding: 0; gap: 0; }
 
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; }
-.group { display: flex; align-items: center; gap: 4px; }
-.toolbar button { min-height: 32px; padding: 0 12px; align-self: center; }
-.toolbar button.icon { min-width: 32px; padding: 0 8px; font-size: 18px; line-height: 1; }
-button.quiet:hover { background: var(--accent-soft); }
-button.quiet[disabled]:hover { background: var(--surface); }
-button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-ink); }
-.page-label { min-height: 0; margin-left: 8px; cursor: default; }
-.toolbar input[type="text"] { width: 4em; min-height: 32px; padding: 4px 8px; text-align: center; font-variant-numeric: tabular-nums; }
+/* One line: when it lacks room, the bar scrolls rather than fold. */
+.toolbar { justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+.group { flex: none; display: flex; align-items: center; gap: 4px; }
+.toolbar button.icon { min-width: var(--ctl); padding: 0; font-size: 18px; line-height: 1; }
+.toolbar button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.page-label { min-height: 0; margin-left: 4px; cursor: default; }
+.toolbar input[type="text"] { width: 48px; padding: 0 4px; text-align: center; font-variant-numeric: tabular-nums; }
 .count, .zoom { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .zoom { min-width: 4.5em; text-align: center; }
 
@@ -53,7 +51,3 @@ button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accen
 [data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
 [data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 
-@media (pointer: coarse) {
-  .toolbar button, .toolbar button.icon { min-height: 44px; min-width: 44px; }
-  .toolbar input[type="text"] { min-height: 44px; }
-}

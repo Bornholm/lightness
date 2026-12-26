@@ -137,7 +137,7 @@ export function BackgroundFrames() {
 }
 
 const STATUS_LABEL: Record<Interaction["status"], string> = {
-  pending: "En attente de votre réponse",
+  pending: "Réponse attendue",
   answered: "Répondu",
   cancelled: "Annulé",
   shown: "Affiché",

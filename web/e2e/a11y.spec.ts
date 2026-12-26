@@ -4,12 +4,11 @@
 // its visibility, the announcement of errors, Stop reached with the keyboard
 // during a turn, and the text version of the diagram.
 //
-// The server pages (templ) are audited too, and reported, without failing:
-// they are not part of the application of web/.
+// layout.spec.ts runs axe on every server page (templ), in both themes.
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { block, conversation, createWorkspace, pickModel, send, session, signIn, signInNextAs, base, openCreation } from "./helpers";
+import { block, conversation, createWorkspace, pickModel, send, session, signIn, openCreation } from "./helpers";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const BLOCKING = ["serious", "critical"];
@@ -62,7 +61,7 @@ test("axe: home, creation and the states of the workspace page", async ({ page }
 
   // A pending request, with the QCM frame.
   await send(page, "un qcm");
-  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  await expect(block(page, "ask")).toContainText("Réponse attendue");
   await expect(page.frameLocator('iframe[title="QCM : ask"]').getByRole("button", { name: "Répondre" })).toBeVisible();
   await expectAccessible(page, "interaction en attente (QCM)");
 });
@@ -185,44 +184,6 @@ test("the diagram has a text version", async ({ page }) => {
   await expect(diagram.getByRole("table")).toBeVisible();
 });
 
-test("axe on the server pages: reported, not enforced", async ({ browser }) => {
-  test.setTimeout(120_000);
-  const anonymous = await browser.newContext();
-  const visitor = await anonymous.newPage();
-  await visitor.goto(base() + "/");
-  await audit(visitor, "page serveur : connexion");
-  await anonymous.close();
-
-  const analyst = await browser.newContext();
-  const page = await analyst.newPage();
-  await signIn(page);
-  await audit(page, "page serveur : accueil et création");
-  const id = await createWorkspace(page, { name: `Pages serveur ${Date.now()}` });
-  await page.goto(`${base()}/w/${id}/settings`);
-  await audit(page, "page serveur : paramètres du workspace");
-  await analyst.close();
-
-  const context = await browser.newContext();
-  const admin = await context.newPage();
-  try {
-    await signInNextAs(admin, "root@exemple.fr");
-    await signIn(admin);
-    const paths = ["/admin", "/admin/affiliations", "/admin/policies", "/admin/policies/instance", "/admin/policies/role/analyst", "/admin/llm"];
-    paths.push("/admin/storages", "/admin/read-locations", "/admin/definitions", "/admin/collections", "/admin/templates", "/admin/skills", "/admin/extensions", "/admin/tools", "/admin/modules", "/admin/users", "/admin/mcp", "/admin/audit", "/connections");
-    for (const path of paths) {
-      const response = await admin.goto(base() + path);
-      if (!response || response.status() >= 400) {
-        console.log(`[axe] ${path}: ${response?.status()}`);
-        continue;
-      }
-      await audit(admin, `page serveur : ${path}`);
-    }
-  } finally {
-    await signInNextAs(admin);
-    await context.close();
-  }
-});
-
 test("theme: dark and light, kept from page to page, followed by the frames of the extensions", async ({ page }) => {
   await signIn(page);
   const root = page.locator("html");
@@ -240,7 +201,7 @@ test("theme: dark and light, kept from page to page, followed by the frames of t
   await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
   await expect(page.locator(".editor-preview")).toHaveText("bonjour");
   await send(page, "un qcm");
-  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  await expect(block(page, "ask")).toContainText("Réponse attendue");
   const qcm = page.frameLocator('iframe[title="QCM : ask"]');
   await expect(qcm.getByRole("button", { name: "Répondre" })).toBeVisible();
   await expect(qcm.locator("html")).toHaveAttribute("data-theme", "dark");

@@ -2,7 +2,7 @@
   "id": "rating",
   "name": "Échelle de notation",
   "description": "Exemple d'extension tierce : demande une note de 1 à 5 et un commentaire facultatif.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": ["interactions"],

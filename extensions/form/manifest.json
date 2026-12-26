@@ -2,7 +2,7 @@
   "id": "form",
   "name": "Formulaire",
   "description": "Demande à l'utilisateur de remplir un formulaire que le modèle décrit par un schéma JSON.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sdk": "1",
   "entry": "index.html",
   "capabilities": ["interactions"],

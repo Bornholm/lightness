@@ -53,7 +53,7 @@ test("QCM: the question survives a reload, is answered once, and stays read only
 
   await send(page, "pose-moi un qcm");
   const question = block(page, "ask");
-  await expect(question).toContainText("En attente de votre réponse");
+  await expect(question).toContainText("Réponse attendue");
   let frame = page.frameLocator('iframe[title="QCM : ask"]');
   await expect(frame.getByRole("group", { name: "Quel format préférez-vous pour le rapport ?" })).toBeVisible();
   // The turn waits for the answer: Stop takes the place of Send.
@@ -65,7 +65,7 @@ test("QCM: the question survives a reload, is answered once, and stays read only
 
   // After a reload, the question is still there and still waits.
   await page.reload();
-  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  await expect(block(page, "ask")).toContainText("Réponse attendue");
   frame = page.frameLocator('iframe[title="QCM : ask"]');
   await frame.getByRole("radio", { name: "PDF" }).check();
   await frame.getByRole("button", { name: "Répondre" }).click();
@@ -107,7 +107,7 @@ test("form: an invalid answer shows the error and does not resume, a valid one d
   // The refusal of the server, next to the request and in the form.
   await expect(block(page, "ask").getByRole("alert")).toContainText("ne correspond pas");
   await expect(form.getByLabel("Âge (obligatoire)")).toHaveAttribute("aria-invalid", "true");
-  await expect(block(page, "ask")).toContainText("En attente de votre réponse");
+  await expect(block(page, "ask")).toContainText("Réponse attendue");
   expect((await session(page, id)).turn.status).toBe("waiting_interaction");
   expect(await results(page, id, "form_ask")).toHaveLength(0);
 
@@ -148,7 +148,7 @@ test("fallback: with the frame blocked, the pending request shows and Cancel clo
   const question = block(page, "ask");
   await expect(question).toContainText("ne répond pas", { timeout: 20_000 });
   await expect(question).toContainText("Quel format préférez-vous pour le rapport ?");
-  await expect(question).toContainText("En attente de votre réponse");
+  await expect(question).toContainText("Réponse attendue");
 
   await question.getByRole("button", { name: "Annuler la demande" }).click();
   await expect(question).toContainText("Annulé");
