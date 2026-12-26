@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { useController } from "../app/hooks";
 import { currentTheme, watchTheme } from "../lib/theme";
 import { uploadPercent } from "../lib/publisher";
@@ -10,66 +10,15 @@ function initials(name: string): string {
   return (parts.slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?").slice(0, 2);
 }
 
-export function SaveStatus() {
-  const c = useController();
-  const state = c.save;
-  let content;
-  switch (state.kind) {
-    case "saved":
-      content = (
-        <span class="save save-ok">
-          <span class="dot" aria-hidden="true" />
-          Enregistré · révision {state.revision}
-        </span>
-      );
-      break;
-    case "saving":
-      content = (
-        <span class="save save-busy">
-          <span class="dot" aria-hidden="true" />
-          {state.upload
-            ? `Envoi de ${state.upload.path.slice(state.upload.path.lastIndexOf("/") + 1)} : ${uploadPercent(state.upload)} % (${formatSize(state.upload.sent)} sur ${formatSize(state.upload.total)})`
-            : "Enregistrement…"}
-        </span>
-      );
-      break;
-    case "unsaved":
-      content = (
-        <span class="save save-bad">
-          <span class="dot" aria-hidden="true" />
-          <span>
-            Non enregistré : <span class="save-reason">{state.reason}</span>
-          </span>
-          <button type="button" class="status-button" onClick={() => c.retrySave()}>
-            Réessayer
-          </button>
-        </span>
-      );
-      break;
-    case "readonly":
-      content = (
-        <span class="save save-ro">
-          <span class="dot" aria-hidden="true" />
-          Lecture seule
-          <button type="button" class="status-button" onClick={() => void c.takeOver()}>
-            Reprendre l'écriture ici
-          </button>
-        </span>
-      );
-      break;
-  }
-  return (
-    <div role="status" aria-live="polite" class="save-wrap" data-save={state.kind}>
-      {content}
-    </div>
-  );
+function themeLabel(theme: string): string {
+  return theme === "dark" ? "Passer au thème clair" : "Passer au thème sombre";
 }
 
 /** The switch between the light and the dark theme: theme.js does the work. */
 export function ThemeToggle() {
   const [theme, setTheme] = useState(currentTheme());
   useEffect(() => watchTheme(setTheme), []);
-  const label = theme === "dark" ? "Passer au thème clair" : "Passer au thème sombre";
+  const label = themeLabel(theme);
   return (
     <button type="button" class="btn ghost icon theme-toggle" data-theme-toggle aria-label={label} title={label}>
       <Icon name={theme === "dark" ? "sun" : "moon"} />
@@ -87,13 +36,15 @@ function agentLabel(c: Controller): string {
   return "Agent prêt";
 }
 
-/** What is saved, in a few words: the status bar says it in full. */
+/** What is saved, in a few words. */
 function saveLabel(c: Controller): string {
   switch (c.save.kind) {
     case "saved":
       return `Enregistré · révision ${c.save.revision}`;
     case "saving":
-      return c.save.upload ? `Envoi : ${uploadPercent(c.save.upload)} %` : "Enregistrement…";
+      return c.save.upload
+        ? `Envoi de ${c.save.upload.path.slice(c.save.upload.path.lastIndexOf("/") + 1)} : ${uploadPercent(c.save.upload)} % (${formatSize(c.save.upload.sent)} sur ${formatSize(c.save.upload.total)})`
+        : "Enregistrement…";
     case "unsaved":
       return "Non enregistré";
     case "readonly":
@@ -101,58 +52,135 @@ function saveLabel(c: Controller): string {
   }
 }
 
-export function Header({ onTour }: { onTour: () => void }) {
+/** Under the title, or beside it: what is saved, and what the agent does. */
+function Status() {
   const c = useController();
+  const tone = c.save.kind === "unsaved" || c.save.kind === "readonly" ? c.save.kind : c.waiting ? "waiting" : c.sending || c.save.kind === "saving" ? "busy" : "idle";
   return (
-    <header class="titlebar ws-header">
-      <div class="ws-heading">
-        <div class="ws-heading-line">
-          <a class="brand" href="/">
-            lightness
-          </a>
-          <span class="sep" aria-hidden="true">
-            /
-          </span>
-          <h1 class="ws-title">{c.workspace.name}</h1>
-        </div>
-        {/* The narrow view has no room for the status bar while all goes
-            well: this line repeats it, and the bar keeps the words for a
-            screen reader. */}
-        <p class="ws-sub" aria-hidden="true" data-state={c.save.kind} data-busy={c.sending ? "" : undefined}>
-          <span class="dot" />
-          <span class="ws-sub-text">
-            {saveLabel(c)}
-            {c.writer ? ` · ${agentLabel(c)}` : ""}
-          </span>
-        </p>
-      </div>
-      <div class="spacer" />
-      <button type="button" class="btn ghost icon" onClick={onTour} aria-label="Visite du workspace" title="Visite du workspace">
-        <Icon name="help" />
-      </button>
-      <a class="btn ghost icon" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label="Paramètres" title="Paramètres du workspace">
-        <Icon name="sliders" />
-      </a>
-      <ThemeToggle />
-      <a class="account" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label={`Paramètres du workspace, compte de ${c.config.user}`} title="Paramètres du workspace">
-        {initials(c.config.user)}
-      </a>
-    </header>
+    <p class="ws-status" data-tone={tone}>
+      <span class="dot" aria-hidden="true" />
+      <span role="status" aria-live="polite" data-save={c.save.kind}>
+        {saveLabel(c)}
+      </span>
+      {c.writer && <span class="status-agent">{agentLabel(c)}</span>}
+    </p>
   );
 }
 
-/** The bar under the page: what is saved, what the agent does, the model. */
-export function StatusBar({ file }: { file: string | null }) {
+/**
+ * The band under the header, when the work is not saved or cannot be: it
+ * says why, and has the button that gets out of it.
+ */
+export function SaveBanner() {
   const c = useController();
-  const agent = agentLabel(c);
-  const model = c.currentModel;
+  const state = c.save;
+  if (state.kind === "unsaved")
+    return (
+      <div class="ws-banner danger" role="alert">
+        <span>
+          Non enregistré : <span class="save-reason">{state.reason}</span>
+        </span>
+        <button type="button" class="btn" onClick={() => c.retrySave()}>
+          Réessayer
+        </button>
+      </div>
+    );
+  if (state.kind === "readonly")
+    return (
+      <div class="ws-banner warn">
+        <span>Le workspace est ouvert en écriture ailleurs. Ici, vous pouvez seulement le lire.</span>
+        <button type="button" class="btn" onClick={() => void c.takeOver()}>
+          Reprendre l'écriture ici
+        </button>
+      </div>
+    );
+  return null;
+}
+
+/** The menu of the narrow view: a sheet at the bottom of the page. */
+function WorkspaceMenu({ onTour }: { onTour: () => void }) {
+  const c = useController();
+  const [theme, setTheme] = useState(currentTheme());
+  useEffect(() => watchTheme(setTheme), []);
+  const sheet = useRef<HTMLDialogElement>(null);
+  const close = () => sheet.current?.close();
+  const settings = `/w/${encodeURIComponent(c.config.workspace)}/settings`;
   return (
-    <footer class="statusbar" data-state={c.save.kind}>
-      <SaveStatus />
-      <span class="status-agent">{agent}</span>
-      <div class="spacer" />
-      {file && <span class="mono status-file">{file}</span>}
-      <span class="status-model">{model ? model.label : "Aucun modèle"}</span>
-    </footer>
+    <>
+      <button type="button" class="btn ghost icon" aria-label="Menu du workspace" aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}>
+        <Icon name="more" size={20} />
+      </button>
+      <dialog class="layer" ref={sheet} aria-labelledby="ws-menu-title" onClick={(e) => e.target === sheet.current && close()}>
+        <div class="layer-head">
+          <h2 id="ws-menu-title">Workspace</h2>
+          <button type="button" class="btn ghost icon" aria-label="Fermer" onClick={close}>
+            <Icon name="close" />
+          </button>
+        </div>
+        <div class="menu-sheet">
+          <a class="menu-entry" href={settings}>
+            <Icon name="sliders" size={20} />
+            <span>Paramètres</span>
+          </a>
+          <a class="menu-entry" href={`${c.api.base}/export.zip`} download onClick={close}>
+            <Icon name="download" size={20} />
+            <span>Exporter en zip</span>
+          </a>
+          <button
+            type="button"
+            class="menu-entry"
+            onClick={() => {
+              // Closed first: the tour gives the focus back to what had it.
+              close();
+              onTour();
+            }}
+          >
+            <Icon name="help" size={20} />
+            <span>Visite du workspace</span>
+          </button>
+          <button type="button" class="menu-entry" data-theme-toggle>
+            <Icon name={theme === "dark" ? "sun" : "moon"} size={20} />
+            <span>{themeLabel(theme)}</span>
+          </button>
+          <a class="menu-entry" href="/account">
+            <Icon name="user" size={20} />
+            <span>Compte</span>
+          </a>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+export function Header({ narrow, onTour }: { narrow: boolean; onTour: () => void }) {
+  const c = useController();
+  return (
+    <header class="ws-header">
+      <a class="btn ghost icon" href="/" aria-label="Mes workspaces" title="Mes workspaces">
+        <Icon name="back" size={20} />
+      </a>
+      <div class="ws-heading">
+        <h1 class="ws-title" title={c.workspace.name}>
+          {c.workspace.name}
+        </h1>
+        <Status />
+      </div>
+      {narrow ? (
+        <WorkspaceMenu onTour={onTour} />
+      ) : (
+        <>
+          <button type="button" class="btn ghost icon" onClick={onTour} aria-label="Visite du workspace" title="Visite du workspace">
+            <Icon name="help" />
+          </button>
+          <a class="btn ghost icon" href={`/w/${encodeURIComponent(c.config.workspace)}/settings`} aria-label="Paramètres" title="Paramètres du workspace">
+            <Icon name="sliders" />
+          </a>
+          <ThemeToggle />
+          <a class="avatar" href="/account" aria-label={`Compte de ${c.config.user}`} title="Compte">
+            {initials(c.config.user)}
+          </a>
+        </>
+      )}
+    </header>
   );
 }

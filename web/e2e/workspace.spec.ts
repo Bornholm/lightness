@@ -294,13 +294,13 @@ test("the parts of the workspace are resized, and come back at their size", asyn
   await command.press("Enter");
   await page.getByRole("button", { name: "Ouvrir notes.md" }).click();
   const chat = await box(".ws-chat");
-  await drag("Largeur de la conversation", 60, 0);
+  await drag("Largeur de la conversation", -60, 0);
   expect((await box(".ws-chat")).width).toBeCloseTo(chat.width - 60, 0);
 
   // A handle stops where its neighbour would have no room left.
-  await drag("Largeur de la conversation", 2000, 0);
+  await drag("Largeur de la conversation", -2000, 0);
   expect((await box(".ws-chat")).width).toBeCloseTo(320, 0);
-  await drag("Largeur de la conversation", -100, 0);
+  await drag("Largeur de la conversation", 100, 0);
 
   // After a reload the parts are where they were left.
   const before = { side: await box(".ws-side"), terminal: await box(".ws-side-terminal") };

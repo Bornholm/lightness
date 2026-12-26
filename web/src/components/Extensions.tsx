@@ -256,11 +256,9 @@ export function InteractionBlock({ interaction }: { interaction: Interaction }) 
   return (
     <section class={`interaction interaction-${interaction.status}`} aria-labelledby={headID} data-interaction={tool}>
       <header class="interaction-head" id={headID}>
-        <span class="tag ext">Extension</span>
-        <span class="tool-name">
-          {name} · {tool}
-        </span>
-        <span class="interaction-status">{STATUS_LABEL[interaction.status]}</span>
+        <span class="interaction-title">{interaction.status === "shown" ? name : "Question de l'agent"}</span>
+        <span class="muted">{interaction.status === "shown" ? tool : name}</span>
+        <span class={pendingBlocking ? "tag info" : "tag"}>{STATUS_LABEL[interaction.status]}</span>
       </header>
       {extension && usable && !timedOut ? (
         <ExtensionFrame
@@ -280,7 +278,7 @@ export function InteractionBlock({ interaction }: { interaction: Interaction }) 
       )}
       {pendingBlocking && (
         <div class="interaction-actions">
-          <button class="btn quiet small" type="button" disabled={busy} onClick={() => void c.cancelInteraction(interaction.id).catch(() => {})}>
+          <button class="btn" type="button" disabled={busy} onClick={() => void c.cancelInteraction(interaction.id).catch(() => {})}>
             Annuler la demande
           </button>
         </div>
@@ -339,7 +337,7 @@ export function ExtensionActions() {
         <button
           key={`${ref.extension.id}/${ref.panel.id}`}
           type="button"
-          class="btn quiet small"
+          class="btn"
           title={`Fourni par ${ref.extension.name}`}
           onClick={() => void c.runContribution(ref, "action")}
         >
@@ -377,7 +375,7 @@ export function ExtensionsView({ side }: { side: PanelRef[] }) {
       {menus.length > 0 && (
         <div class="ext-commands" role="group" aria-label="Commandes des extensions">
           {menus.map((ref) => (
-            <button key={`${ref.extension.id}/${ref.panel.id}`} type="button" class="btn quiet small" title={`Fourni par ${ref.extension.name}`} onClick={() => void c.runContribution(ref, "menu")}>
+            <button key={`${ref.extension.id}/${ref.panel.id}`} type="button" class="btn" title={`Fourni par ${ref.extension.name}`} onClick={() => void c.runContribution(ref, "menu")}>
               {ref.panel.title}
             </button>
           ))}

@@ -14,10 +14,6 @@ const FILE = "documents/Compte rendu de la réunion de lancement du projet.md";
 type Defect = "déborde" | "mot coupé" | "cible";
 const PENDING: Record<"mobile" | "desktop", Record<string, Defect[]>> = {
   mobile: {
-    "conversation vide": ["cible"],
-    "conversation": ["cible"],
-    "document": ["cible"],
-    "terminal": ["cible"],
   },
   desktop: {
   },
@@ -42,7 +38,7 @@ async function defects(page: Page, touch: boolean): Promise<Partial<Record<Defec
     if (document.documentElement.scrollWidth > width) add("déborde", `page ${document.documentElement.scrollWidth} > ${width}`);
     // A table that scrolls in its box hides its last columns.
     for (const el of document.querySelectorAll("body *")) {
-      if (!shown(el) || el.matches("pre, code, input, textarea, .tabs, .chips")) continue;
+      if (!shown(el) || el.matches("pre, code, input, textarea, .file-tabs, .tabs, .chips")) continue;
       if (/(auto|scroll)/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1) add("déborde", `${name(el)} ${el.scrollWidth} > ${el.clientWidth}`);
     }
     // A word laid out on two lines has two boxes.

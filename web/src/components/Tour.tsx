@@ -123,16 +123,16 @@ export function Tour({ narrow, show, onEnd }: { narrow: boolean; show: (view: To
           </span>
           <div class="spacer" />
           {next !== null && (
-            <button type="button" class="btn ghost small" onClick={end}>
+            <button type="button" class="btn ghost" onClick={end}>
               Passer
             </button>
           )}
           {previous !== null && (
-            <button type="button" class="btn small" onClick={() => go(previous, -1)}>
+            <button type="button" class="btn" onClick={() => go(previous, -1)}>
               Précédent
             </button>
           )}
-          <button type="button" class="btn primary small" onClick={() => (next === null ? end() : go(next, 1))}>
+          <button type="button" class="btn primary" onClick={() => (next === null ? end() : go(next, 1))}>
             {next === null ? "Terminer" : "Suivant"}
           </button>
         </div>

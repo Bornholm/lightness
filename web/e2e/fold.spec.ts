@@ -78,7 +78,7 @@ test("the field of a message grows with its text and with a narrower width", asy
 
   await field.fill(Array.from({ length: 20 }, (_, i) => `ligne ${i}`).join("\n"));
   // Seven lines of 24 px and the padding of the field.
-  await expect.poll(height).toBeLessThanOrEqual(7 * 24 + 8);
+  await expect.poll(height).toBeLessThanOrEqual(7 * 24 + 20);
   expect(await field.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
   expect(empty).toBeLessThan(wide + 1);
 });

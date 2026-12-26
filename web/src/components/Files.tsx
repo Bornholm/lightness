@@ -8,6 +8,7 @@ import { slug } from "../lib/markdown";
 import { checkPath } from "../lib/files";
 import { ExtensionFrame } from "./Extensions";
 import { Icon } from "./Icon";
+import { Menu, type MenuEntry } from "./Menu";
 
 export function formatSize(n: number): string {
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1).replace(".", ",")} Mio`;
@@ -70,10 +71,10 @@ function PathForm({ mode, onDone }: { mode: FormMode; onDone: () => void }) {
         </p>
       )}
       <div class="row">
-        <button class="btn primary small" type="submit">
+        <button class="btn primary" type="submit">
           Valider
         </button>
-        <button class="btn quiet small" type="button" onClick={onDone}>
+        <button class="btn quiet" type="button" onClick={onDone}>
           Annuler
         </button>
       </div>
@@ -93,7 +94,21 @@ export interface Anchor {
   n: number;
 }
 
-function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidden: boolean; narrow: boolean; anchor?: Anchor | null; onDirty: (path: string, dirty: boolean) => void }) {
+function Editor({
+  path,
+  hidden,
+  narrow,
+  anchor,
+  onDirty,
+  onBack,
+}: {
+  path: string;
+  hidden: boolean;
+  narrow: boolean;
+  anchor?: Anchor | null;
+  onDirty: (path: string, dirty: boolean) => void;
+  onBack: () => void;
+}) {
   const c = useController();
   const [content, setContent] = useState<string | null>(null);
   const [binary, setBinary] = useState(false);
@@ -198,6 +213,7 @@ function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidde
   };
 
   const parts = path.split("/");
+  const size = c.files().find((f) => f.path === path)?.size;
 
   return (
     <section class="editor" aria-label={`Édition de ${path}`} hidden={hidden}>
@@ -214,31 +230,35 @@ function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidde
         }}
       >
         <div class="editor-bar">
-          <span class="crumbs">
-            {parts.map((part, i) => (
-              <>
-                {i > 0 && <Icon name="chevron" size={12} />}
-                <span>{part}</span>
-              </>
-            ))}
-          </span>
-          <span class="muted editor-state" role="status">
-            {message || (dirty ? "Modifications non appliquées." : "")}
-          </span>
+          {narrow && (
+            <button type="button" class="btn ghost icon" onClick={onBack} aria-label="Revenir aux fichiers" title="Revenir aux fichiers">
+              <Icon name="back" size={20} />
+            </button>
+          )}
+          <div class="editor-name">
+            {narrow && <span class="editor-title">{parts[parts.length - 1]}</span>}
+            <span class="muted">
+              {narrow ? parts.slice(0, -1).join("/") || "À la racine" : path}
+              {size !== undefined && ` · ${formatSize(size)}`}
+            </span>
+            <span class="muted editor-state" role="status">
+              {message || (dirty ? "Modifications non appliquées." : "")}
+            </span>
+          </div>
           {(withViewer || markdown) && content !== null && (
-            <span class="view-switch" role="group" aria-label={`Affichage de ${path}`}>
-              <button type="button" class="btn quiet small" aria-pressed={preview} onClick={() => setPreview(true)}>
-                Aperçu
+            <span class="segments" role="group" aria-label={`Affichage de ${path}`}>
+              <button type="button" aria-pressed={preview} aria-label="Aperçu" title="Aperçu" onClick={() => setPreview(true)}>
+                <Icon name="eye" />
               </button>
-              <button type="button" class="btn quiet small" aria-pressed={!preview} onClick={() => setPreview(false)}>
-                Source
+              <button type="button" aria-pressed={!preview} aria-label="Source" title="Source" onClick={() => setPreview(false)}>
+                <Icon name="pencil" />
               </button>
             </span>
           )}
           {/* Changes made in the source can be saved from the preview too. */}
           {content !== null && (!shown || dirty) && (
-            <button class="btn primary small" type="submit" disabled={!dirty || !c.writer}>
-              Enregistrer
+            <button class="btn primary icon" type="submit" disabled={!dirty || !c.writer} aria-label="Enregistrer" title="Enregistrer (Ctrl+S)">
+              <Icon name="check" size={18} />
             </button>
           )}
         </div>
@@ -280,7 +300,7 @@ function Editor({ path, hidden, narrow, anchor, onDirty }: { path: string; hidde
             {narrow && c.writer && !shown && (
               <div class="key-row" role="group" aria-label="Insérer un caractère">
                 {INSERT_KEYS.map((key) => (
-                  <button key={key} type="button" class="btn quiet mono" aria-label={`Insérer ${key}`} onClick={() => insert(key)}>
+                  <button key={key} type="button" class="btn mono" aria-label={`Insérer ${key}`} onClick={() => insert(key)}>
                     {key}
                   </button>
                 ))}
@@ -322,27 +342,24 @@ export function Editors({
   const mark = (path: string, value: boolean) => setDirty((d) => (!!d[path] === value ? d : { ...d, [path]: value }));
   return (
     <>
-      <div class="tabs" role="group" aria-label="Fichiers ouverts">
-        {narrow && (
-          <button type="button" class="tab-back" onClick={onBack} aria-label="Revenir aux fichiers" title="Revenir aux fichiers">
-            <Icon name="back" size={18} />
-          </button>
-        )}
-        {open.map((path) => (
-          <div key={path} class="tab" data-active={path === active ? "true" : undefined}>
-            <button type="button" class="tab-name" aria-current={path === active ? "true" : undefined} title={path} onClick={() => onActivate(path)}>
-              <Icon name="files" size={14} />
-              <span>{path.split("/").pop()}</span>
-              {dirty[path] && <span class="tab-dirty" role="img" aria-label="modifié" />}
-            </button>
-            <button type="button" class="tab-close" aria-label={`Fermer ${path}`} title="Fermer" onClick={() => onClose(path)}>
-              <Icon name="close" size={13} />
-            </button>
-          </div>
-        ))}
-      </div>
+      {/* The narrow view shows one file: its bar has the way back. */}
+      {!narrow && (
+        <div class="file-tabs" role="group" aria-label="Fichiers ouverts">
+          {open.map((path) => (
+            <div key={path} class="file-tab" data-active={path === active ? "true" : undefined}>
+              <button type="button" class="tab-name" aria-current={path === active ? "true" : undefined} title={path} onClick={() => onActivate(path)}>
+                <span>{path.split("/").pop()}</span>
+                {dirty[path] && <span class="dot" role="img" aria-label="modifié" />}
+              </button>
+              <button type="button" class="btn ghost icon" aria-label={`Fermer ${path}`} title="Fermer" onClick={() => onClose(path)}>
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {open.map((path) => (
-        <Editor key={path} path={path} hidden={path !== active} narrow={narrow} anchor={anchor?.path === path ? anchor : null} onDirty={mark} />
+        <Editor key={path} path={path} hidden={path !== active} narrow={narrow} anchor={anchor?.path === path ? anchor : null} onDirty={mark} onBack={onBack} />
       ))}
     </>
   );
@@ -377,16 +394,9 @@ function Row({
   onError: (text: string) => void;
 }) {
   const c = useController();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
   const menuID = `menu-${row.path.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const close = (refocus = false) => {
-    setMenuOpen(false);
-    if (refocus) toggle.current?.focus();
-  };
 
   const remove = async () => {
-    close();
     const what = row.dir ? `le dossier « ${row.path} » et tout son contenu` : `le fichier « ${row.path} »`;
     if (!window.confirm(`Supprimer ${what} ?`)) return;
     try {
@@ -397,7 +407,6 @@ function Row({
   };
 
   const save = async () => {
-    close();
     try {
       // A folder comes as a zip of its last saved revision, made by the
       // server: an error of the server shows, it is not saved as a zip.
@@ -411,69 +420,38 @@ function Row({
     }
   };
 
+  const entries: MenuEntry[] = [
+    {
+      label: "Télécharger",
+      icon: "download",
+      title: row.dir ? "Un zip du dossier, tel que la dernière révision enregistrée le contient" : undefined,
+      onSelect: () => void save(),
+    },
+    { label: "Renommer", icon: "pencil", disabled: !c.writer, onSelect: () => onRename(row.path) },
+    { label: "Supprimer", icon: "trash", danger: true, disabled: !c.writer, onSelect: () => void remove() },
+  ];
+  const state = row.uploading !== undefined ? `envoi ${row.uploading} %` : row.unsaved ? "non enregistré" : "";
+
   return (
-    <li class="file-row" data-active={active ? "true" : undefined} style={{ paddingLeft: `${10 + row.depth * 14}px` }}>
-      {row.dir ? (
-        <button type="button" class="file-name dir" aria-expanded={expanded} aria-label={`Dossier ${row.path}`} onClick={() => onToggle(row.path)}>
-          <span class="fold-mark" data-open={expanded ? "true" : undefined}>
-            <Icon name="chevron" size={12} />
-          </span>
-          <Icon name="folder" size={15} />
-          <span>{row.name}/</span>
-        </button>
-      ) : (
-        <button type="button" class="file-name" onClick={() => onOpen(row.path)} aria-label={`Ouvrir ${row.path}`} aria-current={active ? "true" : undefined}>
-          <span class="fold-mark" />
-          <Icon name="files" size={15} />
-          <span>{row.name}</span>
-        </button>
-      )}
-      <span class="file-meta">
-        {!row.dir && formatSize(row.size)}
-        {row.uploading !== undefined ? (
-          <span class="badge">envoi {row.uploading} %</span>
-        ) : (
-          row.unsaved && <span class="badge">non enregistré</span>
-        )}
-      </span>
-      <div
-        class="row-menu"
-        onKeyDown={(e) => e.key === "Escape" && menuOpen && close(true)}
-        onFocusOut={(e) => {
-          const next = e.relatedTarget as Node | null;
-          if (!next || !(e.currentTarget as HTMLElement).contains(next)) setMenuOpen(false);
-        }}
+    <li class="file-row" data-active={active ? "true" : undefined} style={{ "--depth": row.depth }}>
+      <button
+        type="button"
+        class="file-name"
+        title={row.dir ? undefined : formatSize(row.size)}
+        aria-expanded={row.dir ? expanded : undefined}
+        aria-label={row.dir ? `Dossier ${row.path}` : `Ouvrir ${row.path}`}
+        aria-current={active ? "true" : undefined}
+        onClick={() => (row.dir ? onToggle(row.path) : onOpen(row.path))}
       >
-        <button
-          ref={toggle}
-          type="button"
-          class="row-menu-toggle"
-          aria-expanded={menuOpen}
-          aria-controls={menuID}
-          aria-label={`Actions sur ${row.path}`}
-          onClick={() => setMenuOpen(!menuOpen)}
-        >
-          <Icon name="more" size={16} />
-        </button>
-        <div class="row-menu-list" id={menuID} hidden={!menuOpen}>
-          <button type="button" onClick={save} title={row.dir ? "Un zip du dossier, tel que la dernière révision enregistrée le contient" : undefined}>
-            Télécharger
-          </button>
-          <button
-            type="button"
-            disabled={!c.writer}
-            onClick={() => {
-              close();
-              onRename(row.path);
-            }}
-          >
-            Renommer
-          </button>
-          <button type="button" class="danger" disabled={!c.writer} onClick={remove}>
-            Supprimer
-          </button>
-        </div>
-      </div>
+        {/* The same room before a file, so that names line up. */}
+        <span class="fold-mark" data-open={row.dir && expanded ? "true" : undefined}>
+          {row.dir && <Icon name="chevron" size={14} />}
+        </span>
+        <Icon name={row.dir ? "folder" : "files"} />
+        <span>{row.name}</span>
+      </button>
+      {state && <span class="tag warn">{state}</span>}
+      <Menu id={menuID} label={`Actions sur ${row.path}`} icon="more" entries={entries} small />
     </li>
   );
 }
@@ -529,16 +507,6 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
       <div class="side-head">
         <h2 id="files-title">Fichiers</h2>
         <div class="side-actions">
-          <button type="button" class="btn ghost icon" disabled={!c.writer} onClick={() => setForm({ kind: "file" })} aria-label="Nouveau fichier" title="Nouveau fichier">
-            <Icon name="plus" />
-          </button>
-          <button type="button" class="btn ghost icon" disabled={!c.writer} onClick={() => setForm({ kind: "dir" })} aria-label="Nouveau dossier" title="Nouveau dossier">
-            <Icon name="folderPlus" />
-          </button>
-          <button type="button" class="btn ghost icon" disabled={!c.writer} onClick={() => picker.current?.click()} aria-label="Importer" title="Importer des fichiers">
-            <Icon name="upload" />
-          </button>
-          <input ref={picker} type="file" multiple hidden onChange={upload} aria-hidden="true" tabIndex={-1} />
           {c.workspace.synced && (
             <button
               type="button"
@@ -549,24 +517,41 @@ export function Files({ active, onOpen }: { active: string | null; onOpen: (path
               aria-label="Synchroniser"
               title={`Synchroniser avec le dossier « ${c.workspace.folder} »`}
             >
-              <Icon name="sync" />
+              <span class={c.syncing ? "spin" : undefined}>
+                <Icon name="sync" />
+              </span>
             </button>
           )}
-          <a class="btn ghost icon" href={`${c.api.base}/export.zip`} download aria-label="Exporter en zip" title="Exporter en zip : la dernière révision enregistrée">
-            <Icon name="download" />
-          </a>
-          {hasHidden && (
-            <button
-              type="button"
-              class="btn ghost icon hidden-toggle"
-              aria-pressed={tree.showHidden}
-              onClick={() => update({ ...tree, showHidden: !tree.showHidden })}
-              aria-label="Afficher les fichiers cachés"
-              title={tree.showHidden ? "Masquer les fichiers et dossiers cachés, ceux dont le nom commence par un point" : "Afficher les fichiers et dossiers cachés, ceux dont le nom commence par un point"}
-            >
-              <span aria-hidden="true">.*</span>
-            </button>
-          )}
+          <Menu
+            id="files-add"
+            label="Ajouter"
+            icon="plus"
+            entries={[
+              { label: "Nouveau fichier", icon: "files", disabled: !c.writer, onSelect: () => setForm({ kind: "file" }) },
+              { label: "Nouveau dossier", icon: "folderPlus", disabled: !c.writer, onSelect: () => setForm({ kind: "dir" }) },
+              { label: "Importer", icon: "upload", title: "Importer des fichiers", disabled: !c.writer, onSelect: () => picker.current?.click() },
+            ]}
+          />
+          <input ref={picker} type="file" multiple hidden onChange={upload} aria-hidden="true" tabIndex={-1} />
+          <Menu
+            id="files-more"
+            label="Autres actions sur les fichiers"
+            icon="more"
+            entries={[
+              { label: "Exporter en zip", icon: "download", title: "La dernière révision enregistrée", href: `${c.api.base}/export.zip`, download: true },
+              ...(hasHidden
+                ? [
+                    {
+                      label: "Afficher les fichiers cachés",
+                      icon: "eye" as const,
+                      title: "Les fichiers et dossiers dont le nom commence par un point",
+                      pressed: tree.showHidden,
+                      onSelect: () => update({ ...tree, showHidden: !tree.showHidden }),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </div>
       </div>
       {form && <PathForm mode={form} onDone={() => setForm(null)} />}

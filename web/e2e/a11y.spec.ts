@@ -161,6 +161,7 @@ test("keyboard: order, visible focus, announced errors, Stop during a turn", asy
 
   // An error is announced: a role that assistive technologies read out, and
   // the field points at it.
+  await page.getByRole("button", { name: "Ajouter", exact: true }).click();
   await page.getByRole("button", { name: "Nouveau fichier" }).click();
   const path = page.getByRole("textbox", { name: "Nom du nouveau fichier" });
   await expect(path).toBeFocused();

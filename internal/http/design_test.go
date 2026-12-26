@@ -2,6 +2,7 @@ package http
 
 import (
 	"io/fs"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ var ownValues = map[string]*regexp.Regexp{
 }
 
 // designedSheets are the sheets that follow the design system.
-var designedSheets = []string{"assets/app.css"}
+var designedSheets = []string{"assets/app.css", "../../web/src/styles/workspace.css"}
 
 // TestDesignTokens checks that every color, radius and shadow comes from a
 // token: one written in a rule is how the interface lost its unity.
@@ -27,7 +28,7 @@ func TestDesignTokens(t *testing.T) {
 	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
 
 	for _, name := range designedSheets {
-		sheet, err := fs.ReadFile(assetsFS, name)
+		sheet, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}

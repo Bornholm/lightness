@@ -30,14 +30,10 @@ const PATHS = {
       <circle cx="17" cy="18" r="2" />
     </>
   ),
-  home: <path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />,
-  send: <path d="M4 12l16-8-6 16-3-6z" />,
   // A full square: the stop of a player.
   stop: <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" />,
   // An open circle, turned by its holder while something stops.
   spinner: <path d="M12 3a9 9 0 1 0 9 9" />,
-  // An arrow that leaves a frame, to the left.
-  logout: <path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />,
   chevron: <path d="M9 6l6 6-6 6" />,
   back: <path d="M15 6l-6 6 6 6" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
@@ -78,6 +74,21 @@ const PATHS = {
   check: <path d="M5 12l5 5 9-10" />,
   // A pencil, to change a message.
   pencil: <path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4" />,
+  // An eye, for the preview of a file.
+  eye: (
+    <>
+      <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  arrowUp: <path d="M12 19V5M6 11l6-6 6 6" />,
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20c1-4 4-6 8-6s7 2 8 6" />
+    </>
+  ),
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
   // The return key: a line runs.
   enter: <path d="M19 5v6a3 3 0 0 1-3 3H6M10 10l-4 4 4 4" />,
 } as const;

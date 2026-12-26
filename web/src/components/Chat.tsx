@@ -196,7 +196,7 @@ function OfferedFileCard({ offered }: { offered: OfferedFile }) {
 }
 
 // The tone of a call: the icon it shows, and whether its status is said in
-// words too. ok, error and running are told by the icon alone; the words
+// words too. ok and running are told by the icon alone; the words
 // stay for a screen reader.
 const TONE_ICON: Record<string, "check" | "close" | "spinner" | null> = { ok: "check", error: "close", running: "spinner" };
 
@@ -228,7 +228,7 @@ function ToolCallCard({ call, result, turn, running }: { call: ToolCall; result?
           <span class="tool-hint">{hint}</span>
           {call.side === "server" && <span class="tag server">serveur</span>}
           {call.extension && <span class="tag ext">extension</span>}
-          <span class={icon ? "tool-status sr-only" : "tool-status"}>{status}</span>
+          <span class={tone === "ok" || tone === "running" ? "tool-status sr-only" : "tool-status tag"}>{status}</span>
           <span class="tool-chevron">
             <Icon name="down" />
           </span>
@@ -641,6 +641,7 @@ function ModelPick() {
           </li>
         ))}
       </ul>
+      <Icon name="down" />
       {open && shown.length === 0 ? (
         <p class="model-list model-empty" role="status">
           Aucun modèle ne correspond à « {query.trim()} ».
@@ -794,7 +795,7 @@ export function Composer() {
             </button>
           ) : (
             <button class="btn primary icon" type="submit" disabled={(disabled && command?.name !== "help") || !text.trim()} aria-label="Envoyer" title="Envoyer">
-              <Icon name="send" />
+              <Icon name="arrowUp" size={18} />
             </button>
           )}
           <span id="stop-hint" class="sr-only">
@@ -845,12 +846,12 @@ function UserMessage({ message: m }: { message: Message }) {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
           }}
         />
-        {later && <p class="muted small">La conversation repart de ce message : ce qui suit est retiré. Les fichiers restent tels qu'ils sont.</p>}
+        {later && <p class="muted">La conversation repart de ce message : ce qui suit est retiré. Les fichiers restent tels qu'ils sont.</p>}
         <div class="msg-edit-actions">
-          <button type="button" class="btn quiet small" onClick={() => setEditing(null)}>
+          <button type="button" class="btn quiet" onClick={() => setEditing(null)}>
             Annuler
           </button>
-          <button type="submit" class="btn primary small" disabled={!editing.trim() || !c.canSend}>
+          <button type="submit" class="btn primary" disabled={!editing.trim() || !c.canSend}>
             Renvoyer
           </button>
         </div>
