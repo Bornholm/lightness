@@ -30,7 +30,14 @@ func designedSheets(t *testing.T) []string {
 		t.Fatalf("no sheet of an extension: %v", err)
 	}
 
-	return append([]string{"assets/app.css", "../../web/src/styles/workspace.css"}, extensions...)
+	examples, err := filepath.Glob("../../extensions/examples/*/*.css")
+	if err != nil || len(examples) == 0 {
+		t.Fatalf("no sheet of an example: %v", err)
+	}
+
+	sheets := append([]string{"assets/app.css", "../../web/src/styles/workspace.css"}, extensions...)
+
+	return append(sheets, examples...)
 }
 
 // TestDesignTokens checks that every color, radius and shadow comes from a
