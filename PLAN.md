@@ -1002,12 +1002,12 @@ Deux documents Claude Design (décembre 2026) fixent la cible : « Design system
 - Le design system est du CSS. `internal/http/assets/app.css` reprend ses jetons et ses classes, et reste la seule source des pages servies et de l'application du workspace. `workspace.css` ne garde que la disposition du workspace. `extensions/shared/base.css` reprend les mêmes valeurs, puisqu'un cadre n'a pas accès aux styles de l'application.
 - Trois arrondis selon le rôle : 4 px dans une ligne, 8 px pour ce qui se touche, 12 px pour ce qui contient. Le rond ne sert qu'à l'avatar, au point d'état, au bouton radio et à l'interrupteur.
 - Deux tailles : 36 px au pointeur, 44 px en tactile, sous `(max-width: 720px), (pointer: coarse)`. Le corps fait 14 px au pointeur et 16 px en tactile.
-- Inter et JetBrains Mono (licence OFL) sont servies par l'instance, en WOFF2, avec leur licence. La politique de contenu n'autorise que l'origine : aucune police ne vient d'un autre site. Un cadre d'extension garde la police du système tant qu'il ne charge pas la sienne.
+- Inter et JetBrains Mono (licence OFL) sont servies par l'instance, en WOFF2, avec leur licence. La politique de contenu n'autorise que l'origine : aucune police ne vient d'un autre site. Les extensions livrées embarquent Inter dans leur paquet.
 - Navigation. Au pointeur, une seule colonne avec libellés : la navigation principale, ou celle de l'administration avec un retour. En mobile, quatre entrées en bas : Workspaces, Documents, Stockage, Compte. « Documents » n'apparaît que si le plugin des collections est là et permis.
 - Une page `/account` réunit le compte, les connexions, le thème, la visite, l'administration et la déconnexion. La barre d'état bleue disparaît. L'état d'enregistrement passe sous le titre du workspace.
 - En mobile, `/admin` montre ce qui attend, puis la liste des pages. Chaque page a un bouton de retour.
 - Un tableau étroit devient une liste, par une requête de conteneur et `data-label`. Aucun tableau ne défile de côté.
-- Un workspace se crée dans un `<dialog>`, présenté en feuille en mobile. Sans script, le lien mène au même formulaire dans une page.
+- Un workspace se crée dans un `<dialog>`, présenté en feuille en mobile. Sans script, le lien ouvre le même formulaire par `:target`.
 - Les attributs dont dépendent la visite guidée (`data-tour`), les scripts (`data-*`) et les rôles ARIA restent.
 - Les maquettes montrent trois fonctions qui n'existent pas : la recherche d'un fichier, la recherche d'un workspace et l'historique des révisions. Elles restent hors de cette phase.
 - Affiliations, Connexions, Serveurs MCP et Extensions Web n'ont pas de maquette. Elles suivent les mêmes composants.

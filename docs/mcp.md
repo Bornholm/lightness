@@ -215,7 +215,7 @@ The audit log records `tool.invoke` for the calls of the agent and `tool.shell` 
 
 ### Personal connections
 
-Some servers act on your behalf with your own credential. "Mes connexions" (`/connections`), in the bar on the left, lists the servers that ask for one and whose tools you are allowed. Each card says what the server receives and whether you are connected.
+Some servers act on your behalf with your own credential. "Mes connexions" (`/connections`), on the account page and in the side navigation, lists the servers that ask for one and whose tools you are allowed. Each card says what the server receives and whether you are connected.
 
 For a server in "Clé personnelle" mode, the steps are these.
 
