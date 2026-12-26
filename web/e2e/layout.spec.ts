@@ -1,23 +1,16 @@
 // The layout of every page, on a phone and on a wide screen, with the long
 // names real workspaces have: nothing makes a page scroll sideways, no word
 // of a navigation is cut, and a finger has 44 px to land on.
-//
-// PENDING lists what the redesign (phase 19 of PLAN.md) has yet to fix. The
-// test also fails when a listed defect is gone: the list only gets shorter.
+// Each page passes axe on the way.
 
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { base, createWorkspace, fileRow, openCreation, send, session, signIn, signInNextAs } from "./helpers";
 
 const NAME = "Réponse à l'appel d'offres du conseil régional 2027";
 const FILE = "documents/Compte rendu de la réunion de lancement du projet.md";
 
-type Defect = "déborde" | "mot coupé" | "cible";
-const PENDING: Record<"mobile" | "desktop", Record<string, Defect[]>> = {
-  mobile: {
-  },
-  desktop: {
-  },
-};
+type Defect = "déborde" | "mot coupé" | "cible" | "colonne muette";
 
 /** What is wrong with the page as it stands, by kind of defect. */
 async function defects(page: Page, touch: boolean): Promise<Partial<Record<Defect, string[]>>> {
@@ -55,6 +48,18 @@ async function defects(page: Page, touch: boolean): Promise<Partial<Record<Defec
         }
       }
     }
+    // A row that became an item of a list: past its title, a cell says its
+    // column, whose head is gone.
+    for (const table of document.querySelectorAll<HTMLTableElement>("table")) {
+      if (getComputedStyle(table).display !== "block") continue;
+      const heads = [...(table.tHead?.rows[0]?.cells ?? [])].map((th) => th.textContent!.trim());
+      for (const row of table.tBodies[0]?.rows ?? []) {
+        if (row.cells.length !== heads.length) continue;
+        [...row.cells].forEach((cell, i) => {
+          if (i > 0 && heads[i] && cell.textContent!.trim() && !cell.dataset.label && !cell.querySelector("button, a")) add("colonne muette", heads[i]!);
+        });
+      }
+    }
     if (touch) {
       for (const el of document.querySelectorAll("a, button, summary, select, input, textarea")) {
         // A link inside a sentence follows its line; a control inside its
@@ -71,14 +76,22 @@ async function defects(page: Page, touch: boolean): Promise<Partial<Record<Defec
 
 for (const mode of ["mobile", "desktop"] as const) {
   test.describe(mode, () => {
-    test.use(mode === "mobile" ? { viewport: { width: 390, height: 844 }, screen: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 }, screen: { width: 1440, height: 900 } });
+    test.use(mode === "mobile" ? { viewport: { width: 390, height: 844 }, screen: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark" } : { viewport: { width: 1440, height: 900 }, screen: { width: 1440, height: 900 }, colorScheme: "light" });
 
     const wrong: string[] = [];
     const check = async (page: Page, name: string) => {
       const found = await defects(page, mode === "mobile");
-      const pending = PENDING[mode][name] ?? [];
-      for (const [kind, what] of Object.entries(found)) if (!pending.includes(kind as Defect)) wrong.push(`${name}, ${kind}: ${what!.join(" ; ")}`);
-      for (const kind of pending) if (!(kind in found)) wrong.push(`${name}: « ${kind} » is fixed, take it out of PENDING`);
+      for (const [kind, what] of Object.entries(found)) wrong.push(`${name}, ${kind}: ${what!.join(" ; ")}`);
+      // axe too, in the dark theme on the phone and the light one on the wide
+      // screen: each page is read in both.
+      // The whole page at once: the bars that stay on screen would cover what
+      // is under them.
+      const viewport = page.viewportSize()!;
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      if (height > viewport.height) await page.setViewportSize({ width: viewport.width, height });
+      const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      for (const v of violations) if (v.impact === "serious" || v.impact === "critical") wrong.push(`${name}, axe ${v.id}: ${v.nodes.map((n) => JSON.stringify(n.target)).join(" ; ")}`);
+      if (height > viewport.height) await page.setViewportSize(viewport);
     };
 
     test.beforeEach(() => void (wrong.length = 0));
@@ -120,7 +133,6 @@ for (const mode of ["mobile", "desktop"] as const) {
         waiting.push(...(await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/admin"]:not([download])')].map((a) => a.getAttribute("href")!.split("#")[0]!).filter((href) => !href.includes("?")))));
       }
       expect([...seen]).toEqual(expect.arrayContaining(["/admin/policies/instance", "/admin/policies/role/admin", "/admin/objects/library/collection/edit", "/admin/users"]));
-      expect(Object.keys(PENDING[mode]).filter((name) => name.startsWith("/admin") && !seen.has(name))).toEqual([]);
       expect(wrong).toEqual([]);
     });
 
