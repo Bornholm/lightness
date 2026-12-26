@@ -6,7 +6,7 @@
   --line-strong: light-dark(#85858f, #7a7a84); --accent: light-dark(#1d4ed8, #7ab0fb); --accent-soft: light-dark(#e3edfd, #1b2947);
 }
 html, body { margin: 0; background: var(--surface); }
-body { font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 20px; color: var(--ink); }
+body { font-family: system-ui, sans-serif; font-size: 14px; line-height: 20px; color: var(--ink); }
 main { padding: 16px; }
 form { display: flex; flex-direction: column; gap: 16px; }
 fieldset { border: 0; margin: 0; padding: 0; }

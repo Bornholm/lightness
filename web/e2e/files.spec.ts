@@ -23,6 +23,13 @@ test("folders start folded, hidden files are shown on demand, and the explorer r
   const more = page.getByRole("button", { name: "Autres actions sur les fichiers" });
 
   await expect(fileRow(page, "LISEZMOI.md")).toBeVisible();
+
+  // Opened without the focus, as a touch does on Safari, a menu closes when
+  // one presses outside of it.
+  await more.evaluate((el: HTMLElement) => el.click());
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("heading", { name: "Fichiers" }).click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(folder("docs")).toHaveAttribute("aria-expanded", "false");
   await expect(folder("docs/sub")).toHaveCount(0);
   await expect(folder(".cache")).toHaveCount(0);

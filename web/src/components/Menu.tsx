@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon, type IconName } from "./Icon";
 
 /** An entry of a menu: something to do, or a link when href is set. */
@@ -23,8 +23,20 @@ export interface MenuEntry {
 export function Menu({ id, label, icon, entries, small }: { id: string; label: string; icon: IconName; entries: MenuEntry[]; small?: boolean }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Safari gives no focus to a button one touches: a press outside has to
+  // close the menu too.
+  useEffect(() => {
+    if (!open) return;
+    const onPress = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPress);
+    return () => document.removeEventListener("pointerdown", onPress);
+  }, [open]);
   return (
     <div
+      ref={box}
       class="menu"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !open) return;
