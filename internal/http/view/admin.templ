@@ -165,7 +165,7 @@ templ PolicyIndex(d PolicyIndexData) {
 				<tbody>
 					<tr>
 						<th scope="row" class="cell-title"><a href="/admin/policies/instance">Politique d'instance</a></th>
-						<td class="muted">Interdit pour tous les rôles.</td>
+						<td data-label="Description" class="muted">Interdit pour tous les rôles.</td>
 						<td data-label="En vigueur">@policyStatus(d.Instance)</td>
 						<td data-label="Comptes" class="muted">tous</td>
 						<td></td>
@@ -173,7 +173,7 @@ templ PolicyIndex(d PolicyIndexData) {
 					for _, row := range d.Roles {
 						<tr>
 							<th scope="row" class="cell-title"><a href={ templ.SafeURL("/admin/policies/role/" + row.Role.Name) }>{ row.Role.Name }</a></th>
-							<td class="muted">{ row.Role.Description }</td>
+							<td data-label="Description" class="muted">{ row.Role.Description }</td>
 							<td data-label="En vigueur">@policyStatus(row.Status)</td>
 							<td data-label="Comptes">{ strconv.Itoa(row.Members) }</td>
 							<td class="actions">
@@ -560,7 +560,7 @@ templ Policy(d PolicyData) {
 											}
 										</th>
 										if d.Scope == model.ScopeRole {
-											<td>
+											<td data-label="Autorisé">
 												<div class="pills">
 													for _, id := range kind.Rule.Allow {
 														@pill(kind, "allow", id)
@@ -569,7 +569,7 @@ templ Policy(d PolicyData) {
 												</div>
 											</td>
 										}
-										<td>
+										<td data-label="Interdit">
 											<div class="pills">
 												for _, id := range kind.InstanceDeny {
 													<span class="pill inherited" title="Interdit par la politique d'instance">{ kind.label(id) }<span class="sr-only">(interdit par l'instance)</span></span>

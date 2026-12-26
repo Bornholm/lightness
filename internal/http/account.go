@@ -16,9 +16,16 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	workspaces, err := s.Workspaces.List(r.Context(), PrincipalFrom(r.Context()))
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	render(w, r, http.StatusOK, view.Account(view.AccountData{
 		Page: s.Page(r, "Compte", view.ActiveAccount),
 		// Without a place for a workspace the first steps lead nowhere.
-		Recall: s.personalAllowed(r) || len(storages) > 0,
+		Recall: s.personalAllowed(r) || len(storages)+len(workspaces) > 0,
 	}))
 }

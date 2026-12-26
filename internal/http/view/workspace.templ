@@ -318,10 +318,10 @@ templ Workspace(d WorkspaceData) {
 							<tr>
 								<td class="mono">{ f.Path }</td>
 								if f.Dir {
-									<td class="muted">dossier</td>
+									<td data-label="Taille" class="muted">dossier</td>
 									<td></td>
 								} else {
-									<td>{ Bytes(f.Size) }</td>
+									<td data-label="Taille">{ Bytes(f.Size) }</td>
 									<td><a href={ templ.SafeURL("/api/workspaces/" + d.Workspace.ID + "/blobs/" + f.SHA256) } download={ f.Path }>Télécharger</a></td>
 								}
 							</tr>
@@ -641,10 +641,10 @@ templ Templates(d TemplatesData) {
 						@csrf(d.Page)
 						if t.Key == d.Example {
 							<input type="hidden" name="key" value=""/>
-							<button class="btn" aria-label={ "Ne plus utiliser " + t.Name + " comme exemple" }>Ne plus utiliser comme exemple</button>
+							<button class="btn" aria-label={ "Ne plus utiliser comme exemple : " + t.Name }>Ne plus utiliser comme exemple</button>
 						} else {
 							<input type="hidden" name="key" value={ t.Key }/>
-							<button class="btn" aria-label={ "Utiliser " + t.Name + " comme exemple" }>Utiliser comme exemple</button>
+							<button class="btn" aria-label={ "Utiliser comme exemple : " + t.Name }>Utiliser comme exemple</button>
 						}
 					</form>
 				</div>
@@ -1111,7 +1111,7 @@ templ ServerTools(d ServerToolsData) {
 							for _, tool := range d.Instance {
 								<tr>
 									<td><code>{ tool.Name }</code></td>
-									<td>{ tool.Description }</td>
+									<td data-label="Description">{ tool.Description }</td>
 									<td data-label="Effets déclarés">{ effects(tool) }</td>
 								</tr>
 							}
@@ -1166,7 +1166,7 @@ templ ServerTools(d ServerToolsData) {
 								for _, tool := range plugin.Tools {
 									<tr>
 										<td><code>{ tool.Name }</code></td>
-										<td>
+										<td data-label="Description">
 											{ tool.Description }
 											if tool.Command != nil {
 												<br/>

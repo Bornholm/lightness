@@ -233,7 +233,7 @@ templ Overview(d OverviewData) {
 							<tr>
 								<td class="nowrap"><time datetime={ e.StartedAt.Format(time.RFC3339) } title={ e.StartedAt.Format("02/01/2006 15:04:05") }>{ Ago(d.Now, e.StartedAt) }</time></td>
 								<td data-label="Qui">{ actorName(d.Names, e.Actor) }</td>
-								<td>{ actionLabel(e.Action) }</td>
+								<td data-label="Quoi">{ actionLabel(e.Action) }</td>
 								<td data-label="Cible" class="mono">{ e.Target }</td>
 							</tr>
 						}

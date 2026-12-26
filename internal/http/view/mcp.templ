@@ -152,18 +152,18 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string,
 templ mcpTool(d MCPData, server service.MCPServerView, tool service.MCPToolView) {
 	<tr>
 		<td><code>{ server.ID }.{ tool.Name }</code></td>
-		<td>
+		<td data-label="Description">
 			{ tool.Definition.Description }
 			if tool.Invalid != "" {
 				<br/>
 				<span class="muted">{ tool.Invalid }</span>
 			}
 		</td>
-		<td>
+		<td data-label="État">
 			{{ kind, label := mcpToolState(tool) }}
 			<span class={ "tag", kind }>{ label }</span>
 		</td>
-		<td>{ mcpEffect(tool.Effect) }</td>
+		<td data-label="Effet">{ mcpEffect(tool.Effect) }</td>
 	</tr>
 	if tool.Listed && tool.Invalid == "" {
 		<tr>

@@ -31,7 +31,7 @@
   // The page was opened at the address of a dialog.
   var first = named(window.location.hash);
   if (first) {
-    window.location.hash = "";
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
     first.showModal();
   }
 })();

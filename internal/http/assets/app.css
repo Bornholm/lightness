@@ -335,6 +335,8 @@ th.cell-title { padding: var(--space-3) var(--space-4); font-size: var(--text); 
   td.actions:has(.btn.icon) { position: absolute; top: var(--space-1); right: var(--space-1); }
   tr:has(td.actions .btn.icon) > :first-child { padding-right: 48px; }
   td[data-label]:has(> :is(input, select))::before { width: 80px; }
+  /* A sentence goes under its label, not beside it. */
+  td[data-label="Description"] { flex-direction: column; align-items: stretch; gap: 0; }
   td[data-label]::before { content: attr(data-label); flex: none; max-width: 45%; font-family: var(--font); font-size: var(--text-2); line-height: var(--text-2-line); color: var(--muted); }
 }
 
