@@ -21,11 +21,11 @@ main { height: 100%; padding: 0; gap: 0; }
 
 /* A page is paper: white in both themes, as printed. */
 .page {
-  position: relative; flex: none; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 1px 4px rgb(0 0 0 / .12);
+  position: relative; flex: none; background: var(--paper); box-shadow: var(--paper-shadow);
   --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: 1;
 }
 .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.page-error { position: absolute; inset: 12px; color: #991b1b; font-size: 13px; }
+.page-error { position: absolute; inset: 12px; color: var(--paper-danger); font-size: 13px; }
 
 /* Text layer: transparent text over the canvas, for selection, search and
    screen readers. Adapted from web/pdf_viewer.css of pdf.js (Apache 2.0). */
@@ -45,7 +45,7 @@ main { height: 100%; padding: 0; gap: 0; }
 }
 .textLayer .markedContent { display: contents; }
 .textLayer span[role="img"] { user-select: none; -webkit-user-select: none; cursor: default; }
-.textLayer ::selection { background: rgb(37 99 235 / .3); color: transparent; }
+.textLayer ::selection { background: var(--paper-selection); color: transparent; }
 .textLayer br::selection { background: transparent; }
 [data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
 [data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }

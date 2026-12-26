@@ -11,8 +11,11 @@
   --ink: light-dark(#09090b, #fafafa); --ink-2: light-dark(#3f3f46, #d4d4d8); --muted: light-dark(#52525b, #a1a1aa);
   --line: light-dark(#e4e4e7, #2f2f35); --line-strong: light-dark(#85858f, #7a7a84);
   /* One blue: filled, as text, and as a tint. */
-  --accent: #2563eb; --accent-strong: #1d4ed8; --accent-ink: light-dark(#1d4ed8, #7ab0fb); --accent-soft: light-dark(#e3edfd, #1b2947);
+  --accent: #2563eb; --on-accent: #ffffff; --accent-strong: #1d4ed8; --accent-ink: light-dark(#1d4ed8, #7ab0fb); --accent-soft: light-dark(#e3edfd, #1b2947);
   --ok: light-dark(#166e36, #4ade80); --danger: light-dark(#b91c1c, #fc8b8b); --danger-bg: light-dark(#fdeaea, #361717);
+  --shadow-1: 0 1px 2px light-dark(rgba(9, 9, 11, .12), rgba(0, 0, 0, .5));
+  /* A page of a document is paper: the same in both themes. */
+  --paper: #ffffff; --paper-selection: rgb(37 99 235 / .3); --paper-danger: #991b1b; --paper-shadow: 0 0 0 1px var(--line), 0 1px 4px rgb(0 0 0 / .12);
   --font: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   /* 4px for what is read in a line, 8px for what is touched, 12px for what
@@ -51,7 +54,7 @@ textarea { padding: 8px 12px; }
 input[type="radio"], input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
 :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 [aria-invalid="true"] { border-color: var(--danger) !important; }
-button { font: inherit; font-weight: 500; min-height: var(--ctl); padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; align-self: flex-start; }
+button { font: inherit; font-weight: 500; min-height: var(--ctl); padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; align-self: flex-start; }
 button:hover { background: var(--accent-strong); }
 button.quiet { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
 button.quiet:hover { background: var(--hover); }
@@ -74,7 +77,7 @@ form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
 /* Choices side by side, in one grey track. */
 .segmented { flex: none; display: flex; gap: 4px; padding: 4px; border-radius: var(--radius-lg); background: var(--hover); }
 .segmented button { min-height: calc(var(--ctl) - 4px); }
-.segmented button.quiet[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px light-dark(rgba(9, 9, 11, .12), rgba(0, 0, 0, .5)); }
+.segmented button.quiet[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
 /* Items a panel lists. */
 .items { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .items > li + li { border-top: 1px solid var(--line); }

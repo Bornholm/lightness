@@ -3,6 +3,7 @@ package http
 import (
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,15 +20,25 @@ var ownValues = map[string]*regexp.Regexp{
 	"a shadow": regexp.MustCompile(`box-shadow:\s*[^;}]*\d+px`),
 }
 
-// designedSheets are the sheets that follow the design system.
-var designedSheets = []string{"assets/app.css", "../../web/src/styles/workspace.css"}
+// designedSheets are the sheets that follow the design system, the shipped
+// extensions included.
+func designedSheets(t *testing.T) []string {
+	t.Helper()
+
+	extensions, err := filepath.Glob("../../extensions/*/*.css")
+	if err != nil || len(extensions) == 0 {
+		t.Fatalf("no sheet of an extension: %v", err)
+	}
+
+	return append([]string{"assets/app.css", "../../web/src/styles/workspace.css"}, extensions...)
+}
 
 // TestDesignTokens checks that every color, radius and shadow comes from a
 // token: one written in a rule is how the interface lost its unity.
 func TestDesignTokens(t *testing.T) {
 	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
 
-	for _, name := range designedSheets {
+	for _, name := range designedSheets(t) {
 		sheet, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
