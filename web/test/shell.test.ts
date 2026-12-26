@@ -90,3 +90,12 @@ describe.skipIf(!haveWasm)("deep nesting in the real module", () => {
     expect(after.result.stdout).toBe("alive\n");
   });
 });
+
+describe.skipIf(!haveWasm)("a name with a space in the real module", () => {
+  // Models write a name either way; the backslash used to end up in it.
+  it("is the same file quoted or with a backslash", async () => {
+    const shell = new Shell(await NodeWorker.start(null), { addMutations() {} }, {}, "/home/user");
+    const script = "f=note\\ 1.md; echo a > note\\ 1.md; echo b >> \"$f\"; cat 'note 1.md'; ls";
+    expect((await runLocalTool(shell, "shell_exec", JSON.stringify({ script }))).content).toBe("a\nb\nnote 1.md\n[exit code 0]");
+  });
+});
