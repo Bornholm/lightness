@@ -248,7 +248,8 @@ templ mainNavItem(label string, url string, name string, page bool, section bool
 		href={ templ.SafeURL(url) }
 		if page {
 			aria-current="page"
-		} else if section {
+		}
+		if section && !page {
 			aria-current="true"
 		}
 	>

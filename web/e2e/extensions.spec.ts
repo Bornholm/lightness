@@ -61,7 +61,21 @@ test("QCM: the question survives a reload, is answered once, and stays read only
   await expect(page.getByRole("button", { name: "Arrêter le tour" })).toBeEnabled();
 
   // The frame is sandboxed without its own origin.
-  await expect(page.locator('iframe[title="QCM : ask"]')).toHaveAttribute("sandbox", "allow-scripts");
+  const box = page.locator('iframe[title="QCM : ask"]');
+  await expect(box).toHaveAttribute("sandbox", "allow-scripts");
+
+  // The frame follows its content, when it grows and when it shrinks.
+  const height = () => box.evaluate((el) => el.clientHeight);
+  const before = await height();
+  await frame.locator("main").evaluate((el) => {
+    const extra = document.createElement("div");
+    extra.id = "extra";
+    extra.style.height = "120px";
+    el.append(extra);
+  });
+  await expect.poll(height).toBeGreaterThan(before + 100);
+  await frame.locator("#extra").evaluate((el) => el.remove());
+  await expect.poll(height).toBe(before);
 
   // After a reload, the question is still there and still waits.
   await page.reload();
