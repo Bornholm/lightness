@@ -41,7 +41,7 @@ templ readLocationFields(kind StorageKind, location model.ReadLocation) {
 }
 
 templ readLocationCreate(d ReadLocationsData, kind StorageKind, location model.ReadLocation, from string) {
-	<form method="post" action="/admin/read-locations" class="stack" style="margin-top: 12px">
+	<form method="post" action="/admin/read-locations" class="stack">
 		@csrf(d.Page)
 		if from != "" {
 			<input type="hidden" name="from" value={ from }/>
@@ -92,7 +92,7 @@ templ ReadLocations(d ReadLocationsData) {
 				</div>
 				<details>
 					<summary>Modifier</summary>
-					<form method="post" action="/admin/read-locations" class="stack" style="margin-top: 12px">
+					<form method="post" action="/admin/read-locations" class="stack">
 						@csrf(d.Page)
 						<input type="hidden" name="id" value={ location.ID }/>
 						@readLocationFields(kindOf(d.Kinds, location.Kind), location)

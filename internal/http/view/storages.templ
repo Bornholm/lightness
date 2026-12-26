@@ -144,7 +144,7 @@ templ MyStorages(d MyStoragesData) {
 				if d.usable() {
 					<details>
 						<summary>Modifier</summary>
-						<form method="post" action="/storages" class="stack" style="margin-top: 12px">
+						<form method="post" action="/storages" class="stack">
 							@csrf(d.Page)
 							<input type="hidden" name="id" value={ location.ID }/>
 							@personalFields(kindOf(d.Kinds, location.Kind), location)
@@ -164,7 +164,7 @@ templ MyStorages(d MyStoragesData) {
 				for _, kind := range d.Kinds {
 					<details class="card">
 						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
-						<form method="post" action="/storages" class="stack" style="margin-top: 12px">
+						<form method="post" action="/storages" class="stack">
 							@csrf(d.Page)
 							@personalFields(kind, model.StorageLocation{Enabled: true})
 							<div><button class="btn primary">Créer l'emplacement</button></div>

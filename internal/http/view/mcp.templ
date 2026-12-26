@@ -131,14 +131,14 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string,
 	</label>
 	<details open?={ server.AuthMode == model.MCPAuthUserKey }>
 		<summary>Clé personnelle</summary>
-		<div class="grid" style="margin-top: 12px">
+		<div class="grid">
 			<label>Texte d'aide<input type="text" name="key_help" value={ server.KeyHelp } maxlength="300" placeholder="Créez une clé dans votre profil."/></label>
 			<label>Adresse où obtenir la clé<input type="url" name="key_url" value={ server.KeyURL } placeholder="https://amx.exemple.fr/profil"/></label>
 		</div>
 	</details>
 	<details open?={ server.AuthMode == model.MCPAuthOAuthUser }>
 		<summary>Compte OAuth personnel</summary>
-		<div class="grid" style="margin-top: 12px">
+		<div class="grid">
 			<label>Endpoint d'autorisation<input type="url" name="oauth_auth_url" value={ server.OAuth.AuthURL } placeholder="https://auth.exemple.fr/authorize"/></label>
 			<label>Endpoint de jeton<input type="url" name="oauth_token_url" value={ server.OAuth.TokenURL } placeholder="https://auth.exemple.fr/token"/></label>
 			<label>Identifiant du client<input type="text" name="oauth_client_id" value={ server.OAuth.ClientID }/></label>
@@ -175,7 +175,7 @@ templ mcpTool(d MCPData, server service.MCPServerView, tool service.MCPToolView)
 							Examiner et approuver { tool.Name }
 						}
 					</summary>
-					<div class="stack" style="margin-top: 12px">
+					<div class="stack">
 						if tool.State == service.MCPToolChanged && tool.Approved != nil {
 							<div class="grid">
 								<div class="stack tight">
@@ -329,7 +329,7 @@ templ MCP(d MCPData) {
 				}
 				<details>
 					<summary>Modifier le serveur</summary>
-					<form method="post" action="/admin/mcp/servers" class="stack" style="margin-top: 12px">
+					<form method="post" action="/admin/mcp/servers" class="stack">
 						@csrf(d.Page)
 						<input type="hidden" name="existing" value={ server.ID }/>
 						@mcpServerFields(server.MCPServer, false, d.Variables, d.CanSeal)
@@ -337,7 +337,7 @@ templ MCP(d MCPData) {
 							<button class="btn primary">Enregistrer</button>
 						</div>
 					</form>
-					<form method="post" action="/admin/mcp/servers/delete" style="margin-top: 12px">
+					<form method="post" action="/admin/mcp/servers/delete">
 						@csrf(d.Page)
 						<input type="hidden" name="id" value={ server.ID }/>
 						<button class="btn danger">Supprimer le serveur et ses outils</button>

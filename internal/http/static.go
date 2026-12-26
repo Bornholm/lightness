@@ -37,9 +37,9 @@ type staticFile struct {
 }
 
 // hashedName matches a file whose name holds the digest of its content, as
-// the build names the chunks and the workers: its address never serves
+// the build names the chunks and the workers, and as the fonts are named: its address never serves
 // other bytes.
-var hashedName = regexp.MustCompile(`-[A-Za-z0-9_-]{8}\.(js|css|wasm)$`)
+var hashedName = regexp.MustCompile(`-[A-Za-z0-9_-]{8}\.(js|css|wasm|woff2)$`)
 
 // minGzipSize is the size under which compressing saves less than it costs.
 const minGzipSize = 1024

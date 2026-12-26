@@ -187,7 +187,7 @@ templ connectionFields(p model.LLMProvider, kinds []string, canSeal bool) {
 	</div>
 	<details open?={ p.AuthMode == model.AuthUserToken }>
 		<summary>Client OAuth2 du mode jeton utilisateur</summary>
-		<div class="grid" style="margin-top: 12px">
+		<div class="grid">
 			<label>Émetteur (découverte)<input type="url" name="oauth_issuer" value={ p.OAuth.Issuer }/></label>
 			<label>URL d'autorisation<input type="url" name="oauth_auth_url" value={ p.OAuth.AuthURL }/></label>
 			<label>URL de jeton<input type="url" name="oauth_token_url" value={ p.OAuth.TokenURL }/></label>
@@ -271,13 +271,13 @@ templ LLM(d LLMData) {
 						@connectionFields(*d.Selected, d.Kinds, d.CanSeal)
 						<details>
 							<summary>Découverte des modèles</summary>
-							<div class="stack" style="margin-top: 12px">
+							<div class="stack">
 								@discoveryFields(*d.Selected)
 							</div>
 						</details>
 						<details>
 							<summary>Avancé</summary>
-							<div class="stack" style="margin-top: 12px">
+							<div class="stack">
 								@advancedFields(*d.Selected)
 							</div>
 						</details>
@@ -420,7 +420,7 @@ templ LLM(d LLMData) {
 								</div>
 								<details id="add-model" class="card" open?={ d.Declare != nil || len(d.All) == 0 && !d.Selected.DiscoverModels }>
 									<summary>Ajouter un modèle</summary>
-									<form method="post" action="/admin/llm/models" class="stack" style="margin-top: 12px">
+									<form method="post" action="/admin/llm/models" class="stack">
 										@csrf(d.Page)
 										<input type="hidden" name="provider_id" value={ d.Selected.ID }/>
 										if d.Declare != nil {

@@ -459,7 +459,7 @@ templ Storages(d StoragesData) {
 				</div>
 				<details>
 					<summary>Modifier</summary>
-					<form method="post" action="/admin/storages" class="stack" style="margin-top: 12px">
+					<form method="post" action="/admin/storages" class="stack">
 						@csrf(d.Page)
 						<input type="hidden" name="id" value={ location.ID }/>
 						@storageFields(kindOf(d.Kinds, location.Kind), location)
@@ -474,7 +474,7 @@ templ Storages(d StoragesData) {
 		for _, kind := range d.Kinds {
 			<details class="card">
 				<summary>Nouvel emplacement { kind.Name }</summary>
-				<form method="post" action="/admin/storages" class="stack" style="margin-top: 12px">
+				<form method="post" action="/admin/storages" class="stack">
 					@csrf(d.Page)
 					@storageFields(kind, model.StorageLocation{Enabled: true})
 					<div><button class="btn primary">Créer l'emplacement</button></div>

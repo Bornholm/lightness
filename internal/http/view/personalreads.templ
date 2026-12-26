@@ -80,7 +80,7 @@ templ MyReads(d MyReadsData) {
 				if d.Refused == "" {
 					<details>
 						<summary>Modifier</summary>
-						<form method="post" action="/read-locations" class="stack" style="margin-top: 12px">
+						<form method="post" action="/read-locations" class="stack">
 							@csrf(d.Page)
 							<input type="hidden" name="id" value={ location.ID }/>
 							@myReadFields(kindOf(d.Kinds, location.Kind), location.Name, location.Config, location.SealedSecrets, location.Enabled)
@@ -100,7 +100,7 @@ templ MyReads(d MyReadsData) {
 				for _, kind := range d.Kinds {
 					<details class="card">
 						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
-						<form method="post" action="/read-locations" class="stack" style="margin-top: 12px">
+						<form method="post" action="/read-locations" class="stack">
 							@csrf(d.Page)
 							@myReadFields(kind, "", nil, nil, true)
 							<div><button class="btn primary">Créer l'emplacement</button></div>
