@@ -451,6 +451,7 @@ function Row({
         <span>{row.name}</span>
       </button>
       {state && <span class="tag warn">{state}</span>}
+      {!row.dir && !state && <span class="file-size">{formatSize(row.size)}</span>}
       <Menu id={menuID} label={`Actions sur ${row.path}`} icon="more" entries={entries} small />
     </li>
   );

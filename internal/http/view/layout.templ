@@ -1,6 +1,10 @@
 package view
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Page is what every signed-in page needs to draw its frame.
 type Page struct {
@@ -175,19 +179,38 @@ templ themeToggle() {
 	</button>
 }
 
-// initial is the letter the avatar of a user shows.
-func initial(name string) string {
-	for _, r := range name {
-		return strings.ToUpper(string(r))
+// initials are the letters the avatar of a user shows, two at most. The
+// header of the workspace follows the same rule (Header.tsx).
+func initials(name string) string {
+	name, _, _ = strings.Cut(name, "@")
+
+	letters := ""
+	for i, word := range strings.FieldsFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '.' || r == '_' || r == '-'
+	}) {
+		if i == 2 {
+			break
+		}
+
+		first, _ := utf8.DecodeRuneInString(word)
+		letters += strings.ToUpper(string(first))
 	}
 
-	return "?"
+	if letters == "" {
+		return "?"
+	}
+
+	return letters
 }
 
 // shortLabel is the first word of a label a plugin declares: an entry of the
-// bottom bar has the room of one.
+// bottom bar has the room of one. A word like "Mes" says nothing alone: the
+// label stays whole then, and the bar cuts it.
 func shortLabel(label string) string {
 	short, _, _ := strings.Cut(label, " ")
+	if utf8.RuneCountInString(short) < 4 {
+		return label
+	}
 
 	return short
 }
@@ -218,11 +241,15 @@ templ headAction(label string, url string) {
 	</a>
 }
 
-templ mainNavItem(label string, url string, name string, current bool) {
+// mainNavItem is one entry of the navigation. Its section is current when it
+// leads to the page shown, or to one above it.
+templ mainNavItem(label string, url string, name string, page bool, section bool) {
 	<a
 		href={ templ.SafeURL(url) }
-		if current {
+		if page {
 			aria-current="page"
+		} else if section {
+			aria-current="true"
 		}
 	>
 		@icon(name, "20", "")
@@ -240,7 +267,7 @@ templ accountFoot(p Page) {
 				aria-current="page"
 			}
 		>
-			<span class="avatar" aria-hidden="true">{ initial(p.UserName) }</span>
+			<span class="avatar" aria-hidden="true">{ initials(p.UserName) }</span>
 			<span class="account-text">
 				<span>{ p.UserName }</span>
 				<span class="muted">Rôle { p.Role }</span>
@@ -263,14 +290,14 @@ templ sidebar(p Page) {
 			@themeToggle()
 		</div>
 		<nav class="nav" aria-label="Navigation">
-			@mainNavItem("Workspaces", "/", "home", p.Active == "")
+			@mainNavItem("Workspaces", "/", "home", p.Active == "", false)
 			for _, item := range p.MyObjects {
-				@mainNavItem(item.Label, item.URL, "stack", p.Active == ActiveMyObjects+item.URL)
+				@mainNavItem(item.Label, item.URL, "stack", p.Active == ActiveMyObjects+item.URL, false)
 			}
-			@mainNavItem("Stockage", "/storages", "disk", p.Active == ActiveMyStorages || p.Active == ActiveMyReads)
-			@mainNavItem("Connexions", "/connections", "link", p.Active == ActiveMyConnections)
+			@mainNavItem("Stockage", "/storages", "disk", p.Active == ActiveMyStorages, p.Active == ActiveMyReads)
+			@mainNavItem("Connexions", "/connections", "link", p.Active == ActiveMyConnections, false)
 			if p.Admin {
-				@mainNavItem("Administration", "/admin", "sliders", false)
+				@mainNavItem("Administration", "/admin", "sliders", false, false)
 			}
 		</nav>
 		@accountFoot(p)
@@ -281,14 +308,14 @@ templ sidebar(p Page) {
 // no room for is on the page of the account.
 templ tabbar(p Page) {
 	<nav class="tabbar" aria-label="Navigation du bas">
-		@mainNavItem("Workspaces", "/", "home", p.Active == "")
+		@mainNavItem("Workspaces", "/", "home", p.Active == "", false)
 		for i, item := range p.MyObjects {
 			if i == 0 {
-				@mainNavItem(shortLabel(item.Label), item.URL, "stack", p.Active == ActiveMyObjects+item.URL)
+				@mainNavItem(shortLabel(item.Label), item.URL, "stack", p.Active == ActiveMyObjects+item.URL, false)
 			}
 		}
-		@mainNavItem("Stockage", "/storages", "disk", p.Active == ActiveMyStorages || p.Active == ActiveMyReads)
-		@mainNavItem("Compte", "/account", "user", p.Active == ActiveAccount || p.Active == ActiveMyConnections || inAdmin(p.Active))
+		@mainNavItem("Stockage", "/storages", "disk", p.Active == ActiveMyStorages, p.Active == ActiveMyReads)
+		@mainNavItem("Compte", "/account", "user", p.Active == ActiveAccount, p.Active == ActiveMyConnections || inAdmin(p.Active))
 	</nav>
 }
 
@@ -441,7 +468,7 @@ templ Account(d AccountData) {
 		@pageHead("Compte", "", "")
 		<div class="list">
 			<div class="item">
-				<span class="avatar" aria-hidden="true">{ initial(d.UserName) }</span>
+				<span class="avatar" aria-hidden="true">{ initials(d.UserName) }</span>
 				<span class="item-text">
 					<span class="item-title">{ d.UserName }</span>
 					<span class="muted">Rôle { d.Role }</span>

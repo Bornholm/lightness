@@ -59,7 +59,8 @@ function Status() {
   return (
     <p class="ws-status" data-tone={tone}>
       <span class="dot" aria-hidden="true" />
-      <span role="status" aria-live="polite" data-save={c.save.kind}>
+      {/* The band under the header announces these two itself. */}
+      <span role="status" aria-live={c.save.kind === "unsaved" || c.save.kind === "readonly" ? "off" : "polite"} data-save={c.save.kind}>
         {saveLabel(c)}
       </span>
       {c.writer && <span class="status-agent">{agentLabel(c)}</span>}

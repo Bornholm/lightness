@@ -24,6 +24,7 @@ test("on a phone, the account leads to the other pages, the theme and sign-out",
   await expect(page.getByRole("heading", { name: "Compte" })).toBeVisible();
   await expect(page.getByRole("main").getByRole("link", { name: /Connexions/ })).toBeVisible();
 
+  await page.emulateMedia({ colorScheme: "light" });
   const theme = page.getByRole("group", { name: "Thème" });
   await expect(theme.getByRole("button", { name: "Système" })).toHaveAttribute("aria-pressed", "true");
   await theme.getByRole("button", { name: "Sombre" }).click();

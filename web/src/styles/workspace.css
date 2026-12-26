@@ -86,6 +86,9 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
 .file-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--space-2); min-height: var(--ctl); padding: var(--space-1) 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .file-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .file-name .icon { color: var(--muted); }
+/* A pointer reads the size in the tooltip of the name; a finger has none. */
+.file-size { display: none; flex: none; color: var(--muted); font-size: var(--text-2); white-space: nowrap; }
+@media (pointer: coarse) { .file-size { display: block; } }
 .file-name:focus-visible { outline-offset: -2px; }
 .fold-mark { flex: 0 0 14px; display: inline-flex; }
 .fold-mark .icon { transition: transform .12s ease; }
