@@ -505,7 +505,7 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	} else {
 		text, hash, left, err = s.fetch(ctx, d)
 	}
-	d.Unread = left.pages
+	d.Unread, d.Short = left.pages, left.short
 	same := known && before.Scans && before.Size == d.Size && before.Tag == d.Tag
 	if left.late {
 		d.Late = 1
@@ -520,12 +520,12 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	switch {
 	case left.late && same && before.indexed() && before.Hash != "" && (unread || left.pages >= before.Unread):
 		// This run did no better than the one before: its text stays.
-		d.Hash, d.Unread = before.Hash, before.Unread
+		d.Hash, d.Unread, d.Short = before.Hash, before.Unread, before.Short
 
 	case starts > maxStarts && known && before.Size == d.Size && before.Tag == d.Tag && before.indexed() && before.Hash != "":
 		// The text read before the OCR was there stays too. The text of an
 		// earlier version of the file goes, as for any version it cannot read.
-		d.Hash, d.Unread = before.Hash, before.Unread
+		d.Hash, d.Unread, d.Short = before.Hash, before.Unread, before.Short
 
 	case errors.Is(err, plugin.ErrFileNotFound):
 		// Removed since the list: the next run sees it.
@@ -618,7 +618,7 @@ func (s *syncer) report() error {
 	s.reported = time.Now()
 
 	for _, c := range s.collections {
-		var indexed, bytes, faults, pending, stale, pages int64
+		var indexed, bytes, faults, pending, stale, pages, short int64
 		reasons := map[string]int{}
 		for id, wanted := range s.wanted {
 			if !slices.Contains(wanted.Collections, c.ID) {
@@ -629,6 +629,9 @@ func (s *syncer) report() error {
 				indexed++
 				bytes += d.Size
 				pages += int64(d.Unread)
+				if d.Short {
+					short++
+				}
 			case ok && !s.pending[id]:
 				faults++
 				reasons[d.Fault]++
@@ -674,6 +677,10 @@ func (s *syncer) report() error {
 		if pages > 0 {
 			report.State = plugin.StateWarning
 			messages = append(messages, fmt.Sprintf("Pages numérisées non lues dans des documents indexés : %d.", pages))
+		}
+		if short > 0 {
+			report.State = plugin.StateWarning
+			messages = append(messages, fmt.Sprintf("Tableurs trop grands, indexés en partie : %d.", short))
 		}
 		if stale > 0 {
 			report.State = plugin.StateWarning
