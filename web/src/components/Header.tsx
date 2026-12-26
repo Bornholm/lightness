@@ -87,8 +87,8 @@ export function SaveBanner() {
     );
   if (state.kind === "readonly")
     return (
-      <div class="ws-banner warn">
-        <span>Le workspace est ouvert en écriture ailleurs. Ici, vous pouvez seulement le lire.</span>
+      <div class="ws-banner warn" role="alert">
+        <span>{state.reason ?? "Un autre onglet écrit dans ce workspace. Celui-ci est en lecture seule."}</span>
         <button type="button" class="btn" onClick={() => void c.takeOver()}>
           Reprendre l'écriture ici
         </button>
@@ -111,41 +111,43 @@ function WorkspaceMenu({ onTour }: { onTour: () => void }) {
         <Icon name="more" size={20} />
       </button>
       <dialog class="layer" ref={sheet} aria-labelledby="ws-menu-title" onClick={(e) => e.target === sheet.current && close()}>
-        <div class="layer-head">
-          <h2 id="ws-menu-title">Workspace</h2>
-          <button type="button" class="btn ghost icon" aria-label="Fermer" onClick={close}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <div class="menu-sheet">
-          <a class="menu-entry" href={settings}>
-            <Icon name="sliders" size={20} />
-            <span>Paramètres</span>
-          </a>
-          <a class="menu-entry" href={`${c.api.base}/export.zip`} download onClick={close}>
-            <Icon name="download" size={20} />
-            <span>Exporter en zip</span>
-          </a>
-          <button
-            type="button"
-            class="menu-entry"
-            onClick={() => {
-              // Closed first: the tour gives the focus back to what had it.
-              close();
-              onTour();
-            }}
-          >
-            <Icon name="help" size={20} />
-            <span>Visite du workspace</span>
-          </button>
-          <button type="button" class="menu-entry" data-theme-toggle>
-            <Icon name={theme === "dark" ? "sun" : "moon"} size={20} />
-            <span>{themeLabel(theme)}</span>
-          </button>
-          <a class="menu-entry" href="/account">
-            <Icon name="user" size={20} />
-            <span>Compte</span>
-          </a>
+        <div class="layer-form">
+          <div class="layer-head">
+            <h2 id="ws-menu-title">Workspace</h2>
+            <button type="button" class="btn ghost icon" aria-label="Fermer" onClick={close}>
+              <Icon name="close" />
+            </button>
+          </div>
+          <div class="menu-sheet">
+            <a class="menu-entry" href={settings}>
+              <Icon name="sliders" size={20} />
+              <span>Paramètres</span>
+            </a>
+            <a class="menu-entry" href={`${c.api.base}/export.zip`} download onClick={close}>
+              <Icon name="download" size={20} />
+              <span>Exporter en zip</span>
+            </a>
+            <button
+              type="button"
+              class="menu-entry"
+              onClick={() => {
+                // Closed first: the tour gives the focus back to what had it.
+                close();
+                onTour();
+              }}
+            >
+              <Icon name="help" size={20} />
+              <span>Visite du workspace</span>
+            </button>
+            <button type="button" class="menu-entry" data-theme-toggle>
+              <Icon name={theme === "dark" ? "sun" : "moon"} size={20} />
+              <span>{themeLabel(theme)}</span>
+            </button>
+            <a class="menu-entry" href="/account">
+              <Icon name="user" size={20} />
+              <span>Compte</span>
+            </a>
+          </div>
         </div>
       </dialog>
     </>

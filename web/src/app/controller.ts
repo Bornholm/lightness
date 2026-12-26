@@ -404,10 +404,6 @@ export class Controller {
         };
       }
 
-      if (!lease.writer) {
-        this.notice = { kind: "warn", text: "Un autre onglet écrit dans ce workspace. Celui-ci est en lecture seule." };
-      }
-
       this.#renewal = setInterval(() => void this.#renewLease(), LEASE_RENEWAL_MS);
       window.addEventListener("beforeunload", this.#beforeUnload);
       this.phase = "ready";
@@ -443,7 +439,6 @@ export class Controller {
       const lease = await this.api.lease(this.holder);
       if (!lease.writer) {
         this.publisher.readOnly("Un autre onglet a repris l'écriture de ce workspace. Celui-ci est en lecture seule.");
-        this.notice = { kind: "warn", text: "Un autre onglet a repris l'écriture de ce workspace. Celui-ci est en lecture seule." };
         this.emit();
       }
     } catch {
