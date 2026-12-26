@@ -6,7 +6,7 @@
 // test also fails when a listed defect is gone: the list only gets shorter.
 
 import { expect, test, type Page } from "@playwright/test";
-import { base, createWorkspace, fileRow, send, session, signIn, signInNextAs } from "./helpers";
+import { base, createWorkspace, fileRow, openCreation, send, session, signIn, signInNextAs } from "./helpers";
 
 const NAME = "Réponse à l'appel d'offres du conseil régional 2027";
 const FILE = "documents/Compte rendu de la réunion de lancement du projet.md";
@@ -14,39 +14,12 @@ const FILE = "documents/Compte rendu de la réunion de lancement du projet.md";
 type Defect = "déborde" | "mot coupé" | "cible";
 const PENDING: Record<"mobile" | "desktop", Record<string, Defect[]>> = {
   mobile: {
-    "/": ["cible"],
-    "/w/settings": ["cible"],
-    "/storages": ["mot coupé", "cible"],
-    "/connections": ["cible"],
-    "/admin": ["déborde", "cible"],
-    "/admin/affiliations": ["déborde", "cible"],
-    "/admin/audit": ["déborde", "cible"],
-    "/admin/collections": ["déborde", "cible"],
-    "/admin/commands": ["déborde", "cible"],
-    "/admin/definitions": ["déborde", "cible"],
-    "/admin/extensions": ["déborde", "cible"],
-    "/admin/llm": ["déborde", "cible"],
-    "/admin/mcp": ["déborde", "cible"],
-    "/admin/modules": ["déborde", "cible"],
-    "/admin/objects/inventory/inventory": ["déborde", "cible"],
-    "/admin/objects/library/collection": ["déborde", "cible"],
-    "/admin/policies": ["déborde", "cible"],
-    "/admin/policies/instance": ["déborde", "cible"],
-    "/admin/read-locations": ["déborde", "cible"],
-    "/admin/skills": ["déborde", "cible"],
-    "/admin/storages": ["déborde", "cible"],
-    "/admin/templates": ["déborde", "cible"],
-    "/admin/tools": ["déborde", "cible"],
-    "/admin/users": ["déborde", "cible"],
     "conversation vide": ["cible"],
     "conversation": ["cible"],
-    "fichiers": ["cible"],
     "document": ["cible"],
     "terminal": ["cible"],
-    "extensions": ["cible"],
   },
   desktop: {
-    "/admin/users": ["déborde"],
   },
 };
 
@@ -65,10 +38,11 @@ async function defects(page: Page, touch: boolean): Promise<Partial<Record<Defec
     };
     // The visual viewport of a phone grows with the page: its own width is
     // the one of the screen.
-    if (document.documentElement.scrollWidth > screen.width) add("déborde", `page ${document.documentElement.scrollWidth} > ${screen.width}`);
+    const width = touch ? screen.width : document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth > width) add("déborde", `page ${document.documentElement.scrollWidth} > ${width}`);
     // A table that scrolls in its box hides its last columns.
-    for (const el of document.querySelectorAll("main *")) {
-      if (!shown(el) || el.matches("pre, code, input, textarea, .tabs")) continue;
+    for (const el of document.querySelectorAll("body *")) {
+      if (!shown(el) || el.matches("pre, code, input, textarea, .tabs, .chips")) continue;
       if (/(auto|scroll)/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1) add("déborde", `${name(el)} ${el.scrollWidth} > ${el.clientWidth}`);
     }
     // A word laid out on two lines has two boxes.
@@ -92,7 +66,7 @@ async function defects(page: Page, touch: boolean): Promise<Partial<Record<Defec
         if (!shown(el) || el.closest("p, .hint, .md, .skip, .stretch")) continue;
         const target = el.closest("label") ?? el;
         const rect = target.getBoundingClientRect();
-        if (rect.height < 43.5 || (el.matches("button, a") && rect.width < 43.5)) add("cible", `${name(target)} ${Math.round(rect.width)}x${Math.round(rect.height)}`);
+        if (rect.height < 43.5 || (el.matches("button, a, select, summary") && rect.width < 43.5)) add("cible", `${name(target)} ${Math.round(rect.width)}x${Math.round(rect.height)}`);
       }
     }
     return found;
@@ -121,42 +95,59 @@ for (const mode of ["mobile", "desktop"] as const) {
       const id = await createWorkspace(page, { name: NAME });
       await page.goto(base() + "/");
       await check(page, "/");
+      await openCreation(page);
+      await check(page, "création");
       await page.goto(`${base()}/w/${id}/settings`);
       await check(page, "/w/settings");
-      for (const path of ["/storages", "/connections"]) {
+      for (const path of ["/storages", "/read-locations", "/connections", "/account"]) {
         await page.goto(base() + path);
         await check(page, path);
       }
 
       await page.context().clearCookies();
       await signInNextAs(page, "root@exemple.fr");
-      await signIn(page);
-      await signInNextAs(page);
-      await page.goto(base() + "/admin");
-      // Every page the administration links to, and the ones a role opens.
-      const paths = await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/admin"]')].map((a) => a.getAttribute("href")!));
-      expect(paths.length).toBeGreaterThan(10);
-      for (const path of [...new Set([...paths, "/admin/policies/instance"])].filter((p) => !p.includes("?")).sort()) {
+      try {
+        await signIn(page);
+      } finally {
+        await signInNextAs(page);
+      }
+      // Every page the administration links to, and the ones those link to,
+      // but the filters and the entries of a page already seen.
+      const seen = new Set<string>();
+      const waiting = ["/admin"];
+      while (waiting.length) {
+        const path = waiting.shift()!;
+        if (seen.has(path)) continue;
+        seen.add(path);
         expect((await page.goto(base() + path))?.status(), path).toBe(200);
         await check(page, path);
+        waiting.push(...(await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/admin"]:not([download])')].map((a) => a.getAttribute("href")!.split("#")[0]!).filter((href) => !href.includes("?")))));
       }
+      expect([...seen]).toEqual(expect.arrayContaining(["/admin/policies/instance", "/admin/policies/role/admin", "/admin/objects/library/collection/edit", "/admin/users"]));
+      expect(Object.keys(PENDING[mode]).filter((name) => name.startsWith("/admin") && !seen.has(name))).toEqual([]);
       expect(wrong).toEqual([]);
     });
 
     test("the workspace", async ({ page }) => {
+      test.setTimeout(120_000);
       await signIn(page);
       const id = await createWorkspace(page, { name: NAME });
       const done = () => expect.poll(async () => (await session(page, id)).turn?.status).toBe("done");
       const view = async (name: string) => {
+        // The tabs of the narrow view, the buttons of the wide one: a click
+        // on a part already shown would hide it.
         const tab = page.getByRole("tab", { name });
-        if (await tab.count()) await tab.click();
+        if (mode === "mobile") return tab.click();
+        const button = page.getByRole("navigation", { name: "Vues du workspace" }).getByRole("button", { name });
+        if ((await button.getAttribute("aria-pressed")) === "false") await button.click();
+        await expect(button).toHaveAttribute("aria-pressed", "true");
       };
       await view("Conversation");
       await check(page, "conversation vide");
       await send(page, `écris ${FILE}: # Compte rendu\n\n| Lot | Montant | Responsable |\n|---|---|---|\n| Hébergement | 12 400 € | Équipe infrastructure |\n`);
       await done();
       await send(page, "enchaîne: ls -l documents ; cat absent.md");
-      await expect(page.locator(".tool-status", { hasText: /échec|erreur|1/i }).or(page.locator(".tool-error")).first()).toBeVisible();
+      await expect(page.locator(".tool-status", { hasText: /échec|erreur/i }).or(page.locator(".tool-error")).first()).toBeVisible();
       await done();
       await check(page, "conversation");
       await view("Fichiers");

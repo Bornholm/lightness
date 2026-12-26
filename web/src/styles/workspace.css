@@ -1,5 +1,5 @@
 /* lightness: styles of the workspace application. The tokens, the base
-   controls, the title bar, the activity bar and the status bar come from
+   controls come from
    /assets/app.css, loaded before this sheet. */
 
 body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
@@ -19,6 +19,32 @@ body.workspace-app { --r-sm: 4px; --r-md: 8px; --r-lg: 8px; }
 }
 .ws-loading { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; color: var(--muted); }
 .ws-body { grid-area: body; display: flex; min-width: 0; min-height: 0; }
+
+/* The bars of the frame. */
+.titlebar { grid-area: title; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 12px; background: var(--chrome); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 600; font-size: 14px; letter-spacing: .01em; color: var(--ink); text-decoration: none; }
+.spacer { flex: 1 1 0; }
+.activity { grid-area: activity; display: flex; flex-direction: column; justify-content: space-between; background: var(--chrome); border-right: 1px solid var(--line); }
+.activity-group { display: flex; flex-direction: column; }
+.activity-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 44px; padding: 0; border: 0; border-left: 2px solid transparent; border-right: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 11px; text-decoration: none; cursor: pointer; }
+.activity-item:hover { color: var(--ink); }
+.activity-item[aria-current="page"], .activity-item[aria-pressed="true"], .activity-item[aria-selected="true"] { color: var(--ink); border-left-color: var(--accent); }
+.activity-item:focus-visible { outline-offset: -2px; }
+.activity-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.activity-end { border-top: 1px solid var(--line); }
+.activity-logout { display: flex; margin: 0; }
+.statusbar { grid-area: status; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; min-height: 24px; padding: 2px 12px; background: var(--accent-bg); color: var(--on-accent); font-size: 12px; }
+.statusbar .spacer { min-width: 0; }
+@media (max-width: 720px) {
+  .activity { flex-direction: row; justify-content: stretch; border-right: 0; border-top: 1px solid var(--line); position: sticky; bottom: 0; }
+  .activity-group { flex: 1 1 0; flex-direction: row; }
+  .activity-item { flex: 1 1 0; min-width: 0; min-height: 56px; padding: 4px 2px; border-left: 0; border-right: 0; border-top: 2px solid transparent; }
+  .activity-item[aria-current="page"], .activity-item[aria-pressed="true"], .activity-item[aria-selected="true"] { color: var(--accent); border-top-color: var(--accent); font-weight: 600; }
+  .activity-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; text-align: center; overflow-wrap: anywhere; line-height: 1.2; }
+  /* In the row, sign-out keeps its room at the end, past a rule. */
+  .activity-end { flex: 0 0 auto; border-top: 0; border-left: 1px solid var(--line); }
+  .activity-end .activity-item { width: 56px; }
+}
 
 /* Title bar */
 .ws-header .sep { color: var(--muted); }

@@ -34,21 +34,17 @@ func idx(prefix string, i int) string {
 
 templ Affiliations(d AffiliationsData) {
 	@Admin(d.Page) {
-		<div class="row between end">
-			<div class="stack tight">
-				<h1>Affiliations</h1>
-			</div>
-			<span class="muted">
-				if d.HasDraft {
-					<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
-				}
-				if d.PublishedVersion > 0 {
-					Version publiée : { strconv.Itoa(d.PublishedVersion) }
-				} else {
-					Aucune version publiée
-				}
-			</span>
-		</div>
+		@pageHead("Affiliations", "/admin", "Administration")
+		<span class="muted">
+			if d.HasDraft {
+				<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
+			}
+			if d.PublishedVersion > 0 {
+				Version publiée : { strconv.Itoa(d.PublishedVersion) }
+			} else {
+				Aucune version publiée
+			}
+		</span>
 		@Flash(d.FlashKind, d.Flash)
 		<form method="post" action="/admin/affiliations" class="stack">
 			@csrf(d.Page)
@@ -60,21 +56,21 @@ templ Affiliations(d AffiliationsData) {
 					<tbody>
 						for i, rule := range d.Rules {
 							<tr class={ templ.KV("refuse", !rule.Enabled) }>
-								<td>{ strconv.Itoa(i + 1) }</td>
-								<td>
+								<td data-label="Ordre">{ strconv.Itoa(i + 1) }</td>
+								<td data-label="Type">
 									<select name="kind" aria-label={ fmt.Sprintf("Type de la règle %d", i+1) }>
 										<option value="email" selected?={ rule.Kind == model.SelectorEmail }>Email exact</option>
 										<option value="domain" selected?={ rule.Kind == model.SelectorDomain }>Domaine exact</option>
 									</select>
 								</td>
-								<td><input type="text" name="value" value={ rule.Value } aria-label={ fmt.Sprintf("Sélecteur de la règle %d", i+1) }/></td>
-								<td>
+								<td data-label="Sélecteur"><input type="text" name="value" value={ rule.Value } aria-label={ fmt.Sprintf("Sélecteur de la règle %d", i+1) }/></td>
+								<td data-label="Décision">
 									<select name="enabled" aria-label={ fmt.Sprintf("Décision de la règle %d", i+1) }>
 										<option value="true" selected?={ rule.Enabled }>Activé</option>
 										<option value="false" selected?={ !rule.Enabled }>Désactivé</option>
 									</select>
 								</td>
-								<td>
+								<td data-label="Rôle">
 									<select name="role" aria-label={ fmt.Sprintf("Rôle de la règle %d", i+1) }>
 										<option value="">aucun</option>
 										for _, role := range d.Roles {
@@ -82,7 +78,7 @@ templ Affiliations(d AffiliationsData) {
 										}
 									</select>
 								</td>
-								<td>
+								<td data-label="Actions">
 									<div class="row">
 										<button class="btn quiet icon" name="action" value={ idx("up", i) } aria-label={ fmt.Sprintf("Monter la règle %d", i+1) }>↑</button>
 										<button class="btn quiet icon" name="action" value={ idx("down", i) } aria-label={ fmt.Sprintf("Descendre la règle %d", i+1) }>↓</button>
@@ -160,10 +156,8 @@ templ policyStatus(st PolicyStatus) {
 
 templ PolicyIndex(d PolicyIndexData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Rôles et politiques</h1>
-			<p class="lead">La politique d'instance interdit pour tous. Celle d'un rôle autorise ce que ses membres peuvent utiliser. Les affiliations donnent les rôles.</p>
-		</div>
+		@pageHead("Rôles et politiques", "/admin", "Administration")
+		<p class="lead">La politique d'instance interdit pour tous. Celle d'un rôle autorise ce que ses membres peuvent utiliser. Les affiliations donnent les rôles.</p>
 		@Flash(d.FlashKind, d.Flash)
 		<div class="table-wrap">
 			<table>
@@ -172,16 +166,16 @@ templ PolicyIndex(d PolicyIndexData) {
 					<tr>
 						<th scope="row" class="cell-title"><a href="/admin/policies/instance">Politique d'instance</a></th>
 						<td class="muted">Interdit pour tous les rôles.</td>
-						<td>@policyStatus(d.Instance)</td>
-						<td class="muted">tous</td>
+						<td data-label="En vigueur">@policyStatus(d.Instance)</td>
+						<td data-label="Comptes" class="muted">tous</td>
 						<td></td>
 					</tr>
 					for _, row := range d.Roles {
 						<tr>
 							<th scope="row" class="cell-title"><a href={ templ.SafeURL("/admin/policies/role/" + row.Role.Name) }>{ row.Role.Name }</a></th>
 							<td class="muted">{ row.Role.Description }</td>
-							<td>@policyStatus(row.Status)</td>
-							<td>{ strconv.Itoa(row.Members) }</td>
+							<td data-label="En vigueur">@policyStatus(row.Status)</td>
+							<td data-label="Comptes">{ strconv.Itoa(row.Members) }</td>
 							<td class="actions">
 								if row.Role.Name != model.RoleAdmin {
 									<form method="post" action="/admin/roles/delete">
@@ -510,22 +504,19 @@ templ pillAdd(kind PolicyKind, side string, present []string) {
 
 templ Policy(d PolicyData) {
 	@Admin(d.Page) {
-		<div class="page-head">
-			<div class="stack tight">
-				<nav class="breadcrumb" aria-label="Fil d'Ariane"><a href="/admin/policies">Rôles et politiques</a> <span aria-hidden="true">/</span></nav>
-				<div class="row tight">
-					<h1>{ d.title() }</h1>
-					if d.HasDraft {
-						<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
-					}
-					if d.PublishedVersion > 0 {
-						<span class="tag ok">En vigueur : v{ strconv.Itoa(d.PublishedVersion) }</span>
-					} else {
-						<span class="tag muted-tag">Aucune version publiée</span>
-					}
-				</div>
+		@pageHead(d.title(), "/admin/policies", "Rôles et politiques")
+		<div class="page-bar">
+			<div class="row">
+				if d.HasDraft {
+					<span class="tag draft">Brouillon v{ strconv.Itoa(d.DraftVersion) }</span>
+				}
+				if d.PublishedVersion > 0 {
+					<span class="tag ok">En vigueur : v{ strconv.Itoa(d.PublishedVersion) }</span>
+				} else {
+					<span class="tag muted-tag">Aucune version publiée</span>
+				}
 			</div>
-			<div class="row tight">
+			<div class="actions">
 				if d.HasDraft {
 					<button class="btn quiet" form="discard-form">Abandonner le brouillon</button>
 				}
@@ -581,7 +572,7 @@ templ Policy(d PolicyData) {
 										<td>
 											<div class="pills">
 												for _, id := range kind.InstanceDeny {
-													<span class="pill inherited" title="Interdit par la politique d'instance">{ kind.label(id) }<span class="sr-only"> (interdit par l'instance)</span></span>
+													<span class="pill inherited" title="Interdit par la politique d'instance">{ kind.label(id) }<span class="sr-only">(interdit par l'instance)</span></span>
 												}
 												for _, id := range kind.Rule.Deny {
 													@pill(kind, "deny", id)
@@ -760,7 +751,7 @@ templ Policy(d PolicyData) {
 // Pending is the page of a section a later phase delivers.
 templ Pending(p Page, title string) {
 	@Admin(p) {
-		<h1>{ title }</h1>
+		@pageHead(title, "/admin", "Administration")
 		<p class="lead">Cette section n'est pas encore livrée.</p>
 	}
 }
@@ -771,7 +762,7 @@ type ShellModulesData struct {
 	States      map[string]DefinitionState
 	Definitions DefinitionsBanner
 	FlashKind   string
-	Flash     string
+	Flash       string
 }
 
 // moduleSize prints the size of a module in mebibytes, one decimal.
@@ -781,10 +772,8 @@ func moduleSize(size int64) string {
 
 templ ShellModules(d ShellModulesData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Modules du shell</h1>
-			<p class="hint">Un module est un programme WebAssembly (WASI preview 1) ajouté au shell comme commande. Le navigateur de chaque utilisateur l'exécute : il voit les fichiers du workspace, sans réseau. Une politique l'autorise ou l'interdit par son nom, dans la famille « Commandes shell », et <code>*</code> le couvre.</p>
-		</div>
+		@pageHead("Modules du shell", "/admin", "Administration")
+		<p class="hint">Un module est un programme WebAssembly (WASI preview 1) ajouté au shell comme commande. Le navigateur de chaque utilisateur l'exécute : il voit les fichiers du workspace, sans réseau. Une politique l'autorise ou l'interdit par son nom, dans la famille « Commandes shell », et <code>*</code> le couvre.</p>
 		@definitionsNote(d.Definitions, "Les modules du shell")
 		@Flash(d.FlashKind, d.Flash)
 		for _, module := range d.Modules {
@@ -835,7 +824,7 @@ templ ShellModules(d ShellModulesData) {
 			</section>
 		}
 		if len(d.Modules) == 0 {
-			<p class="muted">Aucun module n'est installé.</p>
+			<p class="blank">Aucun module n'est installé.</p>
 		}
 	}
 }
@@ -908,12 +897,20 @@ func usersCount(d UsersData) string {
 	return count
 }
 
+// dateCell lets a date and its time go on two lines, and neither be cut.
+templ dateCell(text string) {
+	<span>
+		for _, part := range strings.Fields(text) {
+			<span class="nowrap">{ part }</span>
+			{ " " }
+		}
+	</span>
+}
+
 templ Users(d UsersData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Utilisateurs</h1>
-			<p class="hint">Toute personne qui s'est connectée au moins une fois. Le rôle est celui que les règles d'affiliation lui donnent maintenant. Bloquer un compte ferme ses sessions et refuse ses prochaines connexions, quelles que soient les règles. Ses workspaces restent en place.</p>
-		</div>
+		@pageHead("Utilisateurs", "/admin", "Administration")
+		<p class="hint">Toute personne qui s'est connectée au moins une fois. Le rôle est celui que les règles d'affiliation lui donnent maintenant. Bloquer un compte ferme ses sessions et refuse ses prochaines connexions, quelles que soient les règles. Ses workspaces restent en place.</p>
 		@Flash(d.FlashKind, d.Flash)
 		<form method="get" action="/admin/users" class="row end" role="search">
 			<label>Rechercher<input type="text" name="q" value={ d.Query } placeholder="Nom ou adresse email" autocomplete="off"/></label>
@@ -945,20 +942,20 @@ templ Users(d UsersData) {
 									<strong>
 										{ userName(u.User) }
 										if u.Self {
-											<span class="muted"> (vous)</span>
+											<span class="muted">(vous)</span>
 										}
 									</strong>
 									if u.User.DisplayName != "" && u.User.DisplayName != u.User.Email {
 										<span>{ u.User.Email }</span>
 									}
-									<span class="muted mono nowrap" title="Identifiant du compte, celui que montre le journal d'audit">{ u.User.ID }</span>
+									<span class="muted mono" title="Identifiant du compte, celui que montre le journal d'audit">{ u.User.ID }</span>
 								</div>
 							</td>
-							<td>{ userRole(u.Affiliation) }</td>
-							<td class="nowrap">{ userDate(u.User.CreatedAt) }</td>
-							<td class="nowrap">{ userDate(u.User.LastLoginAt) }</td>
-							<td class="nowrap">{ userDate(u.User.LastSeenAt) }</td>
-							<td class="nowrap">
+							<td data-label="Rôle">{ userRole(u.Affiliation) }</td>
+							<td data-label="Première connexion">@dateCell(userDate(u.User.CreatedAt))</td>
+							<td data-label="Dernière connexion">@dateCell(userDate(u.User.LastLoginAt))</td>
+							<td data-label="Dernière visite">@dateCell(userDate(u.User.LastSeenAt))</td>
+							<td data-label="Workspaces">
 								<div class="stack tight">
 									<span>{ strconv.Itoa(u.Usage.Active) } en cours · { strconv.Itoa(u.Usage.Created) } créés</span>
 									if u.Usage.Created > 0 {
@@ -966,7 +963,7 @@ templ Users(d UsersData) {
 									}
 								</div>
 							</td>
-							<td>
+							<td data-label="État">
 								if u.User.Blocked() {
 									<span class="tag draft">Bloqué</span>
 									<div class="muted">le { userDate(*u.User.BlockedAt) }</div>
@@ -975,30 +972,30 @@ templ Users(d UsersData) {
 								}
 							</td>
 							<td>
-								<div class="stack tight">
-								<form method="post" action="/admin/users/first-steps">
-									@csrf(d.Page)
-									<input type="hidden" name="id" value={ u.User.ID }/>
-									<input type="hidden" name="q" value={ d.Query }/>
-									<button class="btn" aria-label={ "Relancer l'accueil de " + userName(u.User) } title="La liste « Premiers pas » et la visite du workspace reviennent, comme à la première connexion">Relancer l'accueil</button>
-								</form>
-								if u.User.Blocked() {
-									<form method="post" action="/admin/users/unblock">
+								<div class="row">
+									<form method="post" action="/admin/users/first-steps">
 										@csrf(d.Page)
 										<input type="hidden" name="id" value={ u.User.ID }/>
 										<input type="hidden" name="q" value={ d.Query }/>
-										<button class="btn" aria-label={ "Débloquer " + userName(u.User) }>Débloquer</button>
+										<button class="btn" aria-label={ "Relancer l'accueil de " + userName(u.User) } title="La liste « Premiers pas » et la visite du workspace reviennent, comme à la première connexion">Relancer l'accueil</button>
 									</form>
-								} else if !u.Self && !u.Protected {
-									<form method="post" action="/admin/users/block">
-										@csrf(d.Page)
-										<input type="hidden" name="id" value={ u.User.ID }/>
-										<input type="hidden" name="q" value={ d.Query }/>
-										<button class="btn danger" aria-label={ "Bloquer " + userName(u.User) }>Bloquer</button>
-									</form>
-								} else if u.Protected && !u.Self {
-									<span class="muted" title="Administrateur d'amorçage de la configuration">Protégé</span>
-								}
+									if u.User.Blocked() {
+										<form method="post" action="/admin/users/unblock">
+											@csrf(d.Page)
+											<input type="hidden" name="id" value={ u.User.ID }/>
+											<input type="hidden" name="q" value={ d.Query }/>
+											<button class="btn" aria-label={ "Débloquer " + userName(u.User) }>Débloquer</button>
+										</form>
+									} else if !u.Self && !u.Protected {
+										<form method="post" action="/admin/users/block">
+											@csrf(d.Page)
+											<input type="hidden" name="id" value={ u.User.ID }/>
+											<input type="hidden" name="q" value={ d.Query }/>
+											<button class="btn danger" aria-label={ "Bloquer " + userName(u.User) }>Bloquer</button>
+										</form>
+									} else if u.Protected && !u.Self {
+										<span class="muted" title="Administrateur d'amorçage de la configuration">Protégé</span>
+									}
 								</div>
 							</td>
 						</tr>

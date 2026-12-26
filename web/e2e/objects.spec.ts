@@ -20,7 +20,7 @@ test("un inventaire : aperçu, enregistrement, tâche et suivi", async ({ page, 
     await signIn(page);
 
     await page.goto(base() + "/admin/read-locations");
-    const create = page.locator("details.card", { hasText: "Nouvel emplacement local-server" });
+    const create = page.locator("details.card", { hasText: "Nouvel emplacement sur le serveur" });
     await create.locator("summary").click();
     await create.getByLabel("Nom affiché").fill("Partage de test");
     await create.getByLabel("Répertoire à lire sur le serveur").fill(root);

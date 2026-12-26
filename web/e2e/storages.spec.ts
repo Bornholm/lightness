@@ -4,7 +4,7 @@
 // admits that address, as LIGHTNESS_USER_STORAGE_ALLOWED_HOSTS would.
 
 import { expect, test } from "@playwright/test";
-import { DEMO_MODEL, pickModel, published, saveStatus, send, signIn, signInNextAs } from "./helpers";
+import { DEMO_MODEL, pickModel, published, saveStatus, send, signIn, signInNextAs, openCreation } from "./helpers";
 
 interface WebDAV {
   url: string;
@@ -21,7 +21,7 @@ test("a user keeps their own WebDAV location and works on it", async ({ page }) 
   await signInNextAs(page, `dora.${Date.now()}@exemple.fr`);
   try {
     await signIn(page);
-    await page.getByRole("link", { name: "Mes emplacements" }).first().click();
+    await page.getByRole("link", { name: "Stockage" }).first().click();
     await expect(page.getByRole("heading", { name: "Mes emplacements" })).toBeVisible();
 
     const name = `Mon WebDAV ${Date.now()}`;
@@ -45,10 +45,11 @@ test("a user keeps their own WebDAV location and works on it", async ({ page }) 
     await expect(page.getByRole("status")).toContainText("réussi");
 
     // The home page offers it under its own group.
-    await page.getByRole("link", { name: "Mes workspaces" }).first().click();
+    await page.getByRole("link", { name: "Workspaces" }).first().click();
     await expect(page.locator('optgroup[label="Proposés par l\'administrateur"] option')).not.toHaveCount(0);
     await expect(page.locator('optgroup[label="Mes emplacements"] option', { hasText: name })).toHaveCount(1);
 
+    await openCreation(page);
     await page.getByLabel("Nom", { exact: true }).fill("Sur mon WebDAV");
     await page.getByLabel("Emplacement de stockage").selectOption({ label: name });
     await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);

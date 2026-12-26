@@ -141,17 +141,14 @@ templ objectsShell(p Page, personal bool) {
 
 templ Objects(d ObjectsData) {
 	@objectsShell(d.Page, d.Personal) {
-		<div class="row between">
-			<div class="stack tight">
-				<h1>{ d.Kind.Plural }</h1>
-				if d.Kind.Description != "" {
-					<p class="lead">{ d.Kind.Description }</p>
-				}
-			</div>
+		@pageHead(d.Kind.Plural, objectsBack(d.Personal), "Administration") {
 			if d.Refused == "" {
-				<a class="btn primary" href={ templ.SafeURL(d.URL + "/edit") }>Créer</a>
+				@headAction("Créer", d.URL+"/edit")
 			}
-		</div>
+		}
+		if d.Kind.Description != "" {
+			<p class="lead">{ d.Kind.Description }</p>
+		}
 		@Flash(d.FlashKind, d.Flash)
 		if d.Refused != "" {
 			<div class="notice warn" role="status">{ d.Refused } Ceux que vous aviez ne servent plus. Vous pouvez les supprimer.</div>
@@ -166,7 +163,7 @@ templ Objects(d ObjectsData) {
 			@objectCard(d, object)
 		}
 		if len(d.Objects) == 0 {
-			<p class="lead">Rien pour l'instant.</p>
+			<p class="blank">Rien pour l'instant.</p>
 		}
 	}
 }
@@ -246,14 +243,11 @@ templ objectInput(input ObjectInput, locations []model.ReadLocation) {
 
 templ ObjectForm(d ObjectFormData) {
 	@objectsShell(d.Page, d.Personal) {
-		<div class="stack tight">
-			<p><a href={ templ.SafeURL(d.URL) }>{ d.Kind.Plural }</a></p>
-			if d.ID == "" {
-				<h1>{ d.Kind.Label } : création</h1>
-			} else {
-				<h1>{ d.Kind.Label } : modification</h1>
-			}
-		</div>
+		if d.ID == "" {
+			@pageHead(d.Kind.Label+" : création", d.URL, d.Kind.Plural)
+		} else {
+			@pageHead(d.Kind.Label+" : modification", d.URL, d.Kind.Plural)
+		}
 		if d.Fault != "" {
 			<div class="notice danger" role="alert">{ d.Fault }</div>
 		}
@@ -300,8 +294,8 @@ templ ObjectForm(d ObjectFormData) {
 							<tbody>
 								for _, row := range d.Preview.Rows {
 									<tr>
-										for _, cell := range row {
-											<td>{ cell }</td>
+										for i, cell := range row {
+											<td data-label={ columnLabel(d.Preview.Columns, i) }>{ cell }</td>
 										}
 									</tr>
 								}
@@ -312,6 +306,26 @@ templ ObjectForm(d ObjectFormData) {
 			</section>
 		}
 	}
+}
+
+// objectsBack is where a phone goes back to from a list of objects: the one
+// of a user is in the bottom bar.
+func objectsBack(personal bool) string {
+	if personal {
+		return ""
+	}
+
+	return "/admin"
+}
+
+// columnLabel names the column of a cell of the preview, which a narrow
+// screen shows as a list.
+func columnLabel(columns []string, i int) string {
+	if i < len(columns) {
+		return columns[i]
+	}
+
+	return ""
 }
 
 func readLocationsURL(personal bool) string {

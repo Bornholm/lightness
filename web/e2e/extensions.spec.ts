@@ -4,7 +4,7 @@
 // "formulaire", "diagramme", "sonde").
 
 import { expect, test, type Page } from "@playwright/test";
-import { DEMO_MODEL, pickModel } from "./helpers";
+import { DEMO_MODEL, pickModel, openCreation } from "./helpers";
 
 const base = () => {
   const url = process.env.E2E_BASE_URL;
@@ -16,6 +16,7 @@ async function open(page: Page, name: string): Promise<string> {
   await page.goto(base() + "/");
   await page.getByRole("link", { name: /Continuer avec/ }).click();
   await expect(page.getByRole("heading", { name: "Mes workspaces" })).toBeVisible();
+  await openCreation(page);
   await page.getByLabel("Nom", { exact: true }).fill(`${name} ${Date.now()}`);
   await pickModel(page, page.getByRole("combobox", { name: "Modèle LLM" }), DEMO_MODEL);
   await page.getByRole("button", { name: "Créer le workspace" }).click();

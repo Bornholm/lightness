@@ -122,12 +122,12 @@ templ mcpServerFields(server model.MCPServer, creating bool, variables []string,
 				<option value="oauth_user" selected?={ server.AuthMode == model.MCPAuthOAuthUser }>Compte OAuth personnel</option>
 			</select>
 		</label>
-		@secretField(refInput(SecretInput{Name: "secret", RefName: "secret_ref", Label: "Secret", Hint: "Mode « En-têtes fixes ».", Ref: server.SecretRef, CanSeal: canSeal}))
+		@secretField(refInput(SecretInput{Name: "secret", RefName: "secret_ref", Label: "Secret", Hint: "Mode « En-têtes fixes ».", Ref: server.SecretRef, CanSeal: canSeal}))
 	</div>
 	<label>
 		En-têtes
 		<textarea name="headers" rows="3" placeholder="Authorization: Bearer {{secret}}">{ headerLines(server.Headers) }</textarea>
-		<span class="hint">Un par ligne, « Nom: valeur ». Variables : <code>{ variableList(variables) }</code>. Sans en-tête, « En-têtes fixes » envoie <code>{ "Authorization: Bearer {{secret}}" }</code> et « Clé personnelle » <code>{ "Authorization: Bearer {{user.key}}" }</code>.</span>
+		<span class="hint">Un par ligne, « Nom: valeur ». Variables : <code>{ variableList(variables) }</code>. Sans en-tête, « En-têtes fixes » envoie <code>{ "Authorization: Bearer {{secret}}" }</code> et « Clé personnelle » <code>{ "Authorization: Bearer {{user.key}}" }</code>.</span>
 	</label>
 	<details open?={ server.AuthMode == model.MCPAuthUserKey }>
 		<summary>Clé personnelle</summary>
@@ -155,7 +155,8 @@ templ mcpTool(d MCPData, server service.MCPServerView, tool service.MCPToolView)
 		<td>
 			{ tool.Definition.Description }
 			if tool.Invalid != "" {
-				<br/><span class="muted">{ tool.Invalid }</span>
+				<br/>
+				<span class="muted">{ tool.Invalid }</span>
 			}
 		</td>
 		<td>
@@ -214,7 +215,7 @@ templ mcpTool(d MCPData, server service.MCPServerView, tool service.MCPToolView)
 								<label>
 									Arguments imposés
 									<textarea name="imposed" rows="2" placeholder="workspace_id = {{workspace.id}}">{ imposedLines(tool.Imposed) }</textarea>
-									<span class="hint">« argument = valeur », un par ligne. Le modèle ne voit pas ces arguments.</span>
+									<span class="hint">« argument = valeur », un par ligne. Le modèle ne voit pas ces arguments.</span>
 								</label>
 							</div>
 							<div class="row">
@@ -244,9 +245,7 @@ templ mcpTool(d MCPData, server service.MCPServerView, tool service.MCPToolView)
 
 templ MCP(d MCPData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Serveurs MCP</h1>
-		</div>
+		@pageHead("Serveurs MCP", "/admin", "Administration")
 		@Flash(d.FlashKind, d.Flash)
 		if d.PersonalUnavailable != "" {
 			<div class="notice warn" role="status">{ d.PersonalUnavailable }</div>
@@ -276,14 +275,14 @@ templ MCP(d MCPData) {
 				if server.AuthMode.Personal() {
 					<p>
 						if server.AuthMode == model.MCPAuthUserKey {
-							Chaque utilisateur saisit sa propre clé dans « Mes connexions ». Sans clé, les outils de ce serveur ne lui sont pas proposés.
+							Chaque utilisateur saisit sa propre clé dans « Mes connexions ». Sans clé, les outils de ce serveur ne lui sont pas proposés.
 						} else {
-							Chaque utilisateur relie son propre compte dans « Mes connexions ». Sans compte relié, les outils de ce serveur ne lui sont pas proposés.
+							Chaque utilisateur relie son propre compte dans « Mes connexions ». Sans compte relié, les outils de ce serveur ne lui sont pas proposés.
 						}
 						if server.Connected {
-							« Actualiser » utilise votre propre connexion.
+							« Actualiser » utilise votre propre connexion.
 						} else {
-							« Actualiser » utilise votre propre connexion, que vous n'avez pas encore établie dans <a href="/connections">Mes connexions</a>.
+							« Actualiser » utilise votre propre connexion, que vous n'avez pas encore établie dans <a href="/connections">Mes connexions</a>.
 						}
 					</p>
 				}

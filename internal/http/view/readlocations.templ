@@ -53,14 +53,12 @@ templ readLocationCreate(d ReadLocationsData, kind StorageKind, location model.R
 
 templ ReadLocations(d ReadLocationsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Emplacements en lecture</h1>
-			<p class="lead">Des dossiers que les plugins peuvent parcourir en arrière-plan. lightness y lit les fichiers et n'y écrit jamais.</p>
-		</div>
+		@pageHead("Emplacements en lecture", "/admin", "Administration")
+		<p class="lead">Des dossiers que les plugins peuvent parcourir en arrière-plan. lightness y lit les fichiers et n'y écrit jamais.</p>
 		@Flash(d.FlashKind, d.Flash)
 		if d.From != nil {
 			<section class="card">
-				<h2>Nouvel emplacement d'après « { d.FromName } »</h2>
+				<h2>Nouvel emplacement d'après « { d.FromName } »</h2>
 				<p class="muted">La connexion est reprise. Indiquez le dossier à lire, puis donnez un nom.</p>
 				@readLocationCreate(d, kindOf(d.Kinds, d.From.Kind), *d.From, d.FromID)
 			</section>
@@ -70,7 +68,7 @@ templ ReadLocations(d ReadLocationsData) {
 				<div class="row between">
 					<div class="stack tight">
 						<h2>{ location.Name }</h2>
-						<span class="muted">{ location.Kind } · <code>{ location.ID }</code></span>
+						<span class="muted">{ kindLabel(location.Kind) } · <code>{ location.ID }</code></span>
 					</div>
 					if location.Enabled {
 						<span class="yes">Activé</span>
@@ -102,11 +100,11 @@ templ ReadLocations(d ReadLocationsData) {
 			</section>
 		}
 		if len(d.Locations) == 0 {
-			<p class="lead">Aucun emplacement en lecture.</p>
+			<p class="blank">Aucun emplacement en lecture.</p>
 		}
 		for _, kind := range d.Kinds {
 			<details class="card">
-				<summary>Nouvel emplacement { kind.Name }</summary>
+				<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
 				@readLocationCreate(d, kind, model.ReadLocation{Enabled: true}, "")
 			</details>
 		}
@@ -116,7 +114,7 @@ templ ReadLocations(d ReadLocationsData) {
 				<p class="muted">Pour lire un autre dossier d'un service déjà déclaré comme emplacement de stockage.</p>
 				<ul>
 					for _, storage := range d.Storages {
-						<li><a href={ templ.SafeURL("/admin/read-locations?from=" + url.QueryEscape(storage.ID)) }>{ storage.Name }</a> <span class="muted">{ storage.Kind }</span></li>
+						<li><a href={ templ.SafeURL("/admin/read-locations?from=" + url.QueryEscape(storage.ID)) }>{ storage.Name }</a> <span class="muted">{ kindLabel(storage.Kind) }</span></li>
 					}
 				</ul>
 			</section>

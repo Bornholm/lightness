@@ -28,10 +28,10 @@ type HomeData struct {
 	// role grants them.
 	MyStorages      []model.StorageLocation
 	PersonalAllowed bool
-	Templates  []model.WorkspaceTemplate
-	Models     []model.CatalogEntry
-	FlashKind  string
-	Flash      string
+	Templates       []model.WorkspaceTemplate
+	Models          []model.CatalogEntry
+	FlashKind       string
+	Flash           string
 	// FirstSteps is nil when the list is not shown.
 	FirstSteps *FirstSteps
 }
@@ -61,6 +61,11 @@ type FirstStep struct {
 // one the first steps lead nowhere.
 func (d HomeData) canStart() bool {
 	return d.PersonalAllowed || len(d.Storages)+len(d.MyStorages)+len(d.Workspaces) > 0
+}
+
+// canCreate tells the user has a place to put a new workspace.
+func (d HomeData) canCreate() bool {
+	return len(d.Storages)+len(d.MyStorages) > 0
 }
 
 func firstStepsProgress(d *FirstSteps) string {
@@ -124,97 +129,117 @@ templ firstSteps(p Page, d *FirstSteps) {
 
 templ Home(d HomeData) {
 	@Main(d.Page) {
-		<div class="row between">
-			<h1>Mes workspaces</h1>
+		@pageHead("Mes workspaces", "", "") {
 			if d.FirstSteps == nil && d.canStart() {
 				<form method="post" action="/onboarding/recall">
 					@csrf(d.Page)
-					<button class="btn ghost icon" aria-label="Revoir les premiers pas" title="Revoir les premiers pas">
-						@icon("help", "16", "")
+					<button class="btn quiet icon" aria-label="Revoir les premiers pas" title="Revoir les premiers pas">
+						@icon("help", "20", "")
 					</button>
 				</form>
 			}
-		</div>
+			if d.canCreate() {
+				@headAction("Nouveau workspace", "#nouveau-workspace")
+			}
+		}
 		@Flash(d.FlashKind, d.Flash)
 		if d.FirstSteps != nil {
 			@firstSteps(d.Page, d.FirstSteps)
 		}
 		if len(d.Workspaces) == 0 {
-			<p class="lead">Vous n'avez pas encore de workspace.</p>
+			<div class="blank">
+				<h2>Aucun workspace</h2>
+				<p>Un workspace réunit des fichiers, un terminal et vos conversations avec l'agent.</p>
+			</div>
+		} else {
+			<ul class="list">
+				for _, w := range d.Workspaces {
+					<li class="item ws-item">
+						<div class="item-text">
+							<h2><a class="stretch" href={ templ.SafeURL("/w/" + w.ID) }>{ w.Name }</a></h2>
+							<span class="muted">Modifié le { w.UpdatedAt.Format("02/01/2006 à 15:04") } · { Bytes(w.UsedBytes) }</span>
+						</div>
+						<a class="btn quiet icon" href={ templ.SafeURL("/w/" + w.ID + "/settings") } aria-label={ "Paramètres et suppression de " + w.Name } title="Paramètres et suppression">
+							@icon("sliders", "20", "")
+						</a>
+					</li>
+				}
+			</ul>
 		}
-		<div class="grid">
-			for _, w := range d.Workspaces {
-				<div class="card card-link ws-card">
-					<h2><a class="stretch" href={ templ.SafeURL("/w/" + w.ID) }>{ w.Name }</a></h2>
-					<span class="muted">Révision { strconv.Itoa(w.Revision) } · { Bytes(w.UsedBytes) } · modifié le { w.UpdatedAt.Format("02/01/2006 15:04") }</span>
-					<a class="ws-card-action" href={ templ.SafeURL("/w/" + w.ID + "/settings") } aria-label={ "Paramètres et suppression de " + w.Name }>Paramètres et suppression</a>
-				</div>
-			}
-		</div>
-		if len(d.Storages) == 0 && len(d.MyStorages) == 0 {
+		if !d.canCreate() {
 			if d.PersonalAllowed {
 				<div class="notice warn" role="status">Aucun emplacement de stockage disponible. Ajoutez le vôtre dans <a href="/storages">Mes emplacements</a>.</div>
 			} else {
 				<div class="notice warn" role="status">Votre rôle n'a accès à aucun emplacement de stockage. Vous ne pouvez pas créer de workspace. Adressez-vous à un administrateur.</div>
 			}
 		} else {
-			<form method="post" action="/workspaces" class="card" id="nouveau-workspace">
-				@csrf(d.Page)
-				<h2>Nouveau workspace</h2>
-				<div class="grid">
-					<label>Nom<input type="text" name="name" maxlength="120" required/></label>
-					<label>
-						Emplacement de stockage
-						<select name="storage_id" required>
-							if len(d.MyStorages) == 0 {
-								for _, s := range d.Storages {
-									<option value={ s.ID }>{ s.Name }</option>
-								}
-							} else {
-								if len(d.Storages) > 0 {
-									<optgroup label="Proposés par l'administrateur">
-										for _, s := range d.Storages {
+			<dialog class="layer" id="nouveau-workspace" aria-labelledby="nouveau-workspace-titre">
+				<form method="post" action="/workspaces" class="layer-form">
+					@csrf(d.Page)
+					<div class="layer-head">
+						<h2 id="nouveau-workspace-titre">Nouveau workspace</h2>
+						<a class="btn quiet icon" href="#" data-dialog-close aria-label="Fermer" title="Fermer">
+							@icon("close", "20", "")
+						</a>
+					</div>
+					<div class="layer-body">
+						<label>Nom<input type="text" name="name" maxlength="120" required/></label>
+						<label>
+							Emplacement de stockage
+							<select name="storage_id" required>
+								if len(d.MyStorages) == 0 {
+									for _, s := range d.Storages {
+										<option value={ s.ID }>{ s.Name }</option>
+									}
+								} else {
+									if len(d.Storages) > 0 {
+										<optgroup label="Proposés par l'administrateur">
+											for _, s := range d.Storages {
+												<option value={ s.ID }>{ s.Name }</option>
+											}
+										</optgroup>
+									}
+									<optgroup label="Mes emplacements">
+										for _, s := range d.MyStorages {
 											<option value={ s.ID }>{ s.Name }</option>
 										}
 									</optgroup>
 								}
-								<optgroup label="Mes emplacements">
-									for _, s := range d.MyStorages {
-										<option value={ s.ID }>{ s.Name }</option>
-									}
-								</optgroup>
+							</select>
+							if d.PersonalAllowed {
+								<span class="hint"><a href="/storages">Gérer mes emplacements</a></span>
 							}
-						</select>
-						if d.PersonalAllowed {
-							<span class="hint"><a href="/storages">Gérer mes emplacements</a></span>
-						}
-					</label>
-					<label>
-						Dossier
-						<input type="text" name="folder" maxlength="200" placeholder="clients/acme" spellcheck="false"/>
-						<span class="hint">Facultatif. Sous-dossier de l'emplacement où ranger le workspace, écrit en minuscules sans accents.</span>
-					</label>
-					<label>
-						Modèle de workspace
-						<select name="template_key">
-							<option value="">Workspace vide</option>
-							for _, t := range d.Templates {
-								<option value={ t.Key }>{ t.Name } (v{ strconv.Itoa(t.Version) })</option>
-							}
-						</select>
-					</label>
-					<label>
-						Modèle LLM
-						<select name="model_id" data-typeahead>
-							<option value="">Choisir plus tard</option>
-							for _, m := range d.Models {
-								<option value={ m.ModelID }>{ m.Label } · { m.ProviderName }</option>
-							}
-						</select>
-					</label>
-				</div>
-				<div><button class="btn primary">Créer le workspace</button></div>
-			</form>
+						</label>
+						<label>
+							Dossier
+							<input type="text" name="folder" maxlength="200" placeholder="clients/acme" spellcheck="false"/>
+							<span class="hint">Facultatif. Sous-dossier de l'emplacement où ranger le workspace, écrit en minuscules sans accents.</span>
+						</label>
+						<label>
+							Modèle de workspace
+							<select name="template_key">
+								<option value="">Workspace vide</option>
+								for _, t := range d.Templates {
+									<option value={ t.Key }>{ t.Name } (v{ strconv.Itoa(t.Version) })</option>
+								}
+							</select>
+						</label>
+						<label>
+							Modèle LLM
+							<select name="model_id" data-typeahead>
+								<option value="">Choisir plus tard</option>
+								for _, m := range d.Models {
+									<option value={ m.ModelID }>{ m.Label } · { m.ProviderName }</option>
+								}
+							</select>
+						</label>
+					</div>
+					<div class="layer-foot">
+						<a class="btn" href="#" data-dialog-close>Annuler</a>
+						<button class="btn primary">Créer le workspace</button>
+					</div>
+				</form>
+			</dialog>
 		}
 	}
 }
@@ -231,8 +256,8 @@ type WorkspaceData struct {
 	Workspace   model.Workspace
 	StorageName string
 	Files       []FileRow
-	FlashKind     string
-	Flash         string
+	FlashKind   string
+	Flash       string
 	// Objects are what the role allows among the objects of the plugins.
 	Objects []service.WorkspaceObjects
 }
@@ -272,19 +297,13 @@ templ WorkspaceApp(p Page, workspaceID string, onboarding string) {
 
 templ Workspace(d WorkspaceData) {
 	@Main(d.Page) {
-		<div class="stack tight">
-			<div class="row">
-				<a href="/">Mes workspaces</a>
-				<a href={ templ.SafeURL("/w/" + d.Workspace.ID) }>Ouvrir le workspace</a>
-			</div>
-			<h1>{ d.Workspace.Name }</h1>
-			<span class="muted">
-				Révision { strconv.Itoa(d.Workspace.Revision) } · { Bytes(d.Workspace.UsedBytes) } · stockage { d.StorageName }
-				if d.Workspace.TemplateKey != "" {
-					· modèle { d.Workspace.TemplateKey } v{ strconv.Itoa(d.Workspace.TemplateVersion) }
-				}
-			</span>
-		</div>
+		@pageHead(d.Workspace.Name, "/w/"+d.Workspace.ID, "Ouvrir le workspace")
+		<span class="muted">
+			Révision { strconv.Itoa(d.Workspace.Revision) } · { Bytes(d.Workspace.UsedBytes) } · stockage { d.StorageName }
+			if d.Workspace.TemplateKey != "" {
+				· modèle { d.Workspace.TemplateKey } v{ strconv.Itoa(d.Workspace.TemplateVersion) }
+			}
+		</span>
 		@Flash(d.FlashKind, d.Flash)
 		<section class="card">
 			<div class="row between">
@@ -326,7 +345,8 @@ templ Workspace(d WorkspaceData) {
 						<legend>{ choice.Kind.Plural }</legend>
 						for _, object := range choice.Objects {
 							<input type="hidden" name="shown" value={ object.ID }/>
-							<label class="inline"><input type="checkbox" name="used" value={ object.ID } checked?={ object.Used }/> { object.Name }
+							<label class="inline">
+								<input type="checkbox" name="used" value={ object.ID } checked?={ object.Used }/> { object.Name }
 								if object.Personal {
 									<span class="muted">(personnel)</span>
 								}
@@ -428,16 +448,14 @@ func kindOf(kinds []StorageKind, name string) StorageKind {
 
 templ Storages(d StoragesData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Emplacements de stockage</h1>
-		</div>
+		@pageHead("Emplacements de stockage", "/admin", "Administration")
 		@Flash(d.FlashKind, d.Flash)
 		for _, location := range d.Locations {
 			<section class="card">
 				<div class="row between">
 					<div class="stack tight">
 						<h2>{ location.Name }</h2>
-						<span class="muted">{ location.Kind } · <code>{ location.ID }</code></span>
+						<span class="muted">{ kindLabel(location.Kind) } · <code>{ location.ID }</code></span>
 					</div>
 					if location.Enabled {
 						<span class="yes">Activé</span>
@@ -469,11 +487,11 @@ templ Storages(d StoragesData) {
 			</section>
 		}
 		if len(d.Locations) == 0 {
-			<p class="lead">Aucun emplacement. Sans emplacement, personne ne peut créer de workspace.</p>
+			<p class="blank">Aucun emplacement. Sans emplacement, personne ne peut créer de workspace.</p>
 		}
 		for _, kind := range d.Kinds {
 			<details class="card">
-				<summary>Nouvel emplacement { kind.Name }</summary>
+				<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
 				<form method="post" action="/admin/storages" class="stack">
 					@csrf(d.Page)
 					@storageFields(kind, model.StorageLocation{Enabled: true})
@@ -492,8 +510,8 @@ templ Storages(d StoragesData) {
 							for _, w := range d.Failed {
 								<tr>
 									<td class="mono">{ w.ID }</td>
-									<td class="mono">{ w.OwnerID }</td>
-									<td class="mono">{ w.StorageID }</td>
+									<td data-label="Propriétaire" class="mono">{ w.OwnerID }</td>
+									<td data-label="Emplacement" class="mono">{ w.StorageID }</td>
 									<td>
 										<form method="post" action="/admin/storages/cleanup">
 											@csrf(d.Page)
@@ -594,10 +612,10 @@ type TemplatesData struct {
 
 templ Templates(d TemplatesData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Modèles de workspace</h1>
+		@pageHead("Modèles de workspace", "/admin", "Administration")
+		<div class="stack">
 			@definitionsNote(d.Definitions, "Les modèles de workspace")
-			<p class="hint">Un modèle activé se propose aux rôles dont la politique l'autorise, dans la famille « Modèles de workspace ». Un nouvel utilisateur peut créer un workspace en un clic à partir du modèle choisi comme exemple, si son rôle y a droit.</p>
+			<p class="hint">Un modèle activé se propose aux rôles dont la politique l'autorise, dans la famille « Modèles de workspace ». Un nouvel utilisateur peut créer un workspace en un clic à partir du modèle choisi comme exemple, si son rôle y a droit.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, t := range d.Templates {
@@ -633,7 +651,7 @@ templ Templates(d TemplatesData) {
 			</section>
 		}
 		if len(d.Templates) == 0 {
-			<p class="muted">Aucun modèle de workspace n'est défini.</p>
+			<p class="blank">Aucun modèle de workspace n'est défini.</p>
 		}
 	}
 }
@@ -649,8 +667,8 @@ type SkillsData struct {
 
 templ Skills(d SkillsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Skills administrés</h1>
+		@pageHead("Skills administrés", "/admin", "Administration")
+		<div class="stack">
 			@definitionsNote(d.Definitions, "Les skills")
 			<p class="hint">Un skill activé se propose à l'agent dans tous les workspaces.</p>
 		</div>
@@ -675,7 +693,7 @@ templ Skills(d SkillsData) {
 			</section>
 		}
 		if len(d.Skills) == 0 {
-			<p class="muted">Aucun skill n'est défini.</p>
+			<p class="blank">Aucun skill n'est défini.</p>
 		}
 	}
 }
@@ -691,10 +709,10 @@ type CommandsData struct {
 
 templ Commands(d CommandsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Commandes de la conversation</h1>
+		@pageHead("Commandes de la conversation", "/admin", "Administration")
+		<div class="stack">
 			@definitionsNote(d.Definitions, "Les commandes")
-			<p class="hint">Une commande activée se propose dans tous les workspaces quand on tape « / ». Son texte part vers l'agent, avec les arguments à la place de <code>$ARGUMENTS</code>. Une commande du workspace, <code>commands/&lt;nom&gt;.md</code>, passe avant celle de même nom.</p>
+			<p class="hint">Une commande activée se propose dans tous les workspaces quand on tape « / ». Son texte part vers l'agent, avec les arguments à la place de <code>$ARGUMENTS</code>. Une commande du workspace, <code>commands/&lt;nom&gt;.md</code>, passe avant celle de même nom.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		for _, command := range d.Commands {
@@ -745,11 +763,11 @@ type CollectionsData struct {
 
 templ Collections(d CollectionsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Collections</h1>
+		@pageHead("Collections", "/admin", "Administration")
+		<div class="stack">
 			<p class="hint">Une collection est un ensemble de fichiers que les extensions lisent : des design systems, des modèles de documents, des données de référence. Le serveur la sert telle quelle depuis le dossier des définitions, sans la copier : un fichier modifié dans le dossier l'est aussitôt pour les extensions.</p>
 			@definitionsNote(d.Definitions, "Les collections")
-			<p class="hint">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ». Un module du shell qui lit les collections d'un genre, comme amatl pour le genre <code>amatl</code>, trouve aussi dans son dossier chacune de ce genre que l'utilisateur peut lire.</p>
+			<p class="hint">Une collection activée se lit par les extensions qui ont la capacité <code>collections.read</code>, pour les rôles dont la politique l'autorise dans la famille « Collections ». Un module du shell qui lit les collections d'un genre, comme amatl pour le genre <code>amatl</code>, trouve aussi dans son dossier chacune de ce genre que l'utilisateur peut lire.</p>
 		</div>
 		@Flash(d.FlashKind, d.Flash)
 		if len(d.Problems) > 0 {
@@ -785,7 +803,7 @@ templ Collections(d CollectionsData) {
 			</section>
 		}
 		if len(d.Collections) == 0 {
-			<p class="muted">Aucune collection n'est définie.</p>
+			<p class="blank">Aucune collection n'est définie.</p>
 		}
 	}
 }
@@ -822,10 +840,8 @@ templ definitionsList(title string, names []string) {
 
 templ Definitions(d DefinitionsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Définitions</h1>
-			<p class="hint">Les modèles de workspace, les skills, les modules du shell et les collections se définissent par des fichiers dans un dossier du serveur, par exemple le clone d'un dépôt git. Le serveur applique ce dossier à son démarrage, et ici à la demande. Il n'applique rien tant qu'une définition est invalide.</p>
-		</div>
+		@pageHead("Définitions", "/admin", "Administration")
+		<p class="hint">Les modèles de workspace, les skills, les modules du shell et les collections se définissent par des fichiers dans un dossier du serveur, par exemple le clone d'un dépôt git. Le serveur applique ce dossier à son démarrage, et ici à la demande. Il n'applique rien tant qu'une définition est invalide.</p>
 		@Flash(d.FlashKind, d.Flash)
 		<section class="card">
 			<h2>Dossier</h2>
@@ -936,9 +952,7 @@ func viewerLine(viewer model.ExtensionViewer) string {
 
 templ Extensions(d ExtensionsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Extensions Web</h1>
-		</div>
+		@pageHead("Extensions Web", "/admin", "Administration")
 		@Flash(d.FlashKind, d.Flash)
 		for _, winner := range d.Winners {
 			<p class="notice warn">L'emplacement exclusif <code>{ winner.Slot }</code> est demandé par plusieurs extensions. <strong>{ winner.Winner }</strong> l'occupe, par priorité, devant { strings.Join(winner.Others, ", ") }.</p>
@@ -1011,7 +1025,7 @@ templ Extensions(d ExtensionsData) {
 					<form method="post" action="/admin/extensions/priority" class="row">
 						@csrf(d.Page)
 						<input type="hidden" name="id" value={ extension.ID }/>
-						<label>Priorité <input type="number" name="priority" value={ strconv.Itoa(extension.Priority) } min="-1000" max="1000" style="width: 6em"/></label>
+						<label class="inline">Priorité <input type="number" class="short" name="priority" value={ strconv.Itoa(extension.Priority) } min="-1000" max="1000"/></label>
 						<button class="btn">Enregistrer</button>
 					</form>
 					if d.States[extension.ID].FromDir {
@@ -1027,7 +1041,7 @@ templ Extensions(d ExtensionsData) {
 			</section>
 		}
 		if len(d.Extensions) == 0 {
-			<p class="muted">Aucune extension n'est installée.</p>
+			<p class="blank">Aucune extension n'est installée.</p>
 		}
 		<form method="post" action="/admin/extensions" enctype="multipart/form-data" class="card">
 			@csrf(d.Page)
@@ -1080,9 +1094,7 @@ func effects(tool service.RemoteTool) string {
 
 templ ServerTools(d ServerToolsData) {
 	@Admin(d.Page) {
-		<div class="stack tight">
-			<h1>Outils serveur</h1>
-		</div>
+		@pageHead("Outils serveur", "/admin", "Administration")
 		if len(d.Instance) > 0 {
 			<section class="card">
 				<div class="row between">
@@ -1092,18 +1104,20 @@ templ ServerTools(d ServerToolsData) {
 					</div>
 					<span class="tag">Prêt</span>
 				</div>
-				<table>
-					<thead><tr><th>Outil</th><th>Description</th><th>Effets déclarés</th></tr></thead>
-					<tbody>
-						for _, tool := range d.Instance {
-							<tr>
-								<td><code>{ tool.Name }</code></td>
-								<td>{ tool.Description }</td>
-								<td>{ effects(tool) }</td>
-							</tr>
-						}
-					</tbody>
-				</table>
+				<div class="table-wrap">
+					<table>
+						<thead><tr><th>Outil</th><th>Description</th><th>Effets déclarés</th></tr></thead>
+						<tbody>
+							for _, tool := range d.Instance {
+								<tr>
+									<td><code>{ tool.Name }</code></td>
+									<td>{ tool.Description }</td>
+									<td data-label="Effets déclarés">{ effects(tool) }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
 			</section>
 		}
 		for _, plugin := range d.Plugins {
@@ -1145,28 +1159,32 @@ templ ServerTools(d ServerToolsData) {
 					<p>Réglages dans les politiques : { plugin.Settings.Label }.</p>
 				}
 				if len(plugin.Tools) > 0 {
-					<table>
-						<thead><tr><th>Outil</th><th>Description</th><th>Effets déclarés</th></tr></thead>
-						<tbody>
-							for _, tool := range plugin.Tools {
-								<tr>
-									<td><code>{ tool.Name }</code></td>
-									<td>
-										{ tool.Description }
-										if tool.Command != nil {
-											<br/><span class="muted">Commande <code>{ "/" + tool.Command.Name }</code> : { tool.Command.Description }</span>
-										}
-									</td>
-									<td>
-										{ effects(tool) }
-										if tool.External() {
-											<br/><span class="muted">Confirmation de l'utilisateur à chaque appel.</span>
-										}
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th>Outil</th><th>Description</th><th>Effets déclarés</th></tr></thead>
+							<tbody>
+								for _, tool := range plugin.Tools {
+									<tr>
+										<td><code>{ tool.Name }</code></td>
+										<td>
+											{ tool.Description }
+											if tool.Command != nil {
+												<br/>
+												<span class="muted">Commande <code>{ "/" + tool.Command.Name }</code> : { tool.Command.Description }</span>
+											}
+										</td>
+										<td data-label="Effets déclarés">
+											{ effects(tool) }
+											if tool.External() {
+												<br/>
+												<span class="muted">Confirmation de l'utilisateur à chaque appel.</span>
+											}
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
 				}
 			</section>
 		}

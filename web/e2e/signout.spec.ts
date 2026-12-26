@@ -1,38 +1,51 @@
-// Sign-out sits at the bottom of the activity bar, as an icon alone, on the
-// pages of the server and in the workspace. On a narrow screen the bar runs
-// along the bottom, and the button stays at its end.
+// Sign-out is at the foot of the sidebar on a wide screen, as an icon alone,
+// and on the page of the account on a phone.
 
 import { expect, test } from "@playwright/test";
-import { createWorkspace, signIn } from "./helpers";
+import { base, signIn } from "./helpers";
 
-const signOut = (page: import("@playwright/test").Page) =>
-  page.getByRole("navigation", { name: /Sections|Vues du workspace/ }).getByRole("button", { name: "Se déconnecter" });
-
-test("sign-out leaves the title bar for the activity bar, and signs out", async ({ page }) => {
+test("sign-out at the foot of the sidebar", async ({ page }) => {
   await signIn(page);
 
-  await expect(page.locator(".titlebar").getByRole("button", { name: "Se déconnecter" })).toHaveCount(0);
-  const button = signOut(page);
-  await expect(button).toBeVisible();
+  const button = page.locator(".sidebar").getByRole("button", { name: "Se déconnecter" });
+  await expect(button).toBeInViewport();
   await expect(button).toHaveText("");
-
-  await createWorkspace(page, { name: `Sortie ${Date.now()}` });
-  await expect(signOut(page)).toBeVisible();
-
-  await signOut(page).click();
+  await button.click();
   await page.waitForURL(/\/login/);
-  await page.goto(new URL("/", page.url()).toString());
+  await page.goto(base() + "/");
   await expect(page.getByRole("link", { name: /Continuer avec/ })).toBeVisible();
 });
 
-test("on a narrow screen, sign-out stays at the end of the bottom bar", async ({ page }) => {
+test("on a phone, the account leads to the other pages, the theme and sign-out", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await signIn(page);
 
-  const button = signOut(page);
-  await expect(button).toBeInViewport();
+  await page.getByRole("navigation", { name: "Navigation du bas" }).getByRole("link", { name: "Compte" }).click();
+  await expect(page.getByRole("heading", { name: "Compte" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: /Connexions/ })).toBeVisible();
 
-  const bar = (await page.getByRole("navigation", { name: "Sections" }).boundingBox())!;
-  const box = (await button.boundingBox())!;
-  expect(box.x + box.width).toBeGreaterThan(bar.x + bar.width - 2);
+  const theme = page.getByRole("group", { name: "Thème" });
+  await expect(theme.getByRole("button", { name: "Système" })).toHaveAttribute("aria-pressed", "true");
+  await theme.getByRole("button", { name: "Sombre" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(theme.getByRole("button", { name: "Sombre" })).toHaveAttribute("aria-pressed", "true");
+  await theme.getByRole("button", { name: "Système" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+  await page.getByRole("main").getByRole("button", { name: "Se déconnecter" }).click();
+  await page.waitForURL(/\/login/);
+});
+
+test("without script, the creation form opens from its link", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await signIn(page);
+  const create = page.getByRole("button", { name: "Créer le workspace" });
+  await expect(create).toBeHidden();
+  await page.getByRole("link", { name: "Nouveau workspace" }).click();
+  await expect(create).toBeVisible();
+  await page.getByRole("link", { name: "Annuler" }).click();
+  await expect(create).toBeHidden();
+  await context.close();
 });

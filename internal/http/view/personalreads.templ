@@ -30,17 +30,16 @@ templ myReadFields(kind StorageKind, name string, config map[string]string, seal
 
 templ MyReads(d MyReadsData) {
 	@Main(d.Page) {
-		<div class="stack tight">
-			<h1>Mes emplacements en lecture</h1>
-			<p class="lead">Des dossiers à vous, que lightness lit en arrière-plan et où il n'écrit jamais. Personne d'autre ne les voit.</p>
-		</div>
+		@pageHead("Mes emplacements en lecture", "", "")
+		@locationTabs(true)
+		<p class="lead">Des dossiers à vous, que lightness lit en arrière-plan et où il n'écrit jamais. Personne d'autre ne les voit.</p>
 		@Flash(d.FlashKind, d.Flash)
 		if d.Refused != "" {
 			<div class="notice warn" role="status">{ d.Refused }</div>
 		}
 		if d.From != nil && d.Refused == "" && !d.full() {
 			<section class="card">
-				<h2>Nouvel emplacement d'après « { d.From.Name } »</h2>
+				<h2>Nouvel emplacement d'après « { d.From.Name } »</h2>
 				<p class="muted">La connexion est reprise, mot de passe compris. Indiquez le dossier à lire, puis donnez un nom.</p>
 				<form method="post" action="/read-locations" class="stack">
 					@csrf(d.Page)
@@ -91,7 +90,7 @@ templ MyReads(d MyReadsData) {
 			</section>
 		}
 		if len(d.Locations) == 0 {
-			<p class="lead">Aucun emplacement en lecture.</p>
+			<p class="blank">Aucun emplacement en lecture.</p>
 		}
 		if d.Refused == "" {
 			if d.full() {
