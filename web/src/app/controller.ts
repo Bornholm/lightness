@@ -6,7 +6,6 @@ import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
 import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
-import { warm } from "../lib/download";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { loadShellModules, shellTools } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
@@ -51,10 +50,6 @@ export interface TerminalLine {
 
 export interface PageConfig {
   workspace: string;
-  /** The name of the workspace, shown while it opens. */
-  name?: string;
-  /** The size of the shell once decoded, 0 when unknown. */
-  shellSize?: number;
   csrf: string;
   user: string;
   role: string;
@@ -108,11 +103,6 @@ function holderFor(workspace: string): string {
   }
 }
 
-export type LoadStep = "session" | "files" | "shell";
-
-/** The shell, the heaviest file of the page. */
-const SHELL_URL = "/app/lightness.wasm";
-
 export class Controller {
   readonly config: PageConfig;
   readonly api: Api;
@@ -120,12 +110,7 @@ export class Controller {
 
   phase: "loading" | "ready" | "failed" = "loading";
   loadError = "";
-  /** What opening the workspace waits for, and how far each part is. */
-  loading: { step: LoadStep; files?: { done: number; total: number }; shellBytes: number; shellReady: boolean } = {
-    step: "session",
-    shellBytes: 0,
-    shellReady: false,
-  };
+  loadStep = "Ouverture du workspace…";
 
   workspace!: Workspace;
   models: CatalogEntry[] = [];
@@ -298,21 +283,6 @@ export class Controller {
 
   async start() {
     watchTheme((theme) => this.host.theme(theme));
-    // The shell comes while the server prepares the workspace.
-    const giveUp = new AbortController();
-    const shell = warm(
-      SHELL_URL,
-      (bytes) => {
-        this.loading.shellBytes = bytes;
-        this.emit();
-      },
-      giveUp.signal,
-    ).then((whole) => {
-      // The Worker starts over after a failure, and does not count.
-      if (!whole) this.loading.shellBytes = 0;
-      this.loading.shellReady = whole;
-      this.emit();
-    });
     try {
       const session = await this.api.session(this.holder);
       this.workspace = session.workspace;
@@ -331,20 +301,16 @@ export class Controller {
 
       const lease = await this.api.lease(this.holder);
 
-      this.loading.step = "files";
+      this.loadStep = "Chargement des fichiers…";
       this.emit();
       const reads = session.state?.reads ?? {};
-      const snapshot = await manifestToSnapshot(session.manifest ?? {}, session.state?.cwd ?? HOME, (sha) => this.api.getBlob(sha), (done, total) => {
-        this.loading.files = { done, total };
-        this.emit();
-      });
+      const snapshot = await manifestToSnapshot(session.manifest ?? {}, session.state?.cwd ?? HOME, (sha) => this.api.getBlob(sha));
 
-      this.loading.step = "shell";
+      this.loadStep = "Démarrage du shell…";
       this.emit();
-      await shell;
       const loaded = loadShellModules(session.shell_modules);
       this.#worker = await HardnessWorker.start({
-        wasmURL: SHELL_URL,
+        wasmURL: "/app/lightness.wasm",
         workerURL,
         snapshot,
         config: this.sandbox,
@@ -445,7 +411,6 @@ export class Controller {
       // back first.
       if (lease.writer && this.workspace.synced) void this.syncFolder();
     } catch (err) {
-      giveUp.abort();
       console.error(err);
       this.phase = "failed";
       this.loadError = err instanceof Error ? err.message : "Le workspace n'a pas pu s'ouvrir.";

@@ -13,8 +13,6 @@ if (root) {
   const data = root.dataset;
   const controller = new Controller({
     workspace: data.workspace ?? "",
-    name: data.name ?? "",
-    shellSize: Number(data.shellSize) || 0,
     csrf: data.csrf ?? "",
     user: data.user ?? "",
     role: data.role ?? "",

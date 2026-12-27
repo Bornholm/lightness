@@ -14,17 +14,6 @@ body.workspace-app { min-height: 0; height: 100dvh; overflow: hidden; }
   grid-template-areas: "title title" "banner banner" "views body";
 }
 .ws-loading { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: var(--space-5); color: var(--muted); }
-/* Without script nothing loads: theme.js sets the theme before all else. */
-html:not([data-theme]) .ws-loading { display: none; }
-.load { width: min(320px, 100%); }
-.load-name { margin: 0 0 var(--space-4); color: var(--ink); font-size: var(--text); line-height: var(--text-line); font-weight: 600; overflow-wrap: anywhere; }
-.load-steps { list-style: none; margin: 0; padding: 0; }
-.load-steps li { display: flex; align-items: center; gap: var(--space-3); min-height: 32px; }
-.load-steps li[data-mark="busy"] { color: var(--ink); }
-.load-steps li[data-mark="busy"] .icon { color: var(--accent); }
-.load-steps li[data-mark="done"] .icon { color: var(--ok); }
-.load-todo { width: 16px; }
-.load-detail { margin-left: auto; color: var(--muted); font-size: var(--text-2); font-variant-numeric: tabular-nums; }
 .ws-body { grid-area: body; display: flex; min-width: 0; min-height: 0; }
 .spacer { flex: 1 1 0; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: currentColor; }

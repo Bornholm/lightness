@@ -7,7 +7,6 @@ import { BackgroundFrames, ExtensionPanel, ExtensionsView } from "./Extensions";
 import { type Anchor, Editors, Files } from "./Files";
 import { Header, SaveBanner } from "./Header";
 import { Icon, type IconName } from "./Icon";
-import { Loading } from "./Loading";
 import { MarkdownFilesContext } from "./Markdown";
 import { ImageCache } from "../lib/imagecache";
 import { Splitter } from "./Splitter";
@@ -271,7 +270,11 @@ export function App() {
   };
 
   if (c.phase === "loading") {
-    return <Loading />;
+    return (
+      <div class="ws-loading" role="status" aria-live="polite">
+        <p>{c.loadStep}</p>
+      </div>
+    );
   }
   if (c.phase === "failed") {
     return (

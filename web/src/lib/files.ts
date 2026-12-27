@@ -75,7 +75,6 @@ export async function manifestToSnapshot(
   manifest: Manifest,
   cwd: string,
   fetchBlob: (sha: string) => Promise<Uint8Array>,
-  onProgress?: (done: number, total: number) => void,
 ): Promise<ShellSnapshot> {
   // A manifest may leave out the directories its paths imply. The shell
   // creates them, so the snapshot names them too: the copy of the files the
@@ -100,17 +99,6 @@ export async function manifestToSnapshot(
     const sha = entry.sha256 ?? "";
     if (!contents.has(sha)) contents.set(sha, fetchBlob(sha).then(encodeBase64));
     entries.push({ path, data: "", ...(entry.mode ? { mode: entry.mode } : {}) });
-  }
-
-  // Two files of the same content are one download.
-  let done = 0;
-  onProgress?.(0, contents.size);
-  for (const content of contents.values()) {
-    // A failure is for the wait below.
-    content.then(
-      () => onProgress?.(++done, contents.size),
-      () => {},
-    );
   }
 
   // The downloads run side by side, the entries keep their order.
