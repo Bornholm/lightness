@@ -2,6 +2,7 @@
 package http
 
 import (
+	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/json"
@@ -233,6 +234,28 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// writeJSONGzip is WriteJSON for a large answer: compressed as it goes when
+// the client takes it.
+func writeJSONGzip(w http.ResponseWriter, r *http.Request, status int, value any) {
+	w.Header().Add("Vary", "Accept-Encoding")
+
+	if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		WriteJSON(w, status, value)
+
+		return
+	}
+
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Encoding", "gzip")
+	w.WriteHeader(status)
+
+	writer := gzip.NewWriter(w)
+	_ = json.NewEncoder(writer).Encode(value)
+	_ = writer.Close()
 }
 
 func writeAPIError(w http.ResponseWriter, status int, e apiError) {
