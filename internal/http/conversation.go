@@ -88,7 +88,9 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		interactions = append(interactions, toInteractionJSON(&view.Interactions[i]))
 	}
 
-	WriteJSON(w, http.StatusOK, map[string]any{
+	// The whole conversation is in this answer, the results of the tools
+	// included: hundreds of kilobytes of text, which a phone waits for.
+	writeJSONGzip(w, r, http.StatusOK, map[string]any{
 		"workspace": s.describeWorkspace(r.Context(), view.Workspace),
 		"manifest":  view.Manifest,
 		"messages":  messages,
