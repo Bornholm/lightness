@@ -174,8 +174,15 @@ type stepOut struct {
 func (a *agentApp) step(turn string) stepOut {
 	a.T.Helper()
 
+	return a.stepBody(turn, nil)
+}
+
+// stepBody asks for a step as the page does, with what it already has.
+func (a *agentApp) stepBody(turn string, req any) stepOut {
+	a.T.Helper()
+
 	out := stepOut{}
-	out.Status, out.Raw = a.client.Raw(http.MethodPost, "/api/workspaces/"+a.ws+"/turns/"+turn+"/steps", nil)
+	out.Status, out.Raw = a.client.Raw(http.MethodPost, "/api/workspaces/"+a.ws+"/turns/"+turn+"/steps", req)
 
 	if out.Status != http.StatusOK {
 		_ = json.Unmarshal(out.Raw, &out.Error)

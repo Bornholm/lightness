@@ -9,7 +9,7 @@
 // request makes the turn run again, and resume() picks the loop up.
 
 import { HardnessInterrupted } from "../vendor/hardness/hardness.js";
-import { type Activity, ApiError, type CallOutcome, type RetryNotice, type StepHandlers } from "./api";
+import { type Activity, ApiError, type CallOutcome, type RetryNotice, type StepHandlers, type StepKnown } from "./api";
 
 /** The end of the reasoning kept for display. */
 const MAX_REASONING_CHARS = 4000;
@@ -22,7 +22,7 @@ export const PEOPLE_PATIENCE_MS = 5_000;
 
 export interface TurnApi {
   startTurn(content: string, holder: string, command?: boolean, rewind?: number): Promise<{ turn: Turn; message: Message }>;
-  step(turnID: string, handlers: StepHandlers, signal?: AbortSignal): Promise<{ turn: Turn | null }>;
+  step(turnID: string, handlers: StepHandlers, signal?: AbortSignal, known?: StepKnown): Promise<{ turn: Turn | null }>;
   postToolResult(turnID: string, callID: string, content: string, status: Extract<ToolStatus, "ok" | "error">, images?: string[]): Promise<CallOutcome>;
   invokeTool(turnID: string, callID: string, signal?: AbortSignal, confirmed?: boolean): Promise<CallOutcome>;
   declineTool(turnID: string, callID: string): Promise<CallOutcome>;
@@ -109,6 +109,8 @@ export class TurnRunner {
   #stopped = false;
   #looping = false;
   #committedAtStart = 0;
+  /** The number of the last answer of the turn this page has. */
+  #after = 0;
 
   constructor(deps: TurnDeps, view: TurnView) {
     this.#deps = deps;
@@ -153,6 +155,7 @@ export class TurnRunner {
     this.#stopped = false;
     this.#committedAtStart = this.#deps.publisher.committed;
 
+    this.#after = 0;
     const started = await api.startTurn(content, this.#deps.holder, command, rewind);
     if (rewind > 0) {
       // The server cut the conversation and opened the turn: whatever the
@@ -177,13 +180,17 @@ export class TurnRunner {
 
   /**
    * Drives again a turn that runs and that no loop drives: after the answer
-   * to a request, in this tab or after a reload. Does nothing otherwise.
+   * to a request, in this tab or after a reload, or a step that went on
+   * while the page was closed. messages are those the page has: an answer
+   * whose calls have no result is asked again, to run them. Does nothing
+   * when no turn runs.
    */
-  async resume(): Promise<void> {
+  async resume(messages: Message[] = []): Promise<void> {
     const turn = this.#turn;
     if (!turn || turn.status !== "running" || this.#looping) return;
     this.#stopped = false;
     this.#committedAtStart = this.#deps.publisher.committed;
+    this.#after = lastAnswer(messages.filter((m) => m.turn_id === turn.id));
     await this.#drive(turn.id);
   }
 
@@ -248,7 +255,10 @@ export class TurnRunner {
             this.#view.activity?.({ ...activity });
           },
           onMessage: (message) => {
-            messages.push(message);
+            // A step whose end was lost gives its messages again.
+            const known = messages.findIndex((m) => m.id === message.id);
+            if (known >= 0) messages[known] = message;
+            else messages.push(message);
             this.#view.message(message);
             if (message.role === "assistant") this.#view.draft(null);
           },
@@ -265,7 +275,9 @@ export class TurnRunner {
           },
         },
         this.#abort.signal,
+        { holder: this.#deps.holder, after: this.#after },
       );
+      this.#after = Math.max(this.#after, ...messages.filter((m) => m.role === "assistant").map((m) => m.seq));
       this.#view.draft(null);
       this.#view.activity?.(null);
       if (outcome.turn) this.#setTurn(outcome.turn);
@@ -438,6 +450,19 @@ export class TurnRunner {
       alreadySaved: publisher.committed > this.#committedAtStart && publisher.state.kind === "saved",
     };
   }
+}
+
+/**
+ * lastAnswer is the number of the last answer of a turn that needs nothing
+ * more: an answer whose calls have no result yet does not count.
+ */
+export function lastAnswer(messages: Message[]): number {
+  const answers = messages.filter((m) => m.role === "assistant");
+  const last = answers.at(-1);
+  if (!last) return 0;
+  const answered = new Set(messages.filter((m) => m.role === "tool" && m.seq > last.seq).map((m) => m.tool_call_id));
+  const waiting = (last.tool_calls ?? []).some((call) => !answered.has(call.id));
+  return waiting ? (answers.at(-2)?.seq ?? 0) : last.seq;
 }
 
 /** retryText says what failed and when it is tried again. */

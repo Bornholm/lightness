@@ -258,6 +258,19 @@ func (s *Server) handleTurnStart(w http.ResponseWriter, r *http.Request) {
 var StepHeartbeat = 15 * time.Second
 
 func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Holder string `json:"holder"`
+		// After is the number of the last answer of the turn the page has.
+		After *int `json:"after"`
+	}
+	if r.ContentLength != 0 {
+		if err := DecodeJSON(w, r, 1<<10, &req); err != nil {
+			s.WriteError(w, r, err)
+
+			return
+		}
+	}
+
 	var (
 		sse *SSE
 		// mu orders the writes of the step and those of the heartbeat.
@@ -295,7 +308,9 @@ func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	result, err := s.Conversations.Step(r.Context(), PrincipalFrom(r.Context()), r.PathValue("id"), r.PathValue("turn"), func(delta service.Delta) {
+	result, err := s.Conversations.Step(r.Context(), PrincipalFrom(r.Context()), service.StepRequest{
+		WorkspaceID: r.PathValue("id"), TurnID: r.PathValue("turn"), Holder: req.Holder, After: req.After,
+	}, func(delta service.Delta) {
 		mu.Lock()
 		defer mu.Unlock()
 
@@ -328,22 +343,29 @@ func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !open() {
+		result.Handed(false)
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 
 		return
 	}
 
-	_ = sse.Send("message", toMessageJSON(result.Message))
+	failed := false
+	send := func(event string, data any) { failed = sse.Send(event, data) != nil || failed }
+
+	send("message", toMessageJSON(result.Message))
 
 	for i := range result.Refused {
-		_ = sse.Send("message", toMessageJSON(&result.Refused[i]))
+		send("message", toMessageJSON(&result.Refused[i]))
 	}
 
 	for i := range result.Interactions {
-		_ = sse.Send("interaction", toInteractionJSON(&result.Interactions[i]))
+		send("interaction", toInteractionJSON(&result.Interactions[i]))
 	}
 
-	_ = sse.Send("done", map[string]any{"turn": toTurnJSON(result.Turn)})
+	send("done", map[string]any{"turn": toTurnJSON(result.Turn)})
+
+	// The page may have left while the end was written to it.
+	result.Handed(!failed && r.Context().Err() == nil)
 }
 
 func (s *Server) writeOutcome(w http.ResponseWriter, r *http.Request, outcome *service.ToolOutcome, err error) {

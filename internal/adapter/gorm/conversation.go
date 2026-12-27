@@ -202,6 +202,10 @@ func (s *Store) MoveTurn(ctx context.Context, turnID string, from []model.TurnSt
 	return translate(err)
 }
 
+func (s *Store) SetTurnHolder(ctx context.Context, turnID, holder string) error {
+	return translate(s.db.WithContext(ctx).Model(&model.Turn{}).Where("id = ?", turnID).Update("holder", holder).Error)
+}
+
 func (s *Store) SetTurnCompaction(ctx context.Context, turnID, compactionID string) error {
 	return translate(s.db.WithContext(ctx).Model(&model.Turn{}).Where("id = ?", turnID).Update("compaction_id", compactionID).Error)
 }
