@@ -65,13 +65,14 @@ func (l *library) plugin() plugin.Plugin {
 				Name: "library.search",
 				Description: "Searches the collections of documents and returns the best matching documents with excerpts. " +
 					"Ask with the words of the subject, in the language of the documents. Cite the path of the documents you use. " +
+					"The fewer documents you ask for, the longer their excerpts. " +
 					"Read a document in full with library_read when an excerpt is not enough.",
 				Input: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"query":      map[string]any{"type": "string", "minLength": 1, "maxLength": 1000, "description": "What to look for."},
 						"collection": map[string]any{"type": "string", "maxLength": 200, "description": "The name of one collection. All of them when left out."},
-						"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": maxResults, "description": "How many documents to return, 6 when left out."},
+						"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": maxResults, "description": "How many documents to return, 6 when left out. Ask for more only to list documents."},
 					},
 					"required": []any{"query"}, "additionalProperties": false,
 				},
