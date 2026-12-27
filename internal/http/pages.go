@@ -201,7 +201,7 @@ func (s *Server) handleWorkspaceApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	render(w, r, http.StatusOK, view.WorkspaceApp(s.Page(r, workspace.Name, ""), workspace.ID, s.onboardingPending(r)))
+	render(w, r, http.StatusOK, view.WorkspaceApp(s.Page(r, workspace.Name, ""), workspace.ID, s.onboardingPending(r), shellSize()))
 }
 
 func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {

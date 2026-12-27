@@ -38,6 +38,16 @@ func appBuilt() bool {
 	return true
 }
 
+// shellSize is the size of the shell the page downloads, 0 without it.
+func shellSize() int64 {
+	info, err := fs.Stat(distFS, "dist/lightness.wasm")
+	if err != nil {
+		return 0
+	}
+
+	return info.Size()
+}
+
 // Options is everything the server needs. The composition root fills it.
 type Options struct {
 	BaseURL string

@@ -265,8 +265,10 @@ type WorkspaceData struct {
 // WorkspaceApp is the page of the workspace application. The script reads
 // the workspace and the CSRF token from the root element.
 // The attribute data-onboarding names the first steps the application has to
-// report, among tour and file.
-templ WorkspaceApp(p Page, workspaceID string, onboarding string) {
+// report, among tour and file, and data-shell-size the size of the shell, for
+// the progress of its download. The lines are what the application draws first
+// (Loading.tsx): they show while the script itself is on its way.
+templ WorkspaceApp(p Page, workspaceID string, onboarding string, shellSize int64) {
 	<!DOCTYPE html>
 	<html lang="fr">
 		<head>
@@ -287,8 +289,20 @@ templ WorkspaceApp(p Page, workspaceID string, onboarding string) {
 				data-role={ p.Role }
 				data-admin?={ p.Admin }
 				data-onboarding={ onboarding }
+				data-name={ p.Title }
+				data-shell-size={ strconv.FormatInt(shellSize, 10) }
 			>
 				<noscript>L'espace de travail a besoin de JavaScript.</noscript>
+				<div class="ws-loading">
+					<div class="load">
+						<p class="load-name">{ p.Title }</p>
+						<ol class="load-steps">
+							<li data-mark="busy"><span class="spin">@icon("spinner", "16", "")</span><span>Workspace</span></li>
+							<li data-mark="waiting"><span class="load-todo"></span><span>Fichiers</span></li>
+							<li data-mark="waiting"><span class="load-todo"></span><span>Environnement</span></li>
+						</ol>
+					</div>
+				</div>
 			</div>
 			<script type="module" src="/app/workspace.js"></script>
 		</body>

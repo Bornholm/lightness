@@ -6,6 +6,7 @@ import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
 import { compactor, compactWithExtension, ExtensionHost, extensionCommands, has, PreviewAddresses, toolContent, type DirEntry, type PanelRef } from "../lib/extensions";
+import { warm } from "../lib/download";
 import { encodeBase64, HOME, manifestToSnapshot, toShell, toWorkspace, type ShellSnapshot } from "../lib/files";
 import { loadShellModules, shellTools } from "../lib/modules";
 import { saveProducedFile } from "../lib/produced";
@@ -50,6 +51,10 @@ export interface TerminalLine {
 
 export interface PageConfig {
   workspace: string;
+  /** The name of the workspace, shown while it opens. */
+  name?: string;
+  /** The size of the shell once decoded, 0 when unknown. */
+  shellSize?: number;
   csrf: string;
   user: string;
   role: string;
@@ -103,6 +108,11 @@ function holderFor(workspace: string): string {
   }
 }
 
+export type LoadStep = "session" | "files" | "shell";
+
+/** The shell, the heaviest file of the page. */
+const SHELL_URL = "/app/lightness.wasm";
+
 export class Controller {
   readonly config: PageConfig;
   readonly api: Api;
@@ -110,7 +120,12 @@ export class Controller {
 
   phase: "loading" | "ready" | "failed" = "loading";
   loadError = "";
-  loadStep = "Ouverture du workspace…";
+  /** What opening the workspace waits for, and how far each part is. */
+  loading: { step: LoadStep; files?: { done: number; total: number }; shellBytes: number; shellReady: boolean } = {
+    step: "session",
+    shellBytes: 0,
+    shellReady: false,
+  };
 
   workspace!: Workspace;
   models: CatalogEntry[] = [];
@@ -283,6 +298,14 @@ export class Controller {
 
   async start() {
     watchTheme((theme) => this.host.theme(theme));
+    // The shell comes while the server prepares the workspace.
+    const shell = warm(SHELL_URL, (bytes) => {
+      this.loading.shellBytes = bytes;
+      this.emit();
+    }).then(() => {
+      this.loading.shellReady = true;
+      this.emit();
+    });
     try {
       const session = await this.api.session(this.holder);
       this.workspace = session.workspace;
@@ -301,16 +324,20 @@ export class Controller {
 
       const lease = await this.api.lease(this.holder);
 
-      this.loadStep = "Chargement des fichiers…";
+      this.loading.step = "files";
       this.emit();
       const reads = session.state?.reads ?? {};
-      const snapshot = await manifestToSnapshot(session.manifest ?? {}, session.state?.cwd ?? HOME, (sha) => this.api.getBlob(sha));
+      const snapshot = await manifestToSnapshot(session.manifest ?? {}, session.state?.cwd ?? HOME, (sha) => this.api.getBlob(sha), (done, total) => {
+        this.loading.files = { done, total };
+        this.emit();
+      });
 
-      this.loadStep = "Démarrage du shell…";
+      this.loading.step = "shell";
       this.emit();
+      await shell;
       const loaded = loadShellModules(session.shell_modules);
       this.#worker = await HardnessWorker.start({
-        wasmURL: "/app/lightness.wasm",
+        wasmURL: SHELL_URL,
         workerURL,
         snapshot,
         config: this.sandbox,
