@@ -299,11 +299,18 @@ export class Controller {
   async start() {
     watchTheme((theme) => this.host.theme(theme));
     // The shell comes while the server prepares the workspace.
-    const shell = warm(SHELL_URL, (bytes) => {
-      this.loading.shellBytes = bytes;
-      this.emit();
-    }).then(() => {
-      this.loading.shellReady = true;
+    const giveUp = new AbortController();
+    const shell = warm(
+      SHELL_URL,
+      (bytes) => {
+        this.loading.shellBytes = bytes;
+        this.emit();
+      },
+      giveUp.signal,
+    ).then((whole) => {
+      // The Worker starts over after a failure, and does not count.
+      if (!whole) this.loading.shellBytes = 0;
+      this.loading.shellReady = whole;
       this.emit();
     });
     try {
@@ -438,6 +445,7 @@ export class Controller {
       // back first.
       if (lease.writer && this.workspace.synced) void this.syncFolder();
     } catch (err) {
+      giveUp.abort();
       console.error(err);
       this.phase = "failed";
       this.loadError = err instanceof Error ? err.message : "Le workspace n'a pas pu s'ouvrir.";

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { warm } from "../src/lib/download";
+import { STALL_MS, warm } from "../src/lib/download";
 import { HOME, manifestToSnapshot } from "../src/lib/files";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -26,9 +26,37 @@ test("the early download counts its bytes, and its failure stays quiet", async (
   });
   vi.stubGlobal("fetch", async () => new Response(body));
   const seen: number[] = [];
-  await warm("/x", (n) => seen.push(n));
+  expect(await warm("/x", (n) => seen.push(n))).toBe(true);
   expect(seen).toEqual([3, 7]);
 
   vi.stubGlobal("fetch", async () => Promise.reject(new Error("coupé")));
-  await expect(warm("/x", () => {})).resolves.toBeUndefined();
+  await expect(warm("/x", () => {})).resolves.toBe(false);
+});
+
+test("a download that hangs is given up, and so is one nobody waits for", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+      const body = new ReadableStream({
+        start(c) {
+          c.enqueue(new Uint8Array(3));
+          init.signal!.addEventListener("abort", () => c.error(new Error("abandon")));
+        },
+      });
+      return new Response(body);
+    });
+    const seen: number[] = [];
+    const hung = warm("/x", (n) => seen.push(n));
+    await vi.advanceTimersByTimeAsync(STALL_MS + 1);
+    expect(await hung).toBe(false);
+    expect(seen).toEqual([3]);
+
+    const stop = new AbortController();
+    const dropped = warm("/x", () => {}, stop.signal);
+    await vi.advanceTimersByTimeAsync(1);
+    stop.abort();
+    expect(await dropped).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

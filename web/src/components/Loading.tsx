@@ -25,7 +25,12 @@ export function Loading() {
     return past > 0 ? "done" : past === 0 ? "busy" : "waiting";
   };
 
-  const bytes = shellBytes > 0 && !shellReady ? (size ? `${formatSize(shellBytes)} sur ${formatSize(size)}` : formatSize(shellBytes)) : "";
+  // The shell downloads while the server and the files are on their way.
+  const early = mark("shell") === "waiting";
+  const coming = shellBytes > 0 && !shellReady;
+  let bytes = "";
+  if (coming) bytes = size ? `${formatSize(shellBytes)} sur ${formatSize(size)}` : formatSize(shellBytes);
+  else if (early && shellReady) bytes = "Téléchargé";
 
   return (
     <div class="ws-loading">
@@ -34,7 +39,7 @@ export function Loading() {
         <ol class="load-steps">
           <Line mark={mark("session")} label="Workspace" />
           <Line mark={mark("files")} label="Fichiers" detail={files && files.total > 0 ? `${files.done} sur ${files.total}` : ""} />
-          <Line mark={mark("shell") === "waiting" && shellBytes > 0 ? "busy" : mark("shell")} label="Environnement" detail={bytes} />
+          <Line mark={early && coming ? "busy" : mark("shell")} label="Environnement" detail={bytes} />
         </ol>
         <p class="sr-only" role="status">
           {SAID[step]}
