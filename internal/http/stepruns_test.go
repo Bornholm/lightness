@@ -2,9 +2,11 @@ package http_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,6 +157,7 @@ func TestStepTakenOnByANewPage(t *testing.T) {
 
 	// The new page has the answer: its tool may have started, a page that
 	// opens now does not run it a second time.
+	lease(t, a.client, a.ws, "tab-3", true)
 	if session := a.session("tab-3"); session.Turn.Status != "interrupted" {
 		t.Errorf("a turn whose call may have started was left open: %+v", session.Turn)
 	}
@@ -301,5 +304,93 @@ func TestStepLostOnItsWay(t *testing.T) {
 	}
 	if out := a.stepBody(turn, stepBody{Holder: "tab-2"}); len(out.Messages) != 1 || out.Turn.Status != "running" {
 		t.Errorf("the new page got %d %s", out.Status, out.Raw)
+	}
+}
+
+// A page that may not write leaves a turn alone: it takes it on once it has
+// the lease.
+func TestStepNotTakenWithoutTheLease(t *testing.T) {
+	a := newAgentApp(t, 64000)
+	a.llm.Script(testkit.Reply{Content: "Bonjour.", Stall: 300 * time.Millisecond}, testkit.Reply{Content: "Encore.", Stall: time.Second})
+
+	turn := a.start("salut")
+	lease(t, a.client, a.ws, "tab", true)
+	a.leaveStep(turn)
+
+	if session := a.session("tab-2"); session.Turn.Status != "running" {
+		t.Fatalf("a reader closed the turn: %+v", session.Turn)
+	}
+	if out := a.stepBody(turn, stepBody{Holder: "tab"}); out.Turn.Status != "done" {
+		t.Fatalf("the writer lost its turn: %d %s", out.Status, out.Raw)
+	}
+
+	// Another page writes, though the turn is not its own yet.
+	turn = a.start("encore")
+	a.leaveStep(turn)
+	lease(t, a.client, a.ws, "tab-3", true)
+
+	for _, reader := range []string{"tab-2", "tab"} {
+		if session := a.session(reader); session.Turn.Status != "running" {
+			t.Fatalf("the reader %s closed the turn: %+v", reader, session.Turn)
+		}
+	}
+	if out := a.stepBody(turn, stepBody{Holder: "tab-2"}); out.Status != http.StatusConflict {
+		t.Errorf("a reader drives the turn: %d", out.Status)
+	}
+
+	lease(t, a.client, a.ws, "tab-2", true)
+	a.session("tab-2")
+	if out := a.stepBody(turn, stepBody{Holder: "tab-2"}); out.Turn.Status != "done" || out.Text != "Encore." {
+		t.Errorf("the page that took the lease over got %d %s", out.Status, out.Raw)
+	}
+}
+
+// Pages that open at the same moment: one takes the turn on, and the others
+// do not close it.
+func TestStepTakenOnByOneOfManyPages(t *testing.T) {
+	a := newAgentApp(t, 64000)
+	a.llm.Script(testkit.Reply{Content: "Bonjour.", Stall: 700 * time.Millisecond})
+
+	turn := a.start("salut")
+	a.leaveStep(turn)
+
+	const pages = 8
+
+	var wait sync.WaitGroup
+	for i := range pages {
+		wait.Go(func() {
+			if session := a.session(fmt.Sprintf("page-%d", i)); session.Turn.Status != "running" {
+				t.Errorf("page %d closed the turn: %+v", i, session.Turn)
+			}
+		})
+	}
+	wait.Wait()
+
+	drivers := 0
+	for i := range pages {
+		if out := a.stepBody(turn, stepBody{Holder: fmt.Sprintf("page-%d", i)}); out.Status == http.StatusOK && out.Turn.Status == "done" {
+			drivers++
+		}
+	}
+	if drivers != 1 {
+		t.Errorf("%d pages drove the turn", drivers)
+	}
+}
+
+// An answer no page came for is kept a while, not for ever.
+func TestStepAnswerKeptAWhile(t *testing.T) {
+	defer func(after time.Duration) { service.StepKeepAfter = after }(service.StepKeepAfter)
+	service.StepKeepAfter = 20 * time.Millisecond
+
+	a := newAgentApp(t, 64000)
+	a.llm.Script(testkit.Reply{ToolCalls: []testkit.ReplyToolCall{call("c1", "read_file", `{"path":"a"}`)}, Stall: 200 * time.Millisecond})
+
+	turn := a.start("lis")
+	a.leaveStep(turn)
+	a.eventually("the answer is recorded", func() bool { return a.recorded("assistant") == 1 })
+	time.Sleep(300 * time.Millisecond)
+
+	if session := a.session("tab-2"); session.Turn.Status != "interrupted" {
+		t.Errorf("the answer is still kept: %+v", session.Turn)
 	}
 }

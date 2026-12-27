@@ -21,6 +21,11 @@ var (
 	StepKeepAfter = time.Hour
 )
 
+// errTakenOn refuses a page another one replaced.
+func errTakenOn() error {
+	return &TurnError{Code: TurnNotRunning, Message: "Cette conversation continue dans une autre page."}
+}
+
 var errStepStopped = errors.New("the step was stopped")
 
 // stepRuns holds the steps under way, in one server, by turn. A step belongs
@@ -55,6 +60,8 @@ type stepRun struct {
 	// generation goes up when a page takes the turn on: the followers of
 	// before are let go.
 	generation int
+	// takenBy is the page that took the turn on last, if any.
+	takenBy string
 	// timer gives the step up, or forgets its end, when nobody follows.
 	timer *time.Timer
 }
@@ -65,8 +72,9 @@ func (r *stepRun) notify() {
 }
 
 // follow runs a step of a turn, or joins the one under way, and hands its
-// deltas over from the first. The step goes on when ctx ends.
-func (s *stepRuns) follow(ctx context.Context, turnID string, step func(ctx context.Context, onDelta func(Delta)) (*StepResult, error), onDelta func(Delta)) (*StepResult, error) {
+// deltas over from the first. The step goes on when ctx ends. holder is the
+// page that asks, empty when it did not say.
+func (s *stepRuns) follow(ctx context.Context, turnID, holder string, step func(ctx context.Context, onDelta func(Delta)) (*StepResult, error), onDelta func(Delta)) (*StepResult, error) {
 	s.mu.Lock()
 
 	if s.closed {
@@ -78,6 +86,18 @@ func (s *stepRuns) follow(ctx context.Context, turnID string, step func(ctx cont
 	// The end of a step is given again from the store, by a run of its own:
 	// it depends on what the page that asks has.
 	run := s.turns[turnID]
+	takenBy := ""
+
+	// The store may not know yet that another page took the turn on.
+	if run != nil && run.takenBy != "" {
+		if holder != "" && holder != run.takenBy {
+			s.mu.Unlock()
+
+			return nil, errors.WithStack(errTakenOn())
+		}
+		takenBy = run.takenBy
+	}
+
 	if run == nil || run.done {
 		if run != nil {
 			run.replaced = true
@@ -86,6 +106,7 @@ func (s *stepRuns) follow(ctx context.Context, turnID string, step func(ctx cont
 			}
 		}
 		run = s.start(ctx, turnID, step)
+		run.takenBy = takenBy
 	}
 
 	run.followers++
@@ -105,7 +126,7 @@ func (s *stepRuns) follow(ctx context.Context, turnID string, step func(ctx cont
 
 	for {
 		if run.generation != generation {
-			return nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Cette conversation continue dans une autre page."})
+			return nil, errors.WithStack(errTakenOn())
 		}
 
 		if next < len(run.deltas) {
@@ -251,19 +272,39 @@ func (s *stepRuns) leave(run *stepRun) {
 	run.timer = timer
 }
 
-// take tells whether a page that opens may take a turn on: its step is under
-// way, or ended with an answer no page received. The pages that followed it
-// are let go. A turn whose answer was received may have a tool under way in
-// the page that is gone: it is not taken.
-func (s *stepRuns) take(turnID string) bool {
+// takeable tells whether a page that opens may take a turn on: its step is
+// under way, or ended with an answer no page received. A turn whose answer was
+// received may have a tool under way in the page that is gone: it is not
+// taken.
+func (s *stepRuns) takeable(turnID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.waiting(turnID) != nil
+}
+
+// waiting is called with the mutex held.
+func (s *stepRuns) waiting(turnID string) *stepRun {
 	run := s.turns[turnID]
 	if run == nil || (run.done && (run.delivered > 0 || run.err != nil)) {
+		return nil
+	}
+
+	return run
+}
+
+// take gives a turn to a page that opens. The pages that followed its step
+// are let go. False when the turn is not takeable any more.
+func (s *stepRuns) take(turnID, holder string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	run := s.waiting(turnID)
+	if run == nil {
 		return false
 	}
 
+	run.takenBy = holder
 	run.generation++
 	run.notify()
 

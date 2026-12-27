@@ -80,12 +80,14 @@ const foldersGrace = 30 * time.Second
 
 // Close releases what the application holds.
 func (a *App) Close() error {
-	if a.stopJobs != nil {
-		a.stopJobs()
-	}
-
+	// The steps first: they read the tools of the plugins, and nothing the
+	// jobs do waits for them.
 	if a.stopSteps != nil {
 		a.stopSteps()
+	}
+
+	if a.stopJobs != nil {
+		a.stopJobs()
 	}
 
 	if a.waitFolders != nil {

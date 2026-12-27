@@ -342,8 +342,10 @@ func (s *Server) handleTurnStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Whatever happens below, the server knows whether the page has it.
+	defer result.Handed(false)
+
 	if !open() {
-		result.Handed(false)
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 
 		return

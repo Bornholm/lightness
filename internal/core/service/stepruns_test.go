@@ -13,7 +13,7 @@ func TestStepRuns_LateFailureOfADeadConnection(t *testing.T) {
 	step := func(context.Context, func(Delta)) (*StepResult, error) { return &StepResult{}, nil }
 
 	ask := func() *StepResult {
-		result, err := runs.follow(t.Context(), "t", step, func(Delta) {})
+		result, err := runs.follow(t.Context(), "t", "tab", step, func(Delta) {})
 		if err != nil {
 			t.Fatalf("%+v", err)
 		}
@@ -25,7 +25,7 @@ func TestStepRuns_LateFailureOfADeadConnection(t *testing.T) {
 	ask().Handed(true)
 	dead.Handed(false)
 
-	if runs.take("t") || len(runs.turns) != 0 {
+	if runs.takeable("t") || len(runs.turns) != 0 {
 		t.Errorf("an answer the page has waits for another page")
 	}
 
@@ -34,7 +34,7 @@ func TestStepRuns_LateFailureOfADeadConnection(t *testing.T) {
 	lost.Handed(false)
 	lost.Handed(false)
 
-	if !runs.take("t") {
+	if !runs.takeable("t") {
 		t.Error("the answer nobody got is forgotten")
 	}
 
@@ -44,9 +44,39 @@ func TestStepRuns_LateFailureOfADeadConnection(t *testing.T) {
 	runs.stop("t")
 	stopped.Handed(false)
 
-	if runs.take("t") || len(runs.turns) != 0 {
+	if runs.takeable("t") || len(runs.turns) != 0 {
 		t.Error("a stopped step waits for a page")
 	}
 
 	runs.close()
+}
+
+// The page of before asks again before the store knows that another one took
+// the turn on: it is refused all the same.
+func TestStepRuns_OldPageRefusedAtOnce(t *testing.T) {
+	var runs stepRuns
+	defer runs.close()
+
+	step := func(context.Context, func(Delta)) (*StepResult, error) { return &StepResult{}, nil }
+	ask := func(holder string) error {
+		result, err := runs.follow(t.Context(), "t", holder, step, func(Delta) {})
+		if err == nil {
+			result.Handed(false)
+		}
+
+		return err
+	}
+
+	if err := ask("old"); err != nil || !runs.take("t", "new") {
+		t.Fatalf("the turn was not taken on: %+v", err)
+	}
+
+	for range 2 {
+		if err := ask("old"); err == nil {
+			t.Error("the page of before follows the step")
+		}
+		if err := ask("new"); err != nil {
+			t.Errorf("the new page is refused: %+v", err)
+		}
+	}
 }

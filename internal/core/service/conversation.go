@@ -263,9 +263,8 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 			switch {
 			case turn.Status == model.TurnWaitingInteraction:
 				err = c.settle(ctx, turn)
-			case holder != "" && c.steps.take(turn.ID):
-				turn.Holder = holder
-				err = errors.WithStack(c.Store.SetTurnHolder(ctx, turn.ID, holder))
+			case holder != "" && c.steps.takeable(turn.ID):
+				err = c.takeTurn(ctx, principal, turn, holder)
 			default:
 				err = c.interrupt(ctx, turn)
 			}
@@ -305,6 +304,36 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 	}
 
 	return view, nil
+}
+
+// takeTurn gives a turn whose step goes on without a page to the tab that
+// opens. The tab needs the write lease, to publish what the calls change: it
+// gets it here, so that no other tab gets it in between.
+func (c *Conversations) takeTurn(ctx context.Context, principal *Principal, turn *model.Turn, holder string) error {
+	lease, err := c.Workspaces.AcquireLease(ctx, principal, turn.WorkspaceID, holder, false)
+	if err != nil {
+		return err
+	}
+
+	// Another tab writes: the one that drove the turn woke up, or one that
+	// opened at the same moment takes it on. The turn is theirs. This tab
+	// gets it by taking the lease over, which opens the workspace again.
+	if !lease.Writer {
+		return nil
+	}
+
+	// The store first: when it fails, the tab of before keeps the turn.
+	if err := c.Store.SetTurnHolder(ctx, turn.ID, holder); err != nil {
+		return errors.WithStack(err)
+	}
+
+	turn.Holder = holder
+
+	if !c.steps.take(turn.ID, holder) {
+		return c.interrupt(ctx, turn)
+	}
+
+	return nil
 }
 
 // StartTurn opens a turn with the user's message. The model is the one
@@ -569,10 +598,10 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, req Step
 
 	// Another page took the turn on while this one was away.
 	if req.Holder != "" && turn.Holder != req.Holder {
-		return nil, errors.WithStack(&TurnError{Code: TurnNotRunning, Message: "Cette conversation continue dans une autre page."})
+		return nil, errors.WithStack(errTakenOn())
 	}
 
-	return c.steps.follow(ctx, turn.ID, func(ctx context.Context, onDelta func(Delta)) (*StepResult, error) {
+	return c.steps.follow(ctx, turn.ID, req.Holder, func(ctx context.Context, onDelta func(Delta)) (*StepResult, error) {
 		return c.step(ctx, principal, req, onDelta)
 	}, onDelta)
 }
