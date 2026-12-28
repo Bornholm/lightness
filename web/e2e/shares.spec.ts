@@ -56,7 +56,8 @@ test("une conversation et un fichier se partagent par un lien public, puis se r�
   expect(errors).toEqual([]);
 
   await dialog.getByRole("link", { name: "Mes partages" }).click();
-  await expect(page.getByLabel("Lien public")).toHaveCount(2);
+  // Other tests of the same user may have left links of their own.
+  for (const link of [talk, file]) await expect(page.locator(`input[value="${link}"]`)).toHaveCount(1);
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-list.png` });
   await page.getByRole("button", { name: "Révoquer le lien de Bilan du trimestre" }).click();
   await expect(page.getByText("Lien révoqué.")).toBeVisible();
