@@ -530,6 +530,17 @@ func TestObjectModels_Form(t *testing.T) {
 	if _, page := admin.Raw(http.MethodGet, "/admin/objects/library/collection", nil); !strings.Contains(string(page), "Réservé à sûr") {
 		t.Error("the list does not say whom the object is kept to")
 	}
+	// The form offers a readable name, and saves the identifier.
+	send(url.Values{"models_allow_known": {a.safe}})
+	if _, page := admin.Raw(http.MethodGet, edit+"?id="+a.open.ID, nil); !strings.Contains(string(page), `<option value="fake/sûr">`) {
+		t.Error("the form does not offer the readable name of the model")
+	}
+	if status, _ := send(url.Values{"restricted": {"true"}, "models_allow_add": {"fake/sûr"}}); models() != a.safe {
+		t.Errorf("the readable name: %d, models = %q", status, models())
+	}
+	if status, page := send(url.Values{"restricted": {"true"}, "models_allow_add": {"fake/inconnu"}}); status != http.StatusUnprocessableEntity || !strings.Contains(page, "« fake/inconnu »") {
+		t.Errorf("an unknown readable name: %d", status)
+	}
 	send(url.Values{"models_allow_known": {a.safe}})
 	if got := models(); got != "" {
 		t.Errorf("the box unticked left %q", got)

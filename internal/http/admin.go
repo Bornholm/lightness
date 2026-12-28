@@ -639,9 +639,19 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	names, err := s.modelNames(r)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	for _, spec := range s.policyKinds() {
 		rule := *spec.Get(&doc)
 		kind := view.PolicyKind{Key: spec.Key, Kind: string(spec.Kind), Label: spec.Label, Hint: spec.Hint, Rule: rule, Open: spec.Open || spec.Known == nil, Marked: spec.Object != ""}
+		if spec.Kind == model.ResourceModel {
+			kind.Name = names.name
+		}
 
 		if spec.Known != nil {
 			known, err := spec.Known(r)
@@ -661,7 +671,7 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		if published != nil || draft != nil {
 			was := *spec.Get(&base)
 			kind.Added = slices.Concat(missing(rule.Allow, was.Allow), missing(rule.Deny, was.Deny))
-			data.Changes = append(data.Changes, ruleChanges(spec.Label, rule, was, published != nil)...)
+			data.Changes = append(data.Changes, ruleChanges(kind, rule, was, published != nil)...)
 		}
 
 		data.Kinds = append(data.Kinds, kind)
@@ -684,7 +694,7 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 
 	// A request tried against the draft and the published version.
 	if id := strings.TrimSpace(r.URL.Query().Get("test_id")); id != "" {
-		data.Test = s.testPolicy(scope, r.URL.Query().Get("test_kind"), id, instance, published, draft)
+		data.Test = s.testPolicy(scope, r.URL.Query().Get("test_kind"), id, names, instance, published, draft)
 	}
 
 	if scope == model.ScopeRole {
@@ -699,13 +709,13 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	users, _ := s.Access.Identities.ListUsers(ctx)
-	names := s.actorNames(users)
+	actors := s.actorNames(users)
 
 	for _, v := range versions {
 		version := view.PolicyVersion{Version: v.Version, Draft: v.Status == model.StatusDraft, Current: published != nil && v.Version == published.Version}
 		if v.PublishedAt != nil {
 			version.When = view.Ago(s.Access.Clock(), *v.PublishedAt)
-			version.By = names[v.PublishedBy].Name
+			version.By = actors[v.PublishedBy].Name
 		} else {
 			version.When = view.Ago(s.Access.Clock(), v.UpdatedAt)
 		}
@@ -730,7 +740,7 @@ func missing(now, before []string) []string {
 
 // ruleChanges says what a draft changes in a family. Without a published
 // version everything is new, and the list would only repeat the form.
-func ruleChanges(label string, now, was model.ListRule, hasBase bool) []view.PolicyChange {
+func ruleChanges(kind view.PolicyKind, now, was model.ListRule, hasBase bool) []view.PolicyChange {
 	if !hasBase {
 		return nil
 	}
@@ -742,11 +752,11 @@ func ruleChanges(label string, now, was model.ListRule, hasBase bool) []view.Pol
 		now, was []string
 	}{{"autorise", now.Allow, was.Allow}, {"interdit", now.Deny, was.Deny}} {
 		for _, id := range missing(side.now, side.was) {
-			changes = append(changes, view.PolicyChange{Kind: "add", Family: label, Text: side.verb + " " + view.PillLabel(id)})
+			changes = append(changes, view.PolicyChange{Kind: "add", Family: kind.Label, Text: side.verb + " " + kind.Shown(id)})
 		}
 
 		for _, id := range missing(side.was, side.now) {
-			changes = append(changes, view.PolicyChange{Kind: "remove", Family: label, Text: "n'" + side.verb + " plus " + view.PillLabel(id)})
+			changes = append(changes, view.PolicyChange{Kind: "remove", Family: kind.Label, Text: "n'" + side.verb + " plus " + kind.Shown(id)})
 		}
 	}
 
@@ -854,7 +864,7 @@ func (s *Server) pluginValues(r *http.Request, previous map[string]model.PluginV
 
 // testPolicy evaluates one request against the draft and the published
 // version of the policy being edited.
-func (s *Server) testPolicy(scope model.PolicyScope, kindKey, id string, instance, published, draft *model.Policy) *view.PolicyTest {
+func (s *Server) testPolicy(scope model.PolicyScope, kindKey, id string, names *modelNames, instance, published, draft *model.Policy) *view.PolicyTest {
 	var kind model.ResourceKind
 
 	for _, spec := range s.policyKinds() {
@@ -868,6 +878,9 @@ func (s *Server) testPolicy(scope model.PolicyScope, kindKey, id string, instanc
 	}
 
 	test := &view.PolicyTest{KindKey: kindKey, ID: id}
+	if kind == model.ResourceModel {
+		id = names.id(id)
+	}
 
 	evaluate := func(p *model.Policy) view.TestOutcome {
 		if scope == model.ScopeInstance {
@@ -1047,6 +1060,13 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	names, err := s.modelNames(r)
+	if err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	var doc model.PolicyDocument
 
 	shown := map[string]bool{}
@@ -1065,10 +1085,19 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 
 		// A family comes as the pills kept, the identifiers added, and,
 		// from older forms, a text of one identifier per line.
-		rule.Deny = dedupe(slices.Concat(r.PostForm[spec.Key+"_deny_known"], splitWords(r.PostFormValue(spec.Key+"_deny_add")), splitLines(r.PostFormValue(spec.Key+"_deny"))))
+		typed := func(side string) []string {
+			added := splitWords(r.PostFormValue(spec.Key + side))
+			if spec.Kind == model.ResourceModel {
+				return names.resolve(added)
+			}
+
+			return added
+		}
+
+		rule.Deny = dedupe(slices.Concat(r.PostForm[spec.Key+"_deny_known"], typed("_deny_add"), splitLines(r.PostFormValue(spec.Key+"_deny"))))
 
 		if scope == model.ScopeRole {
-			rule.Allow = dedupe(slices.Concat(r.PostForm[spec.Key+"_allow_known"], splitWords(r.PostFormValue(spec.Key+"_allow_add")), splitLines(r.PostFormValue(spec.Key+"_allow"))))
+			rule.Allow = dedupe(slices.Concat(r.PostForm[spec.Key+"_allow_known"], typed("_allow_add"), splitLines(r.PostFormValue(spec.Key+"_allow"))))
 		}
 	}
 

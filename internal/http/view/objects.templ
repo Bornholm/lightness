@@ -270,7 +270,7 @@ templ objectModels(d ObjectFormData) {
 			</label>
 			<datalist id="known-models">
 				for _, known := range d.Models.suggestions(d.Models.Rule.Allow, false) {
-					<option value={ known.ID }>{ known.Label }</option>
+					<option value={ d.Models.ref(known.ID) }>{ known.Label }</option>
 				}
 			</datalist>
 		</div>

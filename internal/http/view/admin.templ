@@ -219,6 +219,9 @@ type PolicyKind struct {
 	Added []string
 	// Marked has the form say that it shows this family.
 	Marked bool
+	// Name gives the name an administrator types for an identifier, nil when
+	// they type the identifier.
+	Name func(id string) string
 }
 
 // KindMarker names what tells that a form shows a family.
@@ -229,6 +232,15 @@ type KnownResource struct {
 	Label string
 }
 
+// ref returns what an administrator types for an identifier.
+func (k PolicyKind) ref(id string) string {
+	if k.Name == nil {
+		return id
+	}
+
+	return k.Name(id)
+}
+
 // label returns the name a pill shows for an identifier.
 func (k PolicyKind) label(id string) string {
 	for _, known := range k.Known {
@@ -237,8 +249,11 @@ func (k PolicyKind) label(id string) string {
 		}
 	}
 
-	return PillLabel(id)
+	return PillLabel(k.ref(id))
 }
+
+// Shown names an identifier in the list of changes.
+func (k PolicyKind) Shown(id string) string { return PillLabel(k.ref(id)) }
 
 // labels names several identifiers in a sentence.
 func (k PolicyKind) labels(ids []string) string {
@@ -485,7 +500,7 @@ func contains(values []string, value string) bool {
 }
 
 templ pill(kind PolicyKind, side string, id string) {
-	<label class={ "pill", side, templ.KV("added", kind.added(id)), templ.KV("absent", !kind.listed(id)) } title={ id }>
+	<label class={ "pill", side, templ.KV("added", kind.added(id)), templ.KV("absent", !kind.listed(id)) } title={ kind.ref(id) }>
 		<input type="checkbox" name={ kind.Key + "_" + side + "_known" } value={ id } checked/>
 		<span>{ kind.label(id) }</span>
 		if !kind.listed(id) {
@@ -507,7 +522,7 @@ templ pillAdd(kind PolicyKind, side string, present []string) {
 	</label>
 	<datalist id={ "known-" + kind.Key + "-" + side }>
 		for _, k := range kind.suggestions(present, side == "allow") {
-			<option value={ k.ID }>{ k.Label }</option>
+			<option value={ kind.ref(k.ID) }>{ k.Label }</option>
 		}
 	</datalist>
 }

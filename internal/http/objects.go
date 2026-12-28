@@ -310,31 +310,42 @@ const (
 // objectModels shows the models an object is kept to, as the policies show
 // theirs.
 func (s *Server) objectModels(r *http.Request, models []string) (view.PolicyKind, error) {
+	names, err := s.modelNames(r)
+	if err != nil {
+		return view.PolicyKind{}, err
+	}
 	known, err := s.knownModels(r)
 
-	return view.PolicyKind{Key: "models", Label: "Modèles", Rule: model.ListRule{Allow: models}, Known: known}, err
+	return view.PolicyKind{Key: "models", Label: "Modèles", Rule: model.ListRule{Allow: models}, Known: known, Name: names.name}, err
 }
 
 // formModels reads the models of the form of an object. It returns the first
 // one typed that does not exist: a list with a typo would bar every model.
 func (s *Server) formModels(r *http.Request) (models []string, unknown string, err error) {
 	added := splitWords(r.PostFormValue("models_allow_add"))
-	models = dedupe(slices.Concat(r.PostForm["models_allow_known"], added))
+	models = r.PostForm["models_allow_known"]
 	if len(added) == 0 {
-		return models, "", nil
+		return dedupe(slices.Clone(models)), "", nil
 	}
+
+	names, err := s.modelNames(r)
+	if err != nil {
+		return nil, "", err
+	}
+	models = dedupe(slices.Concat(models, names.resolve(added)))
 
 	known, err := s.knownModels(r)
 	if err != nil {
 		return nil, "", err
 	}
-	for _, id := range added {
+	for _, typed := range added {
+		id := names.id(typed)
 		if slices.ContainsFunc(known, func(k view.KnownResource) bool { return k.ID == id }) {
 			continue
 		}
 		models = slices.DeleteFunc(models, func(m string) bool { return m == id })
 		if unknown == "" {
-			unknown = id
+			unknown = typed
 		}
 	}
 
