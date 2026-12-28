@@ -87,21 +87,29 @@ func (o *PluginObjects) ModelRule(ctx context.Context, principal *Principal, wor
 		return rule, err
 	}
 
+	uses = slices.DeleteFunc(uses, func(use model.ObjectUse) bool {
+		return slices.ContainsFunc(rule.Objects, func(object ModelRuleObject) bool { return object.ID == use.ObjectID })
+	})
+	if len(uses) == 0 {
+		return rule, nil
+	}
+
+	ids := make([]string, 0, len(uses))
 	for _, use := range uses {
-		if slices.ContainsFunc(rule.Objects, func(object ModelRuleObject) bool { return object.ID == use.ObjectID }) {
-			continue
-		}
+		ids = append(ids, use.ObjectID)
+	}
+	objects, err := o.Store.GetPluginObjects(ctx, ids)
+	if err != nil {
+		return rule, errors.WithStack(err)
+	}
 
-		// What the administrator says now counts, and what they said last for
-		// an object they deleted since: the store kept it with the use.
+	for _, use := range uses {
+		// What the administrator says now counts, a restriction they lifted
+		// included, and what they said last for an object they deleted since:
+		// the store kept it with the use.
 		held := ModelRuleObject{ID: use.ObjectID, Name: use.Name, Held: true, models: use.Models}
-
-		object, err := o.Store.GetPluginObject(ctx, use.ObjectID)
-		switch {
-		case err == nil:
+		if object, ok := objects[use.ObjectID]; ok {
 			held.Name, held.models = object.Name, object.Models
-		case !errors.Is(err, port.ErrNotFound):
-			return rule, errors.WithStack(err)
 		}
 		if len(held.models) > 0 {
 			rule.Objects = append(rule.Objects, held)
@@ -143,9 +151,9 @@ func (c *Conversations) resolve(ctx context.Context, principal *Principal, works
 // recordUses notes, before a tool runs, that the conversation is about to hold
 // something of these objects. Each is noted, kept to some models or not: an
 // administrator may restrict it later.
-func (c *Conversations) recordUses(ctx context.Context, workspace *model.Workspace, objects []PluginRunObject) error {
+func (c *Conversations) recordUses(ctx context.Context, workspace *model.Workspace, objects []PluginRunObject) ([]model.ObjectUse, error) {
 	if len(objects) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	uses := make([]model.ObjectUse, 0, len(objects))
@@ -153,7 +161,7 @@ func (c *Conversations) recordUses(ctx context.Context, workspace *model.Workspa
 		uses = append(uses, model.ObjectUse{WorkspaceID: workspace.ID, ObjectID: object.ID, Name: object.Name, Models: object.Models, UsedAt: c.now()})
 	}
 
-	return errors.WithStack(c.Objects.Store.RecordObjectUses(ctx, uses))
+	return uses, errors.WithStack(c.Objects.Store.RecordObjectUses(ctx, uses))
 }
 
 // ObjectsView is what the user of a workspace chooses from: the objects, and

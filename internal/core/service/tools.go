@@ -471,15 +471,22 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 	if !usable {
 		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteRefused, Detail: "nothing this tool works on is open to the user in this workspace"})
 	}
+
+	var uses []model.ObjectUse
 	if read {
-		if err := c.recordUses(ctx, workspace, objects); err != nil {
+		if uses, err = c.recordUses(ctx, workspace, objects); err != nil {
 			return nil, err
 		}
 	}
 
-	return c.Remote.Invoke(ctx, RemoteInvocation{
+	result, err := c.Remote.Invoke(ctx, RemoteInvocation{
 		Tool: remote.Name, Arguments: arguments, CorrelationID: correlation, Settings: values, TurnID: turnID, Objects: objects,
 	})
+	if result != nil {
+		result.uses = uses
+	}
+
+	return result, err
 }
 
 // pluginSettings computes the effective settings of the principal for the

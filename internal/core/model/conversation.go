@@ -108,6 +108,9 @@ type Message struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	CreatedAt        time.Time
+	// Uses are the objects of the plugins the text may come from. Creating a
+	// turn stores them apart from the message, and nothing reads them back.
+	Uses []ObjectUse `gorm:"-"`
 }
 
 // ImageRef is a picture of the workspace, by its path and the digest of the

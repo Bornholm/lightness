@@ -79,6 +79,9 @@ type ProducedFile struct {
 type RemoteResult struct {
 	Content string
 	Files   []ProducedFile
+
+	// uses are the objects the call was given, when a model may read its result.
+	uses []model.ObjectUse
 }
 
 // RemoteFailureKind says how a call of a plugin failed.

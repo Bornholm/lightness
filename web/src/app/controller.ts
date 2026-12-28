@@ -2,6 +2,7 @@
 // components read it and call its methods; it calls them back on change.
 
 import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
+import { modelNotice } from "../lib/objects";
 import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
@@ -571,6 +572,8 @@ export class Controller {
     // The server cut the conversation: the edit is done, whatever follows.
     this.#onRewound?.();
     this.emit();
+    // A reset that was removed no longer lifts a restriction.
+    void this.refreshObjects();
     // The agent forgets what it read in what was removed. The server did
     // so already; a tab that fails here learns it at its next load.
     try {
@@ -995,10 +998,8 @@ export class Controller {
       this.#applyObjects(await this.api.chooseObject(id, used));
       if (this.notice?.pickModel) this.notice = null;
       if (this.workspace.model_id !== before) {
-        const name = this.objects.kinds.flatMap((kind) => kind.objects).find((o) => o.id === id)?.name ?? "";
-        this.notice = this.currentModel
-          ? { kind: "info", text: `Le modèle est maintenant « ${this.currentModel.label} » : c'est le seul qui peut lire « ${name} ».` }
-          : { kind: "warn", text: `Le modèle choisi ne peut pas lire « ${name} ». Choisissez-en un dans la liste.`, pickModel: true };
+        const object = this.objects.kinds.flatMap((kind) => kind.objects).find((o) => o.id === id);
+        this.notice = modelNotice(this.currentModel?.label, this.models.length, used && object?.restricted ? object.name : "");
       }
     } catch (err) {
       this.#show(err);

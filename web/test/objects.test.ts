@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { objectsLabel } from "../src/lib/objects";
+import { modelNotice, objectsLabel } from "../src/lib/objects";
 
 const choice = (name: string, used: boolean, restricted = false) => ({ id: name, name, used, restricted });
 
@@ -13,5 +13,17 @@ describe("objectsLabel", () => {
   });
   it("still speaks when the objects are gone", () => {
     expect(objectsLabel({ kinds: [], held: ["b"] })).toBe("Ce que l'agent peut consulter, choix du modèle limité");
+  });
+});
+
+describe("modelNotice", () => {
+  it("names the object only when it is the one that narrows", () => {
+    expect(modelNotice("sûr", 1, "AO").text).toContain("le seul qui peut lire « AO »");
+    expect(modelNotice("sûr", 1, "").text).toContain("tout ce que la conversation utilise");
+  });
+  it("sends to the list only when it holds a model", () => {
+    expect(modelNotice(undefined, 2, "AO").pickModel).toBe(true);
+    expect(modelNotice(undefined, 0, "").pickModel).toBeUndefined();
+    expect(modelNotice(undefined, 0, "").text).toContain("/reset");
   });
 });

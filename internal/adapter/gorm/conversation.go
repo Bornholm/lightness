@@ -148,6 +148,27 @@ func createTurn(tx *gorm.DB, turn *model.Turn, first *model.Message) error {
 		first.ID = uuid.NewString()
 	}
 
+	if len(first.Uses) > 0 {
+		// The tool of a command runs before the turn opens. A reset made
+		// meanwhile does not cover this message, so its uses come after.
+		usedAt := first.CreatedAt
+
+		reset, err := lastReset(tx, turn.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if reset != nil && !usedAt.After(reset.CreatedAt) {
+			usedAt = reset.CreatedAt.Add(time.Millisecond)
+		}
+		for i := range first.Uses {
+			first.Uses[i].UsedAt = usedAt
+		}
+
+		if err := recordUses(tx, first.Uses); err != nil {
+			return err
+		}
+	}
+
 	return tx.Create(first).Error
 }
 

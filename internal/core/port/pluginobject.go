@@ -16,6 +16,8 @@ type PluginObjectStore interface {
 	// included.
 	ListAllPluginObjects(ctx context.Context) ([]model.PluginObject, error)
 	GetPluginObject(ctx context.Context, id string) (*model.PluginObject, error)
+	// GetPluginObjects returns the objects of ids that exist, by id.
+	GetPluginObjects(ctx context.Context, ids []string) (map[string]model.PluginObject, error)
 	SavePluginObject(ctx context.Context, object *model.PluginObject) error
 	// CreateUserPluginObject creates an object of a user, or returns
 	// ErrLimitReached when they have limit of them for the plugin.
@@ -36,7 +38,8 @@ type PluginObjectStore interface {
 	// key, or returns ErrConflict.
 	ConfirmPluginObject(ctx context.Context, id, key string) error
 
-	// RecordObjectUses says that tools of a conversation worked on objects.
+	// RecordObjectUses says that tools of a conversation worked on objects. An
+	// object deleted since keeps the name and the models it had then.
 	RecordObjectUses(ctx context.Context, uses []model.ObjectUse) error
 	// ListObjectUses returns the uses since the conversation of the workspace
 	// was last reset.

@@ -376,6 +376,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 	}
 
 	typed := ""
+	var uses []model.ObjectUse
 
 	if command {
 		typed = strings.TrimSpace(content)
@@ -386,7 +387,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 			return nil, nil, err
 		}
 
-		if content, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
+		if content, uses, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
 			return nil, nil, err
 		}
 
@@ -400,7 +401,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		WorkspaceID: workspace.ID, Status: model.TurnRunning, ModelID: resolved.Model.ID, ProviderID: resolved.Provider.ID,
 		Holder: holder, StartedAt: now,
 	}
-	message := &model.Message{Role: model.RoleUser, Content: content, Command: typed, CreatedAt: now}
+	message := &model.Message{Role: model.RoleUser, Content: content, Command: typed, CreatedAt: now, Uses: uses}
 
 	if rewind > 0 {
 		err = c.Store.RewindAndCreateTurn(ctx, turn, message, rewind)

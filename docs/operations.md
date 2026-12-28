@@ -264,6 +264,7 @@ Under the message, and in the settings of a workspace, the user can take out the
 - Turned on, it leaves only its models in the list of the workspace. Several objects leave the models they have in common. If a single model is left, lightness selects it. If none is left, the object stays off.
 - The server checks the rule before each call to a model, summaries included. A rule changed during a turn stops that turn at its next step.
 - What the agent read stays in the conversation, and lightness sends the conversation at every step. The rule therefore holds once the object is turned off, disabled or deleted, until `/reset`.
+- The list you save applies at once to the conversations that hold excerpts. If you lift the restriction, any model may read them.
 
 The rule does not follow the text out of the conversation. An agent may copy an excerpt into a file of the workspace, which any model can read after a reset. lightness has no record of the searches made before this version: reset the conversations that used an object before you restrict it.
 

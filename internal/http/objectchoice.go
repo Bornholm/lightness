@@ -122,9 +122,9 @@ func (s *Server) handleWorkspaceObjectsForm(w http.ResponseWriter, r *http.Reque
 	switch {
 	case before.ModelID == after.ModelID:
 	case after.ModelID == "":
-		text = "C'est enregistré. Le modèle choisi ne peut pas lire ce que vous avez activé : choisissez-en un autre avant votre prochain message."
+		text = "C'est enregistré. Le modèle choisi ne peut pas lire tout ce que la conversation utilise : choisissez-en un autre avant votre prochain message."
 	default:
-		text = "C'est enregistré. Le modèle a changé : un seul peut lire ce que vous avez activé."
+		text = "C'est enregistré. Le modèle a changé : un seul peut lire tout ce que la conversation utilise."
 	}
 
 	flashRedirect(w, r, "/w/"+id+"/settings", "ok", text)

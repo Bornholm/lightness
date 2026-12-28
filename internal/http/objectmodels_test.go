@@ -433,6 +433,61 @@ func TestObjectModels_Command(t *testing.T) {
 	}
 }
 
+// The tool of a command runs before its turn opens: what another tab does
+// meanwhile does not free what it found.
+func TestObjectModels_CommandRaces(t *testing.T) {
+	for name, meanwhile := range map[string]func(*modelApp){
+		"reset": func(a *modelApp) {
+			if status, body := a.client.Raw(http.MethodPost, "/api/workspaces/"+a.ws+"/reset", map[string]any{}); status != http.StatusOK {
+				a.T.Errorf("reset: %d %s", status, body)
+			}
+		},
+		"restricted then deleted": func(a *modelApp) {
+			a.open.Models = []string{a.safe}
+			a.save(a.open)
+			if err := a.Store.DeletePluginObject(a.T.Context(), a.open.ID); err != nil {
+				a.T.Error(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newModelApp(t)
+			a.plugins.behave = func(context.Context, string, json.RawMessage) (*service.RemoteResult, error) {
+				meanwhile(a)
+
+				return &service.RemoteResult{Content: "extrait confidentiel"}, nil
+			}
+
+			if status, body := a.client.Raw(http.MethodPost, "/api/workspaces/"+a.ws+"/turns", map[string]any{"content": "/chercher toiture", "holder": "tab", "command": true}); status != http.StatusCreated {
+				t.Fatalf("command: %d %s", status, body)
+			}
+			uses, err := a.Store.ListObjectUses(t.Context(), a.ws)
+			if err != nil || len(uses) != 1 {
+				t.Fatalf("uses = %+v, %v", uses, err)
+			}
+			if name != "reset" && strings.Join(uses[0].Models, ",") != a.safe {
+				t.Errorf("the last rule is lost: %+v", uses[0])
+			}
+		})
+	}
+}
+
+// Lifting a restriction is a decision of the administrator: it counts for the
+// conversations that hold excerpts too.
+func TestObjectModels_RestrictionLifted(t *testing.T) {
+	a := newModelApp(t)
+	both := a.objects().models()
+
+	a.choose(a.secret.ID, true)
+	a.search("c1")
+	a.secret.Models = nil
+	a.save(a.secret)
+
+	if out := a.objects(); out.models() != both || len(out.Objects.Held) != 0 {
+		t.Errorf("once lifted: %+v", out)
+	}
+}
+
 func TestObjectModels_Form(t *testing.T) {
 	a := newModelApp(t)
 	admin := a.Login(testkit.Verified(testkit.AdminEmail))
