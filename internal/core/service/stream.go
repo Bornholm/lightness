@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
+	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -249,6 +252,11 @@ func Retryable(err error) bool {
 		return false
 	}
 
+	// The tab must not wait half a minute for a limit that lasts longer.
+	if LimitReached(err) {
+		return false
+	}
+
 	// A rate limit or an empty answer the provider reports without an HTTP
 	// error, or a status that may pass.
 	if llm.IsRetryable(err) {
@@ -288,34 +296,113 @@ func RetryReason(err error) string {
 	return "la connexion au fournisseur a été coupée"
 }
 
-// ProviderFailureMessage says why a turn stopped on an error of the
-// provider. The turn keeps the HTTP status, which outlives the logs of a
-// deployment; the body of the answer stays in the logs, since it may quote
-// the request, credentials included.
-func ProviderFailureMessage(err error) string {
-	if errors.Is(err, ErrStreamIdle) {
-		return fmt.Sprintf("Le fournisseur du modèle n'a rien envoyé pendant %v : le tour est arrêté. Vous pouvez renvoyer votre message.", StreamIdleTimeout)
+// limitCodes are the codes of a spent quota, credit or subscription: those of
+// OpenAI, then those of a Xolo gateway. They come with a status 429, like a
+// rate limit that passes in a few seconds.
+var limitCodes = []string{"insufficient_quota", "quota_exceeded", "plan_exhausted"}
+
+// LimitReached tells whether the provider refuses because the user, or the
+// instance, has used up what it grants. Asking again does not help.
+func LimitReached(err error) bool {
+	if err == nil {
+		return false
 	}
 
 	var httpErr *llm.HTTPError
-	if !errors.As(err, &httpErr) {
-		return "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message."
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusPaymentRequired {
+		return true
 	}
 
-	reason := ""
-
-	switch status := httpErr.StatusCode; {
-	case status == 401 || status == 403:
-		reason = " : il refuse l'accès, la clé ou le jeton n'est peut-être plus valable"
-	case status == 404:
-		reason = " : il ne connaît pas ce modèle"
-	case status == 413:
-		reason = " : la requête est trop grande"
-	case status == 429:
-		reason = " : trop de requêtes, réessayez dans un moment"
-	case status >= 500:
-		reason = " : il est indisponible"
+	// An error sent in a stream that had begun has no status: the client
+	// library puts the object the provider sent at the end of its text.
+	body := err.Error()
+	if httpErr != nil {
+		body = httpErr.Body
+	}
+	start := strings.IndexByte(body, '{')
+	if start < 0 {
+		return false
 	}
 
-	return fmt.Sprintf("Le fournisseur du modèle a renvoyé une erreur HTTP %d%s. Vous pouvez renvoyer votre message.", httpErr.StatusCode, reason)
+	type detail struct {
+		Code any `json:"code"`
+		Type any `json:"type"`
+	}
+	var answer struct {
+		detail
+		Error detail `json:"error"`
+	}
+	if json.NewDecoder(strings.NewReader(body[start:])).Decode(&answer) != nil {
+		return false
+	}
+
+	for _, value := range []any{answer.Code, answer.Type, answer.Error.Code, answer.Error.Type} {
+		if code, ok := value.(string); ok && slices.Contains(limitCodes, code) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ProviderFailureMessage says why a turn stopped on an error of the provider,
+// what the user can do, and that their workspace has nothing to do with it,
+// unless the provider refuses what was sent.
+// The turn keeps the HTTP status, which outlives the logs of a deployment; the
+// body of the answer stays in the logs, since it may quote the request,
+// credentials included.
+func ProviderFailureMessage(err error) string {
+	const (
+		later   = "Réessayez dans un moment, ou choisissez un autre modèle."
+		another = "Choisissez un autre modèle, ou prévenez votre administrateur."
+	)
+
+	status := 0
+
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) {
+		status = httpErr.StatusCode
+	}
+
+	var (
+		why, advice string
+		// refused is set when the request itself may be the reason.
+		refused bool
+	)
+
+	switch {
+	case errors.Is(err, ErrStreamIdle):
+		why, advice = fmt.Sprintf("n'a rien envoyé pendant %v : le tour est arrêté", StreamIdleTimeout), later
+	case LimitReached(err):
+		why, advice = "refuse de répondre : la limite d'usage ou les crédits de l'abonnement sont épuisés", another
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		why, advice = "refuse l'accès : la clé ou le jeton n'est peut-être plus valable, ou ne donne pas droit à ce modèle", another
+	case status == http.StatusNotFound:
+		why, advice = "ne connaît pas ce modèle", another
+	case status == http.StatusRequestEntityTooLarge:
+		why, advice, refused = "refuse la requête : elle est trop grande", "Résumez la conversation avec /compact, puis renvoyez votre message.", true
+	case status == http.StatusTooManyRequests || errors.Is(err, llm.ErrRateLimit):
+		why, advice = "limite les requêtes : il en a reçu trop en peu de temps", later
+	case status >= http.StatusInternalServerError:
+		why, advice = "est indisponible", later
+	case status >= http.StatusBadRequest:
+		why, advice, refused = "a refusé la requête", another, true
+	case errors.Is(err, llm.ErrNoMessage):
+		why, advice = "a renvoyé une réponse vide", later
+	case Retryable(err):
+		why, advice = "ne répond plus : la connexion a été coupée", later
+	default:
+		why, advice = "a signalé une erreur au lieu de répondre", later
+	}
+
+	if status != 0 {
+		why += fmt.Sprintf(" (HTTP %d)", status)
+	}
+
+	message := "Le fournisseur du modèle " + why + ". " + advice
+	if !refused {
+		message += " Votre workspace et vos fichiers ne sont pas en cause."
+	}
+
+	return message
 }

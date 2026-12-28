@@ -27,6 +27,9 @@ type Reply struct {
 	ToolCalls []ReplyToolCall
 	// Status, when set, makes the provider fail with this HTTP status.
 	Status int
+	// ErrorCode is the code of the error, sent with Status, or in a stream
+	// that has begun without it.
+	ErrorCode string
 	// RedirectTo, when set, makes the provider redirect there.
 	RedirectTo string
 	// Reasoning is streamed first, as reasoning_content.
@@ -160,13 +163,19 @@ func (l *LLM) completions(w http.ResponseWriter, r *http.Request) {
 	if reply.Status != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.Status)
-		_, _ = fmt.Fprint(w, `{"error":{"message":"scripted failure","type":"test"}}`)
+		_, _ = fmt.Fprintf(w, `{"error":{"message":"scripted failure","type":"test","code":%q}}`, reply.ErrorCode)
 
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher, _ := w.(http.Flusher)
+
+	if reply.ErrorCode != "" {
+		_, _ = fmt.Fprintf(w, "data: {\"error\":{\"message\":\"scripted failure\",\"code\":%q}}\n\n", reply.ErrorCode)
+
+		return
+	}
 
 	send := func(delta map[string]any, finish any) {
 		chunk := map[string]any{

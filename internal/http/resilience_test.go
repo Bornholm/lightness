@@ -90,6 +90,36 @@ func TestProviderFailures(t *testing.T) {
 	}
 }
 
+// A spent quota or subscription is named as such at once, on the page as in the
+// history: it does not pass in half a minute, so it is not tried again.
+func TestProviderLimitReached(t *testing.T) {
+	a := newAgentApp(t, 8000)
+
+	for name, reply := range map[string]testkit.Reply{
+		"payment required": {Status: http.StatusPaymentRequired},
+		"spent plan":       {Status: http.StatusTooManyRequests, ErrorCode: "plan_exhausted"},
+		"in the stream":    {ErrorCode: "insufficient_quota"},
+	} {
+		a.llm.Script(reply)
+		calls := len(a.llm.Calls())
+		out := a.step(a.start("Bonjour"))
+
+		if got := len(a.llm.Calls()) - calls; got != 1 {
+			t.Errorf("%s: sent %d times", name, got)
+		}
+
+		session := a.session("observer")
+		if session.Turn == nil || session.Turn.Status != "failed" {
+			t.Fatalf("%s: %+v", name, session.Turn)
+		}
+		for where, message := range map[string]string{"page": out.Error.Error.Message, "history": session.Turn.Error} {
+			if !strings.Contains(message, "la limite d'usage ou les crédits") || !strings.Contains(message, "ne sont pas en cause") || strings.Contains(message, "scripted failure") {
+				t.Errorf("%s, %s: %q", name, where, message)
+			}
+		}
+	}
+}
+
 // A stream that stays silent too long fails the turn instead of holding
 // it forever.
 func TestStreamIdle(t *testing.T) {

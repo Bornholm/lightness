@@ -289,6 +289,7 @@ func ParseSSE(raw []byte) []Event {
 type APIError struct {
 	Error struct {
 		Code       string `json:"code"`
+		Message    string `json:"message"`
 		Reason     string `json:"reason"`
 		Rule       string `json:"rule"`
 		ProviderID string `json:"provider_id"`
