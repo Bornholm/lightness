@@ -300,14 +300,15 @@ func TestX04_ExtensionContextInThePrompt(t *testing.T) {
 		"# Extension memory (Mémoire)", "no tool and no permission", "Consulte la mémoire avant de répondre.",
 		"## File MEMORY.md, loaded by the extension memory", "Le client préfère les rapports en PDF.",
 		"## File big.md", "[cut here",
+		"## File memory/absent.md, declared by the extension memory\n\n(This file does not exist",
 	} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the system prompt lacks %q", want)
 		}
 	}
 
-	if strings.Contains(system, "memory/absent.md") || strings.Contains(system, "FIN") {
-		t.Error("the system prompt holds a missing file, or a file beyond its bound")
+	if strings.Count(system, "(This file does not exist") != 1 || strings.Contains(system, "FIN") {
+		t.Error("the system prompt calls a file missing that is not, or holds a file beyond its bound")
 	}
 
 	if strings.Index(system, "Consignes du workspace.") > strings.Index(system, "# Extension memory") {
@@ -319,6 +320,35 @@ func TestX04_ExtensionContextInThePrompt(t *testing.T) {
 
 	if system := a.systemPromptOfATurn(); strings.Contains(system, "rapports en PDF") || strings.Contains(system, "Consulte la mémoire") {
 		t.Error("the context of an extension that is not active was sent")
+	}
+}
+
+// A directory exists, made by hand or by the files it holds: the agent must
+// not hear the contrary.
+func TestPrompt_ContextFileIsADirectory(t *testing.T) {
+	a := newAgentApp(t, 64000)
+	manifest := memoryManifest("context", "files.read")
+	manifest["contributions"].(map[string]any)["context_files"] = []string{"made", "implied"}
+	a.install(pack(t, manifest, nil))
+	a.publish(map[string]string{"made/": "", "implied/note.md": "Bonjour"})
+
+	if system := a.systemPromptOfATurn(); !strings.Contains(system, "# Extension memory") || strings.Contains(system, "## File") {
+		t.Error("the system prompt speaks of a directory as of a file")
+	}
+}
+
+// An empty workspace is said to be so, until it holds something.
+func TestPrompt_EmptyWorkspace(t *testing.T) {
+	a := newAgentApp(t, 64000)
+	const empty = "holds no file"
+
+	if system := a.systemPromptOfATurn(); !strings.Contains(system, empty) {
+		t.Error("the agent does not know that the workspace is empty")
+	}
+
+	a.publish(map[string]string{"notes.md": "Bonjour"})
+	if system := a.systemPromptOfATurn(); strings.Contains(system, empty) {
+		t.Error("the agent hears that a workspace with a file is empty")
 	}
 }
 
