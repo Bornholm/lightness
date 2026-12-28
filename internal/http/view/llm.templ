@@ -50,6 +50,8 @@ type LLMData struct {
 	// Discovered holds what the provider lists, DiscoveryNote why not.
 	Discovered    []model.LLMModel
 	DiscoveryNote string
+	// AllModels is what a policy names to allow all of them.
+	AllModels string
 	// Declare fills the form to add a model.
 	Declare   *model.LLMModel
 	FlashKind string
@@ -444,7 +446,7 @@ templ LLM(d LLMData) {
 								if d.Selected.DiscoverModels {
 									<div class="row between">
 										<h3>Découverts chez le fournisseur</h3>
-										<span class="hint">Une politique les autorise tous par <code>{ model.DiscoveredID(d.Selected.ID, model.DiscoveredAll) }</code>.</span>
+										<span class="hint">Une politique les autorise tous par <code>{ d.AllModels }</code>.</span>
 									</div>
 									if d.DiscoveryNote != "" {
 										<p class="notice warn">{ d.DiscoveryNote }</p>

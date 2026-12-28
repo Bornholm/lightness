@@ -251,9 +251,9 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 
 	_, raw = admin.Raw(http.MethodGet, "/admin/policies/role/admin", nil)
 	for _, want := range []string{
-		`<option value="` + model.DiscoveredID(provider.ID, "a") + `">`,
+		`<option value="passerelle/a">`,
 		`name="models_allow_known" value="` + model.DiscoveredID(provider.ID, "b") + `" checked`,
-		`<option value="` + model.DiscoveredID(provider.ID, model.DiscoveredAll) + `">Tous les modèles découverts`,
+		`<option value="passerelle/*">Tous les modèles découverts`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the policy form lacks %s", want)
@@ -262,6 +262,28 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 
 	if strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "a")+`"`) {
 		t.Errorf("a model the policy does not name shows as allowed")
+	}
+
+	// A name typed is saved as the identifier: renaming the provider changes
+	// no rule.
+	draft := func() model.ListRule {
+		t.Helper()
+
+		saved, err := app.Store.DraftPolicy(context.Background(), model.ScopeRole, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return saved.Document.Models
+	}
+	admin.Form("/admin/policies/role/admin", url.Values{
+		"action": {"save"}, "models_allow_known": {model.DiscoveredID(provider.ID, "b")}, "models_allow_add": {"passerelle/a"}, "models_deny_add": {"passerelle/*"},
+	})
+	if got := draft(); !slices.Equal(got.Allow, []string{model.DiscoveredID(provider.ID, "b"), model.DiscoveredID(provider.ID, "a")}) || !slices.Equal(got.Deny, []string{model.DiscoveredID(provider.ID, "*")}) {
+		t.Errorf("saved %+v", got)
+	}
+	if _, tried := admin.Raw(http.MethodGet, "/admin/policies/role/admin?test_kind=models&test_id=passerelle/b", nil); !strings.Contains(string(tried), "Autorisé.") {
+		t.Error("the test of a request does not know the name of a model")
 	}
 
 	// A provider that refuses its key leaves the page up, with a note.
@@ -345,7 +367,7 @@ func TestLLM_DiscoveryAdministration(t *testing.T) {
 	}
 
 	_, page := admin.Raw(http.MethodGet, "/admin/policies/role/admin", nil)
-	if !strings.Contains(string(page), model.DiscoveredID(providers[0].ID, "*")) {
+	if !strings.Contains(string(page), `<option value="`+model.Slug(providers[0].Name)+`/*">`) {
 		t.Errorf("the policy editor does not offer the models of the provider as a whole")
 	}
 }

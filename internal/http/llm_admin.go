@@ -115,6 +115,7 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
 	provider := &providers[chosen]
 	data.Selected = provider
 	data.SelectedRow = data.Providers[chosen]
+	data.AllModels = newModelNames(providers, models).name(model.DiscoveredID(provider.ID, model.DiscoveredAll))
 
 	for _, m := range models {
 		if m.ProviderID == provider.ID {
