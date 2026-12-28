@@ -329,12 +329,16 @@ func (s *Server) formModels(r *http.Request) (models []string, unknown string, e
 		return nil, "", err
 	}
 	for _, id := range added {
-		if !slices.ContainsFunc(known, func(k view.KnownResource) bool { return k.ID == id }) {
-			return slices.DeleteFunc(models, func(m string) bool { return m == id }), id, nil
+		if slices.ContainsFunc(known, func(k view.KnownResource) bool { return k.ID == id }) {
+			continue
+		}
+		models = slices.DeleteFunc(models, func(m string) bool { return m == id })
+		if unknown == "" {
+			unknown = id
 		}
 	}
 
-	return models, "", nil
+	return models, unknown, nil
 }
 
 func (s *Server) handleObjectForm(w http.ResponseWriter, r *http.Request, kind objectPage) {

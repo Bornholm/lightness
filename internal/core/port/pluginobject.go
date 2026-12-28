@@ -22,7 +22,8 @@ type PluginObjectStore interface {
 	CreateUserPluginObject(ctx context.Context, object *model.PluginObject, limit int) error
 	// OwnsPluginObjects tells whether a user has objects of a type.
 	OwnsPluginObjects(ctx context.Context, pluginID, objectType, ownerID string) (bool, error)
-	// DeletePluginObject removes an object with its state.
+	// DeletePluginObject removes an object with its state. The conversations
+	// that used it keep its name and its models.
 	DeletePluginObject(ctx context.Context, id string) error
 
 	// PluginObjectStates returns the states of the objects of a plugin, by

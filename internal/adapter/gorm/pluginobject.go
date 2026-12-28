@@ -82,6 +82,18 @@ func (s *Store) OwnsPluginObjects(ctx context.Context, pluginID, objectType, own
 
 func (s *Store) DeletePluginObject(ctx context.Context, id string) error {
 	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The rule may be newer than the last use.
+		var object model.PluginObject
+		if err := tx.Where("id = ?", id).Limit(1).Find(&object).Error; err != nil {
+			return err
+		}
+		if object.ID != "" {
+			if err := tx.Model(&model.ObjectUse{}).Where("object_id = ?", id).Select("name", "models").
+				Updates(&model.ObjectUse{Name: object.Name, Models: object.Models}).Error; err != nil {
+				return err
+			}
+		}
+
 		if err := tx.Delete(&model.PluginObjectState{}, "object_id = ?", id).Error; err != nil {
 			return err
 		}

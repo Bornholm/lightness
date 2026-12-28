@@ -29,8 +29,8 @@ type PluginObject struct {
 type ObjectUse struct {
 	WorkspaceID string `gorm:"primaryKey"`
 	ObjectID    string `gorm:"primaryKey"`
-	// Name and Models are those of the object at its last use. They count
-	// once the object is deleted.
+	// Name and Models are those of the object at its last use, then those it
+	// had when it was deleted. They count from there.
 	Name   string
 	Models []string `gorm:"serializer:json"`
 	UsedAt time.Time

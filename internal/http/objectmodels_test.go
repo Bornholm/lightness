@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/bornholm/lightness/internal/core/model"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	httpserver "github.com/bornholm/lightness/internal/http"
 	"github.com/bornholm/lightness/internal/testkit"
 	"github.com/bornholm/lightness/sdk/plugin/settings"
+	"github.com/pkg/errors"
 )
 
 type objectsOut struct {
@@ -328,6 +330,69 @@ func TestObjectModels_HeldByTheConversation(t *testing.T) {
 		t.Fatalf("rewind: %d %s", status, body)
 	}
 	held("rewound")
+}
+
+// The rule of an object deleted after it was restricted is the last one it had,
+// not the one of the day it was read.
+func TestObjectModels_RestrictedThenDeleted(t *testing.T) {
+	a := newModelApp(t)
+	a.search("c1")
+
+	a.open.Models = []string{a.safe}
+	a.save(a.open)
+	if err := a.Store.DeletePluginObject(t.Context(), a.open.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := a.objects(); out.models() != a.safe || len(out.Objects.Held) != 1 {
+		t.Errorf("after the deletion: %+v", out)
+	}
+}
+
+// A choice made under a rule does not come back with it.
+func TestObjectModels_ChoicesFollowTheRule(t *testing.T) {
+	a := newModelApp(t)
+	restrict := func(models ...string) {
+		a.secret.Models = models
+		a.save(a.secret)
+	}
+
+	a.choose(a.secret.ID, true)
+	restrict()
+	a.choose(a.secret.ID, false)
+	restrict(a.safe)
+	if out := a.objects(); out.used(a.secret.ID) {
+		t.Error("the object the user turned off is on again")
+	}
+
+	a.choose(a.secret.ID, true)
+	restrict()
+	if out := a.objects(); !out.used(a.secret.ID) {
+		t.Error("the object the user turned on is off")
+	}
+}
+
+// A choice computed from what the workspace was a moment ago is not written.
+func TestObjectModels_ChoiceRaces(t *testing.T) {
+	a := newModelApp(t)
+
+	before, err := a.Store.GetWorkspace(t.Context(), a.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := *before
+	after.ExcludedObjects = []string{a.open.ID}
+
+	a.pick(a.safe)
+	if err := a.Store.ChooseWorkspaceObjects(t.Context(), before, &after); !errors.Is(err, port.ErrConflict) {
+		t.Errorf("over another model: %v", err)
+	}
+
+	a.pick(before.ModelID)
+	a.start("Bonjour")
+	if err := a.Store.ChooseWorkspaceObjects(t.Context(), before, &after); !errors.Is(err, port.ErrConflict) {
+		t.Errorf("over an open turn: %v", err)
+	}
 }
 
 // A rule set in the middle of a turn stops it before the next model call.

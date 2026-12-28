@@ -96,8 +96,9 @@ type WorkspaceStore interface {
 	// status, deletion date.
 	UpdateWorkspace(ctx context.Context, workspace *model.Workspace) error
 	// ChooseWorkspaceObjects replaces the objects of plugins the user took
-	// out and turned on, with the model selected, in one write.
-	ChooseWorkspaceObjects(ctx context.Context, workspace *model.Workspace) error
+	// out and turned on, with the model selected, in one write. It returns
+	// ErrConflict when a turn is open, or when these are no longer as before.
+	ChooseWorkspaceObjects(ctx context.Context, before, after *model.Workspace) error
 
 	// PublishRevision makes a revision the current one, atomically, if and
 	// only if the workspace is still at baseRevision with leaseEpoch. With

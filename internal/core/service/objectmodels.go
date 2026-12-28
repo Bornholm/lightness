@@ -87,21 +87,21 @@ func (o *PluginObjects) ModelRule(ctx context.Context, principal *Principal, wor
 		return rule, err
 	}
 
-	// What the administrator says now counts, and what they said at the last
-	// use for an object they deleted since.
-	objects, err := o.Store.ListAllPluginObjects(ctx)
-	if err != nil {
-		return rule, errors.WithStack(err)
-	}
-
 	for _, use := range uses {
 		if slices.ContainsFunc(rule.Objects, func(object ModelRuleObject) bool { return object.ID == use.ObjectID }) {
 			continue
 		}
 
+		// What the administrator says now counts, and what they said last for
+		// an object they deleted since: the store kept it with the use.
 		held := ModelRuleObject{ID: use.ObjectID, Name: use.Name, Held: true, models: use.Models}
-		if i := slices.IndexFunc(objects, func(object model.PluginObject) bool { return object.ID == use.ObjectID }); i >= 0 {
-			held.Name, held.models = objects[i].Name, objects[i].Models
+
+		object, err := o.Store.GetPluginObject(ctx, use.ObjectID)
+		switch {
+		case err == nil:
+			held.Name, held.models = object.Name, object.Models
+		case !errors.Is(err, port.ErrNotFound):
+			return rule, errors.WithStack(err)
 		}
 		if len(held.models) > 0 {
 			rule.Objects = append(rule.Objects, held)
@@ -207,8 +207,8 @@ func (c *Conversations) WorkspaceObjects(ctx context.Context, principal *Princip
 // workspace before and after.
 //
 // When the objects bar the model selected, the only model left replaces it.
-// With several left, none is selected: the user picks. With none, nothing
-// changes.
+// With several left, none is selected: the user picks. An object that would
+// leave none is not turned on, and nothing changes.
 func (c *Conversations) ChooseObjects(ctx context.Context, principal *Principal, workspaceID string, shown, used []string) (before, after *model.Workspace, err error) {
 	if before, err = c.Workspaces.Get(ctx, principal, workspaceID); err != nil {
 		return nil, nil, err
@@ -240,8 +240,12 @@ func (c *Conversations) ChooseObjects(ctx context.Context, principal *Principal,
 			on := slices.Contains(used, object.ID)
 			isObject := func(id string) bool { return id == object.ID }
 
+			// Out of both lists first: what was said while the object had
+			// another rule must not come back with that rule.
+			chosen.IncludedObjects = slices.DeleteFunc(chosen.IncludedObjects, isObject)
+			chosen.ExcludedObjects = slices.DeleteFunc(chosen.ExcludedObjects, isObject)
+
 			if object.Restricted {
-				chosen.IncludedObjects = slices.DeleteFunc(chosen.IncludedObjects, isObject)
 				if on {
 					chosen.IncludedObjects = append(chosen.IncludedObjects, object.ID)
 					if !object.Used {
@@ -252,7 +256,6 @@ func (c *Conversations) ChooseObjects(ctx context.Context, principal *Principal,
 				continue
 			}
 
-			chosen.ExcludedObjects = slices.DeleteFunc(chosen.ExcludedObjects, isObject)
 			if !on {
 				chosen.ExcludedObjects = append(chosen.ExcludedObjects, object.ID)
 			}
@@ -265,7 +268,12 @@ func (c *Conversations) ChooseObjects(ctx context.Context, principal *Principal,
 
 	chosen.UpdatedAt = c.now()
 
-	return before, &chosen, errors.WithStack(c.Workspaces.Store.ChooseWorkspaceObjects(ctx, &chosen))
+	err = c.Workspaces.Store.ChooseWorkspaceObjects(ctx, before, &chosen)
+	if errors.Is(err, port.ErrConflict) {
+		return nil, nil, errors.WithStack(&TurnError{Code: TurnInProgress, Message: "Un tour vient de commencer, ou un autre onglet a changé ce choix. Réessayez."})
+	}
+
+	return before, &chosen, errors.WithStack(err)
 }
 
 // fitModel changes the model of a workspace its objects bar. restricting names

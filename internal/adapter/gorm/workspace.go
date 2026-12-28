@@ -3,6 +3,7 @@ package gorm
 import (
 	"context"
 	"gorm.io/gorm/clause"
+	"slices"
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -159,21 +160,28 @@ func (s *Store) UpdateWorkspace(ctx context.Context, workspace *model.Workspace)
 	return nil
 }
 
-func (s *Store) ChooseWorkspaceObjects(ctx context.Context, workspace *model.Workspace) error {
-	result := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("id = ?", workspace.ID).
-		Select("excluded_objects", "included_objects", "model_id", "updated_at").
-		Updates(&model.Workspace{
-			ExcludedObjects: workspace.ExcludedObjects, IncludedObjects: workspace.IncludedObjects,
-			ModelID: workspace.ModelID, UpdatedAt: workspace.UpdatedAt,
-		})
-	if result.Error != nil {
-		return translate(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return errors.WithStack(port.ErrNotFound)
-	}
+func (s *Store) ChooseWorkspaceObjects(ctx context.Context, before, after *model.Workspace) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockIdle(tx, before.ID); err != nil {
+			return err
+		}
 
-	return nil
+		var now model.Workspace
+		if err := tx.First(&now, "id = ?", before.ID).Error; err != nil {
+			return err
+		}
+		if now.ModelID != before.ModelID || !slices.Equal(now.ExcludedObjects, before.ExcludedObjects) || !slices.Equal(now.IncludedObjects, before.IncludedObjects) {
+			return port.ErrConflict
+		}
+
+		return tx.Model(&model.Workspace{}).Where("id = ?", before.ID).
+			Select("excluded_objects", "included_objects", "model_id", "updated_at").
+			Updates(&model.Workspace{
+				ExcludedObjects: after.ExcludedObjects, IncludedObjects: after.IncludedObjects, ModelID: after.ModelID, UpdatedAt: after.UpdatedAt,
+			}).Error
+	})
+
+	return translate(err)
 }
 
 func (s *Store) PublishRevision(ctx context.Context, revision *model.Revision, baseRevision int, leaseEpoch int64, activate bool) error {
