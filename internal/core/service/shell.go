@@ -227,7 +227,10 @@ func (c *Conversations) RunShellCall(ctx context.Context, principal *Principal, 
 
 	outcome.Correlation = uuid.NewString()
 
-	result, err := c.callRemote(ctx, tool, arguments, outcome.Correlation, c.openTurnID(ctx, workspace.ID), principal, workspace)
+	// Without a turn, the user runs it in the terminal, which no model reads.
+	turnID := c.openTurnID(ctx, workspace.ID)
+
+	result, err := c.callRemote(ctx, tool, arguments, outcome.Correlation, turnID, turnID != "", principal, workspace)
 	if err != nil {
 		var failure *RemoteFailure
 		if !errors.As(err, &failure) {

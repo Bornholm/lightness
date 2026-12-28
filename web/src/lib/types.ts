@@ -214,6 +214,30 @@ export interface CatalogEntry {
   discovered?: boolean;
 }
 
+/** An object of a plugin the agent may use here, such as a collection of documents. */
+export interface ObjectChoice {
+  id: string;
+  name: string;
+  used: boolean;
+  /** It belongs to the user. */
+  personal?: boolean;
+  /** Kept to some models: using it narrows the models of the workspace. */
+  restricted?: boolean;
+}
+
+export interface WorkspaceObjects {
+  kinds: { label: string; objects: ObjectChoice[] }[];
+  /** No longer used, but what the agent read there still narrows the models. */
+  held: string[];
+}
+
+/** What a choice of objects changes. */
+export interface ObjectsState {
+  workspace: Workspace;
+  objects: WorkspaceObjects;
+  models: CatalogEntry[];
+}
+
 export interface Session {
   workspace: Workspace;
   manifest: Manifest;
@@ -223,6 +247,7 @@ export interface Session {
   tools: Tool[];
   sandbox: SandboxConfig;
   models: CatalogEntry[] | null;
+  objects?: WorkspaceObjects | null;
   skills: unknown[] | null;
   limits: Record<string, number>;
   extensions?: ExtensionInfo[] | null;

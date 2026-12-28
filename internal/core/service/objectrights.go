@@ -56,10 +56,21 @@ func (o *PluginObjects) Permitted(ctx context.Context, principal *Principal, wor
 			continue
 		}
 
-		permitted = append(permitted, PluginRunObject{ID: object.ID, Type: object.Type, Name: object.Name, Values: values, Personal: object.OwnerID != ""})
+		permitted = append(permitted, PluginRunObject{ID: object.ID, Type: object.Type, Name: object.Name, Values: values, Models: object.Models, Personal: object.OwnerID != ""})
 	}
 
 	return permitted, nil
+}
+
+// usedBy tells whether the user leaves the object to the agent of a workspace:
+// unless they took it out, or once they turned it on when it is kept to some
+// models.
+func (o PluginRunObject) usedBy(workspace *model.Workspace) bool {
+	if len(o.Models) > 0 {
+		return slices.Contains(workspace.IncludedObjects, o.ID)
+	}
+
+	return !slices.Contains(workspace.ExcludedObjects, o.ID)
 }
 
 // Used returns the permitted objects the user leaves to the agent of a
@@ -68,7 +79,7 @@ func (o *PluginObjects) Used(ctx context.Context, principal *Principal, workspac
 	objects, err := o.Permitted(ctx, principal, workspace, kind)
 
 	return slices.DeleteFunc(objects, func(object PluginRunObject) bool {
-		return slices.Contains(workspace.ExcludedObjects, object.ID)
+		return !object.usedBy(workspace)
 	}), err
 }
 
@@ -83,6 +94,8 @@ type WorkspaceObject struct {
 	ID   string
 	Name string
 	Used bool
+	// Restricted is set for an object kept to some models.
+	Restricted bool
 	// Personal is set for an object of the user.
 	Personal bool
 }
@@ -104,44 +117,13 @@ func (o *PluginObjects) Choices(ctx context.Context, principal *Principal, works
 		choice := WorkspaceObjects{Kind: kind}
 		for _, object := range permitted {
 			choice.Objects = append(choice.Objects, WorkspaceObject{
-				ID: object.ID, Name: object.Name, Used: !slices.Contains(workspace.ExcludedObjects, object.ID), Personal: object.Personal,
+				ID: object.ID, Name: object.Name, Used: object.usedBy(workspace), Restricted: len(object.Models) > 0, Personal: object.Personal,
 			})
 		}
 		choices = append(choices, choice)
 	}
 
 	return choices, nil
-}
-
-// ChooseObjects records what the agent of a workspace uses among the objects
-// shown to the user. One that was not shown keeps its state: a new object is
-// used until somebody takes it out.
-func (w *Workspaces) ChooseObjects(ctx context.Context, principal *Principal, objects *PluginObjects, workspaceID string, shown, used []string) error {
-	workspace, err := w.Get(ctx, principal, workspaceID)
-	if err != nil {
-		return err
-	}
-
-	choices, err := objects.Choices(ctx, principal, workspace)
-	if err != nil {
-		return err
-	}
-
-	excluded := slices.Clone(workspace.ExcludedObjects)
-	for _, choice := range choices {
-		for _, object := range choice.Objects {
-			if !slices.Contains(shown, object.ID) {
-				continue
-			}
-
-			excluded = slices.DeleteFunc(excluded, func(id string) bool { return id == object.ID })
-			if !slices.Contains(used, object.ID) {
-				excluded = append(excluded, object.ID)
-			}
-		}
-	}
-
-	return errors.WithStack(w.Store.ExcludeWorkspaceObjects(ctx, workspace.ID, excluded))
 }
 
 // toolObjects returns the objects one call of a tool may use, now. usable is

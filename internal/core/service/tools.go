@@ -435,8 +435,9 @@ func (c *Conversations) connectionsNeeded(ctx context.Context, principal *Princi
 	return needed, nil
 }
 
-// callRemote hands one call to the plugin or the MCP server of the tool.
-func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, arguments json.RawMessage, correlation, turnID string, principal *Principal, workspace *model.Workspace) (*RemoteResult, error) {
+// callRemote hands one call to the plugin or the MCP server of the tool. read is
+// set when the model may read what the tool returns.
+func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, arguments json.RawMessage, correlation, turnID string, read bool, principal *Principal, workspace *model.Workspace) (*RemoteResult, error) {
 	if remote.Source == SourceInstance {
 		if c.Instance == nil {
 			return nil, errors.WithStack(&RemoteFailure{Kind: RemoteUnavailable})
@@ -469,6 +470,11 @@ func (c *Conversations) callRemote(ctx context.Context, remote RemoteTool, argum
 	}
 	if !usable {
 		return nil, errors.WithStack(&RemoteFailure{Kind: RemoteRefused, Detail: "nothing this tool works on is open to the user in this workspace"})
+	}
+	if read {
+		if err := c.recordUses(ctx, workspace, objects); err != nil {
+			return nil, err
+		}
 	}
 
 	return c.Remote.Invoke(ctx, RemoteInvocation{

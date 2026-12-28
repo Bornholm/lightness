@@ -495,7 +495,7 @@ func (s *Store) SaveAgentState(ctx context.Context, state *model.AgentState) err
 
 func (s *Store) DeleteConversation(ctx context.Context, workspaceID string) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, table := range []any{&model.Message{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}, &model.Interaction{}, &model.Invocation{}} {
+		for _, table := range []any{&model.Message{}, &model.ObjectUse{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}, &model.Interaction{}, &model.Invocation{}} {
 			if err := tx.Where("workspace_id = ?", workspaceID).Delete(table).Error; err != nil {
 				return err
 			}

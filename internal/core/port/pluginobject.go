@@ -35,6 +35,12 @@ type PluginObjectStore interface {
 	// key, or returns ErrConflict.
 	ConfirmPluginObject(ctx context.Context, id, key string) error
 
+	// RecordObjectUses says that tools of a conversation worked on objects.
+	RecordObjectUses(ctx context.Context, uses []model.ObjectUse) error
+	// ListObjectUses returns the uses since the conversation of the workspace
+	// was last reset.
+	ListObjectUses(ctx context.Context, workspaceID string) ([]model.ObjectUse, error)
+
 	// GetPluginJob returns the last run of the job of a plugin, or
 	// ErrNotFound.
 	GetPluginJob(ctx context.Context, pluginID string) (*model.PluginJob, error)

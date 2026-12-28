@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -138,6 +139,34 @@ func (s *Store) ConfirmPluginObject(ctx context.Context, id, key string) error {
 	}
 
 	return nil
+}
+
+func (s *Store) RecordObjectUses(ctx context.Context, uses []model.ObjectUse) error {
+	return translate(s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&uses).Error)
+}
+
+func (s *Store) ListObjectUses(ctx context.Context, workspaceID string) ([]model.ObjectUse, error) {
+	var uses []model.ObjectUse
+	if err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("object_id").Find(&uses).Error; err != nil {
+		return nil, translate(err)
+	}
+	if len(uses) == 0 {
+		return nil, nil
+	}
+
+	// A message edited from before a reset takes the reset away: the
+	// conversation holds again what it held.
+	var resets []model.Compaction
+	err := s.db.WithContext(ctx).Where("workspace_id = ? AND strategy = ?", workspaceID, model.CompactionReset).
+		Order("up_to_seq DESC, created_at DESC").Limit(1).Find(&resets).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	if len(resets) > 0 {
+		uses = slices.DeleteFunc(uses, func(use model.ObjectUse) bool { return !use.UsedAt.After(resets[0].CreatedAt) })
+	}
+
+	return uses, nil
 }
 
 func (s *Store) GetPluginJob(ctx context.Context, pluginID string) (*model.PluginJob, error) {

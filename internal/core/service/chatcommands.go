@@ -281,7 +281,7 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 	started := c.now()
 
 	// A command runs when no turn is open.
-	result, err := c.callRemote(ctx, *entry.remote, raw, correlation, "", principal, workspace)
+	result, err := c.callRemote(ctx, *entry.remote, raw, correlation, "", entry.Sends, principal, workspace)
 
 	c.auditCommand(ctx, principal, workspace, entry, correlation, started, err)
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -243,6 +244,14 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request, kind obje
 	}
 	data.FlashKind, data.Flash = flash(r)
 
+	if slices.ContainsFunc(objects, func(object service.PluginObjectView) bool { return len(object.Models) > 0 }) {
+		if data.Models, err = s.objectModels(r, nil); err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+	}
+
 	job, err := s.PluginObjects.Store.GetPluginJob(r.Context(), kind.PluginID)
 	if err != nil && !errors.Is(err, port.ErrNotFound) {
 		s.pageError(w, r, err)
@@ -265,6 +274,20 @@ func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind objectP
 	data := view.ObjectFormData{
 		Page: s.Page(r, kind.Label, kind.active()), Kind: kind.PluginObjectKind, Personal: kind.Owner != "", URL: kind.URL, Locations: locations,
 		ID: input.ID, Name: input.Name, Enabled: input.Enabled, Inputs: view.ObjectInputs(kind.Fields, input.Values, fault),
+		Restricted: input.Restricted,
+	}
+	if kind.Owner == "" {
+		if data.Models, err = s.objectModels(r, input.Models); err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+	}
+	if fault != nil && fault.Path == objectModelsPath {
+		data.ModelsFault = "Ajoutez un modèle au moins, ou décochez la case."
+		if fault.Code == faultUnknownModel {
+			data.ModelsFault = fault.Message
+		}
 	}
 	if fault != nil {
 		data.Fault = "Rien n'a été enregistré. Corrigez le champ signalé."
@@ -279,6 +302,41 @@ func (s *Server) objectForm(w http.ResponseWriter, r *http.Request, kind objectP
 	render(w, r, status, view.ObjectForm(data))
 }
 
+const (
+	objectModelsPath                     = "@models"
+	faultUnknownModel settings.FaultCode = "unknown_model"
+)
+
+// objectModels shows the models an object is kept to, as the policies show
+// theirs.
+func (s *Server) objectModels(r *http.Request, models []string) (view.PolicyKind, error) {
+	known, err := s.knownModels(r)
+
+	return view.PolicyKind{Key: "models", Label: "Modèles", Rule: model.ListRule{Allow: models}, Known: known}, err
+}
+
+// formModels reads the models of the form of an object. It returns the first
+// one typed that does not exist: a list with a typo would bar every model.
+func (s *Server) formModels(r *http.Request) (models []string, unknown string, err error) {
+	added := splitWords(r.PostFormValue("models_allow_add"))
+	models = dedupe(slices.Concat(r.PostForm["models_allow_known"], added))
+	if len(added) == 0 {
+		return models, "", nil
+	}
+
+	known, err := s.knownModels(r)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, id := range added {
+		if !slices.ContainsFunc(known, func(k view.KnownResource) bool { return k.ID == id }) {
+			return slices.DeleteFunc(models, func(m string) bool { return m == id }), id, nil
+		}
+	}
+
+	return models, "", nil
+}
+
 func (s *Server) handleObjectForm(w http.ResponseWriter, r *http.Request, kind objectPage) {
 	input := service.PluginObjectInput{Enabled: true}
 	if id := r.URL.Query().Get("id"); id != "" {
@@ -288,7 +346,7 @@ func (s *Server) handleObjectForm(w http.ResponseWriter, r *http.Request, kind o
 
 			return
 		}
-		input = service.PluginObjectInput{ID: object.ID, Name: object.Name, Enabled: object.Enabled, Values: json.RawMessage(object.Values)}
+		input = service.PluginObjectInput{ID: object.ID, Name: object.Name, Enabled: object.Enabled, Values: json.RawMessage(object.Values), Restricted: len(object.Models) > 0, Models: object.Models}
 	}
 
 	s.objectForm(w, r, kind, http.StatusOK, input, nil, nil)
@@ -364,6 +422,16 @@ func (s *Server) handleObjectSave(w http.ResponseWriter, r *http.Request, kind o
 	input := service.PluginObjectInput{
 		ID: r.PostFormValue("id"), Name: r.PostFormValue("name"), Enabled: r.PostFormValue("enabled") == "true", Values: values,
 	}
+	unknown := ""
+	if kind.Owner == "" {
+		if input.Models, unknown, err = s.formModels(r); err != nil {
+			s.pageError(w, r, err)
+
+			return
+		}
+		// A model typed without the box says the same.
+		input.Restricted = r.PostFormValue("restricted") == "true" || strings.TrimSpace(r.PostFormValue("models_allow_add")) != ""
+	}
 
 	if strings.HasPrefix(action, "add:") || strings.HasPrefix(action, "remove:") {
 		s.objectForm(w, r, kind, http.StatusOK, input, nil, nil)
@@ -373,6 +441,14 @@ func (s *Server) handleObjectSave(w http.ResponseWriter, r *http.Request, kind o
 
 	if action == "preview" {
 		s.previewObject(w, r, kind, input)
+
+		return
+	}
+
+	if unknown != "" {
+		s.objectForm(w, r, kind, http.StatusUnprocessableEntity, input, &service.PluginObjectError{
+			Path: objectModelsPath, Code: faultUnknownModel, Message: "Aucun modèle ne s'appelle « " + unknown + " ». Choisissez-le dans la liste.",
+		}, nil)
 
 		return
 	}

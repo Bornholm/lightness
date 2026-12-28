@@ -52,6 +52,7 @@ func userMessage(err error) (string, bool) {
 		commit      *service.CommitError
 		cleanup     *service.CleanupPendingError
 		folder      *service.FolderError
+		turn        *service.TurnError
 	)
 
 	switch {
@@ -62,7 +63,9 @@ func userMessage(err error) (string, bool) {
 	case errors.As(err, &forbidden):
 		return forbidden.Message(), true
 	case errors.As(err, &notAllowed):
-		return "Ce modèle LLM ne vous est pas autorisé.", true
+		return modelMessage(notAllowed), true
+	case errors.As(err, &turn):
+		return turn.Message, true
 	case errors.As(err, &commit):
 		return commitMessage(commit), true
 	case errors.As(err, &cleanup):
@@ -264,28 +267,6 @@ func (s *Server) handleWorkspaceRenameForm(w http.ResponseWriter, r *http.Reques
 	}
 
 	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "Workspace renommé.")
-}
-
-func (s *Server) handleWorkspaceObjectsForm(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	_ = r.ParseForm()
-
-	err := s.Workspaces.ChooseObjects(r.Context(), PrincipalFrom(r.Context()), s.PluginObjects, id, r.PostForm["shown"], r.PostForm["used"])
-	if err != nil {
-		message, ok := userMessage(err)
-		if !ok {
-			s.pageError(w, r, err)
-
-			return
-		}
-
-		flashRedirect(w, r, "/w/"+id+"/settings", "danger", message)
-
-		return
-	}
-
-	flashRedirect(w, r, "/w/"+id+"/settings", "ok", "C'est enregistré. L'agent en tient compte dès sa prochaine action.")
 }
 
 func (s *Server) handleWorkspaceDeleteForm(w http.ResponseWriter, r *http.Request) {

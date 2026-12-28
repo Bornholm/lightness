@@ -90,7 +90,14 @@ func (c *Conversations) Reset(ctx context.Context, principal *Principal, workspa
 		return nil, err
 	}
 
-	if len(messages) == 0 && previous == "" {
+	// A command of a plugin may have worked on objects for a message that was
+	// never sent.
+	uses, err := c.Objects.uses(ctx, workspace.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(messages) == 0 && previous == "" && len(uses) == 0 {
 		return nil, errors.WithStack(&TurnError{Code: NothingToDo, Message: "L'agent n'a rien à oublier : la conversation est déjà vide."})
 	}
 
@@ -122,7 +129,7 @@ func (c *Conversations) Compact(ctx context.Context, principal *Principal, works
 		return nil, errors.WithStack(&TurnError{Code: ModelRequired, Message: "Choisissez un modèle : c'est lui qui écrit le résumé."})
 	}
 
-	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, workspace.ModelID, Restriction(workspace))
+	resolved, err := c.resolve(ctx, principal, workspace, workspace.ModelID)
 	if err != nil {
 		return nil, err
 	}

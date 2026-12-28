@@ -159,9 +159,13 @@ func (s *Store) UpdateWorkspace(ctx context.Context, workspace *model.Workspace)
 	return nil
 }
 
-func (s *Store) ExcludeWorkspaceObjects(ctx context.Context, id string, objects []string) error {
-	result := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("id = ?", id).
-		Select("excluded_objects").Updates(&model.Workspace{ExcludedObjects: objects})
+func (s *Store) ChooseWorkspaceObjects(ctx context.Context, workspace *model.Workspace) error {
+	result := s.db.WithContext(ctx).Model(&model.Workspace{}).Where("id = ?", workspace.ID).
+		Select("excluded_objects", "included_objects", "model_id", "updated_at").
+		Updates(&model.Workspace{
+			ExcludedObjects: workspace.ExcludedObjects, IncludedObjects: workspace.IncludedObjects,
+			ModelID: workspace.ModelID, UpdatedAt: workspace.UpdatedAt,
+		})
 	if result.Error != nil {
 		return translate(result.Error)
 	}

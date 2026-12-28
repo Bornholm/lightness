@@ -19,6 +19,8 @@ func (s *Server) mountConversation() {
 	s.mux.Handle("PUT /api/workspaces/{id}/agent-state", s.Authenticated(s.handleAgentState))
 	s.mux.Handle("POST /api/workspaces/{id}/turns", s.Authenticated(s.handleTurnStart))
 	s.mux.Handle("POST /api/workspaces/{id}/reset", s.Authenticated(s.handleReset))
+	s.mux.Handle("GET /api/workspaces/{id}/objects", s.Authenticated(s.handleWorkspaceObjects))
+	s.mux.Handle("PUT /api/workspaces/{id}/objects/{object}", s.Authenticated(s.handleWorkspaceObjectChoice))
 	s.mux.Handle("GET /api/workspaces/{id}/commands", s.Authenticated(s.handleCommandList))
 	s.mux.Handle("POST /api/workspaces/{id}/commands/{name}", s.Authenticated(s.handleCommandRun))
 	s.mux.Handle("POST /api/workspaces/{id}/compact", s.Authenticated(s.handleCompact))
@@ -99,6 +101,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"tools":     view.Tools,
 		"sandbox":   view.Sandbox,
 		"models":    view.Models,
+		"objects":   toObjectsJSON(view.ObjectsView),
 		"skills":    view.Skills,
 		"limits":    view.Limits,
 

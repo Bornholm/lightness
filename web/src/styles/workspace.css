@@ -277,6 +277,21 @@ h3.md-h { font-size: 16px; line-height: 24px; }
 .command-list li.active, .command-list li:hover, .model-list li.active, .model-list li:hover { background: var(--hover); }
 .command-name { flex: none; font-family: var(--mono); font-size: 13px; font-weight: 600; }
 .command-description { min-width: 0; color: var(--muted); }
+.composer-picks { display: flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 1 1 auto; }
+/* What the agent may consult: a list that opens upward, as the models. */
+.object-pick { position: relative; flex: none; }
+.object-list { position: absolute; left: 0; bottom: calc(100% + var(--space-2)); z-index: 20; display: flex; flex-direction: column; gap: var(--space-2); width: max-content; min-width: 260px; max-width: min(400px, calc(100vw - 40px)); max-height: min(360px, 60vh); overflow-y: auto; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--raised); box-shadow: var(--shadow-2); }
+.object-list[hidden] { display: none; }
+.object-list fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.object-list legend { padding: var(--space-1) var(--space-2); font-size: var(--text-2); line-height: var(--text-2-line); color: var(--muted); }
+.object-choice { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); min-height: var(--ctl); padding: 0 var(--space-2); border-radius: var(--radius-md); font-weight: 400; color: var(--ink); cursor: pointer; }
+.object-choice:hover { background: var(--hover); }
+.object-choice input { flex: none; }
+.object-list fieldset[disabled] .object-choice { color: var(--muted); cursor: not-allowed; }
+.object-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.object-note { flex: none; font-size: var(--text-2); color: var(--muted); }
+.object-lock { flex: none; display: inline-flex; color: var(--muted); }
+.object-hint { margin: 0; padding: var(--space-1) var(--space-2); font-size: var(--text-2); line-height: var(--text-2-line); color: var(--muted); }
 /* The model picker: a field that reads as quiet text until it is used, and
    a list that opens upward, the composer being at the foot of the page. */
 .model-pick { position: relative; flex: 0 1 auto; min-width: 0; }

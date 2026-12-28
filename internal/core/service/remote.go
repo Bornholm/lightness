@@ -261,7 +261,7 @@ func (c *Conversations) invokeRemote(ctx context.Context, principal *Principal, 
 
 	correlation = id
 
-	result, err := c.callRemote(ctx, remote, arguments, id, turn.ID, principal, workspace)
+	result, err := c.callRemote(ctx, remote, arguments, id, turn.ID, true, principal, workspace)
 	if err != nil {
 		var failure *RemoteFailure
 		if !errors.As(err, &failure) {
