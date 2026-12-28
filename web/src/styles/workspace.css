@@ -407,7 +407,7 @@ h3.md-h { font-size: 16px; line-height: 24px; }
 .shared-body { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
 .shared-text { max-height: none; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shared-image { max-width: 100%; height: auto; align-self: center; }
-.shared-frame { flex: 1 1 auto; width: 100%; min-height: 70dvh; border: 1px solid var(--line); border-radius: var(--radius-lg); background: #fff; }
+.shared-frame { flex: 1 1 auto; width: 100%; min-height: 70dvh; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 @media (prefers-reduced-motion: reduce) {
   .spin, .ws-status > .dot { animation: none !important; }
   .side-fold .icon, .fold-mark .icon, .msg-edit { transition: none; }
