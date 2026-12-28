@@ -259,7 +259,11 @@ func (s *Shares) Open(ctx context.Context, token string) (*model.Share, []byte, 
 		return nil, nil, notServed()
 	}
 
-	if len(share.Objects) > 0 && s.Objects != nil {
+	if len(share.Objects) > 0 {
+		if s.Objects == nil {
+			return nil, nil, notServed()
+		}
+
 		objects, err := s.Objects.Store.GetPluginObjects(ctx, share.Objects)
 		if err != nil {
 			return nil, nil, errors.WithStack(err)
