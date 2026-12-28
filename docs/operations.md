@@ -396,6 +396,7 @@ A policy is a versioned document, for the instance or for a role. Like affiliati
 | `shell_commands` | shell commands | command names, for both the agent and the terminal |
 | `extensions` | Web extensions | extension IDs |
 | `server_tools_agent` | server tools offered to the agent | qualified IDs, for example `documents.render_pdf` or `amx.search` |
+| `shares` | public links | `conversation` and `file` |
 | `server_tools_shell` | server tools exposed to the shell, for the agent and the terminal | qualified IDs of tools without external effect, for example `amx.search`. See [mcp.md](mcp.md#tools-in-the-shell) |
 
 `*` in an allow list grants the whole family. The editor shows it as « Tout ».
@@ -423,6 +424,21 @@ The reserved ID `@personal` in the `storages` family grants the use of personal 
 - The instance can deny `@personal` to everyone.
 - When the right goes away, the workspaces on personal locations close, as they do on an administered location withdrawn from the role. Opening one is refused with the decision of the policy (`role_not_allowed`, `role_deny` or `instance_deny`). The workspaces stay listed, and the user can still delete them, and disable or delete their locations.
 - The ID of a personal location in an allow or deny list has no effect. Only `@personal` counts.
+
+### Public links
+
+A user whose role allows it can share a conversation or a file with people who have no account. The family `shares`, "Partage public" in the form, decides: `conversation`, `file`, or `*` for both. Nobody can share until a role allows it, and the instance can deny it to everyone.
+
+- The address, `/s/` and 256 random bits, is the only credential. Whoever has it reads the page. It is different for each link.
+- The link shows a copy made when it was created. Later changes to the workspace do not appear. The page names neither the owner nor the workspace, unless the title or the content does.
+- A shared conversation holds the messages of the user and the answers of the agent since the last `/reset`. It leaves out tool calls and their results, but an answer may quote them. For a `/command`, it shows what the user typed, not what the command expanded to.
+- A conversation that read an object kept to some models cannot be shared. If an object it read is restricted or deleted later, the link closes. The user sees a warning before sharing a file of such a workspace, because the server cannot tell where the content of a file comes from.
+- A link lasts `share_days` at most, 30 by default. A shorter limit set later does not shorten existing links.
+- A link closes when its owner revokes it in "Mes partages", when an administrator revokes it in `/admin/shares`, when its workspace is deleted, when its owner is blocked, or when the policies no longer allow it. In the last two cases it opens again if the right comes back before it expires.
+- One copy holds 16 MiB at most. One user keeps 50 links and 100 MiB at most. The copies are in the database.
+- A shared HTML page runs its scripts without origin and without network, as in the preview.
+
+The reverse proxy writes the addresses it serves in its access log. Whoever reads that log can open the links in force.
 
 ### Evaluation order
 
@@ -548,6 +564,7 @@ The layouts must hold their stylesheets, fonts and scripts, with the `resolve` f
 | `max_files` | 5,000 | Number of files in a workspace. |
 | `max_workspace_bytes` | 268,435,456 (256 MiB) | Total size of a workspace. |
 | `shell_tool_calls` | 20 | Calls of server tools per script. |
+| `share_days` | 30 | Longest duration of a public link, in days. |
 
 Zero means "not set here". The role replaces the defaults it sets. The instance caps the result.
 
@@ -710,14 +727,15 @@ The page goes to Gotenberg by an address of the preview that serves this page al
 
 ## Where data goes
 
-Four destinations receive user data, and only these four.
+Five destinations receive user data, and only these five.
 
 - The workspace's storage location receives the saved files. For a personal location, it is the service the user chose.
 - The LLM provider receives the conversation context, including the content of files the agent has read or that tools have returned. A provider with a session header also receives a digest that tells its workspaces apart.
 - A server plugin receives the arguments of its call, the settings the policies give the caller and an opaque turn ID. It receives no token, no user ID and no storage path. A plugin with network access, such as `web-search`, sends to the sites it reads what its arguments hold: a query to the SearXNG instance, which forwards it to search engines, and the address of each page it reads.
 - A remote MCP server receives the arguments of its calls and the headers its declaration sets. In the personal modes it also receives the key or the OAuth access token of the user the call is for, and never the one of another user. The page `/admin/mcp` and the page "Mes connexions" list what each server receives. See [mcp.md](mcp.md).
+- Whoever holds a public link receives the copy it opens, once a user with the right made it. See [Public links](#public-links).
 
-The application database keeps the conversation and the metadata.
+The application database keeps the conversation, the metadata and the copies of the public links.
 
 ## HTTP security
 
@@ -757,6 +775,7 @@ The following actions are recorded.
 - Personal read-only locations (`read_location.personal.save`, `read_location.personal.delete`, `read_location.personal.diagnose`) and personal objects (`plugin_object.personal.save`, `plugin_object.personal.delete`, `plugin_object.personal.confirm`, `plugin_object.personal.sync`), with their ID as target.
 - Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
+- Public links (`share.create`, `share.revoke`), with the kind and the ID of the link as target, never its address nor its title.
 - Extensions (`extension.install`, `extension.approve`, `extension.disable`, `extension.delete`, `extension.priority`).
 
 « Exporter en CSV » downloads the entries the filters select, at most 10,000, with the address of each actor. A target that starts like a spreadsheet formula gets a leading `'`. There is no automatic retention.
@@ -857,3 +876,7 @@ The image now carries the plugin `library`. If `LIGHTNESS_PLUGINS_DIR` points to
 ### Objects kept to some models, added after 0.33.2
 
 The backup schema version goes from 9 to 10: an archive from before restores only with a binary from before. Take a new backup once the upgrade is done. Nothing is restricted until an administrator says so.
+
+### Public links, added after 0.35
+
+No role can share until its policy allows it. The backup schema version stays at 10. A backup leaves the public links out, so that a restore does not open again a link revoked since.

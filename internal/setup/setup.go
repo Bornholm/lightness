@@ -361,7 +361,14 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		},
 	}
 
-	workspaces.OnDelete = store.DeleteConversation
+	workspaces.OnDelete = func(ctx context.Context, workspaceID string) error {
+		// The links go first: they are what others still see.
+		if err := store.DeleteWorkspaceShares(ctx, workspaceID); err != nil {
+			return err
+		}
+
+		return store.DeleteConversation(ctx, workspaceID)
+	}
 
 	onboarding := &service.Onboarding{Store: store}
 	workspaces.Onboarding = onboarding
@@ -455,6 +462,7 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	conversations.Objects = objects
 
 	return httpserver.Options{
+		Shares:            &service.Shares{Store: store, Conversations: store, Objects: objects, Workspaces: workspaces, Access: access},
 		PluginObjects:     objects,
 		PluginJobs:        jobs,
 		Conversations:     conversations,

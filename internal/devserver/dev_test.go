@@ -613,6 +613,7 @@ func TestServe(t *testing.T) {
 		Templates: model.ListRule{Allow: []string{model.Wildcard}},
 		// The collections a browser test puts in the definitions directory.
 		Collections: model.ListRule{Allow: []string{model.Wildcard}},
+		Shares:      model.ListRule{Allow: []string{model.Wildcard}},
 		Tools:       model.ListRule{Allow: []string{model.Wildcard}},
 		// The wildcard does not cover running WebAssembly modules.
 		ShellCommands: model.ListRule{Allow: []string{model.Wildcard, model.WasmCommand}},

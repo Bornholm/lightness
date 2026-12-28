@@ -119,6 +119,36 @@ func (o *PluginObjects) ModelRule(ctx context.Context, principal *Principal, wor
 	return rule, nil
 }
 
+// conversationObjects returns the objects whose content a conversation holds,
+// and the names of those kept to some models now.
+func (o *PluginObjects) conversationObjects(ctx context.Context, workspaceID string) (ids, restricted []string, err error) {
+	uses, err := o.uses(ctx, workspaceID)
+	if err != nil || len(uses) == 0 {
+		return nil, nil, err
+	}
+
+	for _, use := range uses {
+		ids = append(ids, use.ObjectID)
+	}
+	objects, err := o.Store.GetPluginObjects(ctx, ids)
+	if err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+
+	for _, use := range uses {
+		// As in ModelRule, the object as it is now, or as it was deleted.
+		name, models := use.Name, use.Models
+		if object, ok := objects[use.ObjectID]; ok {
+			name, models = object.Name, object.Models
+		}
+		if len(models) > 0 {
+			restricted = append(restricted, name)
+		}
+	}
+
+	return ids, restricted, nil
+}
+
 // CheckModel returns a ModelNotAllowedError for a model the principal may not
 // use in a workspace, by the policies or by the objects of the workspace.
 func (o *PluginObjects) CheckModel(ctx context.Context, principal *Principal, workspace *model.Workspace, modelID string) error {

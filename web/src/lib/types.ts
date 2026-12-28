@@ -266,6 +266,16 @@ export interface Session {
   commands?: ChatCommand[] | null;
   /** First messages the template suggests, with an empty conversation. */
   starters?: string[] | null;
+  /** What the policies let the user make a public link of. */
+  sharing?: { conversation: boolean; file: boolean } | null;
+}
+
+/** What the dialog of a public link says before it is made. */
+export interface ShareOptions {
+  max_days: number;
+  default_days: number;
+  /** Objects kept to some models the conversation holds something of. */
+  restricted: string[];
 }
 
 /** A /reset or a /compact, shown after the message after_seq. */

@@ -131,6 +131,8 @@ export class Controller {
   workspace!: Workspace;
   models: CatalogEntry[] = [];
   objects: WorkspaceObjects = { kinds: [], held: [] };
+  /** What the user may make a public link of. */
+  sharing = { conversation: false, file: false };
   /** A choice of objects is on its way. */
   choosing = false;
   tools: Tool[] = [];
@@ -322,6 +324,7 @@ export class Controller {
       this.workspace = session.workspace;
       this.models = session.models ?? [];
       this.objects = session.objects ?? this.objects;
+      this.sharing = session.sharing ?? this.sharing;
       this.tools = session.tools ?? [];
       this.sandbox = session.sandbox ?? {};
       this.messages = session.messages ?? [];

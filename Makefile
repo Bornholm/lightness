@@ -42,7 +42,7 @@ $(TOOLS_WASM): go.mod go.sum
 # WebAssembly module and the README stay.
 web:
 	cd web && npm ci --no-audit --no-fund
-	rm -rf $(DIST)/workspace.js $(DIST)/workspace.css $(DIST)/chunks $(DIST)/worker $(DIST)/assets
+	rm -rf $(DIST)/workspace.js $(DIST)/share.js $(DIST)/workspace.css $(DIST)/chunks $(DIST)/worker $(DIST)/assets
 	cd web && npm run build
 
 # A WASI program the tests of the shell run as a module of the workspace.

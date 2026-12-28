@@ -1,0 +1,213 @@
+package view
+
+import (
+	"github.com/bornholm/lightness/internal/core/model"
+	"time"
+)
+
+// SharesData lists public links, those of the user or those of everybody.
+type SharesData struct {
+	Page
+	Shares    []ShareRow
+	FlashKind string
+	Flash     string
+}
+
+// ShareRow is a public link in a list. URL is empty in the administration,
+// and Owner on the page of the user.
+type ShareRow struct {
+	model.Share
+	URL   string
+	Owner string
+	// Closed tells the policies do not let the owner share this any more: the
+	// link opens nothing.
+	Closed bool
+}
+
+func shareKindLabel(kind model.ShareKind) string {
+	if kind == model.ShareFile {
+		return "Fichier"
+	}
+
+	return "Conversation"
+}
+
+func shareDate(at time.Time) string { return at.Local().Format("02/01/2006 à 15:04") }
+
+templ shareCard(p Page, row ShareRow, action string) {
+	<section class="card" data-share={ row.ID }>
+		<div class="row between">
+			<div class="stack tight">
+				<h2>{ row.Title }</h2>
+				<span class="muted">
+					{ shareKindLabel(row.Kind) } · { Bytes(row.Size) }
+					if row.Owner != "" {
+						· { row.Owner }
+					}
+				</span>
+				<span class="muted">Créé le { shareDate(row.CreatedAt) }, expire le { shareDate(row.ExpiresAt) }</span>
+			</div>
+			<form method="post" action={ templ.SafeURL(action) }>
+				@csrf(p)
+				<input type="hidden" name="id" value={ row.ID }/>
+				<button class="btn ghost icon" aria-label={ "Révoquer le lien de " + row.Title } title="Révoquer">
+					@icon("trash", "20", "")
+				</button>
+			</form>
+		</div>
+		if row.Closed {
+			<div class="notice warn">Votre rôle ne permet plus ce partage : le lien ne s'ouvre plus.</div>
+		} else if row.URL != "" {
+			<label>
+				Lien public
+				<input type="text" readonly value={ row.URL }/>
+			</label>
+		}
+	</section>
+}
+
+templ MyShares(d SharesData) {
+	@Main(d.Page) {
+		@pageHead("Mes partages", "/account", "Compte")
+		<p class="lead">Vos liens publics en cours. Toute personne qui a le lien voit la copie, sans compte. Pour en créer un, ouvrez un workspace.</p>
+		@Flash(d.FlashKind, d.Flash)
+		for _, row := range d.Shares {
+			@shareCard(d.Page, row, "/shares/delete")
+		}
+		if len(d.Shares) == 0 {
+			<p class="blank">Aucun partage en cours.</p>
+		}
+	}
+}
+
+templ Shares(d SharesData) {
+	@Admin(d.Page) {
+		@pageHead("Partages publics", "/admin", "Administration")
+		<p class="lead">Les liens publics en cours de tous les utilisateurs. Qui peut en créer se règle dans « Rôles et politiques ».</p>
+		@Flash(d.FlashKind, d.Flash)
+		for _, row := range d.Shares {
+			@shareCard(d.Page, row, "/admin/shares/delete")
+		}
+		if len(d.Shares) == 0 {
+			<p class="blank">Aucun partage en cours.</p>
+		}
+	}
+}
+
+// How the public page shows a copy.
+const (
+	ShowMessages = "messages"
+	ShowMarkdown = "markdown"
+	ShowText     = "text"
+	ShowImage    = "image"
+	ShowHTML     = "html"
+	ShowPDF      = "pdf"
+	ShowNothing  = ""
+)
+
+// SharedData is the public page of a link. It names neither the owner nor the
+// workspace.
+type SharedData struct {
+	Title     string
+	Kind      model.ShareKind
+	Size      int64
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	Show      string
+	Messages  []model.SharedMessage
+	Text      string
+	// File is the address of the bytes of a file.
+	File string
+}
+
+// shareContent is what share.js renders: Markdown, by the code that shows it
+// in a workspace.
+type shareContent struct {
+	Messages []model.SharedMessage `json:"messages,omitempty"`
+	Markdown string                `json:"markdown,omitempty"`
+}
+
+templ shareHead(title string) {
+	<head>
+		<meta charset="utf-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1"/>
+		<meta name="robots" content="noindex, nofollow"/>
+		<link rel="icon" href="data:,"/>
+		<title>{ title } · lightness</title>
+		<link rel="stylesheet" href="/assets/app.css"/>
+		<link rel="stylesheet" href="/app/workspace.css"/>
+		<script src="/assets/theme.js"></script>
+	</head>
+}
+
+templ Shared(d SharedData) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		@shareHead(d.Title)
+		<body class="shared">
+			<main class="shared-page">
+				<header class="shared-head">
+					<div class="stack tight">
+						<h1>{ d.Title }</h1>
+						<p class="muted">
+							if d.Kind == model.ShareConversation {
+								Copie d'une conversation avec un agent, faite le { shareDate(d.CreatedAt) }.
+							} else {
+								Copie d'un fichier ({ Bytes(d.Size) }), faite le { shareDate(d.CreatedAt) }.
+							}
+							Ce lien expire le { shareDate(d.ExpiresAt) }.
+						</p>
+					</div>
+					<div class="row tight">
+						if d.File != "" {
+							<a class="btn ghost icon" href={ templ.SafeURL(d.File + "?download") } aria-label="Télécharger le fichier" title="Télécharger">
+								@icon("download", "20", "")
+							</a>
+						}
+						@themeToggle()
+					</div>
+				</header>
+				switch d.Show {
+					case ShowMessages, ShowMarkdown:
+						@templ.JSONScript("share-content", shareContent{Messages: d.Messages, Markdown: markdownOf(d)})
+						<div id="share" class="shared-body">
+							<noscript><p class="notice">Cette page a besoin de JavaScript pour s'afficher.</p></noscript>
+						</div>
+						<script type="module" src="/app/share.js"></script>
+					case ShowText:
+						<pre class="shared-text" tabindex="0" aria-label="Contenu du fichier">{ d.Text }</pre>
+					case ShowImage:
+						<img class="shared-image" src={ d.File } alt={ d.Title }/>
+					case ShowHTML:
+						<iframe class="shared-frame" src={ d.File } title={ d.Title } sandbox="allow-scripts"></iframe>
+					case ShowPDF:
+						<iframe class="shared-frame" src={ d.File } title={ d.Title }></iframe>
+					default:
+						<p class="notice">Ce fichier ne s'affiche pas ici. Téléchargez-le pour l'ouvrir.</p>
+				}
+			</main>
+		</body>
+	</html>
+}
+
+func markdownOf(d SharedData) string {
+	if d.Show == ShowMarkdown {
+		return d.Text
+	}
+
+	return ""
+}
+
+// ShareGone answers every address that opens nothing, whatever the reason.
+templ ShareGone() {
+	<!DOCTYPE html>
+	<html lang="fr">
+		@shareHead("Lien indisponible")
+		<body class="shared">
+			<main class="shared-page">
+				<h1>Ce lien ne mène à rien</h1>
+				<p class="muted">Il a expiré, a été révoqué, ou l'adresse est incomplète. Demandez un nouveau lien à la personne qui vous l'a envoyé.</p>
+			</main>
+		</body>
+	</html>
+}

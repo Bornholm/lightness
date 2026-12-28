@@ -9,6 +9,7 @@ import { checkPath } from "../lib/files";
 import { ExtensionFrame } from "./Extensions";
 import { Icon } from "./Icon";
 import { Menu, type MenuEntry } from "./Menu";
+import { ShareDialog } from "./Share";
 
 export function formatSize(n: number): string {
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1).replace(".", ",")} Mio`;
@@ -394,6 +395,7 @@ function Row({
   onError: (text: string) => void;
 }) {
   const c = useController();
+  const [sharing, setSharing] = useState(false);
   const menuID = `menu-${row.path.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
   const remove = async () => {
@@ -427,6 +429,7 @@ function Row({
       title: row.dir ? "Un zip du dossier, tel que la dernière révision enregistrée le contient" : undefined,
       onSelect: () => void save(),
     },
+    ...(c.sharing.file && !row.dir ? [{ label: "Partager", icon: "share" as const, title: "Un lien public vers une copie du fichier", disabled: row.unsaved || row.uploading !== undefined, onSelect: () => setSharing(true) }] : []),
     { label: "Renommer", icon: "pencil", disabled: !c.writer, onSelect: () => onRename(row.path) },
     { label: "Supprimer", icon: "trash", danger: true, disabled: !c.writer, onSelect: () => void remove() },
   ];
@@ -453,6 +456,7 @@ function Row({
       {state && <span class="tag warn">{state}</span>}
       {!row.dir && !state && <span class="file-size">{formatSize(row.size)}</span>}
       <Menu id={menuID} label={`Actions sur ${row.path}`} icon="more" entries={entries} small />
+      {sharing && <ShareDialog target={{ kind: "file", path: row.path }} onClose={() => setSharing(false)} />}
     </li>
   );
 }

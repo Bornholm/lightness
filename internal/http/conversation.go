@@ -114,6 +114,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"marks":           toMarksJSON(view.Marks),
 		"commands":        commandsJSON(view.Commands),
 		"starters":        s.starters(r, view),
+		"sharing":         s.sharing(r, view.Workspace),
 	})
 }
 

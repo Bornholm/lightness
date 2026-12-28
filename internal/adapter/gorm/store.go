@@ -119,6 +119,8 @@ var models = []any{
 	&model.DefinitionSync{},
 	&model.UserOnboarding{},
 	&model.InstanceSetting{},
+	&model.Share{},
+	&model.ShareContent{},
 }
 
 // Close releases the database.

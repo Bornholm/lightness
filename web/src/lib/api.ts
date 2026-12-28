@@ -14,6 +14,7 @@ import type {
   ObjectsState,
   ProducedFile,
   Session,
+  ShareOptions,
   SyncResult,
   ToolStatus,
   Turn,
@@ -412,6 +413,15 @@ export class Api {
 
   async patchWorkspace(patch: { name?: string; model_id?: string }): Promise<Workspace> {
     return (await this.#json<{ workspace: Workspace }>("PATCH", this.base, patch)).workspace;
+  }
+
+  shareOptions(): Promise<ShareOptions> {
+    return this.#json("GET", `${this.base}/shares`);
+  }
+
+  /** Makes a public link. */
+  share(request: { kind: "conversation"; title: string; days: number } | { kind: "file"; path: string; days: number }): Promise<{ url: string; expires_at: string }> {
+    return this.#json("POST", `${this.base}/shares`, request);
   }
 
   /** The objects the agent may use here, and the models they leave. */

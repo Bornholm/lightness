@@ -108,7 +108,7 @@ for (const mode of ["mobile", "desktop"] as const) {
       await check(page, "création");
       await page.goto(`${base()}/w/${id}/settings`);
       await check(page, "/w/settings");
-      for (const path of ["/storages", "/read-locations", "/connections", "/account"]) {
+      for (const path of ["/storages", "/read-locations", "/connections", "/shares", "/account"]) {
         await page.goto(base() + path);
         await check(page, path);
       }
@@ -171,6 +171,25 @@ for (const mode of ["mobile", "desktop"] as const) {
       await check(page, "terminal");
       await view("Extensions");
       await check(page, "extensions");
+      const address = async (body: object) => {
+        const csrf = (await page.locator("#app").getAttribute("data-csrf"))!;
+        const made = await page.request.post(`${base()}/api/workspaces/${id}/shares`, { data: body, headers: { "X-CSRF-Token": csrf } });
+        expect(made.status()).toBe(201);
+        return new URL((await made.json()).url).pathname;
+      };
+      const talk = await address({ kind: "conversation", title: NAME, days: 1 });
+      const file = await address({ kind: "file", path: FILE, days: 1 });
+      if (mode === "mobile") {
+        await page.getByRole("button", { name: "Menu du workspace" }).click();
+        await page.getByRole("button", { name: "Partager la conversation" }).click();
+      } else await page.getByRole("button", { name: "Partager la conversation" }).click();
+      await expect(page.getByLabel("Durée")).toBeVisible();
+      await check(page, "partage");
+      for (const path of [talk, file, "/shares"]) {
+        await page.goto(base() + path);
+        await expect(page.locator(".md, [data-share]").first()).toBeVisible();
+        await check(page, path === "/shares" ? path : "page publique");
+      }
       expect(wrong).toEqual([]);
     });
   });

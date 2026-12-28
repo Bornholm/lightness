@@ -360,6 +360,7 @@ var limitSpecs = []limitSpec{
 	{"max_files", "Nombre de fichiers", "", "1", 1, func(l model.Limits) int64 { return int64(l.MaxFiles) }},
 	{"max_workspace_mib", "Taille d'un workspace", "Mio", "any", 1 << 20, func(l model.Limits) int64 { return l.MaxWorkspaceBytes }},
 	{"shell_tool_calls", "Appels d'outils serveur par script", "", "1", 1, func(l model.Limits) int64 { return int64(l.ShellToolCalls) }},
+	{"share_days", "Durée maximale d'un partage public", "jours", "1", 1, func(l model.Limits) int64 { return int64(l.ShareDays) }},
 }
 
 func inUnit(v int64, scale float64) string {

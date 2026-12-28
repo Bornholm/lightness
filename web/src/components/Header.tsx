@@ -4,6 +4,7 @@ import { currentTheme, watchTheme } from "../lib/theme";
 import { uploadPercent } from "../lib/publisher";
 import { formatSize } from "./Files";
 import { Icon } from "./Icon";
+import { ShareDialog } from "./Share";
 
 function initials(name: string): string {
   const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
@@ -99,7 +100,7 @@ export function SaveBanner() {
 }
 
 /** The menu of the narrow view: a sheet at the bottom of the page. */
-function WorkspaceMenu({ onTour }: { onTour: () => void }) {
+function WorkspaceMenu({ onTour, onShare }: { onTour: () => void; onShare?: () => void }) {
   const c = useController();
   const [theme, setTheme] = useState(currentTheme());
   useEffect(() => watchTheme(setTheme), []);
@@ -124,6 +125,19 @@ function WorkspaceMenu({ onTour }: { onTour: () => void }) {
               <Icon name="sliders" size={20} />
               <span>Paramètres</span>
             </a>
+            {onShare && (
+              <button
+                type="button"
+                class="menu-entry"
+                onClick={() => {
+                  close();
+                  onShare();
+                }}
+              >
+                <Icon name="share" size={20} />
+                <span>Partager la conversation</span>
+              </button>
+            )}
             <a class="menu-entry" href={`${c.api.base}/export.zip`} download onClick={close}>
               <Icon name="download" size={20} />
               <span>Exporter en zip</span>
@@ -157,6 +171,8 @@ function WorkspaceMenu({ onTour }: { onTour: () => void }) {
 
 export function Header({ narrow, onTour }: { narrow: boolean; onTour: () => void }) {
   const c = useController();
+  const [sharing, setSharing] = useState(false);
+  const onShare = c.sharing.conversation ? () => setSharing(true) : undefined;
   return (
     <header class="ws-header">
       <a class="btn ghost icon" href="/" aria-label="Mes workspaces" title="Mes workspaces">
@@ -169,9 +185,14 @@ export function Header({ narrow, onTour }: { narrow: boolean; onTour: () => void
         <Status />
       </div>
       {narrow ? (
-        <WorkspaceMenu onTour={onTour} />
+        <WorkspaceMenu onTour={onTour} onShare={onShare} />
       ) : (
         <>
+          {onShare && (
+            <button type="button" class="btn ghost icon" onClick={onShare} aria-label="Partager la conversation" title="Partager la conversation">
+              <Icon name="share" />
+            </button>
+          )}
           <button type="button" class="btn ghost icon" onClick={onTour} aria-label="Visite du workspace" title="Visite du workspace">
             <Icon name="help" />
           </button>
@@ -184,6 +205,7 @@ export function Header({ narrow, onTour }: { narrow: boolean; onTour: () => void
           </a>
         </>
       )}
+      {sharing && <ShareDialog target={{ kind: "conversation" }} onClose={() => setSharing(false)} />}
     </header>
   );
 }
