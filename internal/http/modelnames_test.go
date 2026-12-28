@@ -30,7 +30,8 @@ func TestModelNames(t *testing.T) {
 		"m1":              "modeles-de-l-ete/large",
 		"m6":              "fournisseur/large",
 		// No name of their own: two alike, a space, a name the provider may list.
-		"m2": "m2", "m3": "m3", "m4": "m4", "m5": "m5",
+		"u1/a,b": "u1/a,b",
+		"m2":     "m2", "m3": "m3", "m4": "m4", "m5": "m5",
 		// Not a discovering provider, a provider that is gone, the wildcard.
 		"u3/x": "u3/x", "gone/x": "gone/x", "*": "*",
 	} {

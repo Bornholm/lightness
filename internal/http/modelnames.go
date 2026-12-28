@@ -73,7 +73,7 @@ func newModelNames(providers []model.LLMProvider, models []model.LLMModel) *mode
 		slug, known := n.slugs[m.ProviderID]
 		// The provider may list a model of the same name, and the field of the
 		// forms cuts at spaces and commas: such a model keeps its identifier.
-		if !known || n.discovering[slug] != "" || len(splitWords(m.Name)) != 1 || splitWords(m.Name)[0] != m.Name {
+		if !known || n.discovering[slug] != "" || !oneWord(m.Name) {
 			continue
 		}
 
@@ -91,6 +91,13 @@ func newModelNames(providers []model.LLMProvider, models []model.LLMModel) *mode
 	return n
 }
 
+// oneWord tells whether the field of the forms keeps a name whole.
+func oneWord(name string) bool {
+	words := splitWords(name)
+
+	return len(words) == 1 && words[0] == name
+}
+
 // name returns the name of a model, or its identifier when it has none.
 func (n *modelNames) name(id string) string {
 	if name, ok := n.names[id]; ok {
@@ -98,7 +105,7 @@ func (n *modelNames) name(id string) string {
 	}
 
 	provider, rest, ok := strings.Cut(id, model.DiscoveredSeparator)
-	if slug := n.slugs[provider]; ok && n.discovering[slug] == provider && slug != "" {
+	if slug := n.slugs[provider]; ok && slug != "" && n.discovering[slug] == provider && oneWord(rest) {
 		return slug + model.DiscoveredSeparator + rest
 	}
 

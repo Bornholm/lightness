@@ -1060,11 +1060,15 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names, err := s.modelNames(r)
-	if err != nil {
-		s.pageError(w, r, err)
+	// Only a form that adds a model needs the providers.
+	var names *modelNames
+	if r.PostFormValue("models_allow_add")+r.PostFormValue("models_deny_add")+r.PostFormValue("models_allow")+r.PostFormValue("models_deny") != "" {
+		var err error
+		if names, err = s.modelNames(r); err != nil {
+			s.pageError(w, r, err)
 
-		return
+			return
+		}
 	}
 
 	var doc model.PolicyDocument
@@ -1086,18 +1090,18 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 		// A family comes as the pills kept, the identifiers added, and,
 		// from older forms, a text of one identifier per line.
 		typed := func(side string) []string {
-			added := splitWords(r.PostFormValue(spec.Key + side))
-			if spec.Kind == model.ResourceModel {
+			added := slices.Concat(splitWords(r.PostFormValue(spec.Key+side+"_add")), splitLines(r.PostFormValue(spec.Key+side)))
+			if names != nil && spec.Kind == model.ResourceModel {
 				return names.resolve(added)
 			}
 
 			return added
 		}
 
-		rule.Deny = dedupe(slices.Concat(r.PostForm[spec.Key+"_deny_known"], typed("_deny_add"), splitLines(r.PostFormValue(spec.Key+"_deny"))))
+		rule.Deny = dedupe(slices.Concat(r.PostForm[spec.Key+"_deny_known"], typed("_deny")))
 
 		if scope == model.ScopeRole {
-			rule.Allow = dedupe(slices.Concat(r.PostForm[spec.Key+"_allow_known"], typed("_allow_add"), splitLines(r.PostFormValue(spec.Key+"_allow"))))
+			rule.Allow = dedupe(slices.Concat(r.PostForm[spec.Key+"_allow_known"], typed("_allow")))
 		}
 	}
 

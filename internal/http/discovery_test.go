@@ -260,6 +260,10 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 		}
 	}
 
+	if strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "a")+`"`) {
+		t.Errorf("a model the policy does not name shows as allowed")
+	}
+
 	// A name typed is saved as the identifier: renaming the provider changes
 	// no rule.
 	draft := func() model.ListRule {
@@ -280,10 +284,6 @@ func TestLLM_DiscoveredModelsWithInstanceKey(t *testing.T) {
 	}
 	if _, tried := admin.Raw(http.MethodGet, "/admin/policies/role/admin?test_kind=models&test_id=passerelle/b", nil); !strings.Contains(string(tried), "Autorisé.") {
 		t.Error("the test of a request does not know the name of a model")
-	}
-
-	if strings.Contains(string(raw), `name="models_allow_known" value="`+model.DiscoveredID(provider.ID, "a")+`"`) {
-		t.Errorf("a model the policy does not name shows as allowed")
 	}
 
 	// A provider that refuses its key leaves the page up, with a note.
