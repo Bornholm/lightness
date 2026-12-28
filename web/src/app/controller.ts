@@ -442,7 +442,9 @@ export class Controller {
       window.addEventListener("beforeunload", this.#beforeUnload);
       this.phase = "ready";
       // What changed in the folder while the workspace was closed comes
-      // back first.
+      // back first. A turn whose step went on without a page goes on here,
+      // and the folder waits for its end.
+      if (lease.writer && this.turn?.status === "running") void this.#resume();
       if (lease.writer && this.workspace.synced) void this.syncFolder();
     } catch (err) {
       giveUp.abort();
@@ -693,7 +695,7 @@ export class Controller {
     this.sending = true;
     this.emit();
     try {
-      await this.#runner.resume();
+      await this.#runner.resume(this.messages);
     } catch (err) {
       this.#show(err);
       if (this.turn && this.turn.status === "running" && err instanceof ApiError && err.code !== "waiting_interaction") {

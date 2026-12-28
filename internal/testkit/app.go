@@ -34,6 +34,8 @@ type App struct {
 	Store  *gormstore.Store
 	IdP    *IdP
 	Conf   *config.Config
+	// StopSteps ends the steps under way and waits for them.
+	StopSteps func()
 }
 
 // NewApp starts a server on a fresh database. Customize receives the options
@@ -80,6 +82,9 @@ func NewApp(t *testing.T, customize ...func(app *App, opts *httpserver.Options))
 		t.Fatalf("%+v", err)
 	}
 	handler = server
+	// A step outlives its request: none is left when the store closes.
+	app.StopSteps = opts.Conversations.StopSteps
+	t.Cleanup(app.StopSteps)
 
 	return app
 }

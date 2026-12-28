@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
@@ -73,8 +72,8 @@ const (
 // step by step; the server keeps the history and decides what the model is
 // sent and which tools it may call.
 type Conversations struct {
-	// steps holds the turns that have a step running.
-	steps turnLocks
+	// steps holds the steps under way.
+	steps stepRuns
 
 	Store      port.ConversationStore
 	Workspaces *Workspaces
@@ -259,9 +258,14 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 			// turn is gone, even if it had the same name. A turn that
 			// waits for the user is not driven by a loop: it stays
 			// open, and only the calls its loop left behind are closed.
-			if turn.Status == model.TurnWaitingInteraction {
+			// A step still under way, or whose answer no page received,
+			// is no loop either: the tab takes the turn on.
+			switch {
+			case turn.Status == model.TurnWaitingInteraction:
 				err = c.settle(ctx, turn)
-			} else {
+			case holder != "" && c.steps.takeable(turn.ID):
+				err = c.takeTurn(ctx, principal, turn, holder)
+			default:
 				err = c.interrupt(ctx, turn)
 			}
 
@@ -300,6 +304,36 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 	}
 
 	return view, nil
+}
+
+// takeTurn gives a turn whose step goes on without a page to the tab that
+// opens. The tab needs the write lease, to publish what the calls change: it
+// gets it here, so that no other tab gets it in between.
+func (c *Conversations) takeTurn(ctx context.Context, principal *Principal, turn *model.Turn, holder string) error {
+	lease, err := c.Workspaces.AcquireLease(ctx, principal, turn.WorkspaceID, holder, false)
+	if err != nil {
+		return err
+	}
+
+	// Another tab writes: the one that drove the turn woke up, or one that
+	// opened at the same moment takes it on. The turn is theirs. This tab
+	// gets it by taking the lease over, which opens the workspace again.
+	if !lease.Writer {
+		return nil
+	}
+
+	// The store first: when it fails, the tab of before keeps the turn.
+	if err := c.Store.SetTurnHolder(ctx, turn.ID, holder); err != nil {
+		return errors.WithStack(err)
+	}
+
+	turn.Holder = holder
+
+	if !c.steps.take(turn.ID, holder) {
+		return c.interrupt(ctx, turn)
+	}
+
+	return nil
 }
 
 // StartTurn opens a turn with the user's message. The model is the one
@@ -489,6 +523,7 @@ func (c *Conversations) interrupt(ctx context.Context, turn *model.Turn) error {
 	}
 
 	turn.Status = model.TurnInterrupted
+	c.steps.stop(turn.ID)
 
 	// What the turn awaited is closed with it: an answer that comes
 	// later has no turn to resume.
@@ -544,31 +579,64 @@ type StepResult struct {
 	// Interactions are the requests this step shows in the conversation.
 	Interactions []model.Interaction
 	Turn         *model.Turn
+
+	handed func(received bool)
 }
 
-// Step sends the conversation to the model once and records its answer.
-func (c *Conversations) Step(ctx context.Context, principal *Principal, workspaceID, turnID string, onDelta func(Delta)) (*StepResult, error) {
+// Step sends the conversation to the model once and records its answer. It
+// goes on when the page that asked is gone, and until Stop: a page that asks
+// again, back from sleep, follows the same step or gets the answer it missed.
+func (c *Conversations) Step(ctx context.Context, principal *Principal, req StepRequest, onDelta func(Delta)) (*StepResult, error) {
+	if _, err := c.Workspaces.Get(ctx, principal, req.WorkspaceID); err != nil {
+		return nil, err
+	}
+
+	turn, err := c.Store.GetTurn(ctx, req.WorkspaceID, req.TurnID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	// Another page took the turn on while this one was away.
+	if req.Holder != "" && turn.Holder != req.Holder {
+		return nil, errors.WithStack(errTakenOn())
+	}
+
+	return c.steps.follow(ctx, turn.ID, req.Holder, func(ctx context.Context, onDelta func(Delta)) (*StepResult, error) {
+		return c.step(ctx, principal, req, onDelta)
+	}, onDelta)
+}
+
+func (c *Conversations) step(ctx context.Context, principal *Principal, req StepRequest, onDelta func(Delta)) (*StepResult, error) {
+	workspaceID := req.WorkspaceID
+
 	workspace, err := c.Workspaces.Get(ctx, principal, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 
-	// A tab sends a step again when its connection broke: the first one
-	// may still run until the server sees the break. The second waits for
-	// it, then finds the turn as the first left it, instead of asking the
-	// model a second time.
-	release, err := c.steps.lock(ctx, turnID)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	defer release()
-
-	turn, err := c.Store.GetTurn(ctx, workspaceID, turnID)
+	turn, err := c.Store.GetTurn(ctx, workspaceID, req.TurnID)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
-	notRunning := &TurnError{Code: TurnNotRunning, Message: "Ce tour n'est plus en cours."}
+	messages, err := c.turnMessages(ctx, turn)
+	if err != nil {
+		return nil, err
+	}
+
+	notRunning := &TurnError{Code: TurnNotRunning, Message: turnNotRunningMessage}
+
+	if req.After != nil {
+		missed, err := c.replay(ctx, turn, messages, *req.After)
+		if err != nil || missed != nil {
+			return missed, err
+		}
+
+		// It failed while the page was away: the page is told why.
+		if turn.Status == model.TurnFailed && turn.Error != "" {
+			notRunning.Message = turn.Error
+		}
+	}
 
 	if turn.Status == model.TurnWaitingInteraction {
 		return nil, errors.WithStack(&TurnError{Code: WaitingInteraction, Message: "Ce tour attend votre réponse."})
@@ -576,11 +644,6 @@ func (c *Conversations) Step(ctx context.Context, principal *Principal, workspac
 
 	if turn.Status != model.TurnRunning {
 		return nil, errors.WithStack(notRunning)
-	}
-
-	messages, err := c.turnMessages(ctx, turn)
-	if err != nil {
-		return nil, err
 	}
 
 	if len(pending(messages)) > 0 {
@@ -1006,56 +1069,9 @@ func (c *Conversations) checkRewind(ctx context.Context, workspaceID string, seq
 	return nil
 }
 
+const turnNotRunningMessage = "Ce tour n'est plus en cours."
+
 const invalidRewindMessage = "Ce message ne peut pas être modifié : seul un message de l'utilisateur se renvoie."
-
-// turnLocks lets one step of a turn run at a time, in one server.
-type turnLocks struct {
-	mu    sync.Mutex
-	turns map[string]*turnLock
-}
-
-type turnLock struct {
-	held    chan struct{}
-	waiters int
-}
-
-// lock waits until no other step of the turn runs, or ctx ends.
-func (l *turnLocks) lock(ctx context.Context, turnID string) (func(), error) {
-	l.mu.Lock()
-	if l.turns == nil {
-		l.turns = map[string]*turnLock{}
-	}
-
-	entry := l.turns[turnID]
-	if entry == nil {
-		entry = &turnLock{held: make(chan struct{}, 1)}
-		l.turns[turnID] = entry
-	}
-
-	entry.waiters++
-	l.mu.Unlock()
-
-	done := func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-
-		if entry.waiters--; entry.waiters == 0 {
-			delete(l.turns, turnID)
-		}
-	}
-
-	select {
-	case entry.held <- struct{}{}:
-		return func() {
-			<-entry.held
-			done()
-		}, nil
-	case <-ctx.Done():
-		done()
-
-		return nil, ctx.Err()
-	}
-}
 
 // resultImages keeps the paths that name pictures of the published revision
 // a model can read, and says why it left the others out.

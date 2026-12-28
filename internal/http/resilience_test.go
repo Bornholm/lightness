@@ -231,8 +231,8 @@ func TestStepHeartbeat(t *testing.T) {
 	}
 }
 
-// A step sent again while the first still runs waits for it, then finds
-// the turn as the first left it: the model is asked once.
+// A step sent again while the first still runs follows it: the model is
+// asked once, and both get its answer.
 func TestConcurrentSteps(t *testing.T) {
 	a := newAgentApp(t, 8000)
 	a.llm.Script(testkit.Reply{Content: "Une seule fois.", Stall: 300 * time.Millisecond}, testkit.Reply{Content: "Deux fois !"})
@@ -242,20 +242,15 @@ func TestConcurrentSteps(t *testing.T) {
 
 	outs := make(chan stepOut, 2)
 	for range 2 {
-		go func() { outs <- a.step(turn) }()
+		go func() { outs <- a.stepBody(turn, stepBody{Holder: "tab"}) }()
 	}
 
-	first, second := <-outs, <-outs
+	for range 2 {
+		if out := <-outs; len(out.Messages) != 1 || out.Messages[0].Content != "Une seule fois." || out.Turn.Status != "done" {
+			t.Errorf("a step: %+v", out)
+		}
+	}
 	if got := len(a.llm.Calls()) - calls; got != 1 {
 		t.Errorf("the model was asked %d times", got)
-	}
-
-	done := first
-	if done.Text == "" {
-		done, second = second, first
-	}
-
-	if done.Text != "Une seule fois." || second.Status != http.StatusConflict {
-		t.Errorf("the steps: %+v / %+v", done, second)
 	}
 }

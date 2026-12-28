@@ -25,6 +25,8 @@ type ConversationStore interface {
 	// MoveTurn changes the status of a turn if it is in one of the from
 	// statuses. It returns ErrConflict otherwise: somebody else moved it.
 	MoveTurn(ctx context.Context, turnID string, from []model.TurnStatus, to model.TurnStatus, reason string, now time.Time) error
+	// SetTurnHolder records the page that drives a turn from now on.
+	SetTurnHolder(ctx context.Context, turnID, holder string) error
 	// SetTurnCompaction records the compaction a step relied on.
 	SetTurnCompaction(ctx context.Context, turnID, compactionID string) error
 

@@ -45,6 +45,8 @@ type App struct {
 	waitFolders func()
 	// stopJobs stops the jobs of the plugins and waits for them.
 	stopJobs func()
+	// stopSteps ends the steps of the turns under way and waits for them.
+	stopSteps func()
 }
 
 // UsePlugins gives the plugins of a supervisor to the server.
@@ -78,6 +80,12 @@ const foldersGrace = 30 * time.Second
 
 // Close releases what the application holds.
 func (a *App) Close() error {
+	// The steps first: they read the tools of the plugins, and nothing the
+	// jobs do waits for them.
+	if a.stopSteps != nil {
+		a.stopSteps()
+	}
+
 	if a.stopJobs != nil {
 		a.stopJobs()
 	}
@@ -222,7 +230,7 @@ func New(ctx context.Context, conf *config.Config) (*App, error) {
 		UsePlugins(&opts, plugins)
 	}
 
-	app := &App{Store: store, Plugins: plugins, waitFolders: opts.Workspaces.StopFolders}
+	app := &App{Store: store, Plugins: plugins, waitFolders: opts.Workspaces.StopFolders, stopSteps: opts.Conversations.StopSteps}
 
 	// A write to the folder of a workspace that a restart cut short, or
 	// that met an unreachable location, catches up.

@@ -42,6 +42,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -169,6 +170,19 @@ func respond(call testkit.LLMCall) testkit.Reply {
 	// "écris a.txt: contenu", "lis a.txt", "liste", "shell: commande", then
 	// the keywords of the demos.
 	switch lower := strings.ToLower(content); {
+	case strings.HasPrefix(lower, "doucement "):
+		// A model that thinks two seconds before it does what follows:
+		// "doucement lis a.txt".
+		inner := maps.Clone(last)
+		inner["content"] = content[len("doucement "):]
+		body := maps.Clone(call.Body)
+		body["messages"] = append(slices.Clone(messages[:len(messages)-1]), inner)
+		call.Body = body
+
+		reply := respond(call)
+		reply.Stall = 2 * time.Second
+
+		return reply
 	case strings.HasPrefix(lower, "écris "):
 		path, body, _ := strings.Cut(content[len("écris "):], ":")
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, RETRIES, type RetryNotice, retryBaseMs, setRetryBaseMs } from "../src/lib/api";
 
 const sse = (events: string) => new Response(events, { headers: { "Content-Type": "text/event-stream" } });
@@ -53,6 +53,15 @@ describe("requests that may pass", () => {
     await expect(api.startTurn("Bonjour", "tab")).rejects.toBeInstanceOf(ApiError);
     expect(calls).toBe(1);
 
+    // An action a person confirmed is not sent again; a tool that needs no
+    // confirmation is, and the server gives the result it has.
+    calls = 0;
+    await expect(api.invokeTool("t", "c", undefined, true)).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toBe(1);
+    calls = 0;
+    await expect(api.invokeTool("t", "c")).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toBe(RETRIES + 1);
+
     calls = 0;
     const refusing = new Api("ws", "csrf", async () => {
       calls++;
@@ -84,7 +93,7 @@ describe("requests that may pass", () => {
     expect(calls).toBe(1);
   });
 
-  it("asks a step again when its stream breaks before the answer is saved, not after", async () => {
+  it("asks a step again when its stream breaks, before the answer or after", async () => {
     const answers = [
       () => sse('event: delta\ndata: {"content":"Bon"}\n\n'),
       () => sse('event: delta\ndata: {"content":"Bonjour"}\n\nevent: message\ndata: {"id":"m","role":"assistant","content":"Bonjour"}\n\nevent: done\ndata: {"turn":{"id":"t","status":"done"}}\n\n'),
@@ -97,12 +106,54 @@ describe("requests that may pass", () => {
     expect(outcome.turn?.status).toBe("done");
     expect(retries).toHaveLength(1);
 
-    calls = 0;
-    const saved = new Api("ws", "csrf", async () => {
-      calls++;
-      return sse('event: message\ndata: {"id":"m","role":"assistant","content":"Bonjour"}\n\n');
+    // The answer came but not the end: the server gives it again, to a page
+    // that says what it has.
+    const message = 'event: message\ndata: {"id":"m","role":"assistant","content":"Bonjour"}\n\n';
+    const bodies: unknown[] = [];
+    const saved = new Api("ws", "csrf", async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return sse(bodies.length === 1 ? message : `${message}event: done\ndata: {"turn":{"id":"t","status":"done"}}\n\n`);
     });
-    await expect(saved.step("t", { onDelta: () => {}, onMessage: () => {} })).rejects.toMatchObject({ code: "network" });
-    expect(calls).toBe(1);
+    expect((await saved.step("t", { onDelta: () => {}, onMessage: () => {} }, undefined, { holder: "tab", after: 7 })).turn?.status).toBe("done");
+    expect(bodies).toEqual([
+      { holder: "tab", after: 7 },
+      { holder: "tab", after: 7 },
+    ]);
+  });
+
+  it("waits for a page that sleeps, then starts its retries over", async () => {
+    const page = Object.assign(new EventTarget(), { hidden: true });
+    vi.stubGlobal("document", page);
+    try {
+      let calls = 0;
+      const api = new Api("ws", "csrf", async () => {
+        calls++;
+        if (page.hidden || calls === RETRIES + 2) throw new TypeError("Failed to fetch");
+        return sse('event: done\ndata: {"turn":{"id":"t","status":"done"}}\n\n');
+      });
+      let retries = 0;
+      const step = api.step("t", { onDelta: () => {}, onMessage: () => {}, onRetry: () => retries++ });
+      await vi.waitFor(() => expect(calls).toBe(RETRIES + 1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(calls).toBe(RETRIES + 1);
+
+      page.hidden = false;
+      page.dispatchEvent(new Event("visibilitychange"));
+      expect((await step).turn?.status).toBe("done");
+      expect(calls).toBe(RETRIES + 3);
+      // Each attempt is announced: the page drops what the last one drew.
+      expect(retries).toBe(calls - 1);
+
+      // A stop while the page sleeps ends the wait.
+      page.hidden = true;
+      calls = 0;
+      const stop = new AbortController();
+      const stopped = api.step("t", { onDelta: () => {}, onMessage: () => {} }, stop.signal);
+      await vi.waitFor(() => expect(calls).toBe(RETRIES + 1));
+      stop.abort();
+      await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

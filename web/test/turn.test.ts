@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type StepHandlers } from "../src/lib/api";
+import { ApiError, type StepHandlers, type StepKnown } from "../src/lib/api";
 import type { SaveState } from "../src/lib/publisher";
 import type { ToolOutcome } from "../src/lib/tools";
 import { PEOPLE_PATIENCE_MS, TurnRunner, type Confirmation, type ConfirmRequest, type TurnApi, type TurnDeps } from "../src/lib/turn";
@@ -39,8 +39,10 @@ class FakeApi implements TurnApi {
     this.log.push(`start ${content}`);
     return { turn: turn("running"), message: msg("user", { content }) };
   }
-  async step(_id: string, handlers: StepHandlers, signal?: AbortSignal) {
+  known: (StepKnown | undefined)[] = [];
+  async step(_id: string, handlers: StepHandlers, signal?: AbortSignal, known?: StepKnown) {
     this.log.push("step");
+    this.known.push(known);
     const step = this.steps.shift();
     if (!step) throw new Error("no more steps");
     if (step instanceof ApiError) throw step;
@@ -112,6 +114,38 @@ function setup(
 }
 
 describe("TurnRunner", () => {
+  it("says which answer it has, and takes on a turn whose answer it never had", async () => {
+    const read = msg("assistant", { tool_calls: [call("c1", "read_file")] });
+    const api = new FakeApi([
+      // The end of the step was lost: its message comes twice.
+      { messages: [read, read], status: "running" },
+      { messages: [msg("assistant", { content: "Terminé." })], status: "done" },
+    ]);
+    let ran = 0;
+    const { runner } = setup(api, async () => ({ content: `${++ran}`, status: "ok" }));
+    await runner.send("lis");
+    expect(ran).toBe(1);
+    expect(api.known).toEqual([
+      { holder: "tab", after: 0 },
+      { holder: "tab", after: read.seq },
+    ]);
+
+    // A page that opens finds an answer whose call has no result: it asks
+    // for it again, and runs the call.
+    const first = msg("assistant", { tool_calls: [call("c1", "read_file")] });
+    const result = msg("tool", { tool_call_id: "c1" });
+    const second = msg("assistant", { tool_calls: [call("c2", "read_file")] });
+    const later = new FakeApi([{ messages: [second], status: "running" }, { messages: [msg("assistant")], status: "done" }]);
+    const opened = setup(later, async () => ({ content: `${++ran}`, status: "ok" }));
+    opened.runner.adopt(turn("running"));
+    await opened.runner.resume([msg("user"), first, result, second]);
+    expect(ran).toBe(2);
+    expect(later.known).toEqual([
+      { holder: "tab", after: first.seq },
+      { holder: "tab", after: second.seq },
+    ]);
+  });
+
   it("runs local calls, publishes, posts results, invokes server calls and loops until done", async () => {
     const api = new FakeApi([
       {
