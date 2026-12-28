@@ -261,7 +261,7 @@ func memoryManifest(capabilities ...string) map[string]any {
 		"capabilities": capabilities,
 		"contributions": map[string]any{
 			"instructions":  "Consulte la mémoire avant de répondre.",
-			"context_files": []string{"MEMORY.md", "memory/absent.md", "big.md"},
+			"context_files": []string{"MEMORY.md", "memory/absent.md", "big.md", "notes"},
 		},
 	}
 }
@@ -291,6 +291,7 @@ func TestX04_ExtensionContextInThePrompt(t *testing.T) {
 	a.publish(map[string]string{
 		"AGENTS.md": "Consignes du workspace.",
 		"MEMORY.md": "- Le client préfère les rapports en PDF.",
+		"notes/":    "",
 		"big.md":    strings.Repeat("x", 20<<10) + "FIN",
 	})
 
@@ -300,7 +301,7 @@ func TestX04_ExtensionContextInThePrompt(t *testing.T) {
 		"# Extension memory (Mémoire)", "no tool and no permission", "Consulte la mémoire avant de répondre.",
 		"## File MEMORY.md, loaded by the extension memory", "Le client préfère les rapports en PDF.",
 		"## File big.md", "[cut here",
-		"## File memory/absent.md, loaded by the extension memory\n\n(This file does not exist",
+		"## File memory/absent.md, declared by the extension memory\n\n(This file does not exist",
 	} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the system prompt lacks %q", want)
@@ -309,6 +310,11 @@ func TestX04_ExtensionContextInThePrompt(t *testing.T) {
 
 	if strings.Count(system, "(This file does not exist") != 1 || strings.Contains(system, "FIN") {
 		t.Error("the system prompt calls a file missing that is not, or holds a file beyond its bound")
+	}
+
+	// A directory exists: the agent must not hear the contrary.
+	if strings.Contains(system, "## File notes") {
+		t.Error("the system prompt speaks of a directory as of a file")
 	}
 
 	if strings.Index(system, "Consignes du workspace.") > strings.Index(system, "# Extension memory") {
@@ -338,7 +344,7 @@ func TestAdminShowsViewersAndContext(t *testing.T) {
 
 	for _, want := range []string{
 		"Afficher des fichiers dans l&#39;éditeur", "Servir un aperçu des fichiers publiés du workspace", "Ajouter du texte et des fichiers aux instructions de l&#39;agent",
-		"Afficheur de fichiers : Page (.html, .htm)", "MEMORY.md, memory/absent.md, big.md", "Consulte la mémoire avant de répondre.",
+		"Afficheur de fichiers : Page (.html, .htm)", "MEMORY.md, memory/absent.md, big.md, notes", "Consulte la mémoire avant de répondre.",
 	} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("the page lacks %q", want)

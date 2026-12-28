@@ -76,6 +76,11 @@ func (a *agentApp) publish(files map[string]string) {
 	batch := model.Batch{OperationID: fmt.Sprintf("op-%d", time.Now().UnixNano()), BaseRevision: held.Revision, LeaseEpoch: held.Epoch}
 
 	for path, content := range files {
+		// A path that ends with a slash is an empty directory.
+		if dir, ok := strings.CutSuffix(path, "/"); ok {
+			batch.Upserts = append(batch.Upserts, model.Upsert{Path: dir, Dir: true, Origin: model.OriginHuman})
+			continue
+		}
 		putBlob(a.T, a.client, a.ws, content)
 		batch.Upserts = append(batch.Upserts, model.Upsert{Path: path, SHA256: sha(content), Size: int64(len(content)), Origin: model.OriginHuman})
 	}

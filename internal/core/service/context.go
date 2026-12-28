@@ -89,9 +89,9 @@ func (c *Conversations) systemPrompt(ctx context.Context, principal *Principal, 
 	return b.String(), nil
 }
 
-// missingContextFile stands for a context file the workspace does not hold. The
-// agent may have created it since the last save.
-const missingContextFile = "(This file does not exist: the last saved version of the workspace does not hold it. There is nothing to read, so do not look for it unless you created it since.)"
+// missingContextFile stands for a context file the workspace does not hold. It
+// may have been created since the last save, by the agent or by the user.
+const missingContextFile = "(This file does not exist: the last saved version of the workspace does not hold it. There is nothing to read, so do not look for it unless it was created since.)"
 
 // extensionContext adds what the extensions active for the principal give
 // the agent with the capability context: their instructions, then the
@@ -120,9 +120,21 @@ func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder
 		}
 
 		for _, p := range contributions.ContextFiles {
+			entry, exists := manifest[p]
+			if !exists {
+				fmt.Fprintf(&section, "\n\n## File %s, declared by the extension %s\n\n%s", p, extension.ID, missingContextFile)
+				continue
+			}
+			if entry.Dir {
+				continue
+			}
+
 			content, err := c.Workspaces.ReadPublished(ctx, workspace, manifest, p, MaxContextFileBytes)
 			if errors.Is(err, port.ErrNotFound) {
-				content, err = missingContextFile, nil
+				// The workspace lists it and the storage lost it: the agent must
+				// not hear that it never existed.
+				slog.WarnContext(ctx, "context file missing from the storage", slog.String("workspace", workspace.ID), slog.String("extension", extension.ID))
+				continue
 			}
 			if err != nil {
 				return err
