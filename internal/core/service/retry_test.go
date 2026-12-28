@@ -50,4 +50,11 @@ func TestProviderFailureMessage(t *testing.T) {
 			t.Errorf("%v: %q", c.err, got)
 		}
 	}
+
+	// The request may be the reason: the message must not say the contrary.
+	for _, status := range []int{400, 413} {
+		if got := ProviderFailureMessage(llm.NewHTTPError(status, "")); strings.Contains(got, "ne sont pas en cause") {
+			t.Errorf("HTTP %d: %q", status, got)
+		}
+	}
 }

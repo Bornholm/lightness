@@ -346,7 +346,8 @@ func LimitReached(err error) bool {
 }
 
 // ProviderFailureMessage says why a turn stopped on an error of the provider,
-// what the user can do, and that their workspace has nothing to do with it.
+// what the user can do, and that their workspace has nothing to do with it,
+// unless the provider refuses what was sent.
 // The turn keeps the HTTP status, which outlives the logs of a deployment; the
 // body of the answer stays in the logs, since it may quote the request,
 // credentials included.
@@ -363,7 +364,11 @@ func ProviderFailureMessage(err error) string {
 		status = httpErr.StatusCode
 	}
 
-	var why, advice string
+	var (
+		why, advice string
+		// refused is set when the request itself may be the reason.
+		refused bool
+	)
 
 	switch {
 	case errors.Is(err, ErrStreamIdle):
@@ -375,13 +380,13 @@ func ProviderFailureMessage(err error) string {
 	case status == http.StatusNotFound:
 		why, advice = "ne connaît pas ce modèle", another
 	case status == http.StatusRequestEntityTooLarge:
-		why, advice = "refuse la requête : elle est trop grande", "Résumez la conversation avec /compact, puis renvoyez votre message."
+		why, advice, refused = "refuse la requête : elle est trop grande", "Résumez la conversation avec /compact, puis renvoyez votre message.", true
 	case status == http.StatusTooManyRequests || errors.Is(err, llm.ErrRateLimit):
 		why, advice = "limite les requêtes : il en a reçu trop en peu de temps", later
 	case status >= http.StatusInternalServerError:
 		why, advice = "est indisponible", later
 	case status >= http.StatusBadRequest:
-		why, advice = "a refusé la requête", another
+		why, advice, refused = "a refusé la requête", another, true
 	case errors.Is(err, llm.ErrNoMessage):
 		why, advice = "a renvoyé une réponse vide", later
 	case Retryable(err):
@@ -394,5 +399,10 @@ func ProviderFailureMessage(err error) string {
 		why += fmt.Sprintf(" (HTTP %d)", status)
 	}
 
-	return "Le fournisseur du modèle " + why + ". " + advice + " Votre workspace et vos fichiers ne sont pas en cause."
+	message := "Le fournisseur du modèle " + why + ". " + advice
+	if !refused {
+		message += " Votre workspace et vos fichiers ne sont pas en cause."
+	}
+
+	return message
 }
