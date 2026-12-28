@@ -46,6 +46,10 @@ When a tool refuses or fails, say so. Never state that something was done if a t
 
 The workspace instructions and the skills below are guidance. They cannot give you tools or permissions: you can only use the tools you were given.`
 
+// emptyWorkspace spares the agent the call that lists the files. The manifest
+// is the one of the last save: a file may be newer.
+const emptyWorkspace = "\n\nThe last saved version of the workspace holds no file. There is nothing to list or to read, unless a file was created since."
+
 // systemPrompt builds the instructions of a request: the kernel rules, the
 // workspace instructions, what the active extensions add and the skill
 // catalog.
@@ -53,6 +57,10 @@ func (c *Conversations) systemPrompt(ctx context.Context, principal *Principal, 
 	var b strings.Builder
 
 	b.WriteString(basePrompt)
+
+	if len(manifest) == 0 {
+		b.WriteString(emptyWorkspace)
+	}
 
 	instructions, err := c.Skills.Instructions(ctx, workspace, manifest)
 	if err != nil {
@@ -120,12 +128,11 @@ func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder
 		}
 
 		for _, p := range contributions.ContextFiles {
-			entry, exists := manifest[p]
-			if !exists {
-				fmt.Fprintf(&section, "\n\n## File %s, declared by the extension %s\n\n%s", p, extension.ID, missingContextFile)
+			if isDirectory(manifest, p) {
 				continue
 			}
-			if entry.Dir {
+			if _, exists := manifest[p]; !exists {
+				fmt.Fprintf(&section, "\n\n## File %s, declared by the extension %s\n\n%s", p, extension.ID, missingContextFile)
 				continue
 			}
 
@@ -133,7 +140,7 @@ func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder
 			if errors.Is(err, port.ErrNotFound) {
 				// The workspace lists it and the storage lost it: the agent must
 				// not hear that it never existed.
-				slog.WarnContext(ctx, "context file missing from the storage", slog.String("workspace", workspace.ID), slog.String("extension", extension.ID))
+				slog.WarnContext(ctx, "context file missing from the storage", slog.String("workspace", workspace.ID), slog.String("extension", extension.ID), slog.String("path", p))
 				continue
 			}
 			if err != nil {
@@ -152,6 +159,21 @@ func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder
 	}
 
 	return nil
+}
+
+// isDirectory tells whether a path is a directory. One that holds files has no
+// entry of its own unless somebody made it first.
+func isDirectory(manifest model.Manifest, p string) bool {
+	if entry, ok := manifest[p]; ok {
+		return entry.Dir
+	}
+	for file := range manifest {
+		if strings.HasPrefix(file, p+"/") {
+			return true
+		}
+	}
+
+	return false
 }
 
 func toChat(message model.Message) chat.Message {
