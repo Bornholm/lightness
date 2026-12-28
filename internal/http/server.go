@@ -293,7 +293,7 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &upstream):
 		slog.WarnContext(r.Context(), "provider failure", slog.String("error", upstream.Err.Error()))
 		writeAPIError(w, http.StatusBadGateway, apiError{
-			Code: string(service.ProviderUnavailable), Message: "Le fournisseur du modèle a renvoyé une erreur. Vous pouvez renvoyer votre message.",
+			Code: string(service.ProviderUnavailable), Message: service.ProviderFailureMessage(upstream.Err),
 		})
 	case errors.As(err, &modelErr):
 		writeAPIError(w, http.StatusForbidden, apiError{

@@ -11,6 +11,7 @@ import (
 	"github.com/bornholm/genai/llm"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
+	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/pkg/errors"
 )
 
@@ -237,6 +238,8 @@ func UpstreamError(err error) map[string]any {
 
 	message := "Le fournisseur n'a pas répondu correctement."
 	switch {
+	case service.LimitReached(err):
+		message = "Le fournisseur refuse de répondre : la limite d'usage ou les crédits de l'abonnement sont épuisés."
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		message = "Le fournisseur a refusé l'authentification."
 	case status == http.StatusTooManyRequests || errors.Is(err, llm.ErrRateLimit):
