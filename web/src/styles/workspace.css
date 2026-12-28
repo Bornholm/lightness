@@ -397,6 +397,17 @@ h3.md-h { font-size: 16px; line-height: 24px; }
   .composer-zone { padding: var(--space-1) var(--space-3) var(--space-3); }
   .messages { padding: var(--space-4) var(--space-4) var(--space-3); }
 }
+/* The dialog and the public page of a share */
+.share-link { display: flex; gap: var(--space-2); }
+.share-link input { flex: 1 1 auto; min-width: 0; }
+.shared-page { display: flex; flex-direction: column; gap: var(--space-5); max-width: 860px; min-height: 100dvh; margin: 0 auto; padding: var(--space-5) var(--space-4); }
+.shared-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--line); }
+.shared-head > :first-child { min-width: 0; }
+.shared-page h1 { overflow-wrap: anywhere; }
+.shared-body { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+.shared-text { max-height: none; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shared-image { max-width: 100%; height: auto; align-self: center; }
+.shared-frame { flex: 1 1 auto; width: 100%; min-height: 70dvh; border: 1px solid var(--line); border-radius: var(--radius-lg); background: #fff; }
 @media (prefers-reduced-motion: reduce) {
   .spin, .ws-status > .dot { animation: none !important; }
   .side-fold .icon, .fold-mark .icon, .msg-edit { transition: none; }

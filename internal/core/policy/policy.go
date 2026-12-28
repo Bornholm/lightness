@@ -116,6 +116,9 @@ func overlay(base, over model.Limits) model.Limits {
 	if over.ShellToolCalls > 0 {
 		base.ShellToolCalls = over.ShellToolCalls
 	}
+	if over.ShareDays > 0 {
+		base.ShareDays = over.ShareDays
+	}
 
 	return base
 }
@@ -128,6 +131,7 @@ func capTo(limits, ceiling model.Limits) model.Limits {
 	limits.MaxFiles = capValue(limits.MaxFiles, ceiling.MaxFiles)
 	limits.MaxWorkspaceBytes = capValue(limits.MaxWorkspaceBytes, ceiling.MaxWorkspaceBytes)
 	limits.ShellToolCalls = capValue(limits.ShellToolCalls, ceiling.ShellToolCalls)
+	limits.ShareDays = capValue(limits.ShareDays, ceiling.ShareDays)
 
 	return limits
 }

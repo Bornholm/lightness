@@ -30,7 +30,7 @@ var distFS embed.FS
 // appBuilt tells whether the workspace application was built into the
 // binary.
 func appBuilt() bool {
-	for _, name := range []string{"dist/workspace.js", "dist/lightness.wasm"} {
+	for _, name := range []string{"dist/workspace.js", "dist/share.js", "dist/lightness.wasm"} {
 		if _, err := fs.Stat(distFS, name); err != nil {
 			return false
 		}
@@ -69,6 +69,8 @@ type Options struct {
 	// ShellModules is the catalogue of WebAssembly modules of the shell.
 	ShellModules *service.ShellModules
 	Previews     *service.Previews
+	// Shares makes the public links. Without it nothing can be shared.
+	Shares *service.Shares
 	// Renders takes screenshots of published pages and prints them to
 	// PDF. Nil, or without a renderer, the route answers 503.
 	Renders        *service.Renders
@@ -152,6 +154,7 @@ func New(opts Options) (*Server, error) {
 	s.mountExtensions()
 	s.mountPreview()
 	s.mountRender()
+	s.mountShares()
 	s.mountAPI()
 	s.mountAdmin()
 	s.mountUsers()
@@ -276,6 +279,7 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		cleanup     *service.CleanupPendingError
 		turnErr     *service.TurnError
 		upstream    *service.UpstreamFailure
+		shareErr    *service.ShareError
 	)
 
 	switch {
@@ -295,6 +299,8 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		writeAPIError(w, http.StatusBadGateway, apiError{
 			Code: string(service.ProviderUnavailable), Message: service.ProviderFailureMessage(upstream.Err),
 		})
+	case errors.As(err, &shareErr):
+		writeAPIError(w, http.StatusUnprocessableEntity, apiError{Code: shareErr.Code, Message: shareErr.Message})
 	case errors.As(err, &modelErr):
 		writeAPIError(w, http.StatusForbidden, apiError{
 			Code:    "model_not_allowed",

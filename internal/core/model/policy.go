@@ -31,6 +31,9 @@ const (
 	ResourceTemplate        ResourceKind = "template"
 	// ResourceCollection is a collection of files the extensions read.
 	ResourceCollection ResourceKind = "collection"
+	// ResourceShare is the right to make a public link, by ShareKind. No
+	// template names it: ValidResourceKind leaves it out.
+	ResourceShare ResourceKind = "share"
 )
 
 // objectKind starts the families of the objects of the plugins.
@@ -164,6 +167,8 @@ type Limits struct {
 	MaxWorkspaceBytes int64 `json:"max_workspace_bytes,omitempty"`
 	// ShellToolCalls bounds the calls of server tools one script makes.
 	ShellToolCalls int `json:"shell_tool_calls,omitempty"`
+	// ShareDays is the longest a public link may last, in days.
+	ShareDays int `json:"share_days,omitempty"`
 }
 
 // DefaultLimits are the values proposed when neither the role nor the
@@ -177,6 +182,7 @@ func DefaultLimits() Limits {
 		MaxFiles:          5_000,
 		MaxWorkspaceBytes: 256 << 20,
 		ShellToolCalls:    20,
+		ShareDays:         30,
 	}
 }
 
@@ -191,7 +197,10 @@ type PolicyDocument struct {
 	ServerToolsShell ListRule `json:"server_tools_shell"`
 	Templates        ListRule `json:"templates"`
 	Collections      ListRule `json:"collections"`
-	Limits           Limits   `json:"limits"`
+	// Shares grants public links. It is empty in the policies written before
+	// they existed: nobody gets them without a decision.
+	Shares ListRule `json:"shares"`
+	Limits Limits   `json:"limits"`
 	// Plugins holds the values of the families of settings the plugins
 	// declare, by plugin identifier. A plugin left out takes its defaults.
 	Plugins map[string]PluginValues `json:"plugins,omitempty"`
@@ -234,6 +243,8 @@ func (d PolicyDocument) Rule(kind ResourceKind) ListRule {
 		return d.Templates
 	case ResourceCollection:
 		return d.Collections
+	case ResourceShare:
+		return d.Shares
 	default:
 		return ListRule{}
 	}

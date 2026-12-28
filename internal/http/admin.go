@@ -56,6 +56,7 @@ func (s *Server) pageWith(r *http.Request, title, active string, st *adminState)
 	}
 
 	page.MyObjects = s.myObjectPages(r.Context(), principal)
+	page.Sharing = s.Shares.Allowed(principal, nil, model.ShareConversation) || s.Shares.Allowed(principal, nil, model.ShareFile)
 
 	if page.Admin && view.InAdmin(active) {
 		if st == nil {
@@ -551,6 +552,13 @@ func (s *Server) corePolicyKinds() []PolicyKindSpec {
 			Key: "collections", Kind: model.ResourceCollection, Label: "Collections", Hint: "Collections de fichiers que les extensions peuvent lire.",
 			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Collections },
 			Known: s.knownCollections,
+		},
+		{
+			Key: "shares", Kind: model.ResourceShare, Label: "Partage public", Hint: "Ce que l'utilisateur peut rendre lisible sans compte, par un lien. Rien n'est partageable tant qu'un rôle ne l'autorise pas.",
+			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Shares },
+			Known: func(*http.Request) ([]view.KnownResource, error) {
+				return []view.KnownResource{{ID: string(model.ShareConversation), Label: "Conversations"}, {ID: string(model.ShareFile), Label: "Fichiers"}}, nil
+			},
 		},
 		{
 			Key: "tools", Kind: model.ResourceTool, Label: "Outils du noyau", Hint: "shell_exec, read_file, write_file, list_dir, load_skill. Les outils d'une extension suivent la famille « Extensions ».",
@@ -1113,6 +1121,7 @@ func (s *Server) handlePolicyPost(w http.ResponseWriter, r *http.Request) {
 		MaxFiles:          int(formInt(r, "max_files")),
 		MaxWorkspaceBytes: formUnit(r, "max_workspace_mib", 1<<20, "max_workspace_bytes"),
 		ShellToolCalls:    int(formInt(r, "shell_tool_calls")),
+		ShareDays:         int(formInt(r, "share_days")),
 	}
 
 	target := s.policyPage(scope, role)

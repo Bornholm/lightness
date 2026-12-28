@@ -1035,6 +1035,24 @@ Chaque étape laisse une application utilisable et passe une revue Conclave.
 - axe sans erreur grave sur les pages servies aussi, qui aujourd'hui sont seulement signalées.
 - Un test Go refuse, dans les feuilles de styles, une couleur ou un arrondi écrit hors des jetons.
 
+### Phase 20 : liens publics
+
+Un utilisateur partage une conversation ou un fichier avec une personne sans compte, par un lien.
+
+#### Choix
+
+- La fonction est dans le noyau. Un plugin ne voit ni la conversation ni les fichiers, et ne sert pas de page. Une extension n'a pas de réseau.
+- Une famille de politique, `shares`, avec deux identifiants, `conversation` et `file`. Rien n'est permis tant qu'un rôle ne l'autorise pas, et l'instance peut tout interdire. Une limite, `share_days`, borne la durée (30 jours par défaut, 7 proposés).
+- L'adresse porte 256 bits aléatoires, uniques par lien. Il n'y a pas de mot de passe. Une adresse inconnue, expirée, révoquée ou fermée par les politiques reçoit la même réponse.
+- Le lien ouvre une copie faite à sa création. Le droit du propriétaire est vérifié à chaque ouverture.
+- La copie d'une conversation tient les messages et les réponses depuis la dernière remise à zéro, sans les appels d'outils ni leurs résultats. Une conversation qui a consulté un objet réservé à certains modèles ne se partage pas. Un objet restreint ou supprimé après coup ferme le lien.
+- Les sauvegardes ne portent pas les liens : une restauration rouvrirait ceux qui ont été révoqués.
+
+#### Étapes
+
+1. Modèle, magasin, service, politique, routes et pages, journal d'audit.
+2. Boîte de dialogue du workspace et rendu Markdown de la page publique.
+
 ## 5. Couverture des critères d'acceptation
 
 

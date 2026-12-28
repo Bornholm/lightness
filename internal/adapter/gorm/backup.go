@@ -85,8 +85,15 @@ func (s *Store) table(name string) (*table, error) {
 // them for removed. Without it, the next write to a folder puts back the
 // files that are missing, and a file on both sides is compared, never
 // removed.
+//
+// Nor the public links: a restore would open again those revoked since.
 func leftOut(t table) bool {
-	return t.typ == reflect.TypeOf(model.Session{}) || t.typ == reflect.TypeOf(model.WorkspaceSyncEntry{})
+	switch t.typ {
+	case reflect.TypeOf(model.Session{}), reflect.TypeOf(model.WorkspaceSyncEntry{}), reflect.TypeOf(model.Share{}), reflect.TypeOf(model.ShareContent{}):
+		return true
+	default:
+		return false
+	}
 }
 
 // BackupTables implements port.BackupStore. The order is the one of models,
