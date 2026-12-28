@@ -300,14 +300,15 @@ func TestX04_ExtensionContextInThePrompt(t *testing.T) {
 		"# Extension memory (Mémoire)", "no tool and no permission", "Consulte la mémoire avant de répondre.",
 		"## File MEMORY.md, loaded by the extension memory", "Le client préfère les rapports en PDF.",
 		"## File big.md", "[cut here",
+		"## File memory/absent.md, loaded by the extension memory\n\n(This file does not exist",
 	} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the system prompt lacks %q", want)
 		}
 	}
 
-	if strings.Contains(system, "memory/absent.md") || strings.Contains(system, "FIN") {
-		t.Error("the system prompt holds a missing file, or a file beyond its bound")
+	if strings.Count(system, "(This file does not exist") != 1 || strings.Contains(system, "FIN") {
+		t.Error("the system prompt calls a file missing that is not, or holds a file beyond its bound")
 	}
 
 	if strings.Index(system, "Consignes du workspace.") > strings.Index(system, "# Extension memory") {

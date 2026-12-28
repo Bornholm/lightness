@@ -39,7 +39,7 @@ A package is a zip archive with `manifest.json` at its root, the entry page and 
 - `compaction: true` makes the extension summarize the older part of the conversation.
 - `viewers` takes `[{ "id": "pdf", "title": "PDF", "suffixes": [".pdf"] }]` and needs the `viewers` capability. The editor opens files whose name ends with one of the suffixes in the extension's frame, ignoring case. A suffix is lowercase and starts with a dot. If several extensions declare the same suffix, the highest priority wins.
 - `instructions` is a text of at most 4,000 characters, added to the agent's instructions after `AGENTS.md`. It needs the `context` capability.
-- `context_files` lists up to 4 relative workspace paths, such as `["MEMORY.md"]`. The server adds the published content of each file to the agent's instructions, at most 16 KiB per file. It skips a missing file. It needs the `context` capability. These texts guide the agent without granting it any right.
+- `context_files` lists up to 4 relative workspace paths, such as `["MEMORY.md"]`. The server adds the published content of each file to the agent's instructions, at most 16 KiB per file. It tells the agent when a file does not exist, so the agent does not look for it. It needs the `context` capability. These texts guide the agent without granting it any right.
 
 The server serves the files with a CSP that blocks all network access and all inline scripts. Each script is a file, loaded with `<script type="module" src="…">`. No CDN, no remote font.
 

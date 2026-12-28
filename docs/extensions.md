@@ -244,7 +244,7 @@ The server loads the page in a browser outside the instance, a Gotenberg service
 
 ### Instructions for the agent
 
-An extension with the `context` capability can declare `instructions` and `context_files`. `instructions` is a fixed text of at most 4,000 characters. `context_files` lists up to 4 workspace files. For each person for whom the extension is active, the server adds this text to the agent's instructions, after `AGENTS.md`. It then adds the published content of each file, at most 16 KiB per file. The server truncates a longer file and adds a note, and skips a missing file. Each extension's text appears under a heading that names the extension.
+An extension with the `context` capability can declare `instructions` and `context_files`. `instructions` is a fixed text of at most 4,000 characters. `context_files` lists up to 4 workspace files. For each person for whom the extension is active, the server adds this text to the agent's instructions, after `AGENTS.md`. It then adds the published content of each file, at most 16 KiB per file. The server truncates a longer file and adds a note. For a missing file, it tells the agent that the file does not exist. Each extension's text appears under a heading that names the extension.
 
 These additions guide the agent without granting it any right, like `AGENTS.md` and skills. Review the instructions and the file list before you approve. The administration page shows them with the capabilities.
 

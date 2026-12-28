@@ -89,9 +89,14 @@ func (c *Conversations) systemPrompt(ctx context.Context, principal *Principal, 
 	return b.String(), nil
 }
 
+// missingContextFile stands for a context file the workspace does not hold. The
+// agent may have created it since the last save.
+const missingContextFile = "(This file does not exist: the last saved version of the workspace does not hold it. There is nothing to read, so do not look for it unless you created it since.)"
+
 // extensionContext adds what the extensions active for the principal give
 // the agent with the capability context: their instructions, then the
-// published content of their context files. A missing file is left out.
+// published content of their context files. A missing file is named as such, or
+// the agent spends a call to look for it.
 func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder, principal *Principal, workspace *model.Workspace, manifest model.Manifest) error {
 	if principal == nil {
 		return nil
@@ -117,7 +122,7 @@ func (c *Conversations) extensionContext(ctx context.Context, b *strings.Builder
 		for _, p := range contributions.ContextFiles {
 			content, err := c.Workspaces.ReadPublished(ctx, workspace, manifest, p, MaxContextFileBytes)
 			if errors.Is(err, port.ErrNotFound) {
-				continue
+				content, err = missingContextFile, nil
 			}
 			if err != nil {
 				return err
