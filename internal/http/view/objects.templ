@@ -17,6 +17,8 @@ type ObjectsData struct {
 	// may not make more.
 	Personal bool
 	Refused  string
+	// Models names the models objects are kept to.
+	Models PolicyKind
 	// Job is the last run of the job of the plugin, nil before the first.
 	Job       *model.PluginJob
 	Running   bool
@@ -34,6 +36,11 @@ type ObjectFormData struct {
 	Enabled   bool
 	Inputs    []ObjectInput
 	Locations []model.ReadLocation
+	// Restricted keeps the object to the models of Models, on the pages of
+	// the instance.
+	Restricted  bool
+	Models      PolicyKind
+	ModelsFault string
 	// Fault is about the object as a whole or its name.
 	Fault string
 	// Preview is the table to show, nil unless it was asked for.
@@ -96,6 +103,9 @@ templ objectCard(d ObjectsData, object service.PluginObjectView) {
 				<span class="no">Mis de côté</span>
 			}
 		</div>
+		if len(object.Models) > 0 {
+			<p class="muted">Réservé à { d.Models.labels(object.Models) }.</p>
+		}
 		if object.Invalid != nil {
 			<div class="notice danger" role="status">Le plugin ne peut plus utiliser cet objet. { ObjectFault(object.Invalid, settings.ObjectField{}) } Il est gardé : modifiez-le pour le remettre en service.</div>
 		} else if object.State.Message != "" {
@@ -241,6 +251,32 @@ templ objectInput(input ObjectInput, locations []model.ReadLocation) {
 	}
 }
 
+// objectModels keeps an object to some models.
+templ objectModels(d ObjectFormData) {
+	<fieldset class="stack" id="modeles">
+		<legend>Modèles autorisés</legend>
+		<label class="inline"><input type="checkbox" name="restricted" value="true" checked?={ d.Restricted } aria-describedby="modeles-aide"/> Réserver à certains modèles</label>
+		<span class="hint" id="modeles-aide">Quand un workspace l'utilise, seuls ces modèles restent proposés. L'utilisateur doit l'activer lui-même dans chaque workspace. Le rôle doit aussi permettre ces modèles.</span>
+		if d.ModelsFault != "" {
+			<span class="field-error" id="modeles-erreur">{ d.ModelsFault }</span>
+		}
+		<div class="pills">
+			for _, id := range d.Models.Rule.Allow {
+				@pill(d.Models, "allow", id)
+			}
+			<label class="pill-add">
+				<span class="sr-only">Ajouter un modèle autorisé</span>
+				<input type="text" name="models_allow_add" list="known-models" placeholder="+ Ajouter" spellcheck="false" autocomplete="off"/>
+			</label>
+			<datalist id="known-models">
+				for _, known := range d.Models.suggestions(d.Models.Rule.Allow, false) {
+					<option value={ known.ID }>{ known.Label }</option>
+				}
+			</datalist>
+		</div>
+	</fieldset>
+}
+
 templ ObjectForm(d ObjectFormData) {
 	@objectsShell(d.Page, d.Personal) {
 		if d.ID == "" {
@@ -262,6 +298,9 @@ templ ObjectForm(d ObjectFormData) {
 			<label>Nom<input type="text" name="name" value={ d.Name } maxlength="120" required/></label>
 			for _, input := range d.Inputs {
 				@objectInput(input, d.Locations)
+			}
+			if !d.Personal {
+				@objectModels(d)
 			}
 			<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ d.Enabled }/> Activé</label>
 			<div class="row">

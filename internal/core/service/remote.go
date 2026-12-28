@@ -79,6 +79,9 @@ type ProducedFile struct {
 type RemoteResult struct {
 	Content string
 	Files   []ProducedFile
+
+	// uses are the objects the call was given, when a model may read its result.
+	uses []model.ObjectUse
 }
 
 // RemoteFailureKind says how a call of a plugin failed.
@@ -261,7 +264,7 @@ func (c *Conversations) invokeRemote(ctx context.Context, principal *Principal, 
 
 	correlation = id
 
-	result, err := c.callRemote(ctx, remote, arguments, id, turn.ID, principal, workspace)
+	result, err := c.callRemote(ctx, remote, arguments, id, turn.ID, true, principal, workspace)
 	if err != nil {
 		var failure *RemoteFailure
 		if !errors.As(err, &failure) {

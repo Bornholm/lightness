@@ -240,6 +240,16 @@ func (k PolicyKind) label(id string) string {
 	return PillLabel(id)
 }
 
+// labels names several identifiers in a sentence.
+func (k PolicyKind) labels(ids []string) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, k.label(id))
+	}
+
+	return strings.Join(names, ", ")
+}
+
 // listed tells whether the server knows the identifier, the wildcard and
 // the patterns of an open family aside.
 func (k PolicyKind) listed(id string) bool {

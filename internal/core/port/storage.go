@@ -95,9 +95,10 @@ type WorkspaceStore interface {
 	// UpdateWorkspace saves the mutable descriptive fields: name, model,
 	// status, deletion date.
 	UpdateWorkspace(ctx context.Context, workspace *model.Workspace) error
-	// ExcludeWorkspaceObjects replaces the objects of plugins the agent of a
-	// workspace does not get.
-	ExcludeWorkspaceObjects(ctx context.Context, id string, objects []string) error
+	// ChooseWorkspaceObjects replaces the objects of plugins the user took
+	// out and turned on, with the model selected, in one write. It returns
+	// ErrConflict when a turn is open, or when these are no longer as before.
+	ChooseWorkspaceObjects(ctx context.Context, before, after *model.Workspace) error
 
 	// PublishRevision makes a revision the current one, atomically, if and
 	// only if the workspace is still at baseRevision with leaseEpoch. With

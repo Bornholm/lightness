@@ -2,6 +2,7 @@
 // components read it and call its methods; it calls them back on change.
 
 import { HardnessWorker } from "../vendor/hardness/hardness-async.js";
+import { modelNotice } from "../lib/objects";
 import { watchTheme } from "../lib/theme";
 import workerURL from "../vendor/hardness/hardness-worker.js?worker&url";
 import { type Activity, Api, ApiError, type InteractionOutcome } from "../lib/api";
@@ -15,7 +16,7 @@ import { Shell } from "../lib/shell";
 import { syncNotice } from "../lib/sync";
 import { clip, runLocalTool, type ExecResult, type ToolOutcome } from "../lib/tools";
 import { TurnRunner, type Confirmation, type ConfirmRequest } from "../lib/turn";
-import type { CatalogEntry, ExtensionInfo, Interaction, Mark, Message, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace } from "../lib/types";
+import type { CatalogEntry, ExtensionInfo, Interaction, Mark, Message, ObjectsState, ProducedFile, SandboxConfig, Tool, ToolCall, Turn, Workspace, WorkspaceObjects } from "../lib/types";
 import { BUILTIN, commandFiles, mergeCommands, parseCommand, unescapeSlash, type ChatCommand, type Invocation } from "../lib/commands";
 
 export interface Notice {
@@ -129,6 +130,9 @@ export class Controller {
 
   workspace!: Workspace;
   models: CatalogEntry[] = [];
+  objects: WorkspaceObjects = { kinds: [], held: [] };
+  /** A choice of objects is on its way. */
+  choosing = false;
   tools: Tool[] = [];
   sandbox: SandboxConfig = {};
   messages: Message[] = [];
@@ -317,6 +321,7 @@ export class Controller {
       const session = await this.api.session(this.holder);
       this.workspace = session.workspace;
       this.models = session.models ?? [];
+      this.objects = session.objects ?? this.objects;
       this.tools = session.tools ?? [];
       this.sandbox = session.sandbox ?? {};
       this.messages = session.messages ?? [];
@@ -567,6 +572,8 @@ export class Controller {
     // The server cut the conversation: the edit is done, whatever follows.
     this.#onRewound?.();
     this.emit();
+    // A reset that was removed no longer lifts a restriction.
+    void this.refreshObjects();
     // The agent forgets what it read in what was removed. The server did
     // so already; a tab that fails here learns it at its next load.
     try {
@@ -664,6 +671,8 @@ export class Controller {
           await this.shell.loadReads({});
           this.publisher.rememberAgentState({}, this.shell.cwd);
           this.marks = [...this.marks, mark];
+          // What the agent read narrows the models no longer.
+          await this.refreshObjects();
           this.notice = { kind: "ok", text: "L'agent repart de zéro. La conversation reste affichée, il ne la voit plus." };
           return true;
         }
@@ -962,6 +971,44 @@ export class Controller {
     this.emit();
   }
 
+  /** Reads again what the agent may use, and the models that leaves. */
+  async refreshObjects() {
+    try {
+      this.#applyObjects(await this.api.objects());
+    } catch (err) {
+      // What is shown may be old: the server checks every choice anyway.
+      console.warn("could not refresh the objects of the workspace", err);
+    }
+    this.emit();
+  }
+
+  #applyObjects(state: ObjectsState) {
+    this.workspace = state.workspace;
+    this.objects = state.objects;
+    this.models = state.models;
+  }
+
+  /** Gives an object to the agent, or takes it back. The model may follow. */
+  async chooseObject(id: string, used: boolean) {
+    if (this.choosing) return;
+    this.choosing = true;
+    this.emit();
+    const before = this.workspace.model_id;
+    try {
+      this.#applyObjects(await this.api.chooseObject(id, used));
+      if (this.notice?.pickModel) this.notice = null;
+      if (this.workspace.model_id !== before) {
+        const object = this.objects.kinds.flatMap((kind) => kind.objects).find((o) => o.id === id);
+        this.notice = modelNotice(this.currentModel?.label, this.models.length, used && object?.restricted ? object.name : "");
+      }
+    } catch (err) {
+      this.#show(err);
+    } finally {
+      this.choosing = false;
+      this.emit();
+    }
+  }
+
   /** Turns an error into a notice the user can act on. */
   #show(err: unknown) {
     if (!(err instanceof ApiError)) {
@@ -972,6 +1019,10 @@ export class Controller {
     }
     switch (err.code) {
       case "model_not_allowed":
+        // The rights, or the models of a collection, changed since.
+        void this.refreshObjects();
+        this.notice = { kind: "warn", text: err.message, pickModel: true };
+        break;
       case "model_required":
         this.notice = { kind: "warn", text: err.message, pickModel: true };
         break;

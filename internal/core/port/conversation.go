@@ -11,7 +11,8 @@ import (
 // and the administered skills.
 type ConversationStore interface {
 	// CreateTurn opens a turn with its first message, numbering both. It
-	// returns ErrConflict when the workspace already has an open turn.
+	// returns ErrConflict when the workspace already has an open turn. The
+	// uses of the message count from this turn, whatever was reset before.
 	CreateTurn(ctx context.Context, turn *model.Turn, first *model.Message) error
 	// RewindAndCreateTurn removes the user message at fromSeq and all that
 	// follows it (messages, turns, their requests, the compactions that

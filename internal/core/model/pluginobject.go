@@ -15,10 +15,25 @@ type PluginObject struct {
 	Name    string `gorm:"not null"`
 	// Values is a JSON object, as the type described it when it was saved. A
 	// later version of the plugin may not accept it any more.
-	Values    string `gorm:"not null"`
+	Values string `gorm:"not null"`
+	// Models are the only models that may read the object, empty for all of
+	// them. A list with no usable model left still bars the others.
+	Models    []string `gorm:"serializer:json"`
 	Enabled   bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// ObjectUse records that a tool of the conversation of a workspace worked on an
+// object: what it returned may be in what the model reads, until a reset.
+type ObjectUse struct {
+	WorkspaceID string `gorm:"primaryKey"`
+	ObjectID    string `gorm:"primaryKey"`
+	// Name and Models are those of the object at its last use, then those it
+	// had when it was deleted. They count from there.
+	Name   string
+	Models []string `gorm:"serializer:json"`
+	UsedAt time.Time
 }
 
 // PluginObjectState is what the last job said of an object, and what somebody

@@ -1117,16 +1117,16 @@ func (w *Workspaces) Rename(ctx context.Context, principal *Principal, workspace
 }
 
 // SelectModel records the model the user picked. It must be one of their
-// effective catalog; it is checked again before every send.
-func (w *Workspaces) SelectModel(ctx context.Context, principal *Principal, workspaceID, modelID string) (*model.Workspace, error) {
+// effective catalog, and may read the objects the conversation uses; it is
+// checked again before every send.
+func (w *Workspaces) SelectModel(ctx context.Context, principal *Principal, objects *PluginObjects, workspaceID, modelID string) (*model.Workspace, error) {
 	workspace, err := w.Get(ctx, principal, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 
-	decision := principal.Policies.Evaluate(model.ResourceModel, modelID, Restriction(workspace))
-	if !decision.Allowed {
-		return nil, errors.WithStack(&ModelNotAllowedError{ModelID: modelID, Decision: decision})
+	if err := objects.CheckModel(ctx, principal, workspace, modelID); err != nil {
+		return nil, err
 	}
 
 	workspace.ModelID = modelID

@@ -332,9 +332,8 @@ func (s *Server) handleWorkspacePatch(w http.ResponseWriter, r *http.Request) {
 	// Both changes are checked before either is written: a refused model
 	// must not leave the workspace renamed behind an error.
 	if req.ModelID != nil && req.Name != nil {
-		decision := principal.Policies.Evaluate(model.ResourceModel, *req.ModelID, service.Restriction(workspace))
-		if !decision.Allowed {
-			s.WriteError(w, r, &service.ModelNotAllowedError{ModelID: *req.ModelID, Decision: decision})
+		if err := s.PluginObjects.CheckModel(r.Context(), principal, workspace, *req.ModelID); err != nil {
+			s.WriteError(w, r, err)
 
 			return
 		}
@@ -349,7 +348,7 @@ func (s *Server) handleWorkspacePatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.ModelID != nil {
-		if workspace, err = s.Workspaces.SelectModel(r.Context(), principal, id, *req.ModelID); err != nil {
+		if workspace, err = s.Workspaces.SelectModel(r.Context(), principal, s.PluginObjects, id, *req.ModelID); err != nil {
 			s.WriteError(w, r, err)
 
 			return

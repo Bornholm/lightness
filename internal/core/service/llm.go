@@ -23,6 +23,8 @@ import (
 type ModelNotAllowedError struct {
 	ModelID  string
 	Decision model.Decision
+	// Objects name what keeps the workspace to other models.
+	Objects []string
 }
 
 func (e *ModelNotAllowedError) Error() string {
@@ -42,6 +44,10 @@ func (e *ReauthRequiredError) Error() string {
 // DecisionUnavailable is the reason given for a model that policies allow
 // but that is disabled or gone.
 const DecisionUnavailable model.DecisionReason = "unavailable"
+
+// DecisionObjects is the reason given for a model that may not read an object
+// the conversation uses.
+const DecisionObjects model.DecisionReason = "objects"
 
 // LLM exposes the model catalog and opens authorized completions.
 type LLM struct {

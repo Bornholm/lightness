@@ -148,6 +148,27 @@ func createTurn(tx *gorm.DB, turn *model.Turn, first *model.Message) error {
 		first.ID = uuid.NewString()
 	}
 
+	if len(first.Uses) > 0 {
+		// The tool of a command runs before the turn opens. A reset made
+		// meanwhile does not cover this message, so its uses come after.
+		usedAt := first.CreatedAt
+
+		reset, err := lastReset(tx, turn.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if reset != nil && !usedAt.After(reset.CreatedAt) {
+			usedAt = reset.CreatedAt.Add(time.Millisecond)
+		}
+		for i := range first.Uses {
+			first.Uses[i].UsedAt = usedAt
+		}
+
+		if err := recordUses(tx, first.Uses); err != nil {
+			return err
+		}
+	}
+
 	return tx.Create(first).Error
 }
 
@@ -495,7 +516,7 @@ func (s *Store) SaveAgentState(ctx context.Context, state *model.AgentState) err
 
 func (s *Store) DeleteConversation(ctx context.Context, workspaceID string) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, table := range []any{&model.Message{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}, &model.Interaction{}, &model.Invocation{}} {
+		for _, table := range []any{&model.Message{}, &model.ObjectUse{}, &model.Turn{}, &model.Compaction{}, &model.AgentState{}, &model.Interaction{}, &model.Invocation{}} {
 			if err := tx.Where("workspace_id = ?", workspaceID).Delete(table).Error; err != nil {
 				return err
 			}

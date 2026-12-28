@@ -959,6 +959,8 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 - Étape 7, tableurs et anciens formats : XLSX, ODS, XLS et DOC, lus en Go, sans programme externe. Comparés à LibreOffice sur environ 320 fichiers réels, les mots manquants viennent des sommaires, des feuilles masquées et de six fichiers XLS abîmés. Une ligne d'en-tête est répétée dans chaque morceau d'un long tableau. Un tableur s'arrête à 256 Kio de texte : au-delà, c'est un export de données, et ses premières lignes suffisent à le trouver. Restent non lus : RTF, présentations, archives.
 - Étape 7, PDF numérisés : `indecis-ocr` lit les pages sans texte, que `pdftoppm` dessine une à une. Les modèles (4,5 Mo, CC BY-SA 4.0) sont dans l'image. Mesure sur un poste de développement, dans l'image, avec 2 processeurs et 768 Mio : environ une seconde par page A4, 441 Mio au plus haut pour le plugin avec ses deux modèles. Sur quatre pages imprimées et dégradées, 99 % des mots sont justes. Les PDF lus sans l'OCR sont relus une fois, et réindexés seulement si leur texte change. Limite : les 200 premières pages numérisées d'un document. Les pages laissées de côté sont comptées. Sur l'hôte de test, une page aux lignes très petites a fait dépasser 700 Mo au plugin, que lightness arrêtait en boucle. `indecis-ocr` v0.3.2 réutilise ses tampons : 360 Mo au plus haut sur des numérisations denses, contre 1 080 Mo avant. Un document qui arrête le plugin deux fois est laissé de côté.
 
+- Modèles autorisés par collection. L'administrateur réserve une collection à des modèles, l'utilisateur l'active sous le message, et la liste des modèles suit. La règle est sur l'objet, dans le core, et vaut pour tout type d'objet. Elle tient tant que la conversation contient ce que l'agent a lu, jusqu'à `/reset`. Limite connue : un extrait recopié dans un fichier du workspace n'est plus suivi.
+
 #### Critères
 
 | Critère | Test |
@@ -977,6 +979,7 @@ Le débit et la mémoire sur l'hôte de test sont mesurés : le modèle est gard
 | L-12 Données | Un document qui contient des instructions revient balisé comme une donnée. Une lecture trop longue est tronquée avec une note |
 | L-13 Limites | Un utilisateur au-delà de sa limite : le surplus n'est pas indexé, et les collections des autres avancent |
 | L-14 Dégradation | Sans modèle, la recherche plein texte répond. Une tâche muette est arrêtée. Un objet devenu invalide est signalé et conservé. Une collection partagée affiche l'avertissement |
+| L-15 Modèles autorisés | `TestObjectModels_*` : une collection réservée est éteinte par défaut. Aucun appel n'atteint un autre modèle, qu'elle soit active, éteinte, désactivée ou supprimée après une lecture, jusqu'à la remise à zéro |
 
 #### Risques
 

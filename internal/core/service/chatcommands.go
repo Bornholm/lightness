@@ -265,8 +265,8 @@ func (c *Conversations) pluginCommands(ctx context.Context, principal *Principal
 }
 
 // runPluginCommand calls the tool of a command with what was typed, and
-// returns its text. The call goes in the audit log, as a call of the agent.
-func (c *Conversations) runPluginCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, entry CommandEntry, args string) (string, error) {
+// returns its text, with the objects it may come from. The call goes in the audit log, as a call of the agent.
+func (c *Conversations) runPluginCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, entry CommandEntry, args string) (string, []model.ObjectUse, error) {
 	arguments := map[string]any{}
 	if argument := entry.remote.Command.Argument; argument != "" {
 		arguments[argument] = strings.TrimSpace(args)
@@ -274,14 +274,14 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 
 	raw, err := json.Marshal(arguments)
 	if err != nil {
-		return "", errors.WithStack(err)
+		return "", nil, errors.WithStack(err)
 	}
 
 	correlation := uuid.NewString()
 	started := c.now()
 
 	// A command runs when no turn is open.
-	result, err := c.callRemote(ctx, *entry.remote, raw, correlation, "", principal, workspace)
+	result, err := c.callRemote(ctx, *entry.remote, raw, correlation, "", entry.Sends, principal, workspace)
 
 	c.auditCommand(ctx, principal, workspace, entry, correlation, started, err)
 
@@ -301,7 +301,7 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 
 		slog.WarnContext(ctx, "plugin command failed", slog.String("command", entry.Name), slog.String("correlation", correlation), slog.String("error", err.Error()))
 
-		return "", errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " a échoué : " + detail})
+		return "", nil, errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " a échoué : " + detail})
 	}
 
 	text := strings.TrimSpace(result.Content)
@@ -317,10 +317,10 @@ func (c *Conversations) runPluginCommand(ctx context.Context, principal *Princip
 	}
 
 	if text == "" {
-		return "", errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " n'a rien répondu."})
+		return "", nil, errors.WithStack(&TurnError{Code: CommandFailed, Message: "/" + entry.Name + " n'a rien répondu."})
 	}
 
-	return text, nil
+	return text, result.uses, nil
 }
 
 func (c *Conversations) auditCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, entry CommandEntry, correlation string, started time.Time, err error) {
@@ -377,7 +377,9 @@ func (c *Conversations) RunCommand(ctx context.Context, principal *Principal, wo
 			return "", err
 		}
 
-		return c.runPluginCommand(ctx, principal, workspace, entry, args)
+		text, _, err := c.runPluginCommand(ctx, principal, workspace, entry, args)
+
+		return text, err
 	}
 
 	return "", errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Commande inconnue : /" + name + "."})
@@ -415,13 +417,14 @@ func workspaceCommandName(p string) (string, bool) {
 	return name, true
 }
 
-// expandCommand turns "/name arguments" into the message of the command.
-func (c *Conversations) expandCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, typed string) (string, error) {
+// expandCommand turns "/name arguments" into the message of the command, and
+// returns the objects it may come from.
+func (c *Conversations) expandCommand(ctx context.Context, principal *Principal, workspace *model.Workspace, typed string) (string, []model.ObjectUse, error) {
 	typed = strings.TrimSpace(typed)
 
 	rest, ok := strings.CutPrefix(typed, "/")
 	if !ok {
-		return "", errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Une commande commence par « / »."})
+		return "", nil, errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Une commande commence par « / »."})
 	}
 
 	name, args, _ := strings.Cut(rest, " ")
@@ -431,12 +434,12 @@ func (c *Conversations) expandCommand(ctx context.Context, principal *Principal,
 
 	manifest, err := c.Workspaces.Manifest(ctx, workspace)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	entries, err := c.chatCommands(ctx, principal, workspace, manifest)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	for _, entry := range entries {
@@ -446,9 +449,9 @@ func (c *Conversations) expandCommand(ctx context.Context, principal *Principal,
 		case entry.remote != nil:
 			return c.runPluginCommand(ctx, principal, workspace, entry, args)
 		default:
-			return ExpandCommand(entry.content, args), nil
+			return ExpandCommand(entry.content, args), nil, nil
 		}
 	}
 
-	return "", errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Commande inconnue : /" + name + "."})
+	return "", nil, errors.WithStack(&TurnError{Code: UnknownCommand, Message: "Commande inconnue : /" + name + "."})
 }

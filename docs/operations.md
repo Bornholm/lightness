@@ -254,7 +254,19 @@ A plugin may work on objects that people create, such as an inventory of files. 
 
 Each type is a family of the policies. A role sees no object until its policy allows it, by name or with `*`. The right is read-only, and is checked at each call. A tool that works on objects does not appear to a role without any.
 
-In the settings of a workspace, the user can take out the objects its agent does not need. A new object is used by default.
+Under the message, and in the settings of a workspace, the user can take out the objects its agent does not need. A new object is used by default. The choice waits for the end of an open turn.
+
+#### Keep an object to some models
+
+"Réserver à certains modèles", in the form of an object of the instance, names the only models that may read it. A provider that lists its models can be named as a whole. The role must allow the models too.
+
+- Such an object is off in every workspace until its user turns it on, existing workspaces included.
+- Turned on, it leaves only its models in the list of the workspace. Several objects leave the models they have in common. If a single model is left, lightness selects it. If none is left, the object stays off.
+- The server checks the rule before each call to a model, summaries included. A rule changed during a turn stops that turn at its next step.
+- What the agent read stays in the conversation, and lightness sends the conversation at every step. The rule therefore holds once the object is turned off, disabled or deleted, until `/reset`.
+- The list you save applies at once to the conversations that hold excerpts. If you lift the restriction, any model may read them.
+
+The rule does not follow the text out of the conversation. An agent may copy an excerpt into a file of the workspace, which any model can read after a reset. lightness has no record of the searches made before this version: reset the conversations that used an object before you restrict it.
 
 #### Personal objects
 
@@ -841,3 +853,7 @@ The backup schema version goes from 7 to 8: an archive from 0.19 restores only w
 The backup schema version goes from 8 to 9: an archive from 0.27 restores only with a 0.27 binary. Take a new backup once the upgrade is done.
 
 The image now carries the plugin `library`. If `LIGHTNESS_PLUGINS_DIR` points to `/etc/lightness/plugins`, it starts with the others and keeps its index in `/data/library`. It indexes nothing until someone makes a collection, and no role reads one until its policy allows it. To search by meaning, mount an embeddings model on `/models/embeddings`.
+
+### Objects kept to some models, added after 0.33.2
+
+The backup schema version goes from 9 to 10: an archive from before restores only with a binary from before. Take a new backup once the upgrade is done. Nothing is restricted until an administrator says so.

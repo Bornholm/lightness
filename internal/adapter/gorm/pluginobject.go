@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -38,6 +39,20 @@ func (s *Store) GetPluginObject(ctx context.Context, id string) (*model.PluginOb
 	}
 
 	return &object, nil
+}
+
+func (s *Store) GetPluginObjects(ctx context.Context, ids []string) (map[string]model.PluginObject, error) {
+	var rows []model.PluginObject
+	if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	objects := make(map[string]model.PluginObject, len(rows))
+	for _, row := range rows {
+		objects[row.ID] = row
+	}
+
+	return objects, nil
 }
 
 func (s *Store) SavePluginObject(ctx context.Context, object *model.PluginObject) error {
@@ -81,6 +96,18 @@ func (s *Store) OwnsPluginObjects(ctx context.Context, pluginID, objectType, own
 
 func (s *Store) DeletePluginObject(ctx context.Context, id string) error {
 	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The rule may be newer than the last use.
+		var object model.PluginObject
+		if err := tx.Where("id = ?", id).Limit(1).Find(&object).Error; err != nil {
+			return err
+		}
+		if object.ID != "" {
+			if err := tx.Model(&model.ObjectUse{}).Where("object_id = ?", id).Select("name", "models").
+				Updates(&model.ObjectUse{Name: object.Name, Models: object.Models}).Error; err != nil {
+				return err
+			}
+		}
+
 		if err := tx.Delete(&model.PluginObjectState{}, "object_id = ?", id).Error; err != nil {
 			return err
 		}
@@ -138,6 +165,67 @@ func (s *Store) ConfirmPluginObject(ctx context.Context, id, key string) error {
 	}
 
 	return nil
+}
+
+func (s *Store) RecordObjectUses(ctx context.Context, uses []model.ObjectUse) error {
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return recordUses(tx, uses) }))
+}
+
+func recordUses(tx *gorm.DB, uses []model.ObjectUse) error {
+	for _, use := range uses {
+		var count int64
+		if err := tx.Model(&model.PluginObject{}).Where("id = ?", use.ObjectID).Count(&count).Error; err != nil {
+			return err
+		}
+
+		conflict := clause.OnConflict{UpdateAll: true}
+		if count == 0 {
+			// The deletion wrote the last rule of the object: it stays.
+			conflict = clause.OnConflict{
+				Columns:   []clause.Column{{Name: "workspace_id"}, {Name: "object_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"used_at"}),
+			}
+		}
+		if err := tx.Clauses(conflict).Create(&use).Error; err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// lastReset returns the last reset of a conversation, nil without one.
+func lastReset(tx *gorm.DB, workspaceID string) (*model.Compaction, error) {
+	var resets []model.Compaction
+	err := tx.Where("workspace_id = ? AND strategy = ?", workspaceID, model.CompactionReset).
+		Order("up_to_seq DESC, created_at DESC").Limit(1).Find(&resets).Error
+	if err != nil || len(resets) == 0 {
+		return nil, err
+	}
+
+	return &resets[0], nil
+}
+
+func (s *Store) ListObjectUses(ctx context.Context, workspaceID string) ([]model.ObjectUse, error) {
+	var uses []model.ObjectUse
+	if err := s.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("object_id").Find(&uses).Error; err != nil {
+		return nil, translate(err)
+	}
+	if len(uses) == 0 {
+		return nil, nil
+	}
+
+	// A message edited from before a reset takes the reset away: the
+	// conversation holds again what it held.
+	reset, err := lastReset(s.db.WithContext(ctx), workspaceID)
+	if err != nil {
+		return nil, translate(err)
+	}
+	if reset != nil {
+		uses = slices.DeleteFunc(uses, func(use model.ObjectUse) bool { return !use.UsedAt.After(reset.CreatedAt) })
+	}
+
+	return uses, nil
 }
 
 func (s *Store) GetPluginJob(ctx context.Context, pluginID string) (*model.PluginJob, error) {

@@ -475,64 +475,67 @@ func (s *Server) policyKinds() []PolicyKindSpec {
 	return append(s.corePolicyKinds(), s.objectPolicyKinds()...)
 }
 
+// knownModels lists the models an administrator may name.
+func (s *Server) knownModels(r *http.Request) ([]view.KnownResource, error) {
+	models, err := s.LLMStore.ListModels(r.Context())
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	known := make([]view.KnownResource, 0, len(models))
+	for _, m := range models {
+		label := m.Label
+		if label == "" {
+			label = m.Name
+		}
+		known = append(known, view.KnownResource{ID: m.ID, Label: label})
+	}
+
+	providers, err := s.LLMStore.ListProviders(r.Context())
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	// A provider that discovers its models is granted as a
+	// whole, or model by model from the list it gives the
+	// administrator now. With a user token that list is the
+	// administrator's own: another user may get other models.
+	for i := range providers {
+		p := &providers[i]
+		if !p.DiscoverModels {
+			continue
+		}
+
+		known = append(known, view.KnownResource{
+			ID:    model.DiscoveredID(p.ID, model.DiscoveredAll),
+			Label: "Tous les modèles découverts de " + p.Name,
+		})
+
+		if !p.Enabled || s.LLM == nil {
+			continue
+		}
+
+		// A list that does not come leaves the whole
+		// provider to tick, and the names already chosen.
+		discovered, err := s.LLM.Discovered(r.Context(), PrincipalFrom(r.Context()), p)
+		if err != nil {
+			continue
+		}
+
+		for _, m := range discovered {
+			known = append(known, view.KnownResource{ID: m.ID, Label: m.Label + " · " + p.Name})
+		}
+	}
+
+	return known, nil
+}
+
 func (s *Server) corePolicyKinds() []PolicyKindSpec {
 	return []PolicyKindSpec{
 		{
 			Key: "models", Kind: model.ResourceModel, Label: "Modèles LLM", Hint: "Modèles que l'utilisateur peut sélectionner. Pour un fournisseur qui liste ses modèles, cochez-les tous d'un coup ou un par un.",
-			Get: func(d *model.PolicyDocument) *model.ListRule { return &d.Models },
-			Known: func(r *http.Request) ([]view.KnownResource, error) {
-				models, err := s.LLMStore.ListModels(r.Context())
-				if err != nil {
-					return nil, errors.WithStack(err)
-				}
-
-				known := make([]view.KnownResource, 0, len(models))
-				for _, m := range models {
-					label := m.Label
-					if label == "" {
-						label = m.Name
-					}
-					known = append(known, view.KnownResource{ID: m.ID, Label: label})
-				}
-
-				providers, err := s.LLMStore.ListProviders(r.Context())
-				if err != nil {
-					return nil, errors.WithStack(err)
-				}
-
-				// A provider that discovers its models is granted as a
-				// whole, or model by model from the list it gives the
-				// administrator now. With a user token that list is the
-				// administrator's own: another user may get other models.
-				for i := range providers {
-					p := &providers[i]
-					if !p.DiscoverModels {
-						continue
-					}
-
-					known = append(known, view.KnownResource{
-						ID:    model.DiscoveredID(p.ID, model.DiscoveredAll),
-						Label: "Tous les modèles découverts de " + p.Name,
-					})
-
-					if !p.Enabled || s.LLM == nil {
-						continue
-					}
-
-					// A list that does not come leaves the whole
-					// provider to tick, and the names already chosen.
-					discovered, err := s.LLM.Discovered(r.Context(), PrincipalFrom(r.Context()), p)
-					if err != nil {
-						continue
-					}
-
-					for _, m := range discovered {
-						known = append(known, view.KnownResource{ID: m.ID, Label: m.Label + " · " + p.Name})
-					}
-				}
-
-				return known, nil
-			},
+			Get:   func(d *model.PolicyDocument) *model.ListRule { return &d.Models },
+			Known: s.knownModels,
 		},
 		{
 			Key: "storages", Kind: model.ResourceStorage, Label: "Emplacements de stockage", Hint: "Emplacements où créer un workspace. « Tout » ne couvre pas les emplacements personnels.",

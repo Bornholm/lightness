@@ -52,6 +52,9 @@ const (
 	InvalidRewind TurnCode = "invalid_rewind"
 	// CommandFailed means the tool of a command of a plugin failed.
 	CommandFailed TurnCode = "command_failed"
+	// NoModelForObjects means no model the user has may read what they turn
+	// on.
+	NoModelForObjects TurnCode = "no_model_for_objects"
 )
 
 // TurnError is a refused operation on a turn.
@@ -146,16 +149,17 @@ type ModuleCollectionView struct {
 
 // SessionView is everything a tab needs to open a workspace.
 type SessionView struct {
-	Workspace *model.Workspace     `json:"-"`
-	Manifest  model.Manifest       `json:"manifest"`
-	Messages  []model.Message      `json:"-"`
-	Turn      *model.Turn          `json:"-"`
-	State     *model.AgentState    `json:"-"`
-	Tools     []Tool               `json:"tools"`
-	Sandbox   SandboxConfig        `json:"sandbox"`
-	Models    []model.CatalogEntry `json:"models"`
-	Skills    []SkillEntry         `json:"skills"`
-	Limits    model.Limits         `json:"limits"`
+	Workspace *model.Workspace  `json:"-"`
+	Manifest  model.Manifest    `json:"manifest"`
+	Messages  []model.Message   `json:"-"`
+	Turn      *model.Turn       `json:"-"`
+	State     *model.AgentState `json:"-"`
+	Tools     []Tool            `json:"tools"`
+	Sandbox   SandboxConfig     `json:"sandbox"`
+	// ObjectsView holds the models too: the objects narrow them.
+	*ObjectsView
+	Skills []SkillEntry `json:"skills"`
+	Limits model.Limits `json:"limits"`
 	// Extensions are the Web extensions the tab runs, and Interactions
 	// every request shown in the conversation, answered or not.
 	Extensions   []ExtensionView     `json:"extensions"`
@@ -295,7 +299,7 @@ func (c *Conversations) Session(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	if view.Models, err = c.LLM.Catalog(ctx, principal, Restriction(workspace)); err != nil {
+	if view.ObjectsView, err = c.objectsView(ctx, principal, workspace); err != nil {
 		return nil, err
 	}
 
@@ -358,7 +362,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		return nil, nil, errors.WithStack(&TurnError{Code: ModelRequired, Message: "Choisissez un modèle avant d'envoyer un message."})
 	}
 
-	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, workspace.ModelID, Restriction(workspace))
+	resolved, err := c.resolve(ctx, principal, workspace, workspace.ModelID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -372,6 +376,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 	}
 
 	typed := ""
+	var uses []model.ObjectUse
 
 	if command {
 		typed = strings.TrimSpace(content)
@@ -382,7 +387,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 			return nil, nil, err
 		}
 
-		if content, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
+		if content, uses, err = c.expandCommand(ctx, principal, workspace, typed); err != nil {
 			return nil, nil, err
 		}
 
@@ -396,7 +401,7 @@ func (c *Conversations) StartTurn(ctx context.Context, principal *Principal, wor
 		WorkspaceID: workspace.ID, Status: model.TurnRunning, ModelID: resolved.Model.ID, ProviderID: resolved.Provider.ID,
 		Holder: holder, StartedAt: now,
 	}
-	message := &model.Message{Role: model.RoleUser, Content: content, Command: typed, CreatedAt: now}
+	message := &model.Message{Role: model.RoleUser, Content: content, Command: typed, CreatedAt: now, Uses: uses}
 
 	if rewind > 0 {
 		err = c.Store.RewindAndCreateTurn(ctx, turn, message, rewind)
@@ -652,9 +657,15 @@ func (c *Conversations) step(ctx context.Context, principal *Principal, req Step
 
 	// The turn keeps its model. Whether it may still be used is checked
 	// on every step, and nothing replaces a model that was withdrawn.
-	resolved, err := c.LLM.Resolve(InConversation(ctx, workspace.ID), principal, turn.ModelID, Restriction(workspace))
+	resolved, err := c.resolve(ctx, principal, workspace, turn.ModelID)
 	if err != nil {
-		c.fail(ctx, turn, "Le modèle de ce tour n'est plus utilisable. Choisissez-en un autre et renvoyez votre message.")
+		message := "Le modèle de ce tour n'est plus utilisable. Choisissez-en un autre et renvoyez votre message."
+
+		var barred *ModelNotAllowedError
+		if errors.As(err, &barred) && barred.Decision.Reason == DecisionObjects {
+			message = "Le modèle de ce tour ne peut plus lire « " + strings.Join(barred.Objects, " », « ") + " ». Choisissez-en un autre et renvoyez votre message."
+		}
+		c.fail(ctx, turn, message)
 
 		return nil, err
 	}

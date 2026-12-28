@@ -95,6 +95,10 @@ type Workspace struct {
 	// ExcludedObjects are the objects of plugins the user keeps from the
 	// agent of this workspace, among those the role allows.
 	ExcludedObjects []string `gorm:"serializer:json"`
+	// IncludedObjects are those the user turned on among the objects kept to
+	// some models. Such an object is off until then: it narrows the models of
+	// the workspace.
+	IncludedObjects []string `gorm:"serializer:json"`
 	// UsedBytes is the size of the published revision.
 	UsedBytes int64
 

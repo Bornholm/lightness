@@ -283,7 +283,7 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		status := http.StatusConflict
 
 		switch turnErr.Code {
-		case service.ModelRequired, service.ContextTooLarge, service.InvalidResponse, service.InvalidSummary, service.NothingToDo, service.CommandFailed, service.CommandSends, service.InvalidRewind:
+		case service.ModelRequired, service.ContextTooLarge, service.InvalidResponse, service.InvalidSummary, service.NothingToDo, service.CommandFailed, service.CommandSends, service.InvalidRewind, service.NoModelForObjects:
 			status = http.StatusUnprocessableEntity
 		case service.UnknownToolCall, service.UnknownCommand:
 			status = http.StatusNotFound
@@ -298,7 +298,7 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &modelErr):
 		writeAPIError(w, http.StatusForbidden, apiError{
 			Code:    "model_not_allowed",
-			Message: "Ce modèle n'est plus disponible pour vous. Choisissez-en un autre.",
+			Message: modelMessage(modelErr),
 			Rule:    modelErr.Decision.Rule,
 			Reason:  string(modelErr.Decision.Reason),
 		})

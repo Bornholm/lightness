@@ -89,6 +89,9 @@ const PATHS = {
     </>
   ),
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
+  // Books on a shelf: what the agent may consult.
+  books: <path d="M5 4h4v16H5zM9 4h4v16H9zM13.5 5l3.5-1 4 15-3.5 1z" />,
+  lock: <path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" />,
   // The return key: a line runs.
   enter: <path d="M19 5v6a3 3 0 0 1-3 3H6M10 10l-4 4 4 4" />,
 } as const;

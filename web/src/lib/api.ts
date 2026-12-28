@@ -11,6 +11,7 @@ import type {
   Lease,
   Mark,
   Message,
+  ObjectsState,
   ProducedFile,
   Session,
   SyncResult,
@@ -411,6 +412,16 @@ export class Api {
 
   async patchWorkspace(patch: { name?: string; model_id?: string }): Promise<Workspace> {
     return (await this.#json<{ workspace: Workspace }>("PATCH", this.base, patch)).workspace;
+  }
+
+  /** The objects the agent may use here, and the models they leave. */
+  objects(): Promise<ObjectsState> {
+    return this.#json("GET", `${this.base}/objects`);
+  }
+
+  /** Gives an object to the agent, or takes it back. */
+  chooseObject(id: string, used: boolean): Promise<ObjectsState> {
+    return this.#json("PUT", `${this.base}/objects/${encodeURIComponent(id)}`, { used });
   }
 
   /** The commands of the conversation the server expands. */

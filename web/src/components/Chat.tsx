@@ -4,6 +4,7 @@ import type { OfferedFile, PendingConfirmation } from "../app/controller";
 import { useController } from "../app/hooks";
 import { rendererFor } from "../lib/extensions";
 import { parseCommand, suggest, unescapeSlash } from "../lib/commands";
+import { ObjectPick } from "./ObjectPick";
 import { filterModels, modelDetail, modelText } from "../lib/models";
 import type { CatalogEntry, Mark, Message, RemoteTool, ToolCall, ToolStatus, Turn } from "../lib/types";
 import { ExtensionActions, InteractionBlock, Rendered } from "./Extensions";
@@ -664,7 +665,7 @@ export function Composer() {
     setText(c.prefill.text);
     area.current?.focus();
   }, [c.prefill?.n]);
-  const disabled = !c.writer || c.sending || c.waiting || c.commanding;
+  const disabled = !c.writer || c.sending || c.waiting || c.commanding || c.choosing;
   const command = parseCommand(text);
   const suggestions = dismissed === text ? [] : suggest(c.commands, text);
   const open = suggestions.length > 0 && !(suggestions.length === 1 && text === "/" + suggestions[0]!.name);
@@ -775,7 +776,10 @@ export function Composer() {
           </span>
         )}
         <div class="composer-foot">
-          <ModelPick />
+          <div class="composer-picks">
+            <ObjectPick />
+            <ModelPick />
+          </div>
           {c.stopping ? (
             <button class="btn stop icon" type="button" disabled aria-label="Arrêt en cours" title="Arrêt en cours">
               <span class="spin">

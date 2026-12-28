@@ -16,13 +16,16 @@ type PluginObjectStore interface {
 	// included.
 	ListAllPluginObjects(ctx context.Context) ([]model.PluginObject, error)
 	GetPluginObject(ctx context.Context, id string) (*model.PluginObject, error)
+	// GetPluginObjects returns the objects of ids that exist, by id.
+	GetPluginObjects(ctx context.Context, ids []string) (map[string]model.PluginObject, error)
 	SavePluginObject(ctx context.Context, object *model.PluginObject) error
 	// CreateUserPluginObject creates an object of a user, or returns
 	// ErrLimitReached when they have limit of them for the plugin.
 	CreateUserPluginObject(ctx context.Context, object *model.PluginObject, limit int) error
 	// OwnsPluginObjects tells whether a user has objects of a type.
 	OwnsPluginObjects(ctx context.Context, pluginID, objectType, ownerID string) (bool, error)
-	// DeletePluginObject removes an object with its state.
+	// DeletePluginObject removes an object with its state. The conversations
+	// that used it keep its name and its models.
 	DeletePluginObject(ctx context.Context, id string) error
 
 	// PluginObjectStates returns the states of the objects of a plugin, by
@@ -34,6 +37,13 @@ type PluginObjectStore interface {
 	// ConfirmPluginObject accepts what the plugin asks, if it still asks for
 	// key, or returns ErrConflict.
 	ConfirmPluginObject(ctx context.Context, id, key string) error
+
+	// RecordObjectUses says that tools of a conversation worked on objects. An
+	// object deleted since keeps the name and the models it had then.
+	RecordObjectUses(ctx context.Context, uses []model.ObjectUse) error
+	// ListObjectUses returns the uses since the conversation of the workspace
+	// was last reset.
+	ListObjectUses(ctx context.Context, workspaceID string) ([]model.ObjectUse, error)
 
 	// GetPluginJob returns the last run of the job of a plugin, or
 	// ErrNotFound.

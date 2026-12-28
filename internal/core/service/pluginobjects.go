@@ -60,6 +60,10 @@ type PluginObjectInput struct {
 	Enabled bool
 	// Values is a JSON object with the values of the fields.
 	Values json.RawMessage
+	// Restricted keeps an object of the instance to Models, which then names
+	// one at least.
+	Restricted bool
+	Models     []string
 }
 
 // PluginObjectError is an object the service refuses. Path names the field at
@@ -77,6 +81,7 @@ const (
 	FaultName     settings.FaultCode = "name"
 	FaultLocation settings.FaultCode = "location"
 	FaultTooMany  settings.FaultCode = "too_many_objects"
+	FaultModels   settings.FaultCode = "models"
 )
 
 const maxObjectName = 120
@@ -246,6 +251,15 @@ func (o *PluginObjects) Save(ctx context.Context, kind PluginObjectKind, ownerID
 	object.Name, object.Values = name, string(values)
 	object.Enabled, object.UpdatedAt = input.Enabled, now
 
+	object.Models = nil
+	if input.Restricted && ownerID == "" {
+		// An empty list would open the object to every model.
+		if len(input.Models) == 0 {
+			return nil, errors.WithStack(&PluginObjectError{Path: "@models", Code: FaultModels, Message: "a restricted object names one model at least"})
+		}
+		object.Models = input.Models
+	}
+
 	if object.ID == "" && ownerID != "" {
 		err = o.Store.CreateUserPluginObject(ctx, object, maxPersonalObjects)
 	} else {
@@ -398,6 +412,9 @@ type PluginRunObject struct {
 	Name      string
 	Values    json.RawMessage
 	Confirmed string
+	// Models are the only models that may read the object, empty for all. A
+	// plugin does not get them.
+	Models []string
 	// Personal is set for an object of a user. In a job, Group is then an
 	// opaque name of its owner, and Settings what the policies give them.
 	Personal bool

@@ -94,6 +94,7 @@ var models = []any{
 	&model.ReadLocation{},
 	&model.PluginObject{},
 	&model.PluginObjectState{},
+	&model.ObjectUse{},
 	&model.PluginJob{},
 	&model.Workspace{},
 	&model.Revision{},
