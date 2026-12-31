@@ -266,7 +266,7 @@ Google's terms for AI tools ask a tool that reads Drive "for indexing, embedding
 - When two files of a folder have the same name, the oldest keeps it. The others get the end of their identifier, as in `notes (-x8Kq2Zw).md`.
 - A listing takes one request for 40 folders, or for each 1,000 files. When Google refuses requests for their rate, lightness waits and tries again three times, then ends the run. The next run goes on.
 - When Google no longer renews a token, the page of the user asks them to link the account again. The index stays until then. lightness cannot tell a token that expired from one the user took back in their Google account: to erase the index, they unlink the account in lightness.
-- Unlinking revokes the token at Google and deletes the tokens, the Google Drive locations of the user and the index of their documents. Removing the client in the administration does the same for everyone, without revoking the tokens at Google. A new client ID keeps the locations, and each user links their account again.
+- Unlinking revokes the token at Google and deletes the tokens, the Google Drive locations of the user and the index of their documents. Removing the client in the administration does the same for everyone. A new client ID revokes and deletes the tokens but keeps the locations, and each user links their account again. When Google does not answer, the tokens are deleted all the same, and the log says that one was not revoked.
 
 ### Objects of the plugins
 

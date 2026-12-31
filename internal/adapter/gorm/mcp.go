@@ -98,6 +98,14 @@ func (s *Store) ListMCPCredentials(ctx context.Context, userID string) ([]model.
 	return credentials, nil
 }
 
+// ListServerCredentials returns what every user holds for a server.
+func (s *Store) ListServerCredentials(ctx context.Context, serverID string) ([]model.MCPCredential, error) {
+	var credentials []model.MCPCredential
+	err := s.db.WithContext(ctx).Where("server_id = ?", serverID).Order("user_id").Find(&credentials).Error
+
+	return credentials, translate(err)
+}
+
 func (s *Store) SaveMCPCredential(ctx context.Context, credential *model.MCPCredential) error {
 	return translate(s.db.WithContext(ctx).Save(credential).Error)
 }

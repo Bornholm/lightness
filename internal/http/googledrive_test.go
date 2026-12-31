@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,8 +50,15 @@ func TestGoogleDrive(t *testing.T) {
 	var (
 		jobs    *service.PluginJobs
 		google  *service.GoogleDrive
+		mu      sync.Mutex
 		revoked []string
 	)
+	given := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(revoked)
+	}
 
 	logs := captureLogs(t)
 	a := newPersonalApp(t, func(opts *httpserver.Options, _ *testkit.WebDAV) {
@@ -57,6 +66,8 @@ func TestGoogleDrive(t *testing.T) {
 		google.Endpoints = service.GoogleEndpoints{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), DriveURL: drive.URL}
 		google.HTTP = http.DefaultClient
 		google.Revoke = func(_ context.Context, token string) error {
+			mu.Lock()
+			defer mu.Unlock()
 			revoked = append(revoked, token)
 
 			return nil
@@ -178,8 +189,8 @@ func TestGoogleDrive(t *testing.T) {
 	// Unlinked, nothing of the account is left, and the plugin forgets it.
 	okFlash(t, alice.Form(reads+"/google/unlink", nil), "unlink")
 	runner.wait(t, func(run service.PluginRun) bool { return len(run.Objects) == 0 })
-	if len(revoked) != 1 {
-		t.Errorf("%d tokens given back", len(revoked))
+	if len(given()) != 1 {
+		t.Errorf("%d tokens given back", len(given()))
 	}
 	if left, _ := a.Store.ListReadLocations(t.Context(), aliceID); len(left) != 0 {
 		t.Errorf("locations left: %+v", left)
@@ -195,8 +206,23 @@ func TestGoogleDrive(t *testing.T) {
 	if left, _ := a.Store.ListReadLocations(t.Context(), aliceID); len(left) != 0 {
 		t.Errorf("locations left without a client: %+v", left)
 	}
+	if len(given()) != 2 {
+		t.Errorf("%d tokens given back once the client is removed", len(given()))
+	}
 
-	for _, secret := range append(revoked, clientSecret, "at-") {
+	// Another client keeps the locations, and gives the tokens back.
+	okFlash(t, admin.Form(admins+"/google", url.Values{"client_id": {clientID}, "client_secret": {clientSecret}}), "the client again")
+	okFlash(t, alice.Do(http.MethodGet, authorizeAt(t, link(alice)), "", nil), "the fourth link")
+	okFlash(t, alice.Form(reads, form), "the last location")
+	okFlash(t, admin.Form(admins+"/google", url.Values{"client_id": {"client-2.apps.exemple.fr"}, "client_secret": {clientSecret}}), "another client")
+	if left, _ := a.Store.ListReadLocations(t.Context(), aliceID); len(left) != 1 || len(given()) != 3 {
+		t.Errorf("after another client: %d locations, %d tokens given back", len(left), len(given()))
+	}
+	if _, err := a.Store.GetMCPCredential(t.Context(), aliceID, model.GoogleDriveServer); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("the tokens of the first client are still there: %v", err)
+	}
+
+	for _, secret := range append(given(), clientSecret, "at-") {
 		if strings.Contains(logs(), secret) {
 			t.Errorf("the logs hold a secret")
 		}

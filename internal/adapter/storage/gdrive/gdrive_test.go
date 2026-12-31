@@ -86,7 +86,13 @@ func listed(requests []string) int {
 func TestReader(t *testing.T) {
 	drive := testkit.NewDrive(t)
 	root := testkit.DriveRoot
+	// The oldest of three keeps the name, though its identifier comes last.
+	oldest := file("file-same-09", root, "trio.txt", "text/plain", "ancien")
+	oldest.Created = "2025-06-01T00:00:00Z"
 	drive.Put(
+		oldest,
+		file("file-same-01", root, "trio.txt", "text/plain", "récent"),
+		file("file-same-02", root, "trio.txt", "text/plain", "récent aussi"),
 		file("folder-aaaa", root, "Projets", testkit.DriveFolder, ""),
 		file("folder-bbbb", "folder-aaaa", "2026/été", testkit.DriveFolder, ""),
 		file("file-notes00", "folder-bbbb", "notes.md", "text/markdown", "# Notes"),
@@ -102,6 +108,7 @@ func TestReader(t *testing.T) {
 	r := reader(t, drive, "")
 	want := strings.Join([]string{
 		"Budget.xlsx", "Projets/2026_été/notes.md", "Projets/Compte rendu.docx", "Projets/Déjà.docx", "double (-twin-02).txt", "double.txt",
+		"trio (-same-01).txt", "trio (-same-02).txt", "trio.txt",
 	}, "\n")
 	objects := scan(t, r)
 	if got := keys(objects); got != want {
@@ -110,6 +117,7 @@ func TestReader(t *testing.T) {
 
 	for key, want := range map[string]string{
 		"Projets/2026_été/notes.md": "# Notes", "Projets/Compte rendu.docx": "docx!", "Budget.xlsx": "xlsx!", "double.txt": "un", "double (-twin-02).txt": "deux",
+		"trio.txt": "ancien", "trio (-same-01).txt": "récent",
 	} {
 		if got := read(t, r, key); got != want {
 			t.Errorf("%s = %q", key, got)

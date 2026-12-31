@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 )
 
 // GoogleDriveKind is the kind of the read-only locations on Google Drive.
@@ -48,6 +50,7 @@ type GoogleDriveStore interface {
 	InstanceSetting(ctx context.Context, key string) (string, error)
 	SaveInstanceSetting(ctx context.Context, key, value string) error
 	DeleteReadLocationsOfKind(ctx context.Context, ownerID, kind string) (int, error)
+	ListServerCredentials(ctx context.Context, serverID string) ([]model.MCPCredential, error)
 }
 
 // ErrGoogleDriveOff means that no administrator declared a client.
@@ -110,7 +113,7 @@ func (g *GoogleDrive) SaveClient(ctx context.Context, client GoogleClient) error
 	}
 
 	if previous.ID != "" && previous.ID != client.ID {
-		return errors.WithStack(g.MCP.Store.DeleteMCPCredential(ctx, "", model.GoogleDriveServer))
+		return g.takeAll(ctx)
 	}
 
 	return nil
@@ -122,8 +125,8 @@ func (g *GoogleDrive) RemoveClient(ctx context.Context) error {
 	if err := g.Store.SaveInstanceSetting(ctx, model.SettingGoogleClient, ""); err != nil {
 		return errors.WithStack(err)
 	}
-	if err := g.MCP.Store.DeleteMCPCredential(ctx, "", model.GoogleDriveServer); err != nil {
-		return errors.WithStack(err)
+	if err := g.takeAll(ctx); err != nil {
+		return err
 	}
 
 	return g.forget(ctx, "")
@@ -208,10 +211,8 @@ func (g *GoogleDrive) Unlink(ctx context.Context, principal *Principal) error {
 		return err
 	}
 
-	if stored != nil && g.MCP.Sealer != nil {
-		if refresh, err := g.MCP.Sealer.Open(ctx, stored.RefreshToken); err == nil && refresh != "" {
-			g.revoke(ctx, refresh)
-		}
+	if stored != nil {
+		g.giveBack(ctx, stored)
 	}
 
 	return g.forget(ctx, principal.User.ID)
@@ -233,6 +234,51 @@ func (g *GoogleDrive) take(ctx context.Context, userID string) (*model.MCPCreden
 	}
 
 	return stored, errors.WithStack(g.MCP.Store.DeleteMCPCredential(ctx, userID, model.GoogleDriveServer))
+}
+
+const (
+	// revokeAllTimeout bounds the wait of an administrator while Google takes
+	// the tokens of everybody back, revokeAllAtOnce at a time.
+	revokeAllTimeout = 20 * time.Second
+	revokeAllAtOnce  = 8
+)
+
+// takeAll deletes the tokens of every user, and gives them back to Google.
+func (g *GoogleDrive) takeAll(ctx context.Context) error {
+	credentials, err := g.Store.ListServerCredentials(ctx, model.GoogleDriveServer)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if err := g.MCP.Store.DeleteMCPCredential(ctx, "", model.GoogleDriveServer); err != nil {
+		return errors.WithStack(err)
+	}
+
+	// The tokens are nowhere else now: leaving the page does not stop this.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeAllTimeout)
+	defer cancel()
+
+	var group errgroup.Group
+	group.SetLimit(revokeAllAtOnce)
+	for i := range credentials {
+		group.Go(func() error {
+			g.giveBack(ctx, &credentials[i])
+
+			return nil
+		})
+	}
+
+	return errors.WithStack(group.Wait())
+}
+
+// giveBack revokes the refresh token of a credential, and its access tokens
+// with it.
+func (g *GoogleDrive) giveBack(ctx context.Context, credential *model.MCPCredential) {
+	if g.MCP.Sealer == nil {
+		return
+	}
+	if refresh, err := g.MCP.Sealer.Open(ctx, credential.RefreshToken); err == nil && refresh != "" {
+		g.revoke(ctx, refresh)
+	}
 }
 
 // forget removes the locations of a user, or of everybody. The objects that
