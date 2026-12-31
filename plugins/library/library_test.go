@@ -327,7 +327,9 @@ func TestMovedDocumentKeepsItsSections(t *testing.T) {
 			e.sync(first, second)
 			before := e.search("zinc", first).Results
 			e.server.take()
-			e.model.take()
+			if computed := strings.Join(e.model.take(), "\n"); meaning && !strings.Contains(computed, "crochet") {
+				t.Errorf("the table was not computed: %q", computed)
+			}
 
 			// Both collections stay: only the document moves, with the vectors it
 			// has, tables included.
@@ -807,7 +809,7 @@ func TestEmptyWordsAreNotLookedFor(t *testing.T) {
 	c := object("c", all("l1"))
 	e.sync(c)
 	// The language of the shortest questions is not detected.
-	for query, want := range map[string]string{"prix de la toiture": "toit.md", "plan de charge": "", "liste des élus": ""} {
+	for query, want := range map[string]string{"prix de la toiture": "toit.md", "plan de charge": "", "liste des élus": "", "de la": "autre.md toit.md"} {
 		if got := e.paths(query, c); got != want {
 			t.Errorf("%s = %q", query, got)
 		}
