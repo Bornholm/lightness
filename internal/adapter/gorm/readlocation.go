@@ -64,3 +64,14 @@ func (s *Store) SaveReadLocation(ctx context.Context, location *model.ReadLocati
 func (s *Store) DeleteReadLocation(ctx context.Context, id string) error {
 	return translate(s.db.WithContext(ctx).Delete(&model.ReadLocation{}, "id = ?", id).Error)
 }
+
+func (s *Store) DeleteReadLocationsOfKind(ctx context.Context, ownerID, kind string) (int, error) {
+	query := s.db.WithContext(ctx).Where("kind = ? AND owner_id <> ''", kind)
+	if ownerID != "" {
+		query = query.Where("owner_id = ?", ownerID)
+	}
+
+	result := query.Delete(&model.ReadLocation{})
+
+	return int(result.RowsAffected), translate(result.Error)
+}

@@ -34,6 +34,8 @@ func kindLabel(name string) string {
 		return "S3"
 	case "webdav":
 		return "WebDAV"
+	case "google-drive":
+		return "Google Drive"
 	default:
 		return name
 	}
@@ -46,6 +48,8 @@ func placeholder(kind, key string) string {
 		return "s3.exemple.fr"
 	case "webdav.url":
 		return "https://dav.exemple.fr/lightness/"
+	case "google-drive.folder":
+		return "Vide pour tout le Drive"
 	default:
 		return ""
 	}

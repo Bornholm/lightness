@@ -134,3 +134,8 @@ type MCPCredential struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
+
+// GoogleDriveServer is the server of the credentials users hold for Google
+// Drive, which is not an MCP server: the OAuth flow is the same. No declaration
+// may take this identifier.
+const GoogleDriveServer = "@google-drive"

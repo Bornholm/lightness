@@ -243,6 +243,31 @@ A `local-server` root is given by its absolute path. Links are left out, as for 
 
 A location that an object of a plugin names cannot be deleted. Disable it instead, or change the object first.
 
+### Google Drive of the users
+
+A user can link their own Google account and give a folder of their Drive to a collection of documents. lightness reads it through the Drive API, with the `drive.readonly` right, and changes nothing there. The administrator first declares an OAuth client:
+
+1. In a Google Cloud project, enable "Google Drive API".
+2. Configure the consent screen, with the scope `https://www.googleapis.com/auth/drive.readonly`.
+3. Create an OAuth client of type "Web application". Its redirect URI is `<LIGHTNESS_HTTP_BASE_URL>/read-locations/google/callback`, which the administration page shows.
+4. In `/admin/read-locations`, give the ID and the [secret](#secrets-typed-in-a-form) of the client under "Google Drive des utilisateurs".
+
+The instance needs `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` to seal the tokens. Then each user who has the right to personal objects opens "Mes emplacements en lecture", links their account, and creates a location with the link of a folder. Without a link, the location is their whole Drive.
+
+`drive.readonly` is a restricted scope for Google. Three cases follow from that.
+
+- An app internal to a Google Workspace organization needs no verification, and only its members can link an account.
+- An external app that Google has not verified shows a warning to the user and accepts 100 users at most.
+- An external app left in the "Testing" status loses its refresh tokens after 7 days. Users would link their account again each week. Move it to "In production".
+
+Google's terms for AI tools ask a tool that reads Drive "for indexing, embedding, or querying by an AI model" to go through Google's own MCP server from 1 February 2027. They except the internal use of a Workspace organization. lightness uses the Drive API. Read these terms before you open the feature to external accounts.
+
+- Google exports a Docs file as `.docx`, a Sheets file as `.xlsx` and a Slides file as `.pdf`, up to 10 MB. The job lists a larger one as unreadable and goes on with the others. Shortcuts, forms and drawings are left out.
+- When two files of a folder have the same name, the oldest keeps it. The others get the end of their identifier, as in `notes (-x8Kq2Zw).md`.
+- A listing takes one request for 40 folders, or for each 1,000 files. When Google refuses requests for their rate, lightness waits and tries again three times, then ends the run. The next run goes on.
+- When Google no longer renews a token, the page of the user asks them to link the account again. The index stays until then. lightness cannot tell a token that expired from one the user took back in their Google account: to erase the index, they unlink the account in lightness.
+- Unlinking revokes the token at Google and deletes the tokens, the Google Drive locations of the user and the index of their documents. Removing the client in the administration does the same for everyone. A new client ID revokes and deletes the tokens but keeps the locations, and each user links their account again. When Google does not answer, the tokens are deleted all the same, and the log says that one was not revoked.
+
 ### Objects of the plugins
 
 A plugin may work on objects that people create, such as an inventory of files. Each type has a page in the administration, under "Plugins", for the objects of the instance. Without a plugin that declares a type, nothing appears.
@@ -273,7 +298,7 @@ The rule does not follow the text out of the conversation. An agent may copy an 
 A plugin may also let users make objects of their own, on a page of the side navigation. The reserved ID `@personal` in the family of the type grants this. `*` does not. The form of the policies shows it as "Créer les siens".
 
 - A personal object serves its owner alone. Nobody else sees it, administrators included.
-- It names only the read-only locations of its owner, in "Mes emplacements en lecture" (`/read-locations`). They take the `s3` and `webdav` types, seal their secrets and go through the [network guard](#network-guard), as personal storage locations do. They need `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`. A user may start one from the connection of their storage location, password included.
+- It names only the read-only locations of its owner, in "Mes emplacements en lecture" (`/read-locations`). They take the `s3` and `webdav` types, and [Google Drive](#google-drive-of-the-users) when the instance has a client for it. They seal their secrets and go through the [network guard](#network-guard), as personal storage locations do. They need `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF`. A user may start one from the connection of their storage location, password included.
 - A user keeps 10 read-only locations and 50 objects of a plugin at most.
 - When the right goes away, the next job leaves the objects out and the plugin forgets them. Their owner still sees and deletes them. The same happens to the objects of a blocked user.
 - A plugin may bound what each user has it work on, in its family of settings. `library` bounds the number of documents and their total size.
@@ -435,7 +460,7 @@ A user whose role allows it can share a conversation or a file with people who h
 - A conversation that read an object kept to some models cannot be shared. If an object it read is restricted or deleted later, the link closes. The user sees a warning before sharing a file of such a workspace, because the server cannot tell where the content of a file comes from.
 - A link lasts `share_days` at most, 30 by default. A shorter limit set later does not shorten existing links.
 - A link closes when its owner revokes it in "Mes partages", when an administrator revokes it in `/admin/shares`, when its workspace is deleted, when its owner is blocked, or when the policies no longer allow it. In the last two cases it opens again if the right comes back before it expires.
-- One copy holds 16 MiB at most. One user keeps 50 links and 100 MiB at most. The copies are in the database.
+- One copy holds 16 MiB at most. One user keeps 50 links and 100 MiB at most. The copies are in the database, and so are the addresses of the links, in clear: whoever reads the database can open the links in force.
 - A shared HTML page runs its scripts without origin and without network, as in the preview.
 
 The reverse proxy writes the addresses it serves in its access log. Whoever reads that log can open the links in force.
@@ -735,6 +760,8 @@ Five destinations receive user data, and only these five.
 - A remote MCP server receives the arguments of its calls and the headers its declaration sets. In the personal modes it also receives the key or the OAuth access token of the user the call is for, and never the one of another user. The page `/admin/mcp` and the page "Mes connexions" list what each server receives. See [mcp.md](mcp.md).
 - Whoever holds a public link receives the copy it opens, once a user with the right made it. See [Public links](#public-links).
 
+Google receives the requests that list and read the Drive of a user who linked their account, with the token of that user. lightness sends no content there.
+
 The application database keeps the conversation, the metadata and the copies of the public links.
 
 ## HTTP security
@@ -773,6 +800,7 @@ The following actions are recorded.
 - Storage locations (`storage.save`, `storage.delete`, `storage.diagnose`, `workspace.cleanup`).
 - Read-only locations (`read_location.save`, `read_location.delete`, `read_location.diagnose`).
 - Personal read-only locations (`read_location.personal.save`, `read_location.personal.delete`, `read_location.personal.diagnose`) and personal objects (`plugin_object.personal.save`, `plugin_object.personal.delete`, `plugin_object.personal.confirm`, `plugin_object.personal.sync`), with their ID as target.
+- Google Drive: the client of the instance (`google.client.save`, `google.client.delete`) and the account of a user (`google.link`, `google.unlink`). The entry holds no Google address.
 - Personal storage locations (`storage.personal.save` for a creation, a change or a toggle, `storage.personal.delete`, `storage.personal.diagnose`). The target is the location ID. The entry holds no setting and no secret.
 - Workspace templates and skills (`template.publish`, `template.delete`, `skill.publish`, `skill.delete`).
 - Public links (`share.create`, `share.revoke`), with the kind and the ID of the link as target, never its address nor its title.
@@ -880,3 +908,7 @@ The backup schema version goes from 9 to 10: an archive from before restores onl
 ### Public links, added after 0.35
 
 No role can share until its policy allows it. The backup schema version stays at 10. A backup leaves the public links out, so that a restore does not open again a link revoked since.
+
+### Google Drive, added after 0.36
+
+Nothing changes until an administrator declares a client. The backup schema version stays at 10.

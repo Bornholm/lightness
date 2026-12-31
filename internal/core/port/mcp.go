@@ -47,6 +47,9 @@ type OAuthRequest struct {
 	RedirectURL     string
 	// Resource is sent as the resource parameter of RFC 8707.
 	Resource string
+	// Params are what the authorization endpoint of this server needs
+	// besides.
+	Params map[string]string
 }
 
 // OAuthToken is what a token endpoint answered.
@@ -56,6 +59,9 @@ type OAuthToken struct {
 	// Lifetime is how long the access token lasts from now, zero when the
 	// server announced none. The caller dates it with its own clock.
 	Lifetime time.Duration
+	// Scope lists what was granted, separated by spaces. Empty, the server
+	// did not say.
+	Scope string
 }
 
 // UserOAuth runs the OAuth2 authorization code flow with PKCE (S256) for a

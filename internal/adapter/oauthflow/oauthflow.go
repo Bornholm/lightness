@@ -5,7 +5,10 @@ package oauthflow
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -101,6 +104,38 @@ func (f Flow) Refresh(ctx context.Context, conf *oauth2.Config, refresh string) 
 	return token, nil
 }
 
+// Revoker gives tokens back to an authorization server (RFC 7009). A refresh
+// token goes with its access tokens.
+func (f Flow) Revoker(endpoint string) func(ctx context.Context, token string) error {
+	client := f.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+
+	return func(ctx context.Context, token string) error {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(url.Values{"token": {token}}.Encode()))
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		res, err := client.Do(req)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		defer res.Body.Close()
+
+		if res.StatusCode >= 300 {
+			return errors.Errorf("the revocation answered %d", res.StatusCode)
+		}
+
+		return nil
+	}
+}
+
 // Client implements port.UserOAuth on endpoints configured by hand. The
 // client secret is a reference, resolved at each request.
 type Client struct {
@@ -145,6 +180,7 @@ func resource(request port.OAuthRequest) map[string]string {
 
 func convert(token *oauth2.Token) *port.OAuthToken {
 	out := &port.OAuthToken{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken}
+	out.Scope, _ = token.Extra("scope").(string)
 
 	switch {
 	case token.ExpiresIn > 0:
@@ -163,7 +199,11 @@ func (c *Client) AuthURL(ctx context.Context, request port.OAuthRequest, state, 
 		return "", err
 	}
 
-	return c.Flow.AuthCodeURL(conf, state, verifier, resource(request), false), nil
+	extra := map[string]string{}
+	maps.Copy(extra, resource(request))
+	maps.Copy(extra, request.Params)
+
+	return c.Flow.AuthCodeURL(conf, state, verifier, extra, false), nil
 }
 
 // Exchange implements port.UserOAuth.

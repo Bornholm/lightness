@@ -55,6 +55,10 @@ func CheckReader(ctx context.Context, reader port.Reader) (ReadCheck, error) {
 	check.Read = files[0].Key
 
 	content, err := reader.Read(ctx, check.Read)
+	if errors.Is(err, port.ErrFileRefused) {
+		// The location answers all the same.
+		return check, nil
+	}
 	if err != nil {
 		return check, errors.Wrapf(err, "read %s", check.Read)
 	}

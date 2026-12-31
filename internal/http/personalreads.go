@@ -35,6 +35,10 @@ func (s *Server) mountPersonalReads() {
 	handle("POST /read-locations", s.handleMyReadSave)
 	handle("POST /read-locations/delete", s.handleMyReadDelete)
 	handle("POST /read-locations/diagnose", s.handleMyReadDiagnose)
+	// A link, as for the MCP accounts: a form may only post to this site.
+	handle("GET /read-locations/google/link", s.handleGoogleLink)
+	handle("GET /read-locations/google/callback", s.handleGoogleCallback)
+	handle("POST /read-locations/google/unlink", s.handleGoogleUnlink)
 }
 
 // personalKindFields turns the kinds a user may pick into what the forms draw.
@@ -45,7 +49,7 @@ func personalKindFields(kinds []service.StorageKind) []view.StorageKind {
 		for _, f := range kind.Fields {
 			fields = append(fields, view.StorageField{Key: f.Key, Label: f.Label, Secret: f.Secret, Required: f.Required})
 		}
-		out = append(out, view.StorageKind{Name: kind.Name, Fields: fields})
+		out = append(out, view.StorageKind{Name: kind.Name, Fields: fields, Account: kind.Account})
 	}
 
 	return out
@@ -103,6 +107,12 @@ func (s *Server) handleMyReads(w http.ResponseWriter, r *http.Request) {
 		data.Refused = message
 	}
 
+	if data.Google, data.GoogleLinked, err = s.googleState(r, principal); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
+
 	if from := r.URL.Query().Get("from"); from != "" {
 		// A stale link gives the page without the connection.
 		if data.From, err = s.PersonalStorages.Get(r.Context(), principal, from); err != nil && !errors.Is(err, port.ErrNotFound) {
@@ -118,6 +128,10 @@ func (s *Server) handleMyReads(w http.ResponseWriter, r *http.Request) {
 
 // readMessage is personalMessage with the words of a read-only location.
 func readMessage(err error) (string, bool) {
+	if message := googleMessage(err); message != "" {
+		return message, true
+	}
+
 	var forbidden *service.ForbiddenError
 	if errors.As(err, &forbidden) {
 		return "Votre rôle ne permet pas d'avoir des emplacements en lecture. " + forbidden.Message(), true

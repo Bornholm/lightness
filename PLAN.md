@@ -1053,6 +1053,24 @@ Un utilisateur partage une conversation ou un fichier avec une personne sans com
 1. Modèle, magasin, service, politique, routes et pages, journal d'audit.
 2. Boîte de dialogue du workspace et rendu Markdown de la page publique.
 
+### Phase 21 : Google Drive
+
+Un utilisateur relie son propre compte Google et indexe un dossier de son Drive, documents Google compris.
+
+#### Choix
+
+- lightness lit Drive par son API REST. C'est un connecteur de stockage, au même titre que WebDAV ou S3, et l'agent n'appelle rien chez Google.
+- Chaque utilisateur relie son compte par OAuth2, avec un client que l'administrateur crée chez Google et déclare dans l'administration. Le seul droit demandé est `drive.readonly`.
+- Les jetons sont rangés et renouvelés comme ceux d'un serveur MCP en mode `oauth_user`, sous l'identifiant réservé `@google-drive`. Le client est un réglage de l'instance. Il n'y a ni nouvelle table ni nouveau format de sauvegarde.
+- Les Docs sont exportés en `.docx`, les Sheets en `.xlsx` et les Slides en `.pdf`. Le plugin `library` lit déjà ces formats. Les raccourcis, formulaires et dessins sont ignorés.
+- Drive accepte deux fichiers du même nom dans un dossier. Le plus ancien garde son nom, l'autre reçoit la fin de son identifiant.
+- Délier le compte supprime les jetons, les emplacements Google Drive de l'utilisateur et l'index de leurs documents.
+
+#### Étapes
+
+1. Lecture et indexation : connecteur, liaison du compte, pages, documentation.
+2. Stockage d'un workspace sur Drive. À décider après l'essai de l'étape 1 sur un vrai compte.
+
 ## 5. Couverture des critères d'acceptation
 
 
@@ -1110,5 +1128,6 @@ La spécification laisse cinq décisions ouvertes. Pour avancer, je fixe des val
 | Description d'outil MCP qui détourne l'agent | Instantané approuvé par l'administrateur, suspension au moindre changement, description bornée en taille |
 | Serveur MCP utilisé pour atteindre le réseau interne | Garde sur les adresses résolues, redirections refusées, liste d'hôtes tenue par l'opérateur |
 | Identité usurpée auprès d'un serveur MCP | Assertion signée à audience et durée bornées, arguments imposés hors de portée du modèle |
+| Conditions de Google sur les outils d'IA qui indexent Drive : passage par leur serveur MCP exigé à partir du 1er février 2027, hors usage interne d'une organisation Workspace | Choix de l'API REST assumé et documenté pour l'opérateur. Seul le connecteur `gdrive` serait à remplacer |
 | Évolution de la spécification MCP | Usage limité à `tools/list` et `tools/call`, sans session, par le SDK officiel |
 | Emplacement personnel utilisé pour atteindre le réseau interne | Garde sur l'adresse réellement connectée, à chaque connexion, HTTPS seul, redirections hors origine refusées, liste d'hôtes tenue par l'opérateur |

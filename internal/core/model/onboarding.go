@@ -38,6 +38,10 @@ func (UserOnboarding) TableName() string { return "user_onboarding" }
 // as an example.
 const SettingExampleTemplate = "example_template"
 
+// SettingGoogleClient holds the OAuth client of the instance at Google, for
+// the Drive of the users. Its secret is a reference, or sealed.
+const SettingGoogleClient = "google_client"
+
 // InstanceSetting is a setting of the instance an administrator changes
 // from the interface and no policy holds.
 type InstanceSetting struct {

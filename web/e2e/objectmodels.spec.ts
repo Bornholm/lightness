@@ -79,9 +79,12 @@ test("une collection réservée à un modèle limite le choix, jusqu'à la remis
     await expect(theirs.getByText(/La conversation contient des extraits de « Appels d'offres »/)).toBeVisible();
     await theirs.setViewportSize({ width: 390, height: 844 });
     if (process.env.SHOT) await theirs.screenshot({ path: `${process.env.SHOT}-held.png` });
-    const list = (await theirs.locator("#object-list").boundingBox())!;
-    expect(list.x).toBeGreaterThanOrEqual(0);
-    expect(list.x + list.width).toBeLessThanOrEqual(390);
+    // The page settles a moment after the change of size.
+    await expect(async () => {
+      const list = (await theirs.locator("#object-list").boundingBox())!;
+      expect(list.x).toBeGreaterThanOrEqual(0);
+      expect(list.x + list.width).toBeLessThanOrEqual(390);
+    }).toPass({ timeout: 5_000 });
     await theirs.keyboard.press("Escape");
 
     await send(theirs, "/reset");

@@ -2,10 +2,15 @@ package port
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/bornholm/lightness/internal/core/model"
 )
+
+// ErrFileRefused is returned for a file a Reader cannot give while the
+// location works: too large to export, or closed to downloads.
+var ErrFileRefused = errors.New("file refused")
 
 // Reader reads the files of a ReadLocation. It has no way to write.
 type Reader interface {
@@ -48,4 +53,7 @@ type ReadLocationStore interface {
 	CreateUserReadLocation(ctx context.Context, location *model.ReadLocation, limit int) error
 	SaveReadLocation(ctx context.Context, location *model.ReadLocation) error
 	DeleteReadLocation(ctx context.Context, id string) error
+	// DeleteReadLocationsOfKind removes the locations of a kind of one user,
+	// or of every user when ownerID is empty, and returns how many.
+	DeleteReadLocationsOfKind(ctx context.Context, ownerID, kind string) (int, error)
 }

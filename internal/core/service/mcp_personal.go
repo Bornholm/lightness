@@ -215,7 +215,7 @@ func (m *MCP) credential(ctx context.Context, principal *Principal, server *mode
 		return "", errors.WithStack(&MCPReauthError{Server: server, Expired: true})
 	}
 
-	token, err := m.OAuth.Refresh(ctx, m.oauthRequest(server, ""), refresh)
+	token, err := m.OAuth.Refresh(ctx, m.oauthClient(server, ""), refresh)
 
 	switch {
 	case errors.Is(err, port.ErrReauthRequired):
@@ -278,6 +278,19 @@ func (m *MCP) oauthRequest(server *model.MCPServer, redirectURL string) port.OAu
 		ClientSecretRef: server.OAuth.ClientSecretRef, Scopes: server.OAuth.Scopes, RedirectURL: redirectURL,
 		Resource: server.URL,
 	}
+}
+
+// oauthClient is the OAuth client of a server, the one of Google included.
+func (m *MCP) oauthClient(server *model.MCPServer, redirectURL string) port.OAuthRequest {
+	request := m.oauthRequest(server, redirectURL)
+	if server.ID == model.GoogleDriveServer {
+		// Google knows the server by the scopes, and gives a refresh token
+		// only when it is asked for one, with the consent of the user.
+		request.Resource = ""
+		request.Params = map[string]string{"access_type": "offline", "prompt": "consent"}
+	}
+
+	return request
 }
 
 // usable tells whether the principal may use a tool of a server, to the
@@ -537,6 +550,11 @@ func (m *MCP) BeginAuthorization(ctx context.Context, principal *Principal, serv
 		return "", err
 	}
 
+	return m.begin(ctx, principal, server, redirectURL)
+}
+
+// begin starts the flow for a server the principal may connect to.
+func (m *MCP) begin(ctx context.Context, principal *Principal, server *model.MCPServer, redirectURL string) (string, error) {
 	if err := m.PersonalAvailable(ctx); err != nil {
 		return "", err
 	}
@@ -561,7 +579,7 @@ func (m *MCP) BeginAuthorization(ctx context.Context, principal *Principal, serv
 		return "", err
 	}
 
-	target, err := m.OAuth.AuthURL(ctx, m.oauthRequest(server, redirectURL), state, verifier)
+	target, err := m.OAuth.AuthURL(ctx, m.oauthClient(server, redirectURL), state, verifier)
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
@@ -608,12 +626,9 @@ func (m *MCP) takeFlow(state string) (mcpFlow, bool) {
 // session of this user started for this server, and unused. The tokens are
 // sealed and stored.
 func (m *MCP) CompleteAuthorization(ctx context.Context, principal *Principal, serverID, state, code, redirectURL string) (*model.MCPServer, error) {
-	flow, ok := m.takeFlow(state)
-
-	switch {
-	case state == "" || !ok, m.now().After(flow.expires), flow.userID != principal.User.ID,
-		flow.session != hashToken(principal.CSRFToken), flow.serverID != serverID:
-		return nil, errors.WithStack(ErrAuthorizationFlow)
+	verifier, err := m.endFlow(principal, serverID, state)
+	if err != nil {
+		return nil, err
 	}
 
 	server, err := m.personalServer(ctx, principal, serverID, model.MCPAuthOAuthUser)
@@ -621,27 +636,54 @@ func (m *MCP) CompleteAuthorization(ctx context.Context, principal *Principal, s
 		return nil, err
 	}
 
+	token, err := m.exchange(ctx, server, verifier, code, redirectURL)
+	if err != nil {
+		return server, err
+	}
+
+	return server, m.link(ctx, principal, server, token)
+}
+
+// endFlow spends the state of a callback and returns the verifier of its flow.
+func (m *MCP) endFlow(principal *Principal, serverID, state string) (string, error) {
+	flow, ok := m.takeFlow(state)
+
+	switch {
+	case state == "" || !ok, m.now().After(flow.expires), flow.userID != principal.User.ID,
+		flow.session != hashToken(principal.CSRFToken), flow.serverID != serverID:
+		return "", errors.WithStack(ErrAuthorizationFlow)
+	}
+
+	return flow.verifier, nil
+}
+
+func (m *MCP) exchange(ctx context.Context, server *model.MCPServer, verifier, code, redirectURL string) (*port.OAuthToken, error) {
 	if code == "" {
-		return server, errors.New("the authorization server sent no code")
+		return nil, errors.New("the authorization server sent no code")
 	}
 
 	if m.OAuth == nil {
-		return server, errors.New("no OAuth client is configured")
+		return nil, errors.New("no OAuth client is configured")
 	}
 
-	token, err := m.OAuth.Exchange(ctx, m.oauthRequest(server, redirectURL), code, flow.verifier)
+	token, err := m.OAuth.Exchange(ctx, m.oauthClient(server, redirectURL), code, verifier)
 	if err != nil {
-		return server, errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 
 	if token.AccessToken == "" {
-		return server, errors.New("the authorization server sent no access token")
+		return nil, errors.New("the authorization server sent no access token")
 	}
 
+	return token, nil
+}
+
+// link keeps the tokens the principal just got.
+func (m *MCP) link(ctx context.Context, principal *Principal, server *model.MCPServer, token *port.OAuthToken) error {
 	var created time.Time
 	if previous, err := m.Store.GetMCPCredential(ctx, principal.User.ID, server.ID); err == nil {
 		created = previous.CreatedAt
 	}
 
-	return server, m.saveTokens(ctx, principal.User.ID, server, token, created)
+	return m.saveTokens(ctx, principal.User.ID, server, token, created)
 }

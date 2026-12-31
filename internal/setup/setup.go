@@ -19,6 +19,7 @@ import (
 	pluginadapter "github.com/bornholm/lightness/internal/adapter/plugin"
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/adapter/storage"
+	"github.com/bornholm/lightness/internal/adapter/storage/gdrive"
 	"github.com/bornholm/lightness/internal/adapter/storage/local"
 	"github.com/bornholm/lightness/internal/adapter/storage/s3"
 	"github.com/bornholm/lightness/internal/adapter/storage/webdav"
@@ -287,7 +288,29 @@ func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 		kinds = append(kinds, service.StorageKind{Name: kind.Name, Fields: fields})
 	}
 
+	if read {
+		for _, kind := range factory.Accounts {
+			fields := []service.StorageField{}
+			for _, field := range kind.Fields {
+				fields = append(fields, service.StorageField{Key: field.Key, Label: field.Label, Required: field.Required})
+			}
+			kinds = append(kinds, service.StorageKind{Name: kind.Name, Fields: fields, Account: true})
+		}
+	}
+
 	return kinds
+}
+
+// GoogleDrive links the Google accounts of the users, and reaches Google
+// through a network guard.
+func GoogleDrive(conf *config.Config, store *gormstore.Store, mcp *service.MCP, objects *service.PluginObjects) *service.GoogleDrive {
+	guard := &netguard.Guard{AllowedHosts: conf.MCP.AllowedHosts, PlainHTTP: true}
+
+	return &service.GoogleDrive{
+		Store: store, MCP: mcp, Objects: objects, Endpoints: service.DefaultGoogleEndpoints,
+		HTTP:   guard.Client(),
+		Revoke: oauthflow.Flow{HTTP: guard.Client()}.Revoker("https://oauth2.googleapis.com/revoke"),
+	}
 }
 
 // catalogSecrets resolves the secrets of the LLM providers and of the MCP
@@ -456,7 +479,14 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 	conversations.Instance = service.RenderTools{Renders: renders}
 
 	objects := &service.PluginObjects{Store: store, Locations: store, Principals: access.PrincipalFor}
-	reads := &service.PersonalReads{Store: store, Storages: personal, Readers: storages, Objects: objects, Kinds: personalKinds(storages, true)}
+	drive := GoogleDrive(conf, store, mcp, objects)
+	storages.Accounts = append(storages.Accounts, gdrive.Definition(func(ownerID string) gdrive.Account {
+		return gdrive.Account{
+			Client: drive.HTTP, URL: drive.Endpoints.DriveURL, Refused: drive.Refused,
+			Token: func(ctx context.Context) (string, error) { return drive.Token(ctx, ownerID) },
+		}
+	}))
+	reads := &service.PersonalReads{Store: store, Storages: personal, Readers: storages, Objects: objects, Kinds: personalKinds(storages, true), Drive: drive}
 	jobs := &service.PluginJobs{Objects: objects}
 	objects.Changed = jobs.Changed
 	conversations.Objects = objects

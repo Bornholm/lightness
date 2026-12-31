@@ -115,6 +115,18 @@ func (o *PluginObjects) changed(pluginID, ownerID string) {
 	}
 }
 
+// ChangedOwner says that what the objects of a user read changed, or those of
+// every user when ownerID is empty: the plugins look again.
+func (o *PluginObjects) ChangedOwner(ownerID string) {
+	told := map[string]bool{}
+	for _, kind := range o.PersonalKinds() {
+		if !told[kind.PluginID] && o.Changed != nil {
+			told[kind.PluginID] = true
+			o.Changed(kind.PluginID, ownerID != "")
+		}
+	}
+}
+
 // Kinds returns the types of objects the deployed plugins declare. A plugin
 // unavailable for now keeps the types of its last description.
 func (o *PluginObjects) Kinds() []PluginObjectKind {
