@@ -251,7 +251,10 @@ func (g *GoogleDrive) Complete(ctx context.Context, principal *Principal, state,
 	if !grants(token.Scope, scope) {
 		// This token is not kept. Google takes back everything a user granted
 		// at once: with an account linked before, it would end that one too.
-		if access, err := g.Access(ctx, principal.User.ID); err == nil && !access.Linked {
+		switch access, err := g.Access(ctx, principal.User.ID); {
+		case err != nil:
+			slog.WarnContext(ctx, "a google token was not revoked: the account linked before is unknown", slog.Any("error", err))
+		case !access.Linked:
 			g.revoke(ctx, token.AccessToken)
 		}
 

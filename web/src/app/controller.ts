@@ -1098,7 +1098,7 @@ export class Controller {
       if (result.removals) {
         this.notice = {
           kind: "warn",
-          text: `${result.removals} des ${result.files} fichiers ont disparu du dossier « ${this.workspace.folder} ». Rien n'a été supprimé ici pour l'instant.`,
+          text: `${result.removals === 1 ? "Un fichier a" : `${result.removals} des ${result.files} fichiers ont`} disparu du dossier « ${this.workspace.folder} ». Rien n'a été supprimé ici pour l'instant.`,
           confirmRemovals: result.removals,
         };
         return;

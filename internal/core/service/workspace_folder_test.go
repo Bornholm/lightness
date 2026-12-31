@@ -480,6 +480,42 @@ func TestD04_Conflict(t *testing.T) {
 	}
 }
 
+// A folder with nothing in it, not even what lightness keeps there, is missing:
+// a service may be late to list it. Even one file waits for a confirmation.
+func TestD05_FolderMissing(t *testing.T) {
+	f := newWorkspaces(t)
+	f.readable()
+
+	workspace := f.createIn(f.alice, "Notes", "")
+	f.publish(f.alice, workspace.ID, []model.Upsert{
+		f.upload(f.alice, workspace.ID, "a.md", "a", model.OriginHuman),
+		f.upload(f.alice, workspace.ID, "b.md", "b", model.OriginHuman),
+	})
+
+	// A file removed by hand goes without a question.
+	if err := f.faulty.Delete(t.Context(), workspace.FileKey("a.md")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if result := f.sync(f.alice, workspace.ID, false); result.Suspended() || len(result.Changes) != 1 {
+		t.Fatalf("a file removed by hand: %+v", result)
+	}
+
+	if err := f.faulty.DeletePrefix(t.Context(), workspace.StoragePrefix()); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	result := f.sync(f.alice, workspace.ID, false)
+	if !result.Suspended() || result.Removals != 1 || result.Files != 1 || len(result.Changes) != 0 {
+		t.Fatalf("expected a suspended synchronisation, got %+v", result)
+	}
+	if files := f.files(f.alice, workspace.ID); len(files) != 1 {
+		t.Errorf("files were removed before the confirmation: %+v", files)
+	}
+
+	if result := f.syncOnly(f.alice, workspace.ID, true); result.Suspended() || len(result.Changes) != 1 {
+		t.Errorf("the confirmation did not go through: %+v", result)
+	}
+}
+
 // D-05.
 func TestD05_MassRemoval(t *testing.T) {
 	f := newWorkspaces(t)
