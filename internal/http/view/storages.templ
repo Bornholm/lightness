@@ -2,6 +2,7 @@ package view
 
 import (
 	"github.com/bornholm/lightness/internal/core/model"
+	"slices"
 	"strconv"
 )
 
@@ -17,8 +18,15 @@ type MyStoragesData struct {
 	Unavailable string
 	// Refused says why the role of the user does not grant them.
 	Refused   string
+	// Google is the Google account of the user, nil when there is none to show.
+	Google    *GoogleAccount
 	FlashKind string
 	Flash     string
+}
+
+// waiting tells that workspaces need an account that may not write any more.
+func (d MyStoragesData) waiting() bool {
+	return !d.Google.Write && slices.ContainsFunc(d.Locations, func(l model.StorageLocation) bool { return kindOf(d.Kinds, l.Kind).Account })
 }
 
 func (d MyStoragesData) usable() bool {
@@ -49,7 +57,7 @@ func placeholder(kind, key string) string {
 	case "webdav.url":
 		return "https://dav.exemple.fr/lightness/"
 	case "google-drive.folder":
-		return "Vide pour tout le Drive"
+		return "https://drive.google.com/drive/folders/…"
 	default:
 		return ""
 	}
@@ -59,6 +67,12 @@ func placeholder(kind, key string) string {
 // sent back: its field is empty, and left empty it keeps the stored value.
 templ personalFields(kind StorageKind, location model.StorageLocation) {
 	@personalConnection(kind, location.Name, location.Config, location.SealedSecrets)
+	if kind.Account {
+		if location.ID == "" {
+			<p class="hint">Laissez le lien vide : lightness crée un dossier « lightness » dans votre Drive.</p>
+		}
+		<p class="hint">Les documents Google (Docs, Sheets, Slides) de ce dossier n'apparaissent pas dans les workspaces. Les fichiers Word, Excel, PDF ou texte, oui.</p>
+	}
 	@readableFiles(location.ID == "" || location.ReadableFiles)
 	<label class="inline"><input type="checkbox" name="enabled" value="true" checked?={ location.Enabled }/> Emplacement activé</label>
 }
@@ -129,6 +143,9 @@ templ MyStorages(d MyStoragesData) {
 		} else if d.Refused != "" {
 			<div class="notice warn" role="status">{ d.Refused }</div>
 		}
+		if d.Google != nil {
+			@googleAccount(d.Page, *d.Google, d.waiting())
+		}
 		for _, location := range d.Locations {
 			<section class="card">
 				<div class="row between">
@@ -187,7 +204,7 @@ templ MyStorages(d MyStoragesData) {
 			if len(d.Locations) >= d.Max {
 				<div class="notice" role="status">Limite de { strconv.Itoa(d.Max) } emplacements atteinte.</div>
 			} else {
-				for _, kind := range d.Kinds {
+				for _, kind := range creatable(d.Kinds, d.Google, true) {
 					<details class="card">
 						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
 						<form method="post" action="/storages" class="stack">

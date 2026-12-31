@@ -65,6 +65,13 @@ type ConnectorFactory interface {
 // ErrLimitReached is returned when a creation would go over a count limit.
 var ErrLimitReached = errors.New("limit reached")
 
+// ErrStorageFull is returned for a write the storage has no room for.
+var ErrStorageFull = errors.New("storage full")
+
+// ErrAccountNotLinked means that a location needs an account its owner did not
+// link, or a right they did not give.
+var ErrAccountNotLinked = errors.New("account not linked")
+
 // WorkspaceStore persists storage locations, workspaces, revisions and
 // templates.
 type WorkspaceStore interface {

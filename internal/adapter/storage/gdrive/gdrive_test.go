@@ -128,7 +128,7 @@ func TestReader(t *testing.T) {
 	}
 
 	// The tag changes with the file, and a prefix bounds the listing.
-	changed := file("file-notes00", "folder-bbbb", "notes.md", "text/markdown", "# Notes")
+	changed := file("file-notes00", "folder-bbbb", "notes.md", "text/markdown", "# Notes 2")
 	changed.Modified = "2026-01-03T00:00:00Z"
 	drive.Put(changed)
 	after, err := r.Scan(t.Context(), "Projets/2026_été/")
@@ -141,7 +141,7 @@ func TestReader(t *testing.T) {
 	if got := keys(scan(t, inner)); got != "2026_été/notes.md\nCompte rendu.docx\nDéjà.docx" {
 		t.Errorf("keys of the folder:\n%s", got)
 	}
-	if got := read(t, reader(t, drive, "folder-aaaa"), "2026_été/notes.md"); got != "# Notes" {
+	if got := read(t, reader(t, drive, "folder-aaaa"), "2026_été/notes.md"); got != "# Notes 2" {
 		t.Errorf("without a listing first: %q", got)
 	}
 }

@@ -64,7 +64,10 @@ type PersonalStorages struct {
 	Sealer     port.SecretSealer
 	// Kinds are the connectors a user may pick: remote services only.
 	Kinds []StorageKind
-	Now   func() time.Time
+	// Prepare checks a location that uses the account of its owner, and
+	// completes its settings. Nil, there is none.
+	Prepare func(ctx context.Context, location *model.StorageLocation) error
+	Now     func() time.Time
 }
 
 func (p *PersonalStorages) now() time.Time {
@@ -122,6 +125,12 @@ func (p *PersonalStorages) Get(ctx context.Context, principal *Principal, id str
 	}
 
 	return location, nil
+}
+
+// Require refuses a user who may not have a location of their own, and an
+// instance without a key.
+func (p *PersonalStorages) Require(ctx context.Context, principal *Principal) error {
+	return p.require(ctx, principal)
 }
 
 // require refuses what needs the right to personal locations and the key.
@@ -188,6 +197,9 @@ func personalFields(ctx context.Context, sealer port.SecretSealer, kind StorageK
 	return name, config, sealed, nil
 }
 
+// badDriveFolder answers a link lightness finds no folder with.
+const badDriveFolder = "Ce lien ne désigne pas un dossier de votre Google Drive. Ouvrez le dossier dans Drive et copiez son adresse."
+
 // Save creates or changes a location of the principal. Secrets are sealed
 // before they reach the store, and an empty secret keeps the sealed one.
 // Nothing the user typed as a secret goes into an error.
@@ -225,6 +237,14 @@ func (p *PersonalStorages) Save(ctx context.Context, principal *Principal, input
 	candidate.Config = config
 	candidate.SealedSecrets = sealed
 	candidate.UpdatedAt = now
+
+	if kind.Account && p.Prepare != nil {
+		if err := p.Prepare(ctx, &candidate); errors.Is(err, port.ErrInvalid) || errors.Is(err, port.ErrNotFound) {
+			return nil, errors.WithStack(&StorageInputError{Message: badDriveFolder})
+		} else if err != nil {
+			return nil, err
+		}
+	}
 
 	// Opening a connector checks its settings without reaching the
 	// service.

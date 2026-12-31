@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -19,22 +20,27 @@ import (
 // GoogleDriveKind is the kind of the read-only locations on Google Drive.
 const GoogleDriveKind = "google-drive"
 
-// googleDriveScope lets lightness read the files of the user, and change none.
-const googleDriveScope = "https://www.googleapis.com/auth/drive.readonly"
+// What lightness may ask of the Drive of a user. The files a user puts in the
+// folder of a workspace are not those lightness made: the narrower drive.file
+// would hide them.
+const (
+	googleDriveRead  = "https://www.googleapis.com/auth/drive.readonly"
+	googleDriveWrite = "https://www.googleapis.com/auth/drive"
+)
 
 // GoogleEndpoints are the addresses of Google. Tests give others.
 type GoogleEndpoints struct {
 	AuthURL  string
 	TokenURL string
-	// DriveURL is the Drive API.
-	DriveURL string
+	// DriveURL is the Drive API, and UploadURL the one of its contents.
+	DriveURL, UploadURL string
 }
 
 // DefaultGoogleEndpoints are the public addresses of Google.
 var DefaultGoogleEndpoints = GoogleEndpoints{
 	AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
 	TokenURL: "https://oauth2.googleapis.com/token",
-	DriveURL: "https://www.googleapis.com/drive/v3",
+	DriveURL: "https://www.googleapis.com/drive/v3", UploadURL: "https://www.googleapis.com/upload/drive/v3",
 }
 
 // GoogleClient is the OAuth client an administrator declared at Google.
@@ -50,6 +56,7 @@ type GoogleDriveStore interface {
 	InstanceSetting(ctx context.Context, key string) (string, error)
 	SaveInstanceSetting(ctx context.Context, key, value string) error
 	DeleteReadLocationsOfKind(ctx context.Context, ownerID, kind string) (int, error)
+	ListUserStorages(ctx context.Context, ownerID string) ([]model.StorageLocation, error)
 	ListServerCredentials(ctx context.Context, serverID string) ([]model.MCPCredential, error)
 }
 
@@ -133,7 +140,7 @@ func (g *GoogleDrive) RemoveClient(ctx context.Context) error {
 }
 
 // server describes Google as a server of the catalog, for the OAuth flow.
-func (g *GoogleDrive) server(ctx context.Context) (*model.MCPServer, error) {
+func (g *GoogleDrive) server(ctx context.Context, scope string) (*model.MCPServer, error) {
 	client, err := g.Client(ctx)
 	if err != nil {
 		return nil, err
@@ -144,24 +151,74 @@ func (g *GoogleDrive) server(ctx context.Context) (*model.MCPServer, error) {
 	}
 	server.OAuth.AuthURL, server.OAuth.TokenURL = g.Endpoints.AuthURL, g.Endpoints.TokenURL
 	server.OAuth.ClientID, server.OAuth.ClientSecretRef = client.ID, client.SecretRef
-	server.OAuth.Scopes = []string{googleDriveScope}
+	server.OAuth.Scopes = []string{scope}
 
 	return server, nil
 }
 
-// Linked tells whether a user linked an account.
-func (g *GoogleDrive) Linked(ctx context.Context, userID string) (bool, error) {
-	_, err := g.MCP.Store.GetMCPCredential(ctx, userID, model.GoogleDriveServer)
-	if errors.Is(err, port.ErrNotFound) {
-		return false, nil
-	}
-
-	return err == nil, errors.WithStack(err)
+// DriveAccess is what a user lets lightness do in their Drive.
+type DriveAccess struct {
+	Linked bool
+	// Write lets them keep workspaces there.
+	Write bool
 }
 
-// Begin returns the page of Google where the principal links their account.
-func (g *GoogleDrive) Begin(ctx context.Context, principal *Principal, redirectURL string) (string, error) {
-	server, err := g.server(ctx)
+// Access tells what a user lets lightness do.
+func (g *GoogleDrive) Access(ctx context.Context, userID string) (DriveAccess, error) {
+	stored, err := g.MCP.Store.GetMCPCredential(ctx, userID, model.GoogleDriveServer)
+	if errors.Is(err, port.ErrNotFound) {
+		return DriveAccess{}, nil
+	}
+	if err != nil {
+		return DriveAccess{}, errors.WithStack(err)
+	}
+
+	return DriveAccess{Linked: true, Write: grants(stored.Scope, googleDriveWrite)}, nil
+}
+
+// grants tells whether a list of scopes holds one, or a wider one.
+func grants(scopes, wanted string) bool {
+	list := strings.Fields(scopes)
+
+	return slices.Contains(list, wanted) || slices.Contains(list, googleDriveWrite)
+}
+
+// RequireWrite returns port.ErrAccountNotLinked for a user who did not let
+// lightness write.
+func (g *GoogleDrive) RequireWrite(ctx context.Context, userID string) error {
+	access, err := g.Access(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !access.Write {
+		return errors.WithStack(port.ErrAccountNotLinked)
+	}
+
+	return nil
+}
+
+// keepsWorkspaces tells whether a user has a location for workspaces there.
+func (g *GoogleDrive) keepsWorkspaces(ctx context.Context, userID string) (bool, error) {
+	locations, err := g.Store.ListUserStorages(ctx, userID)
+
+	return slices.ContainsFunc(locations, func(l model.StorageLocation) bool { return l.Kind == GoogleDriveKind }), errors.WithStack(err)
+}
+
+// Begin returns the page of Google where the principal links their account, to
+// read or to write too. A user whose workspaces are there needs both.
+func (g *GoogleDrive) Begin(ctx context.Context, principal *Principal, write bool, redirectURL string) (string, error) {
+	if !write {
+		var err error
+		if write, err = g.keepsWorkspaces(ctx, principal.User.ID); err != nil {
+			return "", err
+		}
+	}
+
+	scope := googleDriveRead
+	if write {
+		scope = googleDriveWrite
+	}
+	server, err := g.server(ctx, scope)
 	if err != nil {
 		return "", err
 	}
@@ -169,38 +226,42 @@ func (g *GoogleDrive) Begin(ctx context.Context, principal *Principal, redirectU
 	return g.MCP.begin(ctx, principal, server, redirectURL)
 }
 
-// Complete ends the flow Begin started, in the same session.
-func (g *GoogleDrive) Complete(ctx context.Context, principal *Principal, state, code, redirectURL string) error {
-	verifier, err := g.MCP.endFlow(principal, model.GoogleDriveServer, state)
+// Complete ends the flow Begin started, in the same session. Write tells what
+// the flow asked for, even when it fails.
+func (g *GoogleDrive) Complete(ctx context.Context, principal *Principal, state, code, redirectURL string) (write bool, err error) {
+	flow, err := g.MCP.endFlow(principal, model.GoogleDriveServer, state)
 	if err != nil {
-		return err
+		return false, err
+	}
+	scope := flow.scopes[0]
+	write = scope == googleDriveWrite
+
+	server, err := g.server(ctx, scope)
+	if err != nil {
+		return write, err
 	}
 
-	server, err := g.server(ctx)
+	token, err := g.MCP.exchange(ctx, server, flow.verifier, code, redirectURL)
 	if err != nil {
-		return err
-	}
-
-	token, err := g.MCP.exchange(ctx, server, verifier, code, redirectURL)
-	if err != nil {
-		return err
+		return write, err
 	}
 
 	// The user may untick a right on the page of Google.
-	if token.Scope != "" && !slices.Contains(strings.Fields(token.Scope), googleDriveScope) {
-		g.revoke(ctx, token.AccessToken)
-
-		return errors.WithStack(ErrGoogleDriveScope)
+	token.Scope = cmp.Or(token.Scope, scope)
+	if !grants(token.Scope, scope) {
+		// The answer of Google is not kept, and an account linked before stays
+		// as it is: revoking this token would end the other too.
+		return write, errors.WithStack(ErrGoogleDriveScope)
 	}
 
 	if err := g.MCP.link(ctx, principal, server, token); err != nil {
-		return err
+		return write, err
 	}
 
 	// The locations that waited for the account answer again.
 	g.Objects.ChangedOwner(principal.User.ID)
 
-	return nil
+	return write, nil
 }
 
 // Unlink forgets the account of the principal, with their locations on Drive
@@ -243,28 +304,34 @@ const (
 	revokeAllAtOnce  = 8
 )
 
-// takeAll deletes the tokens of every user, and gives them back to Google.
+// takeAll deletes the tokens of every user, and gives them back to Google. Each
+// is read and deleted together: none goes away without being given back.
 func (g *GoogleDrive) takeAll(ctx context.Context) error {
 	credentials, err := g.Store.ListServerCredentials(ctx, model.GoogleDriveServer)
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	if err := g.MCP.Store.DeleteMCPCredential(ctx, "", model.GoogleDriveServer); err != nil {
-		return errors.WithStack(err)
-	}
 
-	// The tokens are nowhere else now: leaving the page does not stop this.
+	// Leaving the page does not stop this halfway.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeAllTimeout)
 	defer cancel()
 
 	var group errgroup.Group
 	group.SetLimit(revokeAllAtOnce)
-	for i := range credentials {
-		group.Go(func() error {
-			g.giveBack(ctx, &credentials[i])
+	for _, credential := range credentials {
+		stored, err := g.take(ctx, credential.UserID)
+		if err != nil {
+			_ = group.Wait()
 
-			return nil
-		})
+			return err
+		}
+		if stored != nil {
+			group.Go(func() error {
+				g.giveBack(ctx, stored)
+
+				return nil
+			})
+		}
 	}
 
 	return errors.WithStack(group.Wait())
@@ -310,7 +377,7 @@ func (g *GoogleDrive) revoke(ctx context.Context, token string) {
 
 // Token returns an access token of a user, renewed when it is about to expire.
 func (g *GoogleDrive) Token(ctx context.Context, ownerID string) (string, error) {
-	server, err := g.server(ctx)
+	server, err := g.server(ctx, googleDriveRead)
 	if err != nil {
 		return "", err
 	}
@@ -335,7 +402,7 @@ func (g *GoogleDrive) Token(ctx context.Context, ownerID string) (string, error)
 // Refused is the error of a token Drive refuses before it expires: the user
 // took the access back.
 func (g *GoogleDrive) Refused(ctx context.Context) error {
-	server, err := g.server(ctx)
+	server, err := g.server(ctx, googleDriveRead)
 	if err != nil {
 		return err
 	}

@@ -45,7 +45,7 @@ The files of a workspace on a personal location stay on the storage service of i
 
 The table `mcp_credentials` holds, for each user and each MCP server in a personal mode, the key or the OAuth tokens, sealed under the token encryption key. `backup` copies the rows as they are, still sealed, and `restore` loads them as they are. Neither command opens them nor contacts an MCP server. After a restore with another key, a call with such a credential fails with `reauth_required`, and the user saves a new key or links the account again.
 
-The Google accounts that users linked for their Drive are in the same table, under the server `@google-drive`. The same rules apply.
+The Google accounts that users linked for their Drive are in the same table, under the server `@google-drive`. The same rules apply. A workspace a user keeps in their Drive is on a personal location: see [Personal storage locations](#personal-storage-locations).
 
 The archive holds the files and conversations of all users. `backup` creates it readable by its owner only. Store it as sensitive data.
 

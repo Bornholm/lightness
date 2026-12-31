@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -226,6 +227,8 @@ func (m *MCP) credential(ctx context.Context, principal *Principal, server *mode
 		return "", errors.WithStack(&MCPReauthError{Server: server, Expired: true})
 	}
 
+	// An answer that names no scope gives the same one.
+	token.Scope = cmp.Or(token.Scope, stored.Scope)
 	if err := m.saveTokens(ctx, principal.User.ID, server, token, stored.CreatedAt); err != nil {
 		return "", err
 	}
@@ -268,7 +271,7 @@ func (m *MCP) saveTokens(ctx context.Context, userID string, server *model.MCPSe
 
 	return errors.WithStack(m.Store.SaveMCPCredential(ctx, &model.MCPCredential{
 		UserID: userID, ServerID: server.ID, Mode: model.MCPAuthOAuthUser,
-		AccessToken: access, RefreshToken: refresh, Expiry: expiry, CreatedAt: created, UpdatedAt: now,
+		AccessToken: access, RefreshToken: refresh, Expiry: expiry, Scope: token.Scope, CreatedAt: created, UpdatedAt: now,
 	}))
 }
 
@@ -528,6 +531,7 @@ type mcpFlow struct {
 	session  string
 	serverID string
 	verifier string
+	scopes   []string
 	expires  time.Time
 }
 
@@ -604,7 +608,7 @@ func (m *MCP) begin(ctx context.Context, principal *Principal, server *model.MCP
 	}
 
 	m.flows[state] = mcpFlow{
-		userID: principal.User.ID, session: hashToken(principal.CSRFToken), serverID: server.ID, verifier: verifier, expires: now.Add(flowTTL),
+		userID: principal.User.ID, session: hashToken(principal.CSRFToken), serverID: server.ID, verifier: verifier, scopes: server.OAuth.Scopes, expires: now.Add(flowTTL),
 	}
 
 	return target, nil
@@ -626,7 +630,7 @@ func (m *MCP) takeFlow(state string) (mcpFlow, bool) {
 // session of this user started for this server, and unused. The tokens are
 // sealed and stored.
 func (m *MCP) CompleteAuthorization(ctx context.Context, principal *Principal, serverID, state, code, redirectURL string) (*model.MCPServer, error) {
-	verifier, err := m.endFlow(principal, serverID, state)
+	flow, err := m.endFlow(principal, serverID, state)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +640,7 @@ func (m *MCP) CompleteAuthorization(ctx context.Context, principal *Principal, s
 		return nil, err
 	}
 
-	token, err := m.exchange(ctx, server, verifier, code, redirectURL)
+	token, err := m.exchange(ctx, server, flow.verifier, code, redirectURL)
 	if err != nil {
 		return server, err
 	}
@@ -644,17 +648,17 @@ func (m *MCP) CompleteAuthorization(ctx context.Context, principal *Principal, s
 	return server, m.link(ctx, principal, server, token)
 }
 
-// endFlow spends the state of a callback and returns the verifier of its flow.
-func (m *MCP) endFlow(principal *Principal, serverID, state string) (string, error) {
+// endFlow spends the state of a callback and returns its flow.
+func (m *MCP) endFlow(principal *Principal, serverID, state string) (mcpFlow, error) {
 	flow, ok := m.takeFlow(state)
 
 	switch {
 	case state == "" || !ok, m.now().After(flow.expires), flow.userID != principal.User.ID,
 		flow.session != hashToken(principal.CSRFToken), flow.serverID != serverID:
-		return "", errors.WithStack(ErrAuthorizationFlow)
+		return mcpFlow{}, errors.WithStack(ErrAuthorizationFlow)
 	}
 
-	return flow.verifier, nil
+	return flow, nil
 }
 
 func (m *MCP) exchange(ctx context.Context, server *model.MCPServer, verifier, code, redirectURL string) (*port.OAuthToken, error) {

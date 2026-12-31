@@ -1,0 +1,77 @@
+package view
+
+// GoogleAccount is the Google account of a user, as their pages show it.
+type GoogleAccount struct {
+	// Offered is set when the user may link one.
+	Offered bool
+	Linked  bool
+	// Write is set when lightness may write there, which workspaces need.
+	Write bool
+	// Workspaces is set on the page of the locations for workspaces.
+	Workspaces bool
+}
+
+// enough tells whether the account serves the page it is on.
+func (g GoogleAccount) enough() bool { return g.Linked && (g.Write || !g.Workspaces) }
+
+// creatable returns the kinds a new location may have now.
+func creatable(kinds []StorageKind, account *GoogleAccount, workspaces bool) []StorageKind {
+	usable := []StorageKind{}
+	for _, kind := range kinds {
+		if !kind.Account || account != nil && account.Offered && account.Linked && (account.Write || !workspaces) {
+			usable = append(usable, kind)
+		}
+	}
+
+	return usable
+}
+
+templ googleAccount(page Page, account GoogleAccount, waiting bool) {
+	<section class="card">
+		<div class="row between">
+			<h2>Mon compte Google</h2>
+			if account.Write {
+				<span class="yes">Relié, lecture et écriture</span>
+			} else if account.Linked {
+				<span class="yes">Relié, lecture seule</span>
+			} else {
+				<span class="no">Non relié</span>
+			}
+		</div>
+		if waiting && account.Workspaces {
+			<div class="notice warn" role="status">Vos workspaces sur Google Drive ne s'ouvrent pas : lightness n'a pas, ou n'a plus, le droit d'écrire dans votre Drive.</div>
+		} else if waiting {
+			<div class="notice warn" role="status">Google n'accepte plus l'autorisation de votre compte. Reliez-le pour mettre à jour l'index de vos documents.</div>
+		}
+		if account.enough() {
+			if account.Write {
+				<p class="muted">lightness lit les dossiers que vous lui indiquez dans votre Drive, et écrit dans ceux de vos workspaces.</p>
+			} else {
+				<p class="muted">lightness lit les dossiers que vous lui indiquez dans votre Drive. Il ne peut rien y modifier.</p>
+			}
+		} else if account.Offered && account.Workspaces {
+			<p class="muted">Pour garder des workspaces dans votre Drive, autorisez lightness à y écrire. Google donne ce droit sur tout le Drive. lightness n'écrit que dans le dossier de l'emplacement, et ce qu'il supprime va dans la corbeille.</p>
+			<div><a class="btn primary" href="/read-locations/google/link?write=1">Autoriser l'écriture dans mon Drive</a></div>
+		} else if account.Offered {
+			<p class="muted">Reliez votre compte pour indexer un dossier de votre Drive. Google vous demandera d'autoriser lightness à lire vos fichiers. Leur texte est indexé sur ce serveur, et les extraits utiles sont envoyés au modèle quand l'agent les cherche.</p>
+			<div><a class="btn primary" href="/read-locations/google/link">Connecter mon Google Drive</a></div>
+		}
+		if account.Linked {
+			<details>
+				<summary>Délier le compte</summary>
+				<form method="post" action="/read-locations/google/unlink" class="stack">
+					@csrf(page)
+					if account.Workspaces {
+						<input type="hidden" name="from" value="storages"/>
+					}
+					<p>Vos emplacements en lecture sur Google Drive et l'index de leurs documents seront supprimés. Une collection qui utilise l'un d'eux s'arrête tant que vous ne l'avez pas modifiée.</p>
+					if account.Write {
+						<p>Les workspaces gardés dans votre Drive ne s'ouvriront plus tant que vous n'aurez pas relié le même compte.</p>
+					}
+					<p>Vos fichiers restent dans votre Drive.</p>
+					<div><button class="btn danger">Délier le compte</button></div>
+				</form>
+			</details>
+		}
+	</section>
+}

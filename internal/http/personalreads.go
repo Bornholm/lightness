@@ -35,10 +35,12 @@ func (s *Server) mountPersonalReads() {
 	handle("POST /read-locations", s.handleMyReadSave)
 	handle("POST /read-locations/delete", s.handleMyReadDelete)
 	handle("POST /read-locations/diagnose", s.handleMyReadDiagnose)
-	// A link, as for the MCP accounts: a form may only post to this site.
-	handle("GET /read-locations/google/link", s.handleGoogleLink)
-	handle("GET /read-locations/google/callback", s.handleGoogleCallback)
-	handle("POST /read-locations/google/unlink", s.handleGoogleUnlink)
+
+	// The Google account also serves the workspaces, plugins or not. Linking is
+	// a link, as for the MCP accounts: a form may only post to this site.
+	s.mux.Handle("GET /read-locations/google/link", s.Authenticated(s.handleGoogleLink))
+	s.mux.Handle("GET /read-locations/google/callback", s.Authenticated(s.handleGoogleCallback))
+	s.mux.Handle("POST /read-locations/google/unlink", s.Authenticated(s.handleGoogleUnlink))
 }
 
 // personalKindFields turns the kinds a user may pick into what the forms draw.
@@ -107,7 +109,7 @@ func (s *Server) handleMyReads(w http.ResponseWriter, r *http.Request) {
 		data.Refused = message
 	}
 
-	if data.Google, data.GoogleLinked, err = s.googleState(r, principal); err != nil {
+	if data.Google, err = s.googleAccount(r, false, data.Refused == ""); err != nil {
 		s.pageError(w, r, err)
 
 		return

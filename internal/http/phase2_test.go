@@ -3,6 +3,7 @@ package http_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bornholm/lightness/internal/adapter/storage/gdrive"
 	"github.com/bornholm/lightness/internal/adapter/storage/local"
 	"github.com/bornholm/lightness/internal/adapter/storage/s3"
 	"github.com/bornholm/lightness/internal/adapter/storage/webdav"
@@ -65,6 +67,14 @@ var connectors = map[string]func(t *testing.T) port.Connector{
 		}
 
 		return connector
+	},
+	gdrive.Kind: func(t *testing.T) port.Connector {
+		drive := testkit.NewDrive(t)
+		drive.PageSize = 1000
+
+		return gdrive.NewConnector(gdrive.Account{
+			URL: drive.URL, UploadURL: drive.URL + "/upload", Token: func(context.Context) (string, error) { return "t", nil },
+		}, testkit.DriveRoot)
 	},
 }
 

@@ -59,15 +59,21 @@ func (k Kind) PersonalFields() []Field {
 	return fields
 }
 
-// AccountKind is a connector that reads with the account a user linked. It
-// serves their read-only locations and nothing else: the instance has no
-// account, and no workspace lives there.
+// AccountKind is a connector that uses the account a user linked. It serves
+// their personal locations and no other: the instance has no account.
 type AccountKind struct {
-	Name   string
-	Fields []Field
-	// Open checks the configuration, which holds no secret, and reaches
-	// nothing.
-	Open func(config map[string]string, ownerID string) (port.Reader, error)
+	Name string
+	// Fields are those of a read-only location, and StorageFields those of a
+	// location for workspaces. None is a secret.
+	Fields, StorageFields []Field
+	// OpenReader checks the configuration and reaches nothing.
+	OpenReader func(config map[string]string, ownerID string) (port.Reader, error)
+	// Open opens a location Prepare returned the configuration of. It
+	// returns port.ErrAccountNotLinked without an account that may write.
+	Open func(ctx context.Context, config map[string]string, ownerID string) (port.Connector, error)
+	// Prepare checks a location for workspaces with the service, before it is
+	// saved, and returns the configuration to keep.
+	Prepare func(ctx context.Context, config map[string]string, ownerID string) (map[string]string, error)
 }
 
 // Factory opens connectors by kind. Additional connectors register here and
@@ -128,8 +134,49 @@ func (f *Factory) Kind(name string) (Kind, bool) {
 	return kind, ok
 }
 
+// account returns the kind that needs the account of a user, or nil.
+func (f *Factory) account(name string) *AccountKind {
+	for i := range f.Accounts {
+		if f.Accounts[i].Name == name {
+			return &f.Accounts[i]
+		}
+	}
+
+	return nil
+}
+
+// Prepare checks a personal location that uses the account of its owner, and
+// completes its configuration. It does nothing to the others.
+func (f *Factory) Prepare(ctx context.Context, location *model.StorageLocation) error {
+	kind := f.account(location.Kind)
+	if kind == nil || !location.Personal() {
+		return nil
+	}
+
+	config, err := kind.Prepare(ctx, location.Config, location.OwnerID)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	location.Config = config
+
+	return nil
+}
+
 // Open implements port.ConnectorFactory.
 func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (port.Connector, error) {
+	if kind := f.account(location.Kind); kind != nil {
+		if !location.Personal() {
+			return nil, errors.Errorf("storage connector %q needs the account of a user", kind.Name)
+		}
+
+		connector, err := kind.Open(ctx, location.Config, location.OwnerID)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		return connector, nil
+	}
+
 	kind, ok := f.kinds[location.Kind]
 	if !ok {
 		return nil, errors.Errorf("unknown storage connector %q", location.Kind)
@@ -168,15 +215,12 @@ func (r readOnly) Walk(ctx context.Context, enter func(dir string) bool) ([]port
 
 // OpenReader implements port.ReaderFactory.
 func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) (port.Reader, error) {
-	for _, kind := range f.Accounts {
-		if kind.Name != location.Kind {
-			continue
-		}
+	if kind := f.account(location.Kind); kind != nil {
 		if !location.Personal() {
 			return nil, errors.Errorf("storage connector %q needs the account of a user", kind.Name)
 		}
 
-		reader, err := kind.Open(location.Config, location.OwnerID)
+		reader, err := kind.OpenReader(location.Config, location.OwnerID)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}

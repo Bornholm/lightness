@@ -31,6 +31,10 @@ const myStoragesPage = "/storages"
 // The second value is false for errors a user cannot act on. No message
 // quotes what the user typed as a secret.
 func personalMessage(err error) (string, bool) {
+	if message := googleMessage(err); message != "" {
+		return message, true
+	}
+
 	var (
 		input     *service.StorageInputError
 		forbidden *service.ForbiddenError
@@ -80,6 +84,12 @@ func (s *Server) handleMyStorages(w http.ResponseWriter, r *http.Request) {
 
 	if decision := s.PersonalStorages.Allowed(principal); !decision.Allowed {
 		data.Refused = "Emplacements personnels non autorisés. " + service.DecisionMessage(decision.Reason)
+	}
+
+	if data.Google, err = s.googleAccount(r, true, data.Unavailable == "" && data.Refused == ""); err != nil {
+		s.pageError(w, r, err)
+
+		return
 	}
 
 	data.FlashKind, data.Flash = flash(r)

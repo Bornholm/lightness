@@ -282,6 +282,14 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		shareErr    *service.ShareError
 	)
 
+	if message := googleMessage(err); message != "" {
+		// The user can act on it: the generic answer would not say how.
+		slog.WarnContext(r.Context(), "storage refused a request", slog.String("error", err.Error()))
+		writeAPIError(w, http.StatusConflict, apiError{Code: "storage_unavailable", Message: message, Reason: "account"})
+
+		return
+	}
+
 	switch {
 	case errors.As(err, &turnErr):
 		status := http.StatusConflict
