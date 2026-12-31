@@ -131,17 +131,15 @@ func (e *engine) index(ctx context.Context, id, markdown string, collections []s
 		amoxtli.WithIndexFileSource(source(id)), amoxtli.WithIndexFileCollections(ids...)))
 }
 
-// move changes the collections of a document. Its vectors are in the cache.
-// SetDocumentCollections of amoxtli v0.25.0 would do it too, but it takes the
-// tables as they were written, when the indexing had aligned their columns: the
-// cache does not know these texts, and the model would compute them again.
+// move changes the collections of a document, which is not read again. Its
+// vectors are in the cache.
 func (e *engine) move(ctx context.Context, id string, collections []string, onSection func()) error {
-	markdown, err := e.content(ctx, id)
+	d, err := e.codex.GetDocumentBySource(ctx, source(id))
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 
-	return e.index(ctx, id, markdown, collections, onSection)
+	return errors.WithStack(e.codex.SetDocumentCollections(indexing(ctx, onSection), d.ID(), collectionIDs(collections)...))
 }
 
 func (e *engine) remove(ctx context.Context, id string) error {

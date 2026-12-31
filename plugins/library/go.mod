@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/beewii/indecis-ocr v0.3.2
-	github.com/bornholm/amoxtli v0.25.0
+	github.com/bornholm/amoxtli v0.25.1
 	github.com/bornholm/genai v0.50.0
 	github.com/bornholm/indecis v0.16.1
 	github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000000
