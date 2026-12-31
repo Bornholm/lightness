@@ -223,7 +223,7 @@ lightness stays the authority, and the synchronisation goes both ways:
 - The choice of a new folder is serialised within one server process. Run a single instance per database.
 - When the workspace opens, and with the « Synchroniser » button of the file panel, the tab asks the server what changed in the folder since the last agreement. It applies those changes to its files and saves them as a revision, attributed to `sync` in the history. The agent must read such a file again before changing it.
 - A file changed on both sides keeps both versions. The version of lightness stays at its path, and the version of the folder arrives next to it as `name (<location name>).ext`. Both end up in the folder.
-- A file removed from the folder is removed from the workspace, unless lightness changed it since. When at least 5 files and at least half of the files of the workspace disappear at once, nothing is removed: the tab says how many files are missing and asks for a confirmation. It also asks, whatever the number of files, when the folder itself is missing.
+- A file removed from the folder is removed from the workspace, unless lightness changed it since. When at least 5 files and at least half of the files of the workspace disappear at once, nothing is removed: the tab says how many files are missing and asks for a confirmation. It also asks, whatever the number of files, when the folder itself is missing or holds nothing at all.
 - A file of the folder larger than `max_file_bytes` of the policy stays out of the workspace, and the tab names it. So do a name the workspace cannot hold, such as a segment longer than 255 bytes, and a file where the workspace has a directory, or the reverse. A file the location fails to read is named too, and the next synchronisation tries it again. Names written decomposed, as macOS does, are composed (Unicode NFC); when the folder holds both forms of one name, the second is named and stays out. On a directory of the server, symbolic links are left out, and no read, write or removal follows a link that leads out of the root.
 - lightness tells a change in the folder by the version the location gives each file. For WebDAV it combines the ETag, the date and the size. For S3 it is the ETag. For a directory of the server it is the date, to the nanosecond, and the size. A WebDAV service that gives neither an ETag nor a date, a disk that keeps dates to the second, or a copy that keeps the date of its source (`cp -p`, `rsync -t`), can hide a change that keeps the size. Nextcloud gives an ETag.
 
@@ -278,7 +278,7 @@ For the workspaces:
 - Google Docs, Sheets and Slides do not appear in a workspace. Writing them back from a `.docx` would lose formatting and comments. Word, Excel, PDF and text files do appear.
 - When two files of a folder have the same name, the workspace has the oldest. A name with a slash is left out.
 - The location keeps the identifier of its folder. When the folder is in the trash, or another account is linked, the workspaces fail to open or to synchronise, and lose nothing.
-- A saved file takes five requests to Google before the save answers. The readable copy takes seven more, in the background. A first save of many files takes longer than on a disk or a WebDAV service of your network.
+- A saved file takes about five requests to Google before the save answers. The readable copy takes about seven more, in the background. A first save of many files takes longer than on a disk or a WebDAV service of your network.
 
 ### Objects of the plugins
 

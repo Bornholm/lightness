@@ -16,6 +16,7 @@ import (
 	"github.com/bornholm/lightness/internal/adapter/secret"
 	"github.com/bornholm/lightness/internal/core/model"
 	"github.com/bornholm/lightness/internal/core/policy"
+	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/testkit"
 )
@@ -254,6 +255,67 @@ func (f *mcpFixture) link(principal *service.Principal, id string) {
 
 	if _, err := f.catalog.CompleteAuthorization(context.Background(), principal, id, callback.Query().Get("state"), callback.Query().Get("code"), redirect); err != nil {
 		f.t.Fatalf("%+v", err)
+	}
+}
+
+// slowRenewal holds each renewal once Google, or another, has answered it.
+type slowRenewal struct {
+	port.UserOAuth
+	answered, release chan struct{}
+}
+
+func (s slowRenewal) Refresh(ctx context.Context, client port.OAuthRequest, refreshToken string) (*port.OAuthToken, error) {
+	token, err := s.UserOAuth.Refresh(ctx, client, refreshToken)
+	s.answered <- struct{}{}
+	<-s.release
+
+	return token, err
+}
+
+// An account removed while its token is renewed stays removed.
+func TestMCPPersonal_RemovedDuringARenewal(t *testing.T) {
+	f := newMCPFixture(t)
+	admin, alice := f.user("root", model.RoleAdmin), f.user("alice", "analyst")
+	auth := testkit.NewAuthServer(t, "lightness-mcp", f.fake.Endpoint)
+	f.fake.RequireAuthorization(auth.Bearer)
+
+	server := &model.MCPServer{
+		ID: "forge", URL: f.fake.Endpoint, AuthMode: model.MCPAuthOAuthUser, Enabled: true,
+		OAuth: model.OAuthClient{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), ClientID: "lightness-mcp"},
+	}
+	if err := f.catalog.SaveServer(t.Context(), server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	auth.Grant("root")
+	f.link(admin, "forge")
+	f.ready(admin, "forge")
+	auth.Grant("alice")
+	f.link(alice, "forge")
+
+	slow := slowRenewal{f.catalog.OAuth, make(chan struct{}), make(chan struct{})}
+	f.catalog.OAuth = slow
+	f.advance(2 * time.Hour)
+
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = f.search(alice, "forge.search") })
+	<-slow.answered
+
+	removed := make(chan error, 1)
+	wg.Go(func() {
+		_, err := f.catalog.RemoveCredential(t.Context(), alice, "forge")
+		removed <- err
+	})
+	// Without the wait, the removal ends here, and the renewal writes after it.
+	select {
+	case err := <-removed:
+		t.Errorf("the removal did not wait for the renewal: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(slow.release)
+	wg.Wait()
+
+	if _, err := f.catalog.Store.GetMCPCredential(t.Context(), alice.User.ID, "forge"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("the account is still linked: %v", err)
 	}
 }
 

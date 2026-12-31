@@ -315,3 +315,84 @@ func TestConnector_Requests(t *testing.T) {
 		}
 	}
 }
+
+// Drive may cut any answer into pages: a file on the second one is there.
+func TestConnector_LookupInPages(t *testing.T) {
+	drive, c := connector(t)
+	save(t, c, "w/a.md", "a")
+	drive.PageSize = 1
+	folder := drive.Files()["Espaces/w"].ID
+	// The names differ by their case, which the lookups of Drive may not mind.
+	// Its identifier puts this file on the first page.
+	drive.Put(file("0-upper", folder, "A.md", "text/markdown", "A"))
+
+	fresh := gdrive.NewConnector(account(drive), workspaces)
+	if err := fresh.WriteProvisional(t.Context(), "w/a.md", strings.NewReader("b")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if f := drive.Files()["Espaces/w/a.md"]; f.Content != "b" || drive.Count("a.md") != 1 || drive.Count("A.md") != 1 {
+		t.Errorf("a.md = %q, %d times", f.Content, drive.Count("a.md"))
+	}
+}
+
+// An upload that was cut starts again from its beginning: Drive does not take
+// the whole content twice at the same address.
+func TestConnector_LargeUploadCut(t *testing.T) {
+	drive, c := connector(t)
+	sent := map[string]int{}
+	drive.Refuse(func(r *http.Request) *testkit.DriveRefusal {
+		if r.Method != http.MethodPut {
+			return nil
+		}
+		sent[r.URL.Path]++
+		switch {
+		case len(sent) == 1 && sent[r.URL.Path] == 1:
+			return &testkit.DriveRefusal{Status: 503}
+		case sent[r.URL.Path] > 1:
+			return &testkit.DriveRefusal{Status: 400, Reason: "invalidContentRange"}
+		}
+
+		return nil
+	})
+
+	large := strings.Repeat("0123456789", 600_000)
+	save(t, c, "w/large.bin", large)
+	if f := drive.Files()["Espaces/w/large.bin"]; f.Content != large || len(sent) != 2 {
+		t.Errorf("%d bytes, after %v", len(f.Content), sent)
+	}
+}
+
+func TestDefinition_ForgetsUnusedLocations(t *testing.T) {
+	now := time.Now()
+	if n := gdrive.Remembered(now, now.Add(time.Minute)); n != 2 {
+		t.Errorf("%d locations remembered, want both", n)
+	}
+	if n := gdrive.Remembered(now, now.Add(2*time.Hour)); n != 1 {
+		t.Errorf("%d locations remembered, want the last", n)
+	}
+}
+
+// A Drive that keeps refusing is left alone, as for any other request.
+func TestConnector_LargeUploadRefused(t *testing.T) {
+	drive, c := connector(t)
+	sent := 0
+	drive.Refuse(func(r *http.Request) *testkit.DriveRefusal {
+		if r.Method != http.MethodPut {
+			return nil
+		}
+		sent++
+
+		return &testkit.DriveRefusal{Status: 429, Reason: "rateLimitExceeded"}
+	})
+
+	large := strings.Repeat("x", 6_000_000)
+	for range 2 {
+		if err := c.WriteProvisional(t.Context(), "w/large.bin", strings.NewReader(large)); !errors.Is(err, gdrive.ErrQuota) {
+			t.Errorf("err = %v", err)
+		}
+	}
+	// The first try and its two retries, then nothing.
+	if sent != 3 {
+		t.Errorf("%d uploads", sent)
+	}
+}

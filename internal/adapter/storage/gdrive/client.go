@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -94,7 +95,12 @@ type request struct {
 	header               map[string]string
 	// body returns the content from its start, with its size.
 	body func() (io.Reader, int64, error)
+	// once leaves the next attempt to the caller, after errCut.
+	once bool
 }
+
+// errCut is a request that may pass later, of those sent once.
+var errCut = errors.New("google drive: request cut")
 
 // jsonBody is the body of a request about the description of a file.
 func jsonBody(value any) func() (io.Reader, int64, error) {
@@ -186,6 +192,15 @@ func (c *client) send(ctx context.Context, r request) (*http.Response, error) {
 			return nil, errors.Wrapf(port.ErrFileRefused, "google drive: %s", reason)
 		default:
 			return nil, errors.Errorf("google drive: status %d on %s %s", res.StatusCode, r.what, reason)
+		}
+
+		if r.once {
+			cause := ErrQuota
+			if !limited {
+				cause = errors.Errorf("status %d on %s", res.StatusCode, r.what)
+			}
+
+			return nil, errors.WithStack(fmt.Errorf("%w: %w", errCut, cause))
 		}
 
 		if attempt >= len(retryDelays) {

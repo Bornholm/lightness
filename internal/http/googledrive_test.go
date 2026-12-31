@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -324,6 +325,24 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 	id := a.personalID(t, "alice@exemple.fr", "Mon Drive")
 	okFlash(t, alice.Form(storages+"/diagnose", url.Values{"id": {id}}), "the diagnostic")
 
+	// An empty folder changes nothing: the workspaces are in the one it has.
+	drive.Put(testkit.DriveFile{ID: "folder-other", Name: "Autre", MimeType: testkit.DriveFolder, Parents: []string{testkit.DriveRoot}})
+	folder := func() string {
+		location, err := a.Store.GetStorage(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return location.Config["folder"]
+	}
+	edit := url.Values{"id": {id}, "name": {"Mon Drive"}, "enabled": {"true"}, "readable_files": {"true"}, "config_folder": {"https://drive.google.com/drive/folders/folder-other"}}
+	okFlash(t, alice.Form(storages, edit), "another folder")
+	edit.Set("config_folder", "")
+	okFlash(t, alice.Form(storages, edit), "no folder")
+	if folder() != "folder-other" {
+		t.Errorf("an empty field moved the location to %q", folder())
+	}
+
 	workspace := createWorkspace(t, alice, id, "Notes")
 	publishAs(t, alice, workspace, map[string]string{"rapport.md": "version 1"})
 	workspaces.WaitFolders()
@@ -347,9 +366,39 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 		t.Errorf("sync answered %d: %s", status, body)
 	}
 
+	// A full Drive is a refusal: the browser may prepare something smaller.
+	drive.Refuse(func(r *http.Request) *testkit.DriveRefusal {
+		if strings.HasPrefix(r.URL.Path, "/upload") {
+			return &testkit.DriveRefusal{Status: 403, Reason: "storageQuotaExceeded"}
+		}
+
+		return nil
+	})
+	if status, body := alice.Raw(http.MethodPut, "/api/workspaces/"+workspace+"/blobs/"+sha("x"), "x"); status != http.StatusConflict || !strings.Contains(string(body), `"storage_full"`) {
+		t.Errorf("a write on a full Drive answered %d: %s", status, body)
+	}
+	drive.Refuse(nil)
+
+	// Nothing is made in the Drive of a user who has no room for a location.
+	folders := len(drive.Files())
+	for i := range model.MaxPersonalStorages - 1 {
+		if err := a.Store.SaveStorage(t.Context(), &model.StorageLocation{OwnerID: aliceID, Name: strconv.Itoa(i), Kind: "webdav"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range drive.Files() {
+		if f.Name == "lightness" {
+			drive.Erase(f.ID)
+			folders--
+		}
+	}
+	if res := alice.Form(storages, form); res.Request.URL.Query().Get("kind") != "danger" || len(drive.Files()) != folders {
+		t.Errorf("one location too many: %q, files %v", flashOf(res), drive.Files())
+	}
+
 	// Without the account, the workspace says why, and it opens again with it.
 	okFlash(t, alice.Form("/google/unlink", url.Values{"from": {"storages"}}), "unlink")
-	if left, _ := a.Store.ListUserStorages(t.Context(), aliceID); len(left) != 1 {
+	if left, _ := a.Store.ListUserStorages(t.Context(), aliceID); len(left) != model.MaxPersonalStorages {
 		t.Errorf("unlinking removed the location of the workspaces: %+v", left)
 	}
 	if res := alice.Form(storages+"/diagnose", url.Values{"id": {id}}); !strings.Contains(flashOf(res), "Autorisez lightness") {

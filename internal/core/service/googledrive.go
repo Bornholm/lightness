@@ -323,14 +323,18 @@ func (g *GoogleDrive) takeAll(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeAllTimeout)
 	defer cancel()
 
-	var group errgroup.Group
+	var (
+		group errgroup.Group
+		// The first user whose tokens stay: the others go all the same.
+		failed error
+	)
 	group.SetLimit(revokeAllAtOnce)
 	for _, credential := range credentials {
 		stored, err := g.take(ctx, credential.UserID)
 		if err != nil {
-			_ = group.Wait()
+			failed = cmp.Or(failed, err)
 
-			return err
+			continue
 		}
 		if stored != nil {
 			group.Go(func() error {
@@ -341,7 +345,9 @@ func (g *GoogleDrive) takeAll(ctx context.Context) error {
 		}
 	}
 
-	return errors.WithStack(group.Wait())
+	_ = group.Wait()
+
+	return failed
 }
 
 // giveBack revokes the refresh token of a credential, and its access tokens
@@ -395,15 +401,33 @@ func (g *GoogleDrive) Token(ctx context.Context, ownerID string) (string, error)
 
 	if reauth := (*MCPReauthError)(nil); errors.As(err, &reauth) && reauth.Expired && before != nil {
 		// Google will not take this token again. Without it, the page of the
-		// user offers to link the account. One linked meanwhile stays.
-		if now, err := g.MCP.Store.GetMCPCredential(ctx, ownerID, model.GoogleDriveServer); err == nil && bytes.Equal(now.RefreshToken, before.RefreshToken) {
-			if err := g.MCP.Store.DeleteMCPCredential(ctx, ownerID, model.GoogleDriveServer); err != nil {
-				return "", errors.WithStack(err)
-			}
+		// user offers to link the account.
+		if err := g.drop(ctx, before); err != nil {
+			return "", err
 		}
 	}
 
 	return token, err
+}
+
+// drop deletes a credential, unless the user linked their account meanwhile.
+func (g *GoogleDrive) drop(ctx context.Context, spent *model.MCPCredential) error {
+	lock := g.MCP.renewLock(spent.UserID, model.GoogleDriveServer)
+	lock.Lock()
+	defer lock.Unlock()
+
+	now, err := g.MCP.Store.GetMCPCredential(ctx, spent.UserID, model.GoogleDriveServer)
+	if errors.Is(err, port.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !bytes.Equal(now.RefreshToken, spent.RefreshToken) {
+		return nil
+	}
+
+	return errors.WithStack(g.MCP.Store.DeleteMCPCredential(ctx, spent.UserID, model.GoogleDriveServer))
 }
 
 // Refused is the error of a token Drive refuses before it expires: the user

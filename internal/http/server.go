@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/bornholm/lightness/internal/adapter/storage"
+	"github.com/bornholm/lightness/internal/adapter/storage/gdrive"
 	"github.com/bornholm/lightness/internal/core/port"
 	"github.com/bornholm/lightness/internal/core/service"
 	"github.com/bornholm/lightness/internal/definitions"
@@ -285,7 +286,17 @@ func (s *Server) WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	if message := googleMessage(err); message != "" {
 		// The user can act on it: the generic answer would not say how.
 		slog.WarnContext(r.Context(), "storage refused a request", slog.String("error", err.Error()))
-		writeAPIError(w, http.StatusConflict, apiError{Code: "storage_unavailable", Message: message, Reason: "account"})
+
+		answer := apiError{Code: "storage_unavailable", Message: message}
+		switch {
+		case errors.Is(err, port.ErrStorageFull):
+			// Not for the browser to send again as it is: what the user removes
+			// to make room has to go with the next save.
+			answer.Code = "storage_full"
+		case !errors.Is(err, gdrive.ErrQuota) && !errors.Is(err, service.ErrGoogleDriveOff):
+			answer.Reason = service.ReasonAccount
+		}
+		writeAPIError(w, http.StatusConflict, answer)
 
 		return
 	}
