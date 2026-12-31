@@ -35,6 +35,8 @@ type AuthServer struct {
 	outage      bool
 	failRefresh bool
 	noRefresh   bool
+	// scope is what the answers say was granted, nothing when empty.
+	scope string
 
 	codes     map[string]authGrant
 	access    map[string]string // token to account
@@ -106,6 +108,14 @@ func (a *AuthServer) NoRefresh(none bool) {
 	defer a.mu.Unlock()
 
 	a.noRefresh = none
+}
+
+// Scope makes the answers say what was granted, whatever was asked.
+func (a *AuthServer) Scope(scope string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.scope = scope
 }
 
 // Requests returns the query of every authorization request.
@@ -269,6 +279,9 @@ func (a *AuthServer) token(w http.ResponseWriter, r *http.Request) {
 		"expires_in":   int(a.ttl.Seconds()),
 	}
 	a.access[response["access_token"].(string)] = account
+	if a.scope != "" {
+		response["scope"] = a.scope
+	}
 
 	if !a.noRefresh {
 		refresh := fmt.Sprintf("rt-%d-%s", a.counter, account)

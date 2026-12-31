@@ -74,7 +74,7 @@ func (s *Server) handleGoogleLink(w http.ResponseWriter, r *http.Request) {
 
 	require, fail := s.PersonalReads.Require, s.failMyRead
 	if write {
-		require, fail = s.PersonalStorages.Require, s.failMyStorage
+		require, fail = s.PersonalReads.Storages.Require, s.failMyStorage
 	}
 	if err := require(r.Context(), principal); err != nil {
 		fail(w, r, err)

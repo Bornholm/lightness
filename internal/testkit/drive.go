@@ -179,6 +179,14 @@ func (d *Drive) Requests() []string {
 	return slices.Clone(d.requests)
 }
 
+// Erase removes a file for good, without the trash.
+func (d *Drive) Erase(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	delete(d.files, id)
+}
+
 // Freeze keeps the listings as they are now, or lets them follow again.
 func (d *Drive) Freeze(on bool) {
 	d.mu.Lock()

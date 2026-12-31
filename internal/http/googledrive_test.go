@@ -125,7 +125,20 @@ func TestGoogleDrive(t *testing.T) {
 		return res.Header.Get("Location")
 	}
 
+	// A right the user unticked: nothing is kept, here nor at Google.
 	auth.Grant("alice")
+	auth.Scope("openid")
+	if res := alice.Do(http.MethodGet, authorizeAt(t, link(alice)), "", nil); !strings.Contains(flashOf(res), "cochez la case") {
+		t.Errorf("a right that was not given: %q", flashOf(res))
+	}
+	if n := len(given()); n != 1 {
+		t.Errorf("%d tokens given back after a partial consent", n)
+	}
+	mu.Lock()
+	revoked = nil
+	mu.Unlock()
+	auth.Scope("")
+
 	target := link(alice)
 	if query, _ := url.Parse(target); query.Query().Get("access_type") != "offline" || query.Query().Get("prompt") != "consent" ||
 		query.Query().Get("scope") != "https://www.googleapis.com/auth/drive.readonly" || query.Query().Has("resource") {
@@ -267,7 +280,7 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 	aliceID := a.user(t, "alice@exemple.fr")
 	okFlash(t, admin.Form("/admin/read-locations/google", url.Values{"client_id": {clientID}, "client_secret": {"s"}}), "the client")
 
-	link := func(query string) {
+	begin := func(query string) string {
 		t.Helper()
 
 		noFollow := *alice.HTTP
@@ -277,11 +290,17 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		target := res.Header.Get("Location")
+
+		return res.Header.Get("Location")
+	}
+	link := func(query string) {
+		t.Helper()
+
+		target := begin(query)
 		if !strings.Contains(target, url.QueryEscape("https://www.googleapis.com/auth/drive")+"&") {
 			t.Errorf("the right to write is not asked: %s", target)
 		}
-		res = alice.Do(http.MethodGet, authorizeAt(t, target), "", nil)
+		res := alice.Do(http.MethodGet, authorizeAt(t, target), "", nil)
 		okFlash(t, res, "the link")
 		if res.Request.URL.Path != storages {
 			t.Errorf("back to %s", res.Request.URL.Path)
@@ -291,6 +310,12 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 	form := url.Values{"kind": {"google-drive"}, "name": {"Mon Drive"}, "enabled": {"true"}, "readable_files": {"true"}}
 	dangerFlash(t, alice.Form(storages, form), "a location without an account", "Autorisez lightness")
 	auth.Grant("alice")
+
+	// Linked to read only, the location for workspaces waits for more.
+	auth.Scope("https://www.googleapis.com/auth/drive.readonly")
+	alice.Do(http.MethodGet, authorizeAt(t, begin("")), "", nil)
+	dangerFlash(t, alice.Form(storages, form), "a location with an account that only reads", "Autorisez lightness")
+	auth.Scope("")
 	link("?write=1")
 	okFlash(t, alice.Form(storages, form), "the location")
 	if _, ok := drive.Files()["lightness"]; !ok {

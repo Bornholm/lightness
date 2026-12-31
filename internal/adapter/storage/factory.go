@@ -69,7 +69,8 @@ type AccountKind struct {
 	// OpenReader checks the configuration and reaches nothing.
 	OpenReader func(config map[string]string, ownerID string) (port.Reader, error)
 	// Open opens a location Prepare returned the configuration of. It
-	// returns port.ErrAccountNotLinked without an account that may write.
+	// returns port.ErrAccountNotLinked without an account that may write. Nil,
+	// with Prepare, for a kind that serves read-only locations alone.
 	Open func(ctx context.Context, config map[string]string, ownerID string) (port.Connector, error)
 	// Prepare checks a location for workspaces with the service, before it is
 	// saved, and returns the configuration to keep.
@@ -149,7 +150,7 @@ func (f *Factory) account(name string) *AccountKind {
 // completes its configuration. It does nothing to the others.
 func (f *Factory) Prepare(ctx context.Context, location *model.StorageLocation) error {
 	kind := f.account(location.Kind)
-	if kind == nil || !location.Personal() {
+	if kind == nil || kind.Prepare == nil || !location.Personal() {
 		return nil
 	}
 
@@ -165,8 +166,8 @@ func (f *Factory) Prepare(ctx context.Context, location *model.StorageLocation) 
 // Open implements port.ConnectorFactory.
 func (f *Factory) Open(ctx context.Context, location *model.StorageLocation) (port.Connector, error) {
 	if kind := f.account(location.Kind); kind != nil {
-		if !location.Personal() {
-			return nil, errors.Errorf("storage connector %q needs the account of a user", kind.Name)
+		if kind.Open == nil || !location.Personal() {
+			return nil, errors.Errorf("storage connector %q does not serve this location", kind.Name)
 		}
 
 		connector, err := kind.Open(ctx, location.Config, location.OwnerID)

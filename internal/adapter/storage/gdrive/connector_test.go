@@ -215,6 +215,31 @@ func TestConnector_FolderGone(t *testing.T) {
 	}
 }
 
+// A listing that still shows a folder erased since is an error: it says nothing
+// of the other files.
+func TestConnector_FolderErased(t *testing.T) {
+	drive, c := connector(t)
+	save(t, c, "w/a.md", "a")
+	save(t, c, "w/vieux/b.md", "b")
+
+	drive.Freeze(true)
+	drive.Erase(drive.Files()["Espaces/w/vieux/b.md"].ID)
+	drive.Erase(drive.Files()["Espaces/w/vieux"].ID)
+	if objects, err := c.Scan(t.Context(), "w/"); err == nil {
+		t.Errorf("scan = %q", keys(objects))
+	}
+
+	drive.Freeze(false)
+	if objects, err := c.Scan(t.Context(), "w/"); err != nil || keys(objects) != "w/a.md" {
+		t.Errorf("once the listing follows: %q, %v", keys(objects), err)
+	}
+
+	// The folder of the workspace itself is not there: that is an answer.
+	if objects, err := c.Scan(t.Context(), "autre/"); err != nil || len(objects) != 0 {
+		t.Errorf("a prefix that does not exist: %+v, %v", objects, err)
+	}
+}
+
 // An answer that got lost does not make a second file.
 func TestConnector_SentAgain(t *testing.T) {
 	drive, c := connector(t)
