@@ -327,6 +327,9 @@ func (c *Connector) named(ctx context.Context, parent, name string) (files, fold
 		if page.Next == "" {
 			break
 		}
+		if page.Next == query.Get("pageToken") {
+			return nil, nil, errors.New("google drive: the lookup does not end")
+		}
 		query.Set("pageToken", page.Next)
 	}
 
@@ -1040,7 +1043,15 @@ func (c *Connector) upload(ctx context.Context, method, target string, meta map[
 	// that was cut starts again from the first request.
 	for attempt := 0; ; attempt++ {
 		out, err := c.sendLarge(ctx, method, target, meta, mimeType, body)
-		if !errors.Is(err, errCut) || attempt >= len(retryDelays) {
+		if !errors.Is(err, errCut) {
+			return out, err
+		}
+		if attempt >= len(retryDelays) {
+			// As for any other request: the run asks Drive for nothing more.
+			if errors.Is(err, ErrQuota) {
+				c.spent.Store(true)
+			}
+
 			return out, err
 		}
 

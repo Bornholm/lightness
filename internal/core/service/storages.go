@@ -240,7 +240,8 @@ func (p *PersonalStorages) Save(ctx context.Context, principal *Principal, input
 
 	if kind.Account && p.Prepare != nil {
 		if location.ID == "" {
-			// Prepare may make a folder: not for a location refused later.
+			// Prepare may make a folder: not for a location refused later. The
+			// store has the last word, on two of them created at once.
 			owned, err := p.Store.ListUserStorages(ctx, principal.User.ID)
 			if err != nil {
 				return nil, errors.WithStack(err)

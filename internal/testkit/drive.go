@@ -179,6 +179,21 @@ func (d *Drive) Requests() []string {
 	return slices.Clone(d.requests)
 }
 
+// Count tells how many files have exactly this name, out of the trash.
+func (d *Drive) Count(name string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	n := 0
+	for _, f := range d.files {
+		if f.Name == name && !trashed(d.files, f) {
+			n++
+		}
+	}
+
+	return n
+}
+
 // Erase removes a file for good, without the trash.
 func (d *Drive) Erase(id string) {
 	d.mu.Lock()

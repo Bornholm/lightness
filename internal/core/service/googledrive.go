@@ -417,7 +417,13 @@ func (g *GoogleDrive) drop(ctx context.Context, spent *model.MCPCredential) erro
 	defer lock.Unlock()
 
 	now, err := g.MCP.Store.GetMCPCredential(ctx, spent.UserID, model.GoogleDriveServer)
-	if err != nil || !bytes.Equal(now.RefreshToken, spent.RefreshToken) {
+	if errors.Is(err, port.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !bytes.Equal(now.RefreshToken, spent.RefreshToken) {
 		return nil
 	}
 

@@ -330,14 +330,8 @@ func TestConnector_LookupInPages(t *testing.T) {
 	if err := fresh.WriteProvisional(t.Context(), "w/a.md", strings.NewReader("b")); err != nil {
 		t.Fatalf("%+v", err)
 	}
-	n := 0
-	for p := range drive.Files() {
-		if strings.EqualFold(p, "Espaces/w/a.md") {
-			n++
-		}
-	}
-	if f := drive.Files()["Espaces/w/a.md"]; f.Content != "b" || n != 2 {
-		t.Errorf("a.md = %q, among %d", f.Content, n)
+	if f := drive.Files()["Espaces/w/a.md"]; f.Content != "b" || drive.Count("a.md") != 1 || drive.Count("A.md") != 1 {
+		t.Errorf("a.md = %q, %d times", f.Content, drive.Count("a.md"))
 	}
 }
 
@@ -375,5 +369,30 @@ func TestDefinition_ForgetsUnusedLocations(t *testing.T) {
 	}
 	if n := gdrive.Remembered(now, now.Add(2*time.Hour)); n != 1 {
 		t.Errorf("%d locations remembered, want the last", n)
+	}
+}
+
+// A Drive that keeps refusing is left alone, as for any other request.
+func TestConnector_LargeUploadRefused(t *testing.T) {
+	drive, c := connector(t)
+	sent := 0
+	drive.Refuse(func(r *http.Request) *testkit.DriveRefusal {
+		if r.Method != http.MethodPut {
+			return nil
+		}
+		sent++
+
+		return &testkit.DriveRefusal{Status: 429, Reason: "rateLimitExceeded"}
+	})
+
+	large := strings.Repeat("x", 6_000_000)
+	for range 2 {
+		if err := c.WriteProvisional(t.Context(), "w/large.bin", strings.NewReader(large)); !errors.Is(err, gdrive.ErrQuota) {
+			t.Errorf("err = %v", err)
+		}
+	}
+	// The first try and its two retries, then nothing.
+	if sent != 3 {
+		t.Errorf("%d uploads", sent)
 	}
 }

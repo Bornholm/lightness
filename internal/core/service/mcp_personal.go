@@ -462,8 +462,8 @@ func (m *MCP) SetUserKey(ctx context.Context, principal *Principal, serverID, ke
 // server. The next call has none. The server is returned to name it, and is
 // nil when it no longer exists.
 func (m *MCP) RemoveCredential(ctx context.Context, principal *Principal, serverID string) (*model.MCPServer, error) {
-	if err := m.Store.DeleteMCPCredential(ctx, principal.User.ID, serverID); err != nil {
-		return nil, errors.WithStack(err)
+	if err := m.deleteCredential(ctx, principal.User.ID, serverID); err != nil {
+		return nil, err
 	}
 
 	server, err := m.Store.GetMCPServer(ctx, serverID)
@@ -472,6 +472,16 @@ func (m *MCP) RemoveCredential(ctx context.Context, principal *Principal, server
 	}
 
 	return server, errors.WithStack(err)
+}
+
+// deleteCredential waits for a renewal under way: it would write the tokens
+// again.
+func (m *MCP) deleteCredential(ctx context.Context, userID, serverID string) error {
+	lock := m.renewLock(userID, serverID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	return errors.WithStack(m.Store.DeleteMCPCredential(ctx, userID, serverID))
 }
 
 // MCPTestError is a test of a connection that did not get an answer. Its
