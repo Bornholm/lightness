@@ -51,15 +51,15 @@ templ googleAccount(page Page, account GoogleAccount, waiting bool) {
 			}
 		} else if account.Offered && account.Workspaces {
 			<p class="muted">Pour garder des workspaces dans votre Drive, autorisez lightness à y écrire. Google donne ce droit sur tout le Drive. lightness n'écrit que dans le dossier de l'emplacement, et ce qu'il supprime va dans la corbeille.</p>
-			<div><a class="btn primary" href="/read-locations/google/link?write=1">Autoriser l'écriture dans mon Drive</a></div>
+			<div><a class="btn primary" href="/google/link?write=1">Autoriser l'écriture dans mon Drive</a></div>
 		} else if account.Offered {
 			<p class="muted">Reliez votre compte pour indexer un dossier de votre Drive. Google vous demandera d'autoriser lightness à lire vos fichiers. Leur texte est indexé sur ce serveur, et les extraits utiles sont envoyés au modèle quand l'agent les cherche.</p>
-			<div><a class="btn primary" href="/read-locations/google/link">Connecter mon Google Drive</a></div>
+			<div><a class="btn primary" href="/google/link">Connecter mon Google Drive</a></div>
 		}
 		if account.Linked {
 			<details>
 				<summary>Délier le compte</summary>
-				<form method="post" action="/read-locations/google/unlink" class="stack">
+				<form method="post" action="/google/unlink" class="stack">
 					@csrf(page)
 					if account.Workspaces {
 						<input type="hidden" name="from" value="storages"/>

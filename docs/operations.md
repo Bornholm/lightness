@@ -249,7 +249,7 @@ A user can link their own Google account, give a folder of their Drive to a coll
 
 1. In a Google Cloud project, enable "Google Drive API".
 2. Configure the consent screen, with the scopes `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive`.
-3. Create an OAuth client of type "Web application". Its redirect URI is `<LIGHTNESS_HTTP_BASE_URL>/read-locations/google/callback`, which the administration page shows.
+3. Create an OAuth client of type "Web application". Its redirect URI is `<LIGHTNESS_HTTP_BASE_URL>/google/callback`, which the administration page shows.
 4. In `/admin/read-locations`, give the ID and the [secret](#secrets-typed-in-a-form) of the client under "Google Drive des utilisateurs".
 
 The instance needs `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` to seal the tokens. Then:
