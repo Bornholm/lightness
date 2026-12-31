@@ -777,8 +777,14 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 		return nil, err
 	}
 
-	var keys map[string]file
+	var (
+		keys map[string]file
+		// away is set when the folder of the prefix is what went away. For
+		// any other, an empty answer would be wrong.
+		away bool
+	)
 	err = c.again(func() error {
+		away = false
 		id, err := root.ID, error(nil)
 		if prefix != "" {
 			id, err = c.folder(ctx, prefix)
@@ -797,6 +803,8 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 		if prefix != "" {
 			switch f, err := c.byID(ctx, id); {
 			case errors.Is(err, port.ErrNotFound), err == nil && f.Name != path.Base(prefix):
+				away = true
+
 				return errors.WithStack(errStale)
 			case err != nil:
 				return err
@@ -814,7 +822,7 @@ func (c *Connector) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo,
 
 		return err
 	})
-	if errors.Is(err, port.ErrNotFound) {
+	if away && errors.Is(err, port.ErrNotFound) {
 		// Moved or removed under our eyes: there is nothing there now.
 		return []port.ObjectInfo{}, nil
 	}

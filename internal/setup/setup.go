@@ -292,6 +292,8 @@ func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 		declared := kind.StorageFields
 		if read {
 			declared = kind.Fields
+		} else if kind.Open == nil {
+			continue
 		}
 
 		fields := []service.StorageField{}

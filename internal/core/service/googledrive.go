@@ -249,8 +249,15 @@ func (g *GoogleDrive) Complete(ctx context.Context, principal *Principal, state,
 	// The user may untick a right on the page of Google.
 	token.Scope = cmp.Or(token.Scope, scope)
 	if !grants(token.Scope, scope) {
-		// The answer of Google is not kept, and an account linked before stays
-		// as it is: revoking this token would end the other too.
+		// This token is not kept. Google takes back everything a user granted
+		// at once: with an account linked before, it would end that one too.
+		switch access, err := g.Access(ctx, principal.User.ID); {
+		case err != nil:
+			slog.WarnContext(ctx, "a google token was not revoked: the account linked before is unknown", slog.Any("error", err))
+		case !access.Linked:
+			g.revoke(ctx, token.AccessToken)
+		}
+
 		return write, errors.WithStack(ErrGoogleDriveScope)
 	}
 

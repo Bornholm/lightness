@@ -184,6 +184,14 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		return nil, nil, errors.WithStack(err)
 	}
 
+	files, refused := filesOf(objects, workspace, manifest)
+
+	return files, refused, nil
+}
+
+// filesOf sorts what a scan of the folder of a workspace found, for
+// folderFiles.
+func filesOf(objects []port.ObjectInfo, workspace *model.Workspace, manifest model.Manifest) (map[string]port.ObjectInfo, []string) {
 	files := make(map[string]port.ObjectInfo, len(objects))
 	// canonical names, by their composed form, the path that took it.
 	canonical := map[string]string{}
@@ -251,7 +259,7 @@ func folderFiles(ctx context.Context, connector port.Connector, workspace *model
 		files[p], canonical[c] = object, p
 	}
 
-	return files, refused, nil
+	return files, refused
 }
 
 // syncTarget opens the connector of a workspace whose files are synchronised
@@ -606,7 +614,8 @@ func (r *SyncResult) Suspended() bool {
 }
 
 // The guard on removals: at least this many files, and at least half of
-// them, gone from the folder at once.
+// them, gone from the folder at once. A folder that is missing as a whole
+// needs no such count.
 const (
 	massRemovalCount = 5
 	massRemovalShare = 2
@@ -662,10 +671,12 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		return nil, err
 	}
 
-	remote, refused, err := folderFiles(ctx, connector, workspace, manifest)
+	objects, err := connector.Scan(ctx, workspace.StoragePrefix())
 	if err != nil {
-		return nil, err
+		return nil, errors.WithStack(err)
 	}
+
+	remote, refused := filesOf(objects, workspace, manifest)
 
 	for _, p := range refused {
 		result.Skipped = append(result.Skipped, SyncSkipped{Path: p, Reason: "name"})
@@ -715,7 +726,13 @@ func (w *Workspaces) SyncFolder(ctx context.Context, principal *Principal, works
 		}
 	}
 
-	if !confirmRemovals && len(removed) >= massRemovalCount && len(removed)*massRemovalShare >= files {
+	// The folder holds the contents lightness keeps, whatever the person
+	// removed. With nothing at all, it is the folder that is missing: moved, or
+	// not shown yet by a service whose listings are late.
+	missing := len(objects) == 0 && len(removed) > 0
+	mass := len(removed) >= massRemovalCount && len(removed)*massRemovalShare >= files
+
+	if !confirmRemovals && (missing || mass) {
 		// Nothing is handed, nor recorded: the next synchronisation finds
 		// the same.
 		result.Removals, result.Files = len(removed), files
