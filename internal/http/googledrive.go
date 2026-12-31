@@ -109,7 +109,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	switch answer := query.Get("error"); {
 	case errors.Is(err, service.ErrAuthorizationFlow):
 		s.audit(r, "google.link", "", "refused")
-		flashRedirect(w, r, page, "danger", "Cette liaison n'a pas été demandée depuis cette session, ou elle a déjà servi. Recommencez depuis cette page.")
+		flashRedirect(w, r, page, "danger", "Cette liaison n'a pas été demandée depuis cette session, ou elle a déjà servi. Recommencez depuis « Stockage ».")
 	case answer != "":
 		slog.WarnContext(r.Context(), "google account link refused", slog.String("answer", answer))
 		s.audit(r, "google.link", "", "failed")

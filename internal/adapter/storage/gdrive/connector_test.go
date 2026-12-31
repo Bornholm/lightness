@@ -315,3 +315,65 @@ func TestConnector_Requests(t *testing.T) {
 		}
 	}
 }
+
+// Drive may cut any answer into pages: a file on the second one is there.
+func TestConnector_LookupInPages(t *testing.T) {
+	drive, c := connector(t)
+	save(t, c, "w/a.md", "a")
+	drive.PageSize = 1
+	folder := drive.Files()["Espaces/w"].ID
+	// The names differ by their case, which the lookups of Drive may not mind.
+	// Its identifier puts this file on the first page.
+	drive.Put(file("0-upper", folder, "A.md", "text/markdown", "A"))
+
+	fresh := gdrive.NewConnector(account(drive), workspaces)
+	if err := fresh.WriteProvisional(t.Context(), "w/a.md", strings.NewReader("b")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	n := 0
+	for p := range drive.Files() {
+		if strings.EqualFold(p, "Espaces/w/a.md") {
+			n++
+		}
+	}
+	if f := drive.Files()["Espaces/w/a.md"]; f.Content != "b" || n != 2 {
+		t.Errorf("a.md = %q, among %d", f.Content, n)
+	}
+}
+
+// An upload that was cut starts again from its beginning: Drive does not take
+// the whole content twice at the same address.
+func TestConnector_LargeUploadCut(t *testing.T) {
+	drive, c := connector(t)
+	sent := map[string]int{}
+	drive.Refuse(func(r *http.Request) *testkit.DriveRefusal {
+		if r.Method != http.MethodPut {
+			return nil
+		}
+		sent[r.URL.Path]++
+		switch {
+		case len(sent) == 1 && sent[r.URL.Path] == 1:
+			return &testkit.DriveRefusal{Status: 503}
+		case sent[r.URL.Path] > 1:
+			return &testkit.DriveRefusal{Status: 400, Reason: "invalidContentRange"}
+		}
+
+		return nil
+	})
+
+	large := strings.Repeat("0123456789", 600_000)
+	save(t, c, "w/large.bin", large)
+	if f := drive.Files()["Espaces/w/large.bin"]; f.Content != large || len(sent) != 2 {
+		t.Errorf("%d bytes, after %v", len(f.Content), sent)
+	}
+}
+
+func TestDefinition_ForgetsUnusedLocations(t *testing.T) {
+	now := time.Now()
+	if n := gdrive.Remembered(now, now.Add(time.Minute)); n != 2 {
+		t.Errorf("%d locations remembered, want both", n)
+	}
+	if n := gdrive.Remembered(now, now.Add(2*time.Hour)); n != 1 {
+		t.Errorf("%d locations remembered, want the last", n)
+	}
+}

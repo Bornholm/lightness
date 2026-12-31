@@ -35,6 +35,9 @@ const (
 	folderLife = 5 * time.Minute
 	// maxKnown bounds what is remembered of one location.
 	maxKnown = 20000
+	// memoLife is how long a location nobody opens is remembered. It is longer
+	// than any write to it.
+	memoLife = time.Hour
 )
 
 // Connector implements port.Connector on a folder of Drive.
@@ -62,6 +65,35 @@ type memo struct {
 	// hold.
 	gone map[string]time.Time
 	ids  []string
+
+	// opened belongs to memos.
+	opened time.Time
+}
+
+// memos keeps what is known of each location, for the connectors opened on it.
+type memos struct {
+	mu  sync.Mutex
+	all map[string]*memo
+}
+
+// of returns what is known of a location, and forgets the ones nobody opened
+// for memoLife.
+func (m *memos) of(ownerID, root string, now time.Time) *memo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.all == nil {
+		m.all = map[string]*memo{}
+	}
+	maps.DeleteFunc(m.all, func(_ string, known *memo) bool { return now.Sub(known.opened) > memoLife })
+
+	key := ownerID + "\x00" + root
+	if m.all[key] == nil {
+		m.all[key] = newMemo()
+	}
+	m.all[key].opened = now
+
+	return m.all[key]
 }
 
 type remembered struct {
@@ -172,23 +204,7 @@ func (m *memo) recent(prefix string) map[string]file {
 // Definition describes the connector. Open gives the account of a user, and
 // Check refuses one that did not let lightness write.
 func Definition(open func(ownerID string) Account, check func(ctx context.Context, ownerID string) error) storage.AccountKind {
-	var (
-		mu    sync.Mutex
-		memos = map[string]*memo{}
-	)
-
-	// The two workspaces of a same folder share what is known of it.
-	shared := func(ownerID, root string) *memo {
-		mu.Lock()
-		defer mu.Unlock()
-
-		key := ownerID + "\x00" + root
-		if memos[key] == nil {
-			memos[key] = newMemo()
-		}
-
-		return memos[key]
-	}
+	var shared memos
 
 	return storage.AccountKind{
 		Name:          Kind,
@@ -212,7 +228,7 @@ func Definition(open func(ownerID string) Account, check func(ctx context.Contex
 				return nil, err
 			}
 
-			return newConnector(open(ownerID), root, shared(ownerID, root)), nil
+			return newConnector(open(ownerID), root, shared.of(ownerID, root, time.Now())), nil
 		},
 		Prepare: func(ctx context.Context, config map[string]string, ownerID string) (map[string]string, error) {
 			if err := check(ctx, ownerID); err != nil {
@@ -287,24 +303,35 @@ func quote(name string) string {
 func (c *Connector) named(ctx context.Context, parent, name string) (files, folders []file, err error) {
 	query := url.Values{
 		"q":                         {quote(parent) + " in parents and name = " + quote(name) + " and trashed = false"},
-		"fields":                    {"files(" + fileFields + ")"},
+		"fields":                    {"nextPageToken,files(" + fileFields + ")"},
 		"pageSize":                  {"100"},
 		"includeItemsFromAllDrives": {"true"},
 	}
 
-	var page struct {
-		Files []file `json:"files"`
-	}
-	err = c.decode(ctx, "a lookup", "/files", query, &page)
-	if errors.Is(err, port.ErrNotFound) {
-		return nil, nil, errors.WithStack(errStale)
-	}
-	if err != nil {
-		return nil, nil, err
+	// Drive may cut any answer. A file left out would be made a second time.
+	var all []file
+	for {
+		var page struct {
+			Next  string `json:"nextPageToken"`
+			Files []file `json:"files"`
+		}
+		err = c.decode(ctx, "a lookup", "/files", query, &page)
+		if errors.Is(err, port.ErrNotFound) {
+			return nil, nil, errors.WithStack(errStale)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+
+		all = append(all, page.Files...)
+		if page.Next == "" {
+			break
+		}
+		query.Set("pageToken", page.Next)
 	}
 
-	slices.SortFunc(page.Files, byAge)
-	for _, f := range page.Files {
+	slices.SortFunc(all, byAge)
+	for _, f := range all {
 		switch {
 		case f.Name != name || f.Trashed || c.memo.buried(f.ID):
 		case f.MimeType == folderType:
@@ -1009,6 +1036,25 @@ func (c *Connector) upload(ctx context.Context, method, target string, meta map[
 		return out, decodeBody(ctx, "an upload", res, &out)
 	}
 
+	// Drive does not take a whole content twice at the same address: an upload
+	// that was cut starts again from the first request.
+	for attempt := 0; ; attempt++ {
+		out, err := c.sendLarge(ctx, method, target, meta, mimeType, body)
+		if !errors.Is(err, errCut) || attempt >= len(retryDelays) {
+			return out, err
+		}
+
+		select {
+		case <-ctx.Done():
+			return out, errors.WithStack(ctx.Err())
+		case <-time.After(retryDelays[attempt]):
+		}
+	}
+}
+
+func (c *Connector) sendLarge(ctx context.Context, method, target string, meta map[string]any, mimeType string, body *content) (file, error) {
+	var out file
+
 	res, err := c.send(ctx, request{
 		what: "an upload", method: method, target: target, query: url.Values{"uploadType": {"resumable"}, "fields": {fileFields}},
 		header: map[string]string{
@@ -1028,7 +1074,7 @@ func (c *Connector) upload(ctx context.Context, method, target string, meta map[
 		return out, errors.New("google drive: unreadable answer on an upload")
 	}
 
-	res, err = c.send(ctx, request{what: "an upload", method: http.MethodPut, target: session.String(), body: body.open})
+	res, err = c.send(ctx, request{what: "an upload", method: http.MethodPut, target: session.String(), body: body.open, once: true})
 	if err != nil {
 		return out, err
 	}

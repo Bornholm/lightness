@@ -11,3 +11,14 @@ func SetRetryDelays(t *testing.T, delays ...time.Duration) {
 	retryDelays = delays
 	t.Cleanup(func() { retryDelays = before })
 }
+
+// Remembered tells how many locations are known once one is opened at each of
+// these times.
+func Remembered(times ...time.Time) int {
+	var m memos
+	for i, at := range times {
+		m.of("u", string(rune('a'+i)), at)
+	}
+
+	return len(m.all)
+}

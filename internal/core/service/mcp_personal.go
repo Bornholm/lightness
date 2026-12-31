@@ -684,6 +684,11 @@ func (m *MCP) exchange(ctx context.Context, server *model.MCPServer, verifier, c
 
 // link keeps the tokens the principal just got.
 func (m *MCP) link(ctx context.Context, principal *Principal, server *model.MCPServer, token *port.OAuthToken) error {
+	// Not while the account linked before is renewed, or removed.
+	lock := m.renewLock(principal.User.ID, server.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
 	var created time.Time
 	if previous, err := m.Store.GetMCPCredential(ctx, principal.User.ID, server.ID); err == nil {
 		created = previous.CreatedAt

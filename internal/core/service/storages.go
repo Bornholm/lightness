@@ -239,6 +239,25 @@ func (p *PersonalStorages) Save(ctx context.Context, principal *Principal, input
 	candidate.UpdatedAt = now
 
 	if kind.Account && p.Prepare != nil {
+		if location.ID == "" {
+			// Prepare may make a folder: not for a location refused later.
+			owned, err := p.Store.ListUserStorages(ctx, principal.User.ID)
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+			if len(owned) >= model.MaxPersonalStorages {
+				return nil, errors.WithStack(port.ErrLimitReached)
+			}
+		}
+
+		// The workspaces are in the folder the location has: an empty field
+		// does not send them to another.
+		for key, value := range location.Config {
+			if config[key] == "" {
+				config[key] = value
+			}
+		}
+
 		if err := p.Prepare(ctx, &candidate); errors.Is(err, port.ErrInvalid) || errors.Is(err, port.ErrNotFound) {
 			return nil, errors.WithStack(&StorageInputError{Message: badDriveFolder})
 		} else if err != nil {
