@@ -1055,12 +1055,12 @@ Un utilisateur partage une conversation ou un fichier avec une personne sans com
 
 ### Phase 21 : Google Drive
 
-Un utilisateur relie son propre compte Google et indexe un dossier de son Drive, documents Google compris.
+Un utilisateur relie son propre compte Google. Il indexe un dossier de son Drive, documents Google compris, et peut y garder des workspaces.
 
 #### Choix
 
 - lightness lit Drive par son API REST. C'est un connecteur de stockage, au même titre que WebDAV ou S3, et l'agent n'appelle rien chez Google.
-- Chaque utilisateur relie son compte par OAuth2, avec un client que l'administrateur crée chez Google et déclare dans l'administration. Le seul droit demandé est `drive.readonly`.
+- Chaque utilisateur relie son compte par OAuth2, avec un client que l'administrateur crée chez Google et déclare dans l'administration. L'indexation demande le droit `drive.readonly`. Les workspaces demandent `drive`, dans une autorisation à part.
 - Les jetons sont rangés et renouvelés comme ceux d'un serveur MCP en mode `oauth_user`, sous l'identifiant réservé `@google-drive`. Le client est un réglage de l'instance. Il n'y a ni nouvelle table ni nouveau format de sauvegarde.
 - Les Docs sont exportés en `.docx`, les Sheets en `.xlsx` et les Slides en `.pdf`. Le plugin `library` lit déjà ces formats. Les raccourcis, formulaires et dessins sont ignorés.
 - Drive accepte deux fichiers du même nom dans un dossier. Le plus ancien garde son nom, l'autre reçoit la fin de son identifiant.
@@ -1069,7 +1069,17 @@ Un utilisateur relie son propre compte Google et indexe un dossier de son Drive,
 #### Étapes
 
 1. Lecture et indexation : connecteur, liaison du compte, pages, documentation.
-2. Stockage d'un workspace sur Drive. À décider après l'essai de l'étape 1 sur un vrai compte.
+2. Workspaces : écriture, dossier « lightness » créé au besoin, synchronisation dans les deux sens.
+
+#### Choix de l'écriture
+
+- Le droit `drive.file`, plus étroit, cacherait les fichiers que l'utilisateur dépose lui-même dans le dossier. La synchronisation ne marcherait que dans un sens.
+- Un fichier qui existe est mis à jour en place : ses partages et son historique dans Drive restent. Ce que lightness supprime va dans la corbeille de Drive.
+- L'emplacement retient l'identifiant de son dossier. Un dossier disparu, ou un autre compte relié, donne une erreur. Une liste vide ferait supprimer les fichiers des workspaces.
+- Google ne dit pas si une liste suit aussitôt une écriture. Pendant deux minutes, le connecteur vérifie par leur identifiant les fichiers qu'il vient d'écrire.
+- Un fichier est créé avec un identifiant réservé d'avance. Une demande renvoyée après une panne ne crée pas de doublon.
+- Les documents Google restent hors des workspaces : leur réécriture depuis un `.docx` perdrait de la mise en forme et des commentaires.
+- Délier le compte garde les emplacements des workspaces. Ils s'ouvrent de nouveau une fois le même compte relié.
 
 ## 5. Couverture des critères d'acceptation
 

@@ -54,6 +54,10 @@ type UnavailableError struct {
 	Reason string
 }
 
+// ReasonAccount is the reason of a location whose owner must link their account
+// again.
+const ReasonAccount = "account"
+
 func (e *UnavailableError) Error() string { return "storage unavailable: " + e.Reason }
 
 // DependencyError means a template needs something that is missing or not
@@ -240,6 +244,8 @@ func (w *Workspaces) connector(ctx context.Context, storageID, ownerID string) (
 		return nil, nil, errors.WithStack(&UnavailableError{Reason: "no_encryption_key"})
 	case errors.Is(err, port.ErrUnsealFailed):
 		return nil, nil, errors.WithStack(&UnavailableError{Reason: "unreadable_secrets"})
+	case errors.Is(err, port.ErrAccountNotLinked):
+		return nil, nil, errors.WithStack(&UnavailableError{Reason: ReasonAccount})
 	case err != nil:
 		return nil, nil, errors.WithStack(err)
 	}

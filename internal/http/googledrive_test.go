@@ -63,7 +63,7 @@ func TestGoogleDrive(t *testing.T) {
 	logs := captureLogs(t)
 	a := newPersonalApp(t, func(opts *httpserver.Options, _ *testkit.WebDAV) {
 		google = opts.PersonalReads.Drive
-		google.Endpoints = service.GoogleEndpoints{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), DriveURL: drive.URL}
+		google.Endpoints = service.GoogleEndpoints{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), DriveURL: drive.URL, UploadURL: drive.URL + "/upload"}
 		google.HTTP = http.DefaultClient
 		google.Revoke = func(_ context.Context, token string) error {
 			mu.Lock()
@@ -143,7 +143,7 @@ func TestGoogleDrive(t *testing.T) {
 	}
 
 	bad := url.Values{"kind": {"google-drive"}, "name": {"Mon Drive"}, "config_folder": {"https://exemple.fr/x"}}
-	dangerFlash(t, alice.Form(reads, bad), "a bad link", "dossier de Google Drive")
+	dangerFlash(t, alice.Form(reads, bad), "a bad link", "dossier de votre Google Drive")
 	okFlash(t, alice.Form(reads, form), "the location")
 	locations, err := a.Store.ListReadLocations(t.Context(), aliceID)
 	if err != nil || len(locations) != 1 {
@@ -227,4 +227,118 @@ func TestGoogleDrive(t *testing.T) {
 			t.Errorf("the logs hold a secret")
 		}
 	}
+}
+
+// A user lets lightness write in their Drive, and keeps a workspace there. The
+// files go both ways.
+func TestGoogleDrive_Workspace(t *testing.T) {
+	const (
+		reads, storages = "/read-locations", "/storages"
+		clientID        = "client-1.apps.exemple.fr"
+	)
+
+	auth := testkit.NewAuthServer(t, clientID, "")
+	drive := testkit.NewDrive(t)
+	drive.PageSize = 1000
+	drive.Require(auth.Bearer)
+	clock := &testClock{now: time.Now()}
+
+	var workspaces *service.Workspaces
+	a := newPersonalApp(t, func(opts *httpserver.Options, _ *testkit.WebDAV) {
+		google := opts.PersonalReads.Drive
+		google.Endpoints = service.GoogleEndpoints{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), DriveURL: drive.URL, UploadURL: drive.URL + "/upload"}
+		google.HTTP, google.Revoke = http.DefaultClient, nil
+		opts.MCP.AllowedHosts, opts.MCP.Now = []string{"127.0.0.1"}, clock.Now
+		opts.MCP.OAuth = &oauthflow.Client{Secrets: opts.MCP.Secrets}
+		workspaces = opts.Workspaces
+		opts.PluginObjects.Plugins = func() []service.PluginStatus {
+			return []service.PluginStatus{{ID: "library", State: service.PluginReady, Objects: []settings.ObjectType{{
+				ID: "collection", Label: "Collection", Plural: "Collections", Scopes: []settings.ObjectScope{settings.ScopePersonal},
+			}}}}
+		}
+	})
+	a.PublishPolicy("analyst", model.PolicyDocument{
+		Storages: model.ListRule{Allow: []string{model.PersonalStorages}}, Tools: model.ListRule{Allow: []string{model.Wildcard}},
+		Templates: model.ListRule{Allow: []string{model.Wildcard}},
+		Objects:   map[string]*model.ListRule{"library/collection": {Allow: []string{model.PersonalObjects}}},
+	})
+
+	alice, admin := a.Login(testkit.Verified("alice@exemple.fr")), a.Login(testkit.Verified(testkit.AdminEmail))
+	aliceID := a.user(t, "alice@exemple.fr")
+	okFlash(t, admin.Form("/admin/read-locations/google", url.Values{"client_id": {clientID}, "client_secret": {"s"}}), "the client")
+
+	link := func(query string) {
+		t.Helper()
+
+		noFollow := *alice.HTTP
+		noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		res, err := noFollow.Get(alice.Base + reads + "/google/link" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		target := res.Header.Get("Location")
+		if !strings.Contains(target, url.QueryEscape("https://www.googleapis.com/auth/drive")+"&") {
+			t.Errorf("the right to write is not asked: %s", target)
+		}
+		res = alice.Do(http.MethodGet, authorizeAt(t, target), "", nil)
+		okFlash(t, res, "the link")
+		if res.Request.URL.Path != storages {
+			t.Errorf("back to %s", res.Request.URL.Path)
+		}
+	}
+
+	form := url.Values{"kind": {"google-drive"}, "name": {"Mon Drive"}, "enabled": {"true"}, "readable_files": {"true"}}
+	dangerFlash(t, alice.Form(storages, form), "a location without an account", "Autorisez lightness")
+	auth.Grant("alice")
+	link("?write=1")
+	okFlash(t, alice.Form(storages, form), "the location")
+	if _, ok := drive.Files()["lightness"]; !ok {
+		t.Fatalf("no folder: %v", drive.Files())
+	}
+	id := a.personalID(t, "alice@exemple.fr", "Mon Drive")
+	okFlash(t, alice.Form(storages+"/diagnose", url.Values{"id": {id}}), "the diagnostic")
+
+	workspace := createWorkspace(t, alice, id, "Notes")
+	publishAs(t, alice, workspace, map[string]string{"rapport.md": "version 1"})
+	workspaces.WaitFolders()
+
+	var path string
+	for p, f := range drive.Files() {
+		if strings.HasSuffix(p, "/rapport.md") && f.Content == "version 1" {
+			path = p
+		}
+	}
+	if path == "" {
+		t.Fatalf("the file is not in the Drive: %v", drive.Files())
+	}
+
+	// Changed in Drive, it comes back.
+	f := drive.Files()[path]
+	f.Content, f.Size = "version 2", ""
+	drive.Put(f)
+	held := lease(t, alice, workspace, "tab", true)
+	if status, body := alice.Raw(http.MethodPost, "/api/workspaces/"+workspace+"/sync", map[string]any{"holder": "tab", "lease_epoch": held.Epoch}); status != http.StatusOK || !strings.Contains(string(body), sha("version 2")) {
+		t.Errorf("sync answered %d: %s", status, body)
+	}
+
+	// Without the account, the workspace says why, and it opens again with it.
+	okFlash(t, alice.Form(reads+"/google/unlink", url.Values{"from": {"storages"}}), "unlink")
+	if left, _ := a.Store.ListUserStorages(t.Context(), aliceID); len(left) != 1 {
+		t.Errorf("unlinking removed the location of the workspaces: %+v", left)
+	}
+	if res := alice.Form(storages+"/diagnose", url.Values{"id": {id}}); !strings.Contains(flashOf(res), "Autorisez lightness") {
+		t.Errorf("diagnose without the account: %q", flashOf(res))
+	}
+	if status, body := alice.Raw(http.MethodPut, "/api/workspaces/"+workspace+"/blobs/"+sha("x"), "x"); status != http.StatusConflict || !strings.Contains(string(body), "Autorisez lightness") {
+		t.Errorf("a write without the account answered %d: %s", status, body)
+	}
+	if _, body := page(t, alice, storages); !strings.Contains(body, "ne s'ouvrent pas") && !strings.Contains(body, "ne s&#39;ouvrent pas") {
+		t.Error("the page does not say that the workspaces wait")
+	}
+
+	// Even from the page of the read-only locations, the right to write comes
+	// back: the workspaces need it.
+	link("")
+	okFlash(t, alice.Form(storages+"/diagnose", url.Values{"id": {id}}), "the diagnostic again")
 }

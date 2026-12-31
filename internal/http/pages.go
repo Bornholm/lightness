@@ -44,6 +44,10 @@ func (s *Server) mountWorkspacePages() {
 // userMessage turns a service error into a sentence for a page. The second
 // value is false for errors a user cannot act on.
 func userMessage(err error) (string, bool) {
+	if message := googleMessage(err); message != "" {
+		return message, true
+	}
+
 	var (
 		dependency  *service.DependencyError
 		unavailable *service.UnavailableError

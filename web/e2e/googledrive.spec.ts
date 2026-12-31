@@ -31,6 +31,14 @@ test("Google Drive : client de l'instance et compte à relier", async ({ page, b
     const user = await new AxeBuilder({ page: theirs }).withTags(rules).analyze();
     expect(user.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
     if (process.env.SHOT) await theirs.screenshot({ path: `${process.env.SHOT}-user.png`, fullPage: true });
+
+    // Workspaces need the right to write, which has its own consent.
+    await theirs.goto(base() + "/storages");
+    await expect(theirs.getByRole("link", { name: "Autoriser l'écriture dans mon Drive" })).toBeVisible();
+    await expect(theirs.getByText("Nouvel emplacement Google Drive")).toHaveCount(0);
+    const storages = await new AxeBuilder({ page: theirs }).withTags(rules).analyze();
+    expect(storages.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
+    if (process.env.SHOT) await theirs.screenshot({ path: `${process.env.SHOT}-storages.png`, fullPage: true });
     await context.close();
   } finally {
     await page.goto(base() + "/admin/read-locations");

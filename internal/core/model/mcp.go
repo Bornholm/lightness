@@ -131,8 +131,10 @@ type MCPCredential struct {
 	AccessToken  []byte
 	RefreshToken []byte
 	Expiry       time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Scope lists what the server granted, separated by spaces, when it said.
+	Scope     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // GoogleDriveServer is the server of the credentials users hold for Google

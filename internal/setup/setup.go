@@ -288,14 +288,17 @@ func personalKinds(factory *storage.Factory, read bool) []service.StorageKind {
 		kinds = append(kinds, service.StorageKind{Name: kind.Name, Fields: fields})
 	}
 
-	if read {
-		for _, kind := range factory.Accounts {
-			fields := []service.StorageField{}
-			for _, field := range kind.Fields {
-				fields = append(fields, service.StorageField{Key: field.Key, Label: field.Label, Required: field.Required})
-			}
-			kinds = append(kinds, service.StorageKind{Name: kind.Name, Fields: fields, Account: true})
+	for _, kind := range factory.Accounts {
+		declared := kind.StorageFields
+		if read {
+			declared = kind.Fields
 		}
+
+		fields := []service.StorageField{}
+		for _, field := range declared {
+			fields = append(fields, service.StorageField{Key: field.Key, Label: field.Label, Required: field.Required})
+		}
+		kinds = append(kinds, service.StorageKind{Name: kind.Name, Fields: fields, Account: true})
 	}
 
 	return kinds
@@ -339,6 +342,16 @@ func MCP(conf *config.Config, store *gormstore.Store, secrets port.SecretResolve
 	}
 }
 
+// DriveKind is the connector to the Drive of the users.
+func DriveKind(drive *service.GoogleDrive) storage.AccountKind {
+	return gdrive.Definition(func(ownerID string) gdrive.Account {
+		return gdrive.Account{
+			Client: drive.HTTP, URL: drive.Endpoints.DriveURL, UploadURL: drive.Endpoints.UploadURL, Refused: drive.Refused,
+			Token: func(ctx context.Context) (string, error) { return drive.Token(ctx, ownerID) },
+		}
+	}, drive.RequireWrite)
+}
+
 // Maintenance opens what the maintenance commands (backup, restore, verify)
 // need, without the identity providers and the HTTP server they do not
 // use. The caller closes the store.
@@ -348,7 +361,12 @@ func Maintenance(conf *config.Config) (*gormstore.Store, *storage.Factory, error
 		return nil, nil, errors.WithStack(err)
 	}
 
-	return store, Storages(conf, secret.Resolver{}), nil
+	// Personal locations may be on the Drive of a user, which verify reads.
+	storages := Storages(conf, secret.Resolver{})
+	drive := GoogleDrive(conf, store, MCP(conf, store, secret.Resolver{}), &service.PluginObjects{Store: store, Locations: store})
+	storages.Accounts = append(storages.Accounts, DriveKind(drive))
+
+	return store, storages, nil
 }
 
 // Options builds the server options on a store. Tests call it with their own
@@ -456,13 +474,6 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 		return false
 	}
 
-	personal := &service.PersonalStorages{
-		Store:      store,
-		Connectors: storages,
-		Sealer:     storages.Sealer,
-		Kinds:      PersonalKinds(storages),
-	}
-
 	previews := &service.Previews{Access: access, Workspaces: workspaces, Extensions: extensions}
 
 	renders := &service.Renders{Previews: previews, Workspaces: workspaces, Timeout: conf.Render.Timeout}
@@ -480,12 +491,14 @@ func Options(conf *config.Config, store *gormstore.Store, secrets port.SecretRes
 
 	objects := &service.PluginObjects{Store: store, Locations: store, Principals: access.PrincipalFor}
 	drive := GoogleDrive(conf, store, mcp, objects)
-	storages.Accounts = append(storages.Accounts, gdrive.Definition(func(ownerID string) gdrive.Account {
-		return gdrive.Account{
-			Client: drive.HTTP, URL: drive.Endpoints.DriveURL, Refused: drive.Refused,
-			Token: func(ctx context.Context) (string, error) { return drive.Token(ctx, ownerID) },
-		}
-	}))
+	storages.Accounts = append(storages.Accounts, DriveKind(drive))
+	personal := &service.PersonalStorages{
+		Store:      store,
+		Connectors: storages,
+		Sealer:     storages.Sealer,
+		Kinds:      PersonalKinds(storages),
+		Prepare:    storages.Prepare,
+	}
 	reads := &service.PersonalReads{Store: store, Storages: personal, Readers: storages, Objects: objects, Kinds: personalKinds(storages, true), Drive: drive}
 	jobs := &service.PluginJobs{Objects: objects}
 	objects.Changed = jobs.Changed

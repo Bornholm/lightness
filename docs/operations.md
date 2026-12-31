@@ -245,16 +245,19 @@ A location that an object of a plugin names cannot be deleted. Disable it instea
 
 ### Google Drive of the users
 
-A user can link their own Google account and give a folder of their Drive to a collection of documents. lightness reads it through the Drive API, with the `drive.readonly` right, and changes nothing there. The administrator first declares an OAuth client:
+A user can link their own Google account, give a folder of their Drive to a collection of documents, and keep workspaces in another. lightness uses the Drive API. It asks for the `drive.readonly` right to index, and for the `drive` right, in a separate consent, once a user wants workspaces there. The administrator first declares an OAuth client:
 
 1. In a Google Cloud project, enable "Google Drive API".
-2. Configure the consent screen, with the scope `https://www.googleapis.com/auth/drive.readonly`.
+2. Configure the consent screen, with the scopes `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive`.
 3. Create an OAuth client of type "Web application". Its redirect URI is `<LIGHTNESS_HTTP_BASE_URL>/read-locations/google/callback`, which the administration page shows.
 4. In `/admin/read-locations`, give the ID and the [secret](#secrets-typed-in-a-form) of the client under "Google Drive des utilisateurs".
 
-The instance needs `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` to seal the tokens. Then each user who has the right to personal objects opens "Mes emplacements en lecture", links their account, and creates a location with the link of a folder. Without a link, the location is their whole Drive.
+The instance needs `LIGHTNESS_TOKEN_ENCRYPTION_KEY_REF` to seal the tokens. Then:
 
-`drive.readonly` is a restricted scope for Google. Three cases follow from that.
+- To index, a user who has the right to personal objects opens "Mes emplacements en lecture", links their account, and creates a location with the link of a folder. Without a link, the location is their whole Drive.
+- To keep workspaces, a user who has the right to personal storage locations opens "Mes emplacements", lets lightness write, and creates a location. Without a link, lightness creates a folder named `lightness`.
+
+Both scopes are restricted ones for Google. Three cases follow from that.
 
 - An app internal to a Google Workspace organization needs no verification, and only its members can link an account.
 - An external app that Google has not verified shows a warning to the user and accepts 100 users at most.
@@ -266,7 +269,16 @@ Google's terms for AI tools ask a tool that reads Drive "for indexing, embedding
 - When two files of a folder have the same name, the oldest keeps it. The others get the end of their identifier, as in `notes (-x8Kq2Zw).md`.
 - A listing takes one request for 40 folders, or for each 1,000 files. When Google refuses requests for their rate, lightness waits and tries again three times, then ends the run. The next run goes on.
 - When Google no longer renews a token, the page of the user asks them to link the account again. The index stays until then. lightness cannot tell a token that expired from one the user took back in their Google account: to erase the index, they unlink the account in lightness.
-- Unlinking revokes the token at Google and deletes the tokens, the Google Drive locations of the user and the index of their documents. Removing the client in the administration does the same for everyone. A new client ID revokes and deletes the tokens but keeps the locations, and each user links their account again. When Google does not answer, the tokens are deleted all the same, and the log says that one was not revoked.
+- Unlinking revokes the token at Google and deletes the tokens, the read-only Google Drive locations of the user and the index of their documents. The locations of workspaces stay, and open again once the same account is linked. Removing the client in the administration does the same for everyone. A new client ID revokes and deletes the tokens but keeps the locations, and each user links their account again. When Google does not answer, the tokens are deleted all the same, and the log says that one was not revoked.
+
+For the workspaces:
+
+- `drive` gives access to the whole Drive. lightness writes only in the folder of the location. The narrower `drive.file` would hide the files the user puts there by hand.
+- lightness updates a file in place, so its shares and its version history in Drive stay. A file it removes goes to the trash of Drive, which Google empties after 30 days.
+- Google Docs, Sheets and Slides do not appear in a workspace. Writing them back from a `.docx` would lose formatting and comments. Word, Excel, PDF and text files do appear.
+- When two files of a folder have the same name, the workspace has the oldest. A name with a slash is left out.
+- The location keeps the identifier of its folder. When the folder is in the trash, or another account is linked, the workspaces fail to open or to synchronise, and lose nothing.
+- A saved file takes five requests to Google before the save answers. The readable copy takes seven more, in the background. A first save of many files takes longer than on a disk or a WebDAV service of your network.
 
 ### Objects of the plugins
 
@@ -307,7 +319,7 @@ A plugin may also let users make objects of their own, on a page of the side nav
 
 A user can also add their own remote storage, in "Mes emplacements" (`/storages`). The page is « Stockage » in the side navigation, or in the bar at the bottom of a phone. It is also linked from the workspace creation form. There they create a location, run its diagnostic, disable it, enable it again and delete it.
 
-- Only the `s3` and `webdav` types are offered. A personal location never uses `local-server` or any connector that reads the disk of the server.
+- Only the `s3` and `webdav` types are offered, and [Google Drive](#google-drive-of-the-users) when the instance has a client for it. A personal location never uses `local-server` or any connector that reads the disk of the server.
 - The `s3` type always uses HTTPS. Its `secure` field does not exist for a personal location. The `webdav` URL must start with `https://`.
 - A user keeps 10 personal locations at most.
 - A personal location belongs to the user who created it. Nobody else sees it, picks it or changes it. A request on the location of another user gets the same answer as a request on a location that does not exist.
@@ -760,7 +772,7 @@ Five destinations receive user data, and only these five.
 - A remote MCP server receives the arguments of its calls and the headers its declaration sets. In the personal modes it also receives the key or the OAuth access token of the user the call is for, and never the one of another user. The page `/admin/mcp` and the page "Mes connexions" list what each server receives. See [mcp.md](mcp.md).
 - Whoever holds a public link receives the copy it opens, once a user with the right made it. See [Public links](#public-links).
 
-Google receives the requests that list and read the Drive of a user who linked their account, with the token of that user. lightness sends no content there.
+Google receives the requests that list and read the Drive of a user who linked their account, with the token of that user. It receives a content only for a workspace the user keeps there.
 
 The application database keeps the conversation, the metadata and the copies of the public links.
 

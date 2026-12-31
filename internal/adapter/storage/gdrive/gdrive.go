@@ -1,16 +1,16 @@
-// Package gdrive reads a folder of Google Drive through the Drive API.
+// Package gdrive reads and writes a folder of Google Drive through the Drive
+// API.
 //
 // Drive finds a file by its identifier and lets two of them share a name. The
-// reader turns the tree into paths, and tells the files of a same path apart.
+// Reader turns the tree into paths, and tells the files of a same path apart.
+// The Connector, for the workspaces, takes the oldest.
 package gdrive
 
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"io"
 	"maps"
-	"net/http"
 	"net/url"
 	"path"
 	"regexp"
@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/bornholm/lightness/internal/adapter/storage"
 	"github.com/bornholm/lightness/internal/core/port"
@@ -31,9 +30,6 @@ const Kind = "google-drive"
 
 // FolderField is the setting that names the folder to read.
 const FolderField = "folder"
-
-// DefaultURL is the address of the Drive API.
-const DefaultURL = "https://www.googleapis.com/drive/v3"
 
 const (
 	// pageSize is the largest page Drive gives.
@@ -59,36 +55,14 @@ const (
 	folderType   = nativePrefix + "folder"
 )
 
-// retryDelays are the waits before a request is made again, when Drive refuses
-// it for its rate or fails.
-var retryDelays = []time.Duration{time.Second, 4 * time.Second, 16 * time.Second}
-
-// ErrQuota means that Drive refuses more requests for now.
-var ErrQuota = errors.New("Google Drive refuses more requests for now")
-
-// Account gives access to the files of a user.
-type Account struct {
-	// Client sends the requests. Nil is http.DefaultClient.
-	Client *http.Client
-	// URL is the address of the API, DefaultURL when empty.
-	URL string
-	// Token returns an access token that is valid now.
-	Token func(ctx context.Context) (string, error)
-	// Refused turns the refusal of a token by Drive into an error.
-	Refused func(ctx context.Context) error
-}
-
 // Reader implements port.Reader and port.Walker on a folder of Drive.
 type Reader struct {
-	account Account
-	folder  string
+	client
+	folder string
 
 	mu sync.Mutex
 	// files are the files of the listings, by key.
 	files map[string]file
-	// spent is set once Drive refused a request in spite of the waits: the
-	// rest of the run does not ask again.
-	spent bool
 }
 
 var (
@@ -155,138 +129,11 @@ func New(account Account, folder string) (*Reader, error) {
 		return nil, err
 	}
 
-	account.URL = strings.TrimSuffix(cmp.Or(account.URL, DefaultURL), "/")
-	if account.Client == nil {
-		account.Client = http.DefaultClient
-	}
-
-	return &Reader{account: account, folder: id, files: map[string]file{}}, nil
-}
-
-// Definition describes the connector. Open gives the account of a user.
-func Definition(open func(ownerID string) Account) storage.AccountKind {
-	return storage.AccountKind{
-		Name:   Kind,
-		Fields: []storage.Field{{Key: FolderField, Label: "Lien du dossier à lire"}},
-		Open: func(config map[string]string, ownerID string) (port.Reader, error) {
-			return New(open(ownerID), config[FolderField])
-		},
-	}
-}
-
-// refusal is what Drive says of a request it refuses.
-type refusal struct {
-	Error struct {
-		Errors []struct {
-			Reason string `json:"reason"`
-		} `json:"errors"`
-	} `json:"error"`
-}
-
-func reasonOf(res *http.Response) string {
-	defer res.Body.Close()
-
-	var body refusal
-	if json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&body) != nil || len(body.Error.Errors) == 0 {
-		return ""
-	}
-
-	return body.Error.Errors[0].Reason
-}
-
-// get sends a request and returns the answer when Drive accepts it. An error
-// names what was asked and the reason of Google, never the address, which
-// holds the identifiers of the user.
-func (r *Reader) get(ctx context.Context, what, target string, query url.Values) (*http.Response, error) {
-	query.Set("supportsAllDrives", "true")
-
-	for attempt := 0; ; attempt++ {
-		r.mu.Lock()
-		spent := r.spent
-		r.mu.Unlock()
-		if spent {
-			return nil, errors.WithStack(ErrQuota)
-		}
-
-		token, err := r.account.Token(ctx)
-		if err != nil {
-			return nil, err
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.account.URL+target+"?"+query.Encode(), nil)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-
-		res, err := r.account.Client.Do(req)
-		if err != nil {
-			if cause := (*url.Error)(nil); errors.As(err, &cause) {
-				err = cause.Err
-			}
-
-			return nil, errors.Wrapf(err, "google drive: %s", what)
-		}
-		if res.StatusCode == http.StatusOK {
-			return res, nil
-		}
-
-		reason := reasonOf(res)
-		limited := res.StatusCode == http.StatusTooManyRequests ||
-			res.StatusCode == http.StatusForbidden && slices.Contains([]string{"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"}, reason)
-
-		switch {
-		case limited || res.StatusCode >= 500:
-		case res.StatusCode == http.StatusUnauthorized && r.account.Refused != nil:
-			return nil, r.account.Refused(ctx)
-		case res.StatusCode == http.StatusNotFound:
-			return nil, errors.Wrapf(port.ErrNotFound, "google drive: %s", what)
-		case slices.Contains([]string{"exportSizeLimitExceeded", "cannotDownloadFile", "cannotExportFile", "cannotDownloadAbusiveFile", "fileNotDownloadable"}, reason):
-			return nil, errors.Wrapf(port.ErrFileRefused, "google drive: %s", reason)
-		default:
-			return nil, errors.Errorf("google drive: status %d on %s %s", res.StatusCode, what, reason)
-		}
-
-		if attempt >= len(retryDelays) {
-			if !limited {
-				return nil, errors.Errorf("google drive: status %d on %s", res.StatusCode, what)
-			}
-
-			r.mu.Lock()
-			r.spent = true
-			r.mu.Unlock()
-
-			return nil, errors.WithStack(ErrQuota)
-		}
-
-		select {
-		case <-ctx.Done():
-			return nil, errors.WithStack(ctx.Err())
-		case <-time.After(retryDelays[attempt]):
-		}
-	}
-}
-
-func (r *Reader) decode(ctx context.Context, what, target string, query url.Values, out any) error {
-	res, err := r.get(ctx, what, target, query)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxListBytes)).Decode(out); err != nil {
-		if ctx.Err() != nil {
-			return errors.WithStack(ctx.Err())
-		}
-
-		return errors.Errorf("google drive: unreadable answer on %s", what)
-	}
-
-	return nil
+	return &Reader{client: newClient(account), folder: id, files: map[string]file{}}, nil
 }
 
 // children returns what some folders hold themselves.
-func (r *Reader) children(ctx context.Context, folders []string) ([]file, error) {
+func (c *client) children(ctx context.Context, folders []string) ([]file, error) {
 	clauses := make([]string, len(folders))
 	for i, id := range folders {
 		// Google gave these identifiers, or ParseFolder checked them.
@@ -307,7 +154,7 @@ func (r *Reader) children(ctx context.Context, folders []string) ([]file, error)
 			NextPageToken    string `json:"nextPageToken"`
 			IncompleteSearch bool   `json:"incompleteSearch"`
 		}
-		if err := r.decode(ctx, "a listing", "/files", query, &page); err != nil {
+		if err := c.decode(ctx, "a listing", "/files", query, &page); err != nil {
 			return nil, err
 		}
 		// A file left out would look deleted.
@@ -367,6 +214,11 @@ func apart(key, id string) string {
 	return strings.TrimSuffix(key, extension) + " (" + id[max(0, len(id)-8):] + ")" + extension
 }
 
+// byAge sorts files from the oldest.
+func byAge(a, b file) int {
+	return cmp.Or(cmp.Compare(a.CreatedTime, b.CreatedTime), cmp.Compare(a.ID, b.ID))
+}
+
 // located is a file and the path of its folder.
 type located struct {
 	file
@@ -376,9 +228,7 @@ type located struct {
 // name gives each file its key.
 func name(files []located) map[string]file {
 	// The oldest file keeps its name when another takes the same.
-	slices.SortFunc(files, func(a, b located) int {
-		return cmp.Or(cmp.Compare(a.CreatedTime, b.CreatedTime), cmp.Compare(a.ID, b.ID))
-	})
+	slices.SortFunc(files, func(a, b located) int { return byAge(a.file, b.file) })
 
 	keys := make(map[string]file, len(files))
 	for _, f := range files {
@@ -412,32 +262,43 @@ func (r *Reader) Scan(ctx context.Context, prefix string) ([]port.ObjectInfo, er
 	return slices.DeleteFunc(objects, func(o port.ObjectInfo) bool { return !strings.HasPrefix(o.Key, prefix) }), err
 }
 
-// Walk implements port.Walker.
-func (r *Reader) Walk(ctx context.Context, enter func(dir string) bool) ([]port.ObjectInfo, error) {
-	// The listing of a folder that does not exist is empty: this one fails. It
-	// also gives the identifier of "root", which the files name.
+// root returns the folder a location names. The listing of a folder that does
+// not exist is empty: this one fails. It also gives the identifier of "root",
+// which the files name.
+func (c *client) root(ctx context.Context, id string) (file, error) {
 	var root file
-	if err := r.decode(ctx, "the folder", "/files/"+r.folder, url.Values{"fields": {fileFields}}, &root); err != nil {
-		return nil, err
+	if err := c.decode(ctx, "the folder", "/files/"+id, url.Values{"fields": {fileFields}}, &root); err != nil {
+		return file{}, err
 	}
+
 	switch {
 	case root.ID == "":
-		return nil, errors.New("google drive: unreadable answer on the folder")
+		return file{}, errors.New("google drive: unreadable answer on the folder")
 	case root.Trashed:
-		return nil, errors.Wrap(port.ErrNotFound, "google drive: the folder is in the trash")
+		return file{}, errors.Wrap(port.ErrNotFound, "google drive: the folder is in the trash")
 	case root.MimeType != folderType:
-		return nil, errors.Wrap(port.ErrInvalid, "google drive: this is not a folder")
+		return file{}, errors.Wrap(port.ErrInvalid, "google drive: this is not a folder")
 	}
 
-	var (
-		files   []located
-		failure error
-	)
-	// The folders seen, with their path, ending with a slash.
-	seen := map[string]string{root.ID: ""}
-	level := []string{root.ID}
+	return root, nil
+}
 
-	for len(level) > 0 && failure == nil {
+// tree is what a folder of Drive holds.
+type tree struct {
+	files []located
+	// folders gives the path of each folder seen, ending with a slash.
+	folders map[string]string
+}
+
+// walk lists a folder whose path is base. With strict, only the names a key
+// gives back as they are count, and one folder for each path, the oldest: the
+// one a lookup finds. The tree comes with an error when the time ran out.
+func (c *client) walk(ctx context.Context, id, base string, strict bool, enter func(dir string) bool) (tree, error) {
+	out := tree{folders: map[string]string{id: base}}
+	taken := map[string]bool{}
+	level := []string{id}
+
+	for len(level) > 0 {
 		batches := slices.Collect(slices.Chunk(level, folderBatch))
 		found := make([][]file, len(batches))
 
@@ -446,57 +307,80 @@ func (r *Reader) Walk(ctx context.Context, enter func(dir string) bool) ([]port.
 		for i, batch := range batches {
 			group.Go(func() error {
 				var err error
-				found[i], err = r.children(groupCtx, batch)
+				found[i], err = c.children(groupCtx, batch)
 
 				return err
 			})
 		}
-		failure = group.Wait()
+		failure := group.Wait()
 
 		level = nil
-		for _, f := range slices.Concat(found...) {
-			if f.ID == "" || f.Trashed || len(f.Parents) == 0 {
+		children := slices.Concat(found...)
+		slices.SortFunc(children, byAge)
+		for _, f := range children {
+			if f.ID == "" || f.Trashed || len(f.Parents) == 0 || strict && segment(f.Name) != f.Name {
 				continue
 			}
-			dir, ok := seen[f.Parents[0]]
+			dir, ok := out.folders[f.Parents[0]]
 			if !ok {
 				continue
 			}
 
 			if f.MimeType != folderType {
-				files = append(files, located{file: f, dir: dir})
+				out.files = append(out.files, located{file: f, dir: dir})
 
 				continue
 			}
-			if _, again := seen[f.ID]; again {
+			sub := dir + segment(f.Name)
+			if _, again := out.folders[f.ID]; again || strict && taken[sub] {
 				continue
 			}
-			sub := dir + segment(f.Name)
-			seen[f.ID] = sub + "/"
+			taken[sub] = true
+			out.folders[f.ID] = sub + "/"
 			if enter(sub) {
 				level = append(level, f.ID)
 			}
 		}
+
+		if failure != nil {
+			return out, failure
+		}
+	}
+
+	return out, nil
+}
+
+// Walk implements port.Walker.
+func (r *Reader) Walk(ctx context.Context, enter func(dir string) bool) ([]port.ObjectInfo, error) {
+	root, err := r.root(ctx, r.folder)
+	if err != nil {
+		return nil, err
 	}
 
 	// Out of time, what was seen is enough for a check.
+	tree, failure := r.walk(ctx, root.ID, "", false, enter)
 	if failure != nil && !errors.Is(failure, context.DeadlineExceeded) {
 		return nil, failure
 	}
 
-	keys := name(files)
+	keys := name(tree.files)
 
 	r.mu.Lock()
 	maps.Copy(r.files, keys)
 	r.mu.Unlock()
 
+	return infos(keys), failure
+}
+
+// infos describes files by key, sorted.
+func infos(keys map[string]file) []port.ObjectInfo {
 	objects := make([]port.ObjectInfo, 0, len(keys))
 	for key, f := range keys {
 		objects = append(objects, f.info(key))
 	}
 	slices.SortFunc(objects, func(a, b port.ObjectInfo) int { return cmp.Compare(a.Key, b.Key) })
 
-	return objects, failure
+	return objects
 }
 
 func (r *Reader) find(key string) (file, bool) {

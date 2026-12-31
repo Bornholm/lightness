@@ -124,11 +124,11 @@ func (p *PersonalReads) Save(ctx context.Context, principal *Principal, input Pe
 	}
 
 	if kind.Account && location.ID == "" {
-		linked, err := p.Drive.Linked(ctx, principal.User.ID)
+		access, err := p.Drive.Access(ctx, principal.User.ID)
 		if err != nil {
 			return nil, err
 		}
-		if !linked {
+		if !access.Linked {
 			return nil, errors.WithStack(&StorageInputError{Message: "Reliez d'abord votre compte Google."})
 		}
 	}
@@ -144,7 +144,7 @@ func (p *PersonalReads) Save(ctx context.Context, principal *Principal, input Pe
 	// This checks the settings without reaching the service.
 	if _, err := p.Readers.OpenReader(ctx, location); err != nil {
 		if errors.Is(err, port.ErrInvalid) && kind.Account {
-			return nil, errors.WithStack(&StorageInputError{Message: "Ce lien ne désigne pas un dossier de Google Drive. Ouvrez le dossier dans Drive et copiez son adresse."})
+			return nil, errors.WithStack(&StorageInputError{Message: badDriveFolder})
 		}
 		if errors.Is(err, port.ErrInvalid) {
 			return nil, errors.WithStack(&StorageInputError{Message: "Configuration refusée. Vérifiez l'adresse du service."})
