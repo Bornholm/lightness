@@ -113,8 +113,9 @@ func (c converter) amoxtli(ctx context.Context, name string, data []byte) (strin
 	if errors.Is(err, native.ErrUnreadable) {
 		return "", inFrench(err)
 	}
+	// A document never stops the ones after it.
 	if err != nil {
-		return "", errors.WithStack(err)
+		return "", documentFault(ctx, err)
 	}
 	defer reader.Close()
 
@@ -162,6 +163,8 @@ func inFrench(err error) unreadable {
 		return "ce n'est pas un document Word"
 	case "not a text":
 		return "ce n'est pas un texte"
+	case "unknown encoding":
+		return "encodage non lu"
 	case "no text":
 		return "document vide"
 	case "text too long":

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -49,6 +50,33 @@ func TestAmoxtliReadsDocuments(t *testing.T) {
 		if err != nil || !strings.HasPrefix(got, c.want) || left.short {
 			t.Errorf("%s: %v, short = %v\ngot  %q\nwant %q", name, err, left.short, got, c.want)
 		}
+	}
+}
+
+// A file cut anywhere is refused or read in part. Another error would stop the
+// run, and the documents after this one.
+func TestCutFilesStopNothing(t *testing.T) {
+	for _, file := range []string{"ancien.doc", "ancien.xls", "a.xlsx"} {
+		data := archiveOf(t, xlsx(`<row><c><v>1</v></c></row>`))
+		if file != "a.xlsx" {
+			var err error
+			if data, err = os.ReadFile("testdata/" + file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for size := 0; size < len(data); size += max(1, len(data)/60) {
+			_, err := converter{}.markdown(t.Context(), file, data[:size])
+			var fault unreadable
+			if err != nil && !errors.As(err, &fault) {
+				t.Errorf("%s cut at %d: %v", file, size, err)
+			}
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := (converter{}).markdown(ctx, "a.xlsx", archiveOf(t, xlsx(`<row><c><v>1</v></c></row>`))); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
 	}
 }
 
