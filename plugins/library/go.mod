@@ -4,8 +4,7 @@ go 1.27.4
 
 require (
 	github.com/beewii/indecis-ocr v0.3.2
-	github.com/blevesearch/bleve/v2 v2.5.0
-	github.com/bornholm/amoxtli v0.21.1
+	github.com/bornholm/amoxtli v0.25.1
 	github.com/bornholm/genai v0.50.0
 	github.com/bornholm/indecis v0.16.1
 	github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000000
@@ -22,6 +21,7 @@ require (
 	github.com/RoaringBitmap/roaring/v2 v2.4.5 // indirect
 	github.com/abadojack/whatlanggo v1.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.22.0 // indirect
+	github.com/blevesearch/bleve/v2 v2.5.0 // indirect
 	github.com/blevesearch/bleve_index_api v1.2.7 // indirect
 	github.com/blevesearch/geo v0.1.20 // indirect
 	github.com/blevesearch/go-faiss v1.0.25 // indirect

@@ -9,10 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/blevesearch/bleve/v2/analysis"
-	"github.com/blevesearch/bleve/v2/analysis/lang/fr"
 	"github.com/bornholm/amoxtli"
-	search "github.com/bornholm/amoxtli/index"
 	bleveindex "github.com/bornholm/amoxtli/index/bleve"
 	vectorindex "github.com/bornholm/amoxtli/index/sqlitevec"
 	gormstore "github.com/bornholm/amoxtli/ingest/gorm"
@@ -44,13 +41,15 @@ func openEngine(ctx context.Context, dir string, vectors *embeddings) (_ *engine
 	}
 	e.closers = append(e.closers, store)
 
-	fulltext, err := bleveindex.OpenOrCreate(ctx, filepath.Join(dir, "fulltext.bleve"))
+	// A question as short as "plan de charge" does not tell its language: without
+	// these, "de" would bring up unrelated documents.
+	fulltext, err := bleveindex.OpenOrCreate(ctx, filepath.Join(dir, "fulltext.bleve"), bleveindex.WithLanguages("fr", "en"))
 	if err != nil {
 		return nil, errors.Wrap(err, "open the full-text index")
 	}
 	e.closers = append(e.closers, fulltext)
 
-	indexers := []amoxtli.Indexer{{ID: "fulltext", Index: words{fulltext}, Weight: 1}}
+	indexers := []amoxtli.Indexer{{ID: "fulltext", Index: fulltext, Weight: 1}}
 
 	if vectors != nil {
 		index, err := vectorindex.NewIndexAtPath(filepath.Join(dir, "vectors.sqlite"), vectors,
@@ -87,43 +86,6 @@ func (e *engine) close() error {
 	}
 
 	return first
-}
-
-// words is the full-text index without the empty words of French in the
-// questions. amoxtli drops the ones of the language it detects, and does not
-// see that a question as short as "plan de charge" is in French: "de" would
-// bring up unrelated documents.
-type words struct{ *fulltextIndex }
-
-// The embedded field cannot have the name of a method.
-type fulltextIndex = bleveindex.Index
-
-func (w words) Search(ctx context.Context, query string, options search.SearchOptions) ([]*search.SearchResult, error) {
-	return w.fulltextIndex.Search(ctx, withoutEmptyWords(query), options)
-}
-
-var emptyWords = func() analysis.TokenMap {
-	list := analysis.NewTokenMap()
-	if err := list.LoadBytes(fr.FrenchStopWords); err != nil {
-		panic(err)
-	}
-
-	return list
-}()
-
-// withoutEmptyWords returns the query as it is when nothing else is in it.
-func withoutEmptyWords(query string) string {
-	var kept []string
-	for word := range strings.FieldsSeq(query) {
-		if !emptyWords[strings.ToLower(strings.Trim(word, ".,;:!?\"«»()"))] {
-			kept = append(kept, word)
-		}
-	}
-	if len(kept) == 0 {
-		return query
-	}
-
-	return strings.Join(kept, " ")
 }
 
 func source(id string) *url.URL { return &url.URL{Scheme: "doc", Path: "/" + id} }
@@ -169,16 +131,15 @@ func (e *engine) index(ctx context.Context, id, markdown string, collections []s
 		amoxtli.WithIndexFileSource(source(id)), amoxtli.WithIndexFileCollections(ids...)))
 }
 
-// move changes the collections of a document. Its vectors are in the cache.
-// SetDocumentCollections of amoxtli v0.21.1 would do it too, but it loads the
-// document without its subsections, and only the first level would be found.
+// move changes the collections of a document, which is not read again. Its
+// vectors are in the cache.
 func (e *engine) move(ctx context.Context, id string, collections []string, onSection func()) error {
-	markdown, err := e.content(ctx, id)
+	d, err := e.codex.GetDocumentBySource(ctx, source(id))
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 
-	return e.index(ctx, id, markdown, collections, onSection)
+	return errors.WithStack(e.codex.SetDocumentCollections(indexing(ctx, onSection), d.ID(), collectionIDs(collections)...))
 }
 
 func (e *engine) remove(ctx context.Context, id string) error {
