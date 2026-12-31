@@ -31,6 +31,10 @@ const (
 	maxColumns = 64
 )
 
+// compoundMagic starts the container of the old formats of Office, and of the
+// documents with a password of the new ones.
+var compoundMagic = []byte("\xd0\xcf\x11\xe0")
+
 var errTooMuchText = unreadable("texte trop long")
 
 // office reads the text of a DOCX or ODT document: its headings, paragraphs,
@@ -135,6 +139,18 @@ func elements(ctx context.Context, r io.Reader, start func(xml.StartElement) boo
 			text(token)
 		}
 	}
+}
+
+// eachElement gives each element of a part to a function. It tells whether the
+// archive has the part.
+func eachElement(ctx context.Context, archive *zip.Reader, name string, start func(xml.StartElement) bool) (bool, error) {
+	reader, err := part(archive, name)
+	if err != nil || reader == nil {
+		return false, err
+	}
+	defer reader.Close()
+
+	return true, elements(ctx, reader, start, func(xml.Name) {}, func([]byte) {})
 }
 
 // skip reads to the end of the current element. The Skip of the decoder has no
