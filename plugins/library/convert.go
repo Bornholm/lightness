@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bornholm/amoxtli/convert/native"
 	"github.com/pkg/errors"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -50,10 +52,20 @@ func extension(name string) string { return strings.ToLower(path.Ext(name)) }
 // supports tells whether files of this name can be read.
 func (c converter) supports(name string) bool {
 	switch extension(name) {
-	case ".md", ".markdown", ".txt", ".docx", ".docm", ".odt", ".doc", ".xlsx", ".xlsm", ".ods", ".xls":
+	case ".md", ".markdown", ".docx", ".docm", ".odt":
 		return true
 	case ".pdf":
 		return c.pdftotext != ""
+	default:
+		return readByAmoxtli(name)
+	}
+}
+
+// readByAmoxtli tells whether amoxtli reads the files of this name.
+func readByAmoxtli(name string) bool {
+	switch extension(name) {
+	case ".txt", ".doc", ".xlsx", ".xlsm", ".ods", ".xls":
+		return true
 	default:
 		return false
 	}
@@ -65,24 +77,17 @@ func (c converter) markdown(ctx context.Context, name string, data []byte) (stri
 		err  error
 	)
 
-	switch extension(name) {
-	case ".md", ".markdown":
+	switch ext := extension(name); {
+	case ext == ".md" || ext == ".markdown":
 		text, err = decode(data)
-	case ".txt":
-		if text, err = decode(data); err == nil {
-			text = title(name) + prose(text)
-		}
-	case ".pdf":
+	case ext == ".pdf":
 		text, err = c.pdf(ctx, name, data)
-	case ".docx", ".docm", ".odt":
+	case ext == ".docx" || ext == ".docm" || ext == ".odt",
+		// Some programs give the name .doc to anything.
+		ext == ".doc" && bytes.HasPrefix(data, []byte("PK\x03\x04")):
 		text, err = office(ctx, name, data)
-	case ".doc":
-		text, err = oldWord(ctx, name, data)
-	case ".xlsx", ".xlsm", ".ods", ".xls":
-		var short bool
-		if text, short, err = spreadsheet(ctx, name, data); c.left != nil {
-			c.left.short = short
-		}
+	case readByAmoxtli(name):
+		text, err = c.amoxtli(ctx, name, data)
 	default:
 		err = unreadable("format non lu")
 	}
@@ -97,6 +102,73 @@ func (c converter) markdown(ctx context.Context, name string, data []byte) (stri
 	}
 
 	return text, nil
+}
+
+// truncated is what amoxtli writes before a spreadsheet it read in part.
+const truncated = "---\ntruncated: true\n---\n\n"
+
+// amoxtli reads a text, an old document of Word or a spreadsheet.
+func (c converter) amoxtli(ctx context.Context, name string, data []byte) (string, error) {
+	reader, err := native.NewConverter().Convert(ctx, name, bytes.NewReader(data))
+	if errors.Is(err, native.ErrUnreadable) {
+		return "", inFrench(err)
+	}
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	defer reader.Close()
+
+	content, err := io.ReadAll(reader)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	text, short := strings.CutPrefix(string(content), truncated)
+	if c.left != nil {
+		c.left.short = short
+	}
+	if short {
+		text += "\n\nUne partie de ce tableur n'est pas dans l'index.\n"
+	}
+	// The spreadsheets have the title already.
+	if ext := extension(name); ext == ".txt" || ext == ".doc" {
+		text = title(name) + lowered(text)
+	}
+
+	return text, nil
+}
+
+// lowered puts the headings one level down, below the title: an excerpt then
+// says which document it comes from.
+func lowered(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "######") {
+			lines[i] = "#" + line
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// inFrench says to an administrator why amoxtli did not read a document.
+func inFrench(err error) unreadable {
+	switch strings.TrimPrefix(err.Error(), native.ErrUnreadable.Error()+": ") {
+	case "protected by a password":
+		return "document protégé"
+	case "format too old":
+		return "document d'un format trop ancien"
+	case "not a Word 97-2003 document":
+		return "ce n'est pas un document Word"
+	case "not a text":
+		return "ce n'est pas un texte"
+	case "no text":
+		return "document vide"
+	case "text too long":
+		return errTooMuchText
+	default:
+		return "document illisible"
+	}
 }
 
 // decode reads a text in UTF-8, or in the encoding old Windows files have.

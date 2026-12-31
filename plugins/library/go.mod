@@ -4,12 +4,11 @@ go 1.27.4
 
 require (
 	github.com/beewii/indecis-ocr v0.3.2
-	github.com/bornholm/amoxtli v0.25.1
+	github.com/bornholm/amoxtli v0.26.0
 	github.com/bornholm/genai v0.50.0
 	github.com/bornholm/indecis v0.16.1
 	github.com/bornholm/lightness/sdk/plugin v0.0.0-00010101000000-000000000000
 	github.com/pkg/errors v0.9.1
-	github.com/richardlehane/mscfb v1.0.10
 	go.etcd.io/bbolt v1.4.0
 	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.42.0
@@ -70,6 +69,7 @@ require (
 	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/odvcencio/gotreesitter v0.38.0 // indirect
 	github.com/oklog/run v1.1.0 // indirect
+	github.com/richardlehane/mscfb v1.0.10 // indirect
 	github.com/richardlehane/msoleps v1.0.3 // indirect
 	github.com/rs/xid v1.6.0 // indirect
 	github.com/tetratelabs/wazero v1.11.0 // indirect

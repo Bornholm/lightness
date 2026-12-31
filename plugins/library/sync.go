@@ -396,6 +396,10 @@ func (s *syncer) dropCollections(ctx context.Context) error {
 // faultStops is the fault of a document that stopped the plugin.
 const faultStops = unreadable("document trop lourd à lire")
 
+// readerVersion changes when amoxtli gives another text for the same file: the
+// ones it reads are then read again, without the PDFs, which take long.
+const readerVersion = 1
+
 // indexAll indexes the new and changed documents, one of each location in
 // turn: a large location does not hold the others back.
 func (s *syncer) indexAll(ctx context.Context) error {
@@ -403,7 +407,8 @@ func (s *syncer) indexAll(ctx context.Context) error {
 	for id, d := range s.wanted {
 		before, ok := s.known[id]
 		unchanged := ok && !before.Retry && before.Size == d.Size && before.Tag == d.Tag &&
-			(s.converter.scans == nil || before.Scans || extension(d.Name) != ".pdf")
+			(s.converter.scans == nil || before.Scans || extension(d.Name) != ".pdf") &&
+			(before.Reader == readerVersion || !readByAmoxtli(d.Name))
 		if unchanged || s.down[d.Location] {
 			continue
 		}
@@ -494,6 +499,9 @@ func (s *syncer) indexOne(ctx context.Context, d document) (err error) {
 	// Scans holds for a document left out too: without it, a PDF would come back
 	// at every run.
 	d.Hash, d.Fault, d.Retry, d.Scans = "", "", false, s.converter.scans != nil
+	if readByAmoxtli(d.Name) {
+		d.Reader = readerVersion
+	}
 
 	var (
 		text, hash string
