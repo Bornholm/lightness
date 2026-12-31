@@ -246,8 +246,8 @@ func TestGoogleDrive(t *testing.T) {
 // files go both ways.
 func TestGoogleDrive_Workspace(t *testing.T) {
 	const (
-		reads, storages = "/read-locations", "/storages"
-		clientID        = "client-1.apps.exemple.fr"
+		storages = "/storages"
+		clientID = "client-1.apps.exemple.fr"
 	)
 
 	auth := testkit.NewAuthServer(t, clientID, "")
