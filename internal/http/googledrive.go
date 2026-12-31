@@ -15,7 +15,7 @@ import (
 
 // googleRedirectURL is the address to declare at Google. It comes from the
 // configured base URL, never from the request.
-func (s *Server) googleRedirectURL() string { return s.BaseURL + "/read-locations/google/callback" }
+func (s *Server) googleRedirectURL() string { return s.BaseURL + "/google/callback" }
 
 // googleAccount fills the card of a user, on the page of their locations for
 // workspaces or on the one of their read-only locations. It is nil when there

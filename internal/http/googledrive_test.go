@@ -100,7 +100,7 @@ func TestGoogleDrive(t *testing.T) {
 		t.Errorf("a user declares the client: %d", res.StatusCode)
 	}
 	okFlash(t, admin.Form(admins+"/google", url.Values{"client_id": {clientID}, "client_secret": {clientSecret}}), "the client")
-	if _, body := page(t, admin, admins); !strings.Contains(body, a.Server.URL+"/read-locations/google/callback") || strings.Contains(body, clientSecret) {
+	if _, body := page(t, admin, admins); !strings.Contains(body, a.Server.URL+"/google/callback") || strings.Contains(body, clientSecret) {
 		t.Error("the page of the administrator lacks the redirect address, or shows the secret")
 	}
 	dangerFlash(t, admin.Form(admins+"/google", url.Values{"client_id": {"another"}}), "another client with the same secret", "saisissez aussi")
@@ -113,7 +113,7 @@ func TestGoogleDrive(t *testing.T) {
 
 		noFollow := *client.HTTP
 		noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		res, err := noFollow.Get(client.Base + reads + "/google/link")
+		res, err := noFollow.Get(client.Base + "/google/link")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestGoogleDrive(t *testing.T) {
 	okFlash(t, alice.Do(http.MethodGet, authorizeAt(t, link(alice)), "", nil), "the second link")
 
 	// Unlinked, nothing of the account is left, and the plugin forgets it.
-	okFlash(t, alice.Form(reads+"/google/unlink", nil), "unlink")
+	okFlash(t, alice.Form("/google/unlink", nil), "unlink")
 	runner.wait(t, func(run service.PluginRun) bool { return len(run.Objects) == 0 })
 	if len(given()) != 1 {
 		t.Errorf("%d tokens given back", len(given()))
@@ -246,8 +246,8 @@ func TestGoogleDrive(t *testing.T) {
 // files go both ways.
 func TestGoogleDrive_Workspace(t *testing.T) {
 	const (
-		reads, storages = "/read-locations", "/storages"
-		clientID        = "client-1.apps.exemple.fr"
+		storages = "/storages"
+		clientID = "client-1.apps.exemple.fr"
 	)
 
 	auth := testkit.NewAuthServer(t, clientID, "")
@@ -285,7 +285,7 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 
 		noFollow := *alice.HTTP
 		noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		res, err := noFollow.Get(alice.Base + reads + "/google/link" + query)
+		res, err := noFollow.Get(alice.Base + "/google/link" + query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,7 +348,7 @@ func TestGoogleDrive_Workspace(t *testing.T) {
 	}
 
 	// Without the account, the workspace says why, and it opens again with it.
-	okFlash(t, alice.Form(reads+"/google/unlink", url.Values{"from": {"storages"}}), "unlink")
+	okFlash(t, alice.Form("/google/unlink", url.Values{"from": {"storages"}}), "unlink")
 	if left, _ := a.Store.ListUserStorages(t.Context(), aliceID); len(left) != 1 {
 		t.Errorf("unlinking removed the location of the workspaces: %+v", left)
 	}
