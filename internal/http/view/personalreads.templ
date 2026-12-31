@@ -3,6 +3,7 @@ package view
 import (
 	"github.com/bornholm/lightness/internal/core/model"
 	"net/url"
+	"slices"
 	"strconv"
 )
 
@@ -17,11 +18,62 @@ type MyReadsData struct {
 	Storages  []model.StorageLocation
 	From      *model.StorageLocation
 	Refused   string
+	// Google is set when the instance offers Google Drive, and GoogleLinked
+	// when the user linked an account.
+	Google       bool
+	GoogleLinked bool
 	FlashKind string
 	Flash     string
 }
 
 func (d MyReadsData) full() bool { return len(d.Locations) >= d.Max }
+
+// creatable returns the kinds a new location may have now.
+func (d MyReadsData) creatable() []StorageKind {
+	kinds := []StorageKind{}
+	for _, kind := range d.Kinds {
+		if !kind.Account || d.Google && d.GoogleLinked {
+			kinds = append(kinds, kind)
+		}
+	}
+
+	return kinds
+}
+
+// waiting tells that locations need an account that is not linked any more.
+func (d MyReadsData) waiting() bool {
+	return !d.GoogleLinked && slices.ContainsFunc(d.Locations, func(l model.ReadLocation) bool { return kindOf(d.Kinds, l.Kind).Account })
+}
+
+templ googleAccount(d MyReadsData) {
+	<section class="card">
+		<div class="row between">
+			<h2>Mon compte Google</h2>
+			if d.GoogleLinked {
+				<span class="yes">Relié</span>
+			} else {
+				<span class="no">Non relié</span>
+			}
+		</div>
+		if d.GoogleLinked {
+			<p class="muted">lightness lit les dossiers que vous lui indiquez dans votre Drive. Il ne peut rien y modifier.</p>
+			<details>
+				<summary>Délier le compte</summary>
+				<form method="post" action="/read-locations/google/unlink" class="stack">
+					@csrf(d.Page)
+					<p>Vos emplacements Google Drive et l'index de leurs documents seront supprimés. Une collection qui utilise l'un d'eux s'arrête tant que vous ne l'avez pas modifiée. Vos fichiers restent dans votre Drive.</p>
+					<div><button class="btn danger">Délier le compte</button></div>
+				</form>
+			</details>
+		} else {
+			if d.waiting() {
+				<div class="notice warn" role="status">Google n'accepte plus l'autorisation de votre compte. Reliez-le pour mettre à jour l'index de vos documents.</div>
+			}
+			<p class="muted">Reliez votre compte pour indexer un dossier de votre Drive. Google vous demandera d'autoriser lightness à lire vos fichiers. Leur texte est indexé sur ce serveur, et les extraits utiles sont envoyés au modèle quand l'agent les cherche.</p>
+			<div><a class="btn primary" href="/read-locations/google/link">Connecter mon Google Drive</a></div>
+		}
+	</section>
+}
 
 templ myReadFields(kind StorageKind, name string, config map[string]string, sealed map[string][]byte, enabled bool) {
 	@personalConnection(kind, name, config, sealed)
@@ -48,6 +100,9 @@ templ MyReads(d MyReadsData) {
 					<div><button class="btn primary">Créer l'emplacement</button></div>
 				</form>
 			</section>
+		}
+		if d.Google && d.Refused == "" || d.GoogleLinked {
+			@googleAccount(d)
 		}
 		for _, location := range d.Locations {
 			<section class="card">
@@ -96,7 +151,7 @@ templ MyReads(d MyReadsData) {
 			if d.full() {
 				<div class="notice" role="status">Limite de { strconv.Itoa(d.Max) } emplacements atteinte.</div>
 			} else {
-				for _, kind := range d.Kinds {
+				for _, kind := range d.creatable() {
 					<details class="card">
 						<summary>Nouvel emplacement { kindLabel(kind.Name) }</summary>
 						<form method="post" action="/read-locations" class="stack">

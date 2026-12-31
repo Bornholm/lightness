@@ -17,8 +17,19 @@ type ReadLocationsData struct {
 	From      *model.ReadLocation
 	FromID    string
 	FromName  string
+	// Google is the client of the instance for the Drive of the users.
+	Google    *GoogleClient
 	FlashKind string
 	Flash     string
+}
+
+// GoogleClient is the OAuth client of the instance at Google. It holds no
+// secret.
+type GoogleClient struct {
+	ID          string
+	SecretRef   string
+	RedirectURL string
+	CanSeal     bool
 }
 
 // FileCount says how many files a location holds and their size.
@@ -49,6 +60,48 @@ templ readLocationCreate(d ReadLocationsData, kind StorageKind, location model.R
 		@readLocationFields(kind, location)
 		<div><button class="btn primary">Créer l'emplacement</button></div>
 	</form>
+}
+
+templ googleClient(d ReadLocationsData) {
+	<section class="card" id="google-drive">
+		<div class="row between">
+			<h2>Google Drive des utilisateurs</h2>
+			if d.Google.ID != "" {
+				<span class="yes">Activé</span>
+			} else {
+				<span class="no">Désactivé</span>
+			}
+		</div>
+		<p class="muted">Chaque utilisateur relie son propre compte Google, puis choisit un dossier à indexer. lightness lit ses fichiers avec un client OAuth que vous créez dans Google Cloud. Vous ne voyez ni les comptes ni les dossiers des utilisateurs.</p>
+		<details open?={ d.Google.ID == "" }>
+			<summary>
+				if d.Google.ID == "" {
+					Configurer
+				} else {
+					Modifier
+				}
+			</summary>
+			<form method="post" action="/admin/read-locations/google" class="stack">
+				@csrf(d.Page)
+				<p class="hint">Dans Google Cloud, activez « Google Drive API », créez un client OAuth de type « Application Web », et déclarez cette adresse de redirection : <code>{ d.Google.RedirectURL }</code></p>
+				<div class="grid">
+					<label>Identifiant du client<input type="text" name="client_id" value={ d.Google.ID } required spellcheck="false" autocomplete="off"/></label>
+					@secretField(refInput(SecretInput{Name: "client_secret", RefName: "client_secret_ref", Label: "Secret du client", Ref: d.Google.SecretRef, CanSeal: d.Google.CanSeal}))
+				</div>
+				<div><button class="btn primary">Enregistrer</button></div>
+			</form>
+		</details>
+		if d.Google.ID != "" {
+			<details>
+				<summary>Retirer Google Drive</summary>
+				<form method="post" action="/admin/read-locations/google/remove" class="stack">
+					@csrf(d.Page)
+					<p>Tous les comptes Google seront déliés. Les emplacements Google Drive des utilisateurs et l'index de leurs documents seront supprimés.</p>
+					<div><button class="btn danger">Retirer Google Drive</button></div>
+				</form>
+			</details>
+		}
+	</section>
 }
 
 templ ReadLocations(d ReadLocationsData) {
@@ -118,6 +171,9 @@ templ ReadLocations(d ReadLocationsData) {
 					}
 				</ul>
 			</section>
+		}
+		if d.Google != nil {
+			@googleClient(d)
 		}
 	}
 }

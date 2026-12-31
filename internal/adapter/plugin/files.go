@@ -121,6 +121,9 @@ func (f *Files) Open(ctx context.Context, locationID, name string) (io.ReadClose
 	if errors.Is(err, port.ErrNotFound) {
 		return nil, errors.WithStack(supervisor.ErrJobFileNotFound)
 	}
+	if errors.Is(err, port.ErrFileRefused) {
+		return nil, errors.WithStack(supervisor.ErrJobFileRefused)
+	}
 
 	return content, errors.WithStack(err)
 }

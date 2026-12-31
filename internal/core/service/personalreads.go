@@ -22,6 +22,8 @@ type PersonalReads struct {
 	// Kinds are the connectors a user may pick, with the labels of a
 	// read-only location.
 	Kinds []StorageKind
+	// Drive links the Google accounts the kinds with Account need.
+	Drive *GoogleDrive
 }
 
 // PersonalReadInput is what a user submits to create or change a location.
@@ -121,6 +123,16 @@ func (p *PersonalReads) Save(ctx context.Context, principal *Principal, input Pe
 		return nil, errors.WithStack(&StorageInputError{Message: "Type d'emplacement inconnu."})
 	}
 
+	if kind.Account && location.ID == "" {
+		linked, err := p.Drive.Linked(ctx, principal.User.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !linked {
+			return nil, errors.WithStack(&StorageInputError{Message: "Reliez d'abord votre compte Google."})
+		}
+	}
+
 	name, config, sealed, err := personalFields(ctx, p.Storages.Sealer, kind, input.Name, input.Values, input.Secrets, location.SealedSecrets)
 	if err != nil {
 		return nil, err
@@ -131,6 +143,9 @@ func (p *PersonalReads) Save(ctx context.Context, principal *Principal, input Pe
 
 	// This checks the settings without reaching the service.
 	if _, err := p.Readers.OpenReader(ctx, location); err != nil {
+		if errors.Is(err, port.ErrInvalid) && kind.Account {
+			return nil, errors.WithStack(&StorageInputError{Message: "Ce lien ne désigne pas un dossier de Google Drive. Ouvrez le dossier dans Drive et copiez son adresse."})
+		}
 		if errors.Is(err, port.ErrInvalid) {
 			return nil, errors.WithStack(&StorageInputError{Message: "Configuration refusée. Vérifiez l'adresse du service."})
 		}

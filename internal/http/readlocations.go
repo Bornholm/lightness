@@ -24,6 +24,10 @@ func (s *Server) mountReadLocations() {
 	s.mux.Handle("POST /admin/read-locations", s.Admin(s.handleReadLocationSave))
 	s.mux.Handle("POST /admin/read-locations/delete", s.Admin(s.handleReadLocationDelete))
 	s.mux.Handle("POST /admin/read-locations/diagnose", s.Admin(s.handleReadLocationDiagnose))
+	if s.PersonalReads != nil {
+		s.mux.Handle("POST /admin/read-locations/google", s.Admin(s.handleGoogleClientSave))
+		s.mux.Handle("POST /admin/read-locations/google/remove", s.Admin(s.handleGoogleClientRemove))
+	}
 }
 
 // readKinds returns the connectors with the labels of a read-only location.
@@ -84,6 +88,11 @@ func (s *Server) handleReadLocations(w http.ResponseWriter, r *http.Request) {
 		Kinds: s.viewKinds(r, s.readKinds()), Storages: storages,
 	}
 	data.FlashKind, data.Flash = flash(r)
+	if data.Google, err = s.googleClient(r); err != nil {
+		s.pageError(w, r, err)
+
+		return
+	}
 
 	// The connection of a storage location, to start a new one from. The page
 	// says which secrets are kept, and never holds one.

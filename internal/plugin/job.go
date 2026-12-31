@@ -48,6 +48,10 @@ const (
 // location.
 var ErrJobFileNotFound = errors.New("file not found")
 
+// ErrJobFileRefused is returned by JobFiles for a file the location cannot
+// give while it works for the others.
+var ErrJobFileRefused = errors.New("file refused")
+
 // JobInfo is the job a plugin declares.
 type JobInfo struct {
 	Label    string
@@ -77,7 +81,8 @@ type JobFiles interface {
 	// List returns the files at least one of the patterns matches, or every
 	// file without patterns.
 	List(ctx context.Context, locationID string, patterns []string) ([]JobFile, error)
-	// Open returns ErrJobFileNotFound for a file that is not there. The end
+	// Open returns ErrJobFileNotFound for a file that is not there, and
+	// ErrJobFileRefused for one that alone cannot be read. The end
 	// of ctx ends the reads of the file where the storage allows it: a read
 	// of a network disk that hangs cannot be interrupted.
 	Open(ctx context.Context, locationID, name string) (io.ReadCloser, error)
@@ -558,6 +563,9 @@ func refused(message string) *pluginv1.JobHostMessage {
 func unavailable(err error) *pluginv1.JobHostMessage {
 	if errors.Is(err, ErrJobFileNotFound) {
 		return failure(pluginv1.JobFailure_CODE_NOT_FOUND, "")
+	}
+	if errors.Is(err, ErrJobFileRefused) {
+		return refused("")
 	}
 
 	return failure(pluginv1.JobFailure_CODE_UNAVAILABLE, "")

@@ -414,6 +414,8 @@ type StorageKind struct {
 	// CanSeal tells whether the instance can keep a secret typed in the form
 	// of an administered location.
 	CanSeal bool
+	// Account is set for a kind that needs the account a user linked.
+	Account bool
 }
 
 type StoragesData struct {

@@ -23,6 +23,8 @@ type StorageField struct {
 type StorageKind struct {
 	Name   string
 	Fields []StorageField
+	// Account is set for a kind that reads with the account the user linked.
+	Account bool
 }
 
 // StorageInputError is a personal location the service refuses to save.

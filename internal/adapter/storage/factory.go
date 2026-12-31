@@ -59,6 +59,17 @@ func (k Kind) PersonalFields() []Field {
 	return fields
 }
 
+// AccountKind is a connector that reads with the account a user linked. It
+// serves their read-only locations and nothing else: the instance has no
+// account, and no workspace lives there.
+type AccountKind struct {
+	Name   string
+	Fields []Field
+	// Open checks the configuration, which holds no secret, and reaches
+	// nothing.
+	Open func(config map[string]string, ownerID string) (port.Reader, error)
+}
+
 // Factory opens connectors by kind. Additional connectors register here and
 // pass the same conformance suite.
 type Factory struct {
@@ -69,6 +80,8 @@ type Factory struct {
 	// Network gives the client of personal locations. Nil, personal
 	// locations are unavailable.
 	Network interface{ Client() *http.Client }
+	// Accounts are the connectors that need the account of a user.
+	Accounts []AccountKind
 
 	kinds map[string]Kind
 }
@@ -155,6 +168,22 @@ func (r readOnly) Walk(ctx context.Context, enter func(dir string) bool) ([]port
 
 // OpenReader implements port.ReaderFactory.
 func (f *Factory) OpenReader(ctx context.Context, location *model.ReadLocation) (port.Reader, error) {
+	for _, kind := range f.Accounts {
+		if kind.Name != location.Kind {
+			continue
+		}
+		if !location.Personal() {
+			return nil, errors.Errorf("storage connector %q needs the account of a user", kind.Name)
+		}
+
+		reader, err := kind.Open(location.Config, location.OwnerID)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+
+		return readOnly{reader}, nil
+	}
+
 	kind, ok := f.kinds[location.Kind]
 	if !ok {
 		return nil, errors.Errorf("unknown storage connector %q", location.Kind)

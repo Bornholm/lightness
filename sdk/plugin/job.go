@@ -31,7 +31,8 @@ var (
 	// nothing about its files: do not take them for deleted.
 	ErrLocationUnavailable = errors.New("location unavailable")
 	// ErrFileRefused means the server refused the request: a location the
-	// job was not given, an invalid name or too many open files.
+	// job was not given, an invalid name, too many open files, or a file the
+	// location cannot give, too large to export for instance.
 	ErrFileRefused = errors.New("file request refused")
 )
 
