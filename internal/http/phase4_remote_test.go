@@ -53,7 +53,7 @@ func (f *fakePlugins) Plugins() []service.PluginStatus {
 
 	plugins := []service.PluginStatus{
 		{ID: "render-pdf", Version: "1.0.0", SHA256: strings.Repeat("ab", 32), State: service.PluginReady, Tools: tools[:1], Settings: f.settings},
-		{ID: "crm", Version: "0.3.0", SHA256: strings.Repeat("cd", 32), State: service.PluginReady, Insecure: true, Missing: []string{"/opt/modele"}, Destinations: []string{"crm.exemple.fr"}, Tools: tools[1:2],
+		{ID: "crm", Version: "0.3.0", SHA256: strings.Repeat("cd", 32), State: service.PluginReady, Insecure: true, Missing: []string{"/opt/modele"}, Absent: []service.AbsentPath{{Path: "/opt/lexique", Without: "Aucun lexique n'est installé."}}, Destinations: []string{"crm.exemple.fr"}, Tools: tools[1:2],
 			Network: &service.PluginNetwork{Ports: []int{443, 8080}, AllowedHosts: []string{"searxng"}}},
 		{ID: "old", Version: "0.1.0", SHA256: strings.Repeat("ef", 32), State: service.PluginRefused, Reason: "contract version 0 is not supported"},
 	}
@@ -400,7 +400,7 @@ func TestAdmin_ServerToolsPage(t *testing.T) {
 		t.Fatalf("the page answered %d", status)
 	}
 
-	for _, expected := range []string{"documents.render_pdf", "crm.push", "crm.exemple.fr", "Sans isolation", "Introuvable sur le serveur : /opt/modele.", "contract version 0 is not supported",
+	for _, expected := range []string{"documents.render_pdf", "crm.push", "crm.exemple.fr", "Sans isolation", "Introuvable sur le serveur : /opt/modele.", "Chemin facultatif, absent du serveur : <code>/opt/lexique</code>", "contract version 0 is not supported",
 		"Accès au réseau, ports TCP <code>443, 8080</code>", "Hôtes internes admis : <code>searxng</code>", "Réglages dans les politiques : Rendu des documents.",
 	} {
 		if !strings.Contains(page, expected) {

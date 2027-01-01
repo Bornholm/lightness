@@ -45,7 +45,7 @@ RUN mkdir -p /etc/lightness/plugins \
        done \
     && printf 'network:\n  ports: [80, 443, 8080]\n  allowed_hosts: [searxng]\nsettings:\n  searxng_url: http://searxng:8080\n  language: fr\n' \
          >> /etc/lightness/plugins/web-search.yaml \
-    && printf 'data_dir: /data/library\nread_only: [/usr/bin/pdftotext, /usr/bin/pdftoppm, /usr/local/share/lightness/ocr, /models/embeddings]\nsettings:\n  pdftotext: /usr/bin/pdftotext\n  pdftoppm: /usr/bin/pdftoppm\n  ocr_dir: /usr/local/share/lightness/ocr\n  model_dir: /models/embeddings\nlimits:\n  memory_bytes: 274877906944\n  resident_bytes: 734003200\n  cpu_unlimited: true\n' \
+    && printf 'data_dir: /data/library\nread_only: [/usr/bin/pdftotext, /usr/bin/pdftoppm, /usr/local/share/lightness/ocr, /models/embeddings]\noptional:\n  /models/embeddings: Aucun modèle d\047embeddings n\047est installé. La recherche dans les documents se fait par les mots seulement.\nsettings:\n  pdftotext: /usr/bin/pdftotext\n  pdftoppm: /usr/bin/pdftoppm\n  ocr_dir: /usr/local/share/lightness/ocr\n  model_dir: /models/embeddings\nlimits:\n  memory_bytes: 274877906944\n  resident_bytes: 734003200\n  cpu_unlimited: true\n' \
          >> /etc/lightness/plugins/library.yaml
 
 USER lightness

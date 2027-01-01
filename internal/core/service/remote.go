@@ -143,8 +143,10 @@ type PluginStatus struct {
 	// supervisor is meant to apply. Development only.
 	Insecure bool
 	// Missing are the read-only paths the operator gave the plugin that do
-	// not exist on the host.
-	Missing      []string
+	// not exist on the host, the optional ones left out.
+	Missing []string
+	// Absent are the optional ones that do not exist on the host.
+	Absent       []AbsentPath
 	Destinations []string
 	Tools        []RemoteTool
 	// Settings is the family of settings the plugin adds to the policies,
@@ -157,6 +159,13 @@ type PluginStatus struct {
 	// Network is the access to the network the operator gave the plugin,
 	// nil when it has none.
 	Network *PluginNetwork
+}
+
+// AbsentPath is an optional path of a plugin that does not exist on the host.
+type AbsentPath struct {
+	Path string
+	// Without says what its absence changes, in the words of the operator.
+	Without string
 }
 
 // PluginJobInfo is the job a plugin declares.

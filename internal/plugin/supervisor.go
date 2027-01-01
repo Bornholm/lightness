@@ -110,8 +110,11 @@ type Status struct {
 	Insecure bool
 	Tools    []Tool
 	// Missing are the read-only paths of the descriptor that did not exist
-	// at the last launch.
+	// at the last launch, the optional ones left out.
 	Missing []string
+	// Absent are the optional ones that did not exist. Descriptor.Optional
+	// says what each changes.
+	Absent []string
 	// Settings is the family of settings the plugin adds to the policies,
 	// nil when it declares none. It stays known while the plugin is
 	// unavailable, from its last description.
@@ -265,6 +268,7 @@ type proc struct {
 	rpc      pluginv1.PluginClient
 	workDir  string
 	missing  []string
+	absent   []string
 	// death is the last recorded end of a process.
 	death    death
 	failedAt time.Time
@@ -358,6 +362,7 @@ func (s *Supervisor) Plugins() []Status {
 			Insecure:   p.insecure,
 			Settings:   p.settings,
 			Missing:    append([]string(nil), p.missing...),
+			Absent:     append([]string(nil), p.absent...),
 			Job:        p.job,
 			Objects:    p.objects,
 		}
@@ -448,12 +453,15 @@ func (s *Supervisor) isolationFor(ctx context.Context, account string) (isolatio
 func (s *Supervisor) launch(ctx context.Context, p *proc) {
 	log := s.log.With("plugin", p.desc.ID)
 
-	missing := missingPaths(p.desc.ReadOnly)
+	missing, absent := p.desc.missingPaths()
 	if len(missing) > 0 {
 		log.Warn("plugin read-only paths missing", "paths", strings.Join(missing, ", "))
 	}
+	if len(absent) > 0 {
+		log.Info("plugin optional paths absent", "paths", strings.Join(absent, ", "))
+	}
 	p.mu.Lock()
-	p.missing = missing
+	p.missing, p.absent = missing, absent
 	p.mu.Unlock()
 
 	refuse := func(reason string) {

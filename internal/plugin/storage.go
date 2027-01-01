@@ -3,6 +3,7 @@ package plugin
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -60,6 +61,23 @@ func (d *Descriptor) validateStorage(dir string) error {
 
 		d.ReadOnly[i] = path
 	}
+
+	if len(d.Optional) == 0 {
+		return nil
+	}
+
+	optional := make(map[string]string, len(d.Optional))
+	for path, without := range d.Optional {
+		clean := filepath.Clean(path)
+		if !slices.Contains(d.ReadOnly, clean) {
+			return errors.Errorf("optional: %q is not a path of read_only", path)
+		}
+		if without = strings.TrimSpace(without); without == "" {
+			return errors.Errorf("optional: %s does not say what its absence changes", path)
+		}
+		optional[clean] = without
+	}
+	d.Optional = optional
 
 	return nil
 }
@@ -165,14 +183,19 @@ func prepareDataDir(path string, iso isolation) error {
 	return nil
 }
 
-// missingPaths returns the paths that do not exist or cannot be looked up.
-func missingPaths(paths []string) []string {
-	var missing []string
-	for _, path := range paths {
-		if _, err := os.Stat(path); err != nil {
+// missingPaths returns the read-only paths that do not exist or cannot be
+// looked up, the optional ones apart.
+func (d *Descriptor) missingPaths() (missing, absent []string) {
+	for _, path := range d.ReadOnly {
+		if _, err := os.Stat(path); err == nil {
+			continue
+		}
+		if _, ok := d.Optional[path]; ok {
+			absent = append(absent, path)
+		} else {
 			missing = append(missing, path)
 		}
 	}
 
-	return missing
+	return missing, absent
 }
