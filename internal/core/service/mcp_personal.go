@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -236,6 +237,28 @@ func (m *MCP) credential(ctx context.Context, principal *Principal, server *mode
 	return token.AccessToken, nil
 }
 
+// keep stores a credential given for server, unless the declaration changed
+// since, or is gone: the address of today would receive a credential meant
+// for the one of before. The user then gives another.
+func (m *MCP) keep(ctx context.Context, server *model.MCPServer, credential *model.MCPCredential) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
+	// Google Drive has no declaration in the catalog.
+	if server.ID != model.GoogleDriveServer {
+		current, err := m.Store.GetMCPServer(ctx, server.ID)
+		if err != nil && !errors.Is(err, port.ErrNotFound) {
+			return errors.WithStack(err)
+		}
+
+		if err != nil || credentialsVoided(current, server) {
+			return errors.WithStack(&MCPReauthError{Server: server})
+		}
+	}
+
+	return errors.WithStack(m.Store.SaveMCPCredential(ctx, credential))
+}
+
 func (m *MCP) saveTokens(ctx context.Context, userID string, server *model.MCPServer, token *port.OAuthToken, created time.Time) error {
 	if m.Sealer == nil {
 		return errors.WithStack(port.ErrNoEncryptionKey)
@@ -269,10 +292,10 @@ func (m *MCP) saveTokens(ctx context.Context, userID string, server *model.MCPSe
 		expiry = now.Add(defaultLifetime)
 	}
 
-	return errors.WithStack(m.Store.SaveMCPCredential(ctx, &model.MCPCredential{
+	return m.keep(ctx, server, &model.MCPCredential{
 		UserID: userID, ServerID: server.ID, Mode: model.MCPAuthOAuthUser,
 		AccessToken: access, RefreshToken: refresh, Expiry: expiry, Scope: token.Scope, CreatedAt: created, UpdatedAt: now,
-	}))
+	})
 }
 
 func (m *MCP) oauthRequest(server *model.MCPServer, redirectURL string) port.OAuthRequest {
@@ -451,11 +474,15 @@ func (m *MCP) SetUserKey(ctx context.Context, principal *Principal, serverID, ke
 		created = previous.CreatedAt
 	}
 
-	err = m.Store.SaveMCPCredential(ctx, &model.MCPCredential{
+	err = m.keep(ctx, server, &model.MCPCredential{
 		UserID: principal.User.ID, ServerID: server.ID, Mode: model.MCPAuthUserKey, Key: sealed, CreatedAt: created, UpdatedAt: now,
 	})
 
-	return server, errors.WithStack(err)
+	if errors.As(err, new(*MCPReauthError)) {
+		return nil, invalid("Le serveur vient de changer. Rechargez la page avant de saisir la clé.")
+	}
+
+	return server, err
 }
 
 // RemoveCredential removes the key or the tokens of the principal for a
@@ -634,6 +661,15 @@ func (m *MCP) takeFlow(state string) (mcpFlow, bool) {
 	delete(m.flows, state)
 
 	return flow, ok
+}
+
+// dropFlows forgets the authorizations in progress for a server: the code
+// they bring back was given by the authorization server of before.
+func (m *MCP) dropFlows(serverID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	maps.DeleteFunc(m.flows, func(_ string, flow mcpFlow) bool { return flow.serverID == serverID })
 }
 
 // CompleteAuthorization ends the flow: the state must be the one this

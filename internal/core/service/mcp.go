@@ -90,6 +90,10 @@ type MCP struct {
 	// renewing serialises the refresh of the token of one user for one
 	// server.
 	renewing map[string]*sync.Mutex
+	// saving is held while a declaration or a credential is written, never
+	// during a request: what is written is checked against the declaration
+	// of that moment. See keep.
+	saving sync.Mutex
 }
 
 func (m *MCP) now() time.Time {
@@ -491,6 +495,9 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 		return errors.WithStack(err)
 	}
 
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
 	existing, err := m.Store.GetMCPServer(ctx, server.ID)
 	if err != nil {
 		return errors.WithStack(err)
@@ -502,7 +509,10 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 	// address, mode or authorization server would receive what was not
 	// meant for it. They go first: if the declaration is then not saved,
 	// users enter them again, and nothing was sent where it should not.
+	// keep refuses those a request under way brings back later.
 	if credentialsVoided(existing, server) {
+		m.dropFlows(server.ID)
+
 		if err := m.Store.DeleteMCPCredential(ctx, "", server.ID); err != nil {
 			return errors.WithStack(err)
 		}
@@ -519,6 +529,9 @@ func credentialsVoided(before, after *model.MCPServer) bool {
 // SetEnabled turns a server on or off. The tools of a server that is off
 // are neither offered nor callable.
 func (m *MCP) SetEnabled(ctx context.Context, id string, enabled bool) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
 	server, err := m.Store.GetMCPServer(ctx, id)
 	if err != nil {
 		return errors.WithStack(err)
@@ -532,6 +545,11 @@ func (m *MCP) SetEnabled(ctx context.Context, id string, enabled bool) error {
 
 // DeleteServer removes a server and the snapshots of its tools.
 func (m *MCP) DeleteServer(ctx context.Context, id string) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
+	m.dropFlows(id)
+
 	return errors.WithStack(m.Store.DeleteMCPServer(ctx, id))
 }
 
@@ -676,7 +694,30 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 
 	server.RefreshedAt, server.RefreshError = &now, ""
 
-	return errors.WithStack(m.Store.SaveMCPServer(ctx, server))
+	return m.saveRefresh(ctx, server)
+}
+
+// saveRefresh records the outcome of a listing, and nothing else: the
+// administrator may have changed or removed the server while it answered.
+func (m *MCP) saveRefresh(ctx context.Context, server *model.MCPServer) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
+	current, err := m.Store.GetMCPServer(ctx, server.ID)
+	if errors.Is(err, port.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if credentialsVoided(current, server) {
+		return nil
+	}
+
+	current.RefreshedAt, current.RefreshError = server.RefreshedAt, server.RefreshError
+
+	return errors.WithStack(m.Store.SaveMCPServer(ctx, current))
 }
 
 func (m *MCP) refreshFailed(ctx context.Context, server *model.MCPServer, message string, cause error, secret string) error {
@@ -685,8 +726,8 @@ func (m *MCP) refreshFailed(ctx context.Context, server *model.MCPServer, messag
 	m.logger().WarnContext(ctx, "mcp refresh failed", slog.String("server", server.ID), slog.String("error", detail))
 
 	server.RefreshError = message + " " + detail
-	if err := m.Store.SaveMCPServer(context.WithoutCancel(ctx), server); err != nil {
-		return errors.WithStack(err)
+	if err := m.saveRefresh(context.WithoutCancel(ctx), server); err != nil {
+		return err
 	}
 
 	return errors.WithStack(&RefreshError{Message: server.RefreshError})
