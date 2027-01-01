@@ -90,6 +90,11 @@ type MCP struct {
 	// renewing serialises the refresh of the token of one user for one
 	// server.
 	renewing map[string]*sync.Mutex
+	// saving is held while a declaration or a credential is written, never
+	// during a request: what is written is checked against the declaration
+	// of that moment. See keep and unchanged. One lock serves every server,
+	// for a few writes to the database, and only within this process.
+	saving sync.Mutex
 }
 
 func (m *MCP) now() time.Time {
@@ -491,6 +496,9 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 		return errors.WithStack(err)
 	}
 
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
 	existing, err := m.Store.GetMCPServer(ctx, server.ID)
 	if err != nil {
 		return errors.WithStack(err)
@@ -502,7 +510,10 @@ func (m *MCP) SaveServer(ctx context.Context, server *model.MCPServer, creating 
 	// address, mode or authorization server would receive what was not
 	// meant for it. They go first: if the declaration is then not saved,
 	// users enter them again, and nothing was sent where it should not.
+	// keep refuses those a request under way brings back later.
 	if credentialsVoided(existing, server) {
+		m.dropFlows(server.ID)
+
 		if err := m.Store.DeleteMCPCredential(ctx, "", server.ID); err != nil {
 			return errors.WithStack(err)
 		}
@@ -519,6 +530,9 @@ func credentialsVoided(before, after *model.MCPServer) bool {
 // SetEnabled turns a server on or off. The tools of a server that is off
 // are neither offered nor callable.
 func (m *MCP) SetEnabled(ctx context.Context, id string, enabled bool) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
 	server, err := m.Store.GetMCPServer(ctx, id)
 	if err != nil {
 		return errors.WithStack(err)
@@ -532,6 +546,11 @@ func (m *MCP) SetEnabled(ctx context.Context, id string, enabled bool) error {
 
 // DeleteServer removes a server and the snapshots of its tools.
 func (m *MCP) DeleteServer(ctx context.Context, id string) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
+	m.dropFlows(id)
+
 	return errors.WithStack(m.Store.DeleteMCPServer(ctx, id))
 }
 
@@ -616,6 +635,13 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 		return m.refreshFailed(ctx, server, "Le serveur n'a pas répondu à la liste des outils.", err, secret)
 	}
 
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
+	if server, err = m.unchanged(ctx, server); err != nil {
+		return err
+	}
+
 	existing, err := m.Store.ListMCPTools(ctx, server.ID)
 	if err != nil {
 		return errors.WithStack(err)
@@ -679,13 +705,39 @@ func (m *MCP) Refresh(ctx context.Context, principal *Principal, id string) erro
 	return errors.WithStack(m.Store.SaveMCPServer(ctx, server))
 }
 
+// unchanged loads the server again once it has answered, with m.saving held.
+// It fails when the administrator changed or removed it meanwhile: the answer
+// says nothing of the server of today, and nothing of it is recorded.
+func (m *MCP) unchanged(ctx context.Context, asked *model.MCPServer) (*model.MCPServer, error) {
+	current, err := m.Store.GetMCPServer(ctx, asked.ID)
+	if err != nil && !errors.Is(err, port.ErrNotFound) {
+		return nil, errors.WithStack(err)
+	}
+
+	if err != nil || credentialsVoided(current, asked) {
+		return nil, errors.WithStack(&RefreshError{Message: "Le serveur a changé pendant la lecture de ses outils. Actualisez-le de nouveau."})
+	}
+
+	return current, nil
+}
+
 func (m *MCP) refreshFailed(ctx context.Context, server *model.MCPServer, message string, cause error, secret string) error {
 	detail := scrub(cause.Error(), secret)
 
 	m.logger().WarnContext(ctx, "mcp refresh failed", slog.String("server", server.ID), slog.String("error", detail))
 
+	ctx = context.WithoutCancel(ctx)
+
+	m.saving.Lock()
+	defer m.saving.Unlock()
+
+	server, err := m.unchanged(ctx, server)
+	if err != nil {
+		return err
+	}
+
 	server.RefreshError = message + " " + detail
-	if err := m.Store.SaveMCPServer(context.WithoutCancel(ctx), server); err != nil {
+	if err := m.Store.SaveMCPServer(ctx, server); err != nil {
 		return errors.WithStack(err)
 	}
 

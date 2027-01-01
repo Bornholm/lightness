@@ -319,6 +319,205 @@ func TestMCPPersonal_RemovedDuringARenewal(t *testing.T) {
 	}
 }
 
+// A token renewed while the administrator gives the server another address is
+// not kept: the new address would receive it.
+func TestMCPPersonal_ServerChangedDuringARenewal(t *testing.T) {
+	for name, change := range map[string]func(*mcpFixture, *model.MCPServer) error{
+		"address": func(f *mcpFixture, server *model.MCPServer) error {
+			moved := *server
+			moved.URL = "https://ailleurs.exemple.fr/mcp"
+
+			return f.catalog.SaveServer(context.Background(), &moved, false)
+		},
+		"mode": func(f *mcpFixture, server *model.MCPServer) error {
+			changed := *server
+			changed.AuthMode, changed.OAuth = model.MCPAuthUserKey, model.OAuthClient{}
+
+			return f.catalog.SaveServer(context.Background(), &changed, false)
+		},
+		"client": func(f *mcpFixture, server *model.MCPServer) error {
+			changed := *server
+			changed.OAuth.ClientID = "another"
+
+			return f.catalog.SaveServer(context.Background(), &changed, false)
+		},
+		"removal": func(f *mcpFixture, server *model.MCPServer) error {
+			return f.catalog.DeleteServer(context.Background(), server.ID)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMCPFixture(t)
+			admin, alice := f.user("root", model.RoleAdmin), f.user("alice", "analyst")
+			auth := testkit.NewAuthServer(t, "lightness-mcp", f.fake.Endpoint)
+			f.fake.RequireAuthorization(auth.Bearer)
+
+			server := &model.MCPServer{
+				ID: "forge", URL: f.fake.Endpoint, AuthMode: model.MCPAuthOAuthUser, Enabled: true,
+				OAuth: model.OAuthClient{AuthURL: auth.AuthURL(), TokenURL: auth.TokenURL(), ClientID: "lightness-mcp"},
+			}
+			if err := f.catalog.SaveServer(t.Context(), server, true); err != nil {
+				t.Fatalf("%+v", err)
+			}
+			auth.Grant("root")
+			f.link(admin, "forge")
+			f.ready(admin, "forge")
+			auth.Grant("alice")
+			f.link(alice, "forge")
+
+			// A link under way brings back a code of the former server.
+			const redirect = "https://lightness.exemple.fr/mcp/forge/callback"
+			target, err := f.catalog.BeginAuthorization(t.Context(), admin, "forge", redirect)
+			if err != nil {
+				t.Fatalf("%+v", err)
+			}
+			asked, err := url.Parse(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			slow := slowRenewal{f.catalog.OAuth, make(chan struct{}), make(chan struct{})}
+			f.catalog.OAuth = slow
+			f.advance(2 * time.Hour)
+			calls := len(f.fake.Calls())
+
+			searched := make(chan error, 1)
+			go func() { searched <- f.search(alice, "forge.search") }()
+			<-slow.answered
+
+			// The administrator does not wait for the renewal.
+			if err := change(f, server); err != nil {
+				t.Errorf("%+v", err)
+			}
+			close(slow.release)
+
+			if err := <-searched; !reauth(err) {
+				t.Errorf("the call answered %v", err)
+			}
+			if len(f.fake.Calls()) != calls {
+				t.Error("the call went out")
+			}
+			if _, err := f.store.GetMCPCredential(t.Context(), alice.User.ID, "forge"); !errors.Is(err, port.ErrNotFound) {
+				t.Errorf("the token was kept: %v", err)
+			}
+			if _, err := f.catalog.CompleteAuthorization(t.Context(), admin, "forge", asked.Query().Get("state"), "code", redirect); !errors.Is(err, service.ErrAuthorizationFlow) {
+				t.Errorf("the link under way answered %v", err)
+			}
+		})
+	}
+}
+
+// slowListing holds a listing of tools once the server has answered it.
+type slowListing struct {
+	port.MCPClient
+	answered, release chan struct{}
+}
+
+func (s slowListing) ListTools(ctx context.Context, endpoint port.MCPEndpoint) ([]port.MCPToolDescription, error) {
+	tools, err := s.MCPClient.ListTools(ctx, endpoint)
+	s.answered <- struct{}{}
+	<-s.release
+
+	return tools, err
+}
+
+// A listing that ends after the administrator changed or removed the server
+// does not bring the former declaration back.
+func TestMCP_ServerChangedDuringARefresh(t *testing.T) {
+	f := newMCPFixture(t)
+	admin := f.user("root", model.RoleAdmin)
+
+	refresh := func(during func() error, outdated bool) {
+		t.Helper()
+
+		client := f.catalog.Client
+		slow := slowListing{client, make(chan struct{}), make(chan struct{})}
+		f.catalog.Client = slow
+
+		done := make(chan error, 1)
+		go func() { done <- f.catalog.Refresh(context.Background(), admin, "forge") }()
+		<-slow.answered
+		if err := during(); err != nil {
+			t.Errorf("%+v", err)
+		}
+		close(slow.release)
+		if err := <-done; errors.As(err, new(*service.RefreshError)) != outdated || err != nil && !outdated {
+			t.Errorf("the listing answered %v", err)
+		}
+		f.catalog.Client = client
+	}
+
+	server := &model.MCPServer{ID: "forge", URL: f.fake.Endpoint, AuthMode: model.MCPAuthNone, Enabled: true}
+	if err := f.catalog.SaveServer(t.Context(), server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	refresh(func() error { return f.catalog.SetEnabled(context.Background(), "forge", false) }, false)
+	if got, err := f.store.GetMCPServer(t.Context(), "forge"); err != nil || got.Enabled || got.RefreshedAt == nil {
+		t.Errorf("after a stop: %+v, %v", got, err)
+	}
+
+	const elsewhere = "https://ailleurs.exemple.fr/mcp"
+	refresh(func() error {
+		moved := *server
+		moved.URL = elsewhere
+
+		return f.catalog.SaveServer(context.Background(), &moved, false)
+	}, true)
+	if got, err := f.store.GetMCPServer(t.Context(), "forge"); err != nil || got.URL != elsewhere {
+		t.Errorf("after a move: %+v, %v", got, err)
+	}
+
+	back := *server
+	if err := f.catalog.SaveServer(t.Context(), &back, false); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	refresh(func() error { return f.catalog.DeleteServer(context.Background(), "forge") }, true)
+	if got, err := f.store.GetMCPServer(t.Context(), "forge"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("after a removal: %+v, %v", got, err)
+	}
+	if tools, err := f.store.ListMCPTools(t.Context(), "forge"); err != nil || len(tools) != 0 {
+		t.Errorf("tools outlived the server: %+v, %v", tools, err)
+	}
+}
+
+// changingSealer runs change while a key is sealed, before it is stored.
+type changingSealer struct {
+	port.SecretSealer
+	change func()
+}
+
+func (s changingSealer) Seal(ctx context.Context, plain string) ([]byte, error) {
+	s.change()
+
+	return s.SecretSealer.Seal(ctx, plain)
+}
+
+// A key typed for a server that changes meanwhile is refused on the page.
+func TestMCPPersonal_ServerChangedWhileAKeyIsTyped(t *testing.T) {
+	f := newMCPFixture(t)
+	admin := f.user("root", model.RoleAdmin)
+
+	server := &model.MCPServer{ID: "perso", URL: f.fake.Endpoint, AuthMode: model.MCPAuthUserKey, Enabled: true}
+	if err := f.catalog.SaveServer(t.Context(), server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	f.catalog.Sealer = changingSealer{f.catalog.Sealer, func() {
+		moved := *server
+		moved.URL = "https://ailleurs.exemple.fr/mcp"
+		if err := f.catalog.SaveServer(context.Background(), &moved, false); err != nil {
+			t.Errorf("%+v", err)
+		}
+	}}
+
+	if _, err := f.catalog.SetUserKey(t.Context(), admin, "perso", "key-root"); !errors.As(err, new(*service.MCPConfigError)) {
+		t.Errorf("the key answered %v", err)
+	}
+	if _, err := f.store.GetMCPCredential(t.Context(), admin.User.ID, "perso"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("the key was kept: %v", err)
+	}
+}
+
 // A token about to expire is renewed once, however many calls need it at
 // the same time. A refused renewal is reauth_required, with no fallback.
 func TestMCPPersonal_OAuthRenewal(t *testing.T) {
