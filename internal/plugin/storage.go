@@ -75,6 +75,9 @@ func (d *Descriptor) validateStorage(dir string) error {
 		if without = strings.TrimSpace(without); without == "" {
 			return errors.Errorf("optional: %s does not say what its absence changes", path)
 		}
+		if _, ok := optional[clean]; ok {
+			return errors.Errorf("optional: %s is given twice", clean)
+		}
 		optional[clean] = without
 	}
 	d.Optional = optional
@@ -184,13 +187,15 @@ func prepareDataDir(path string, iso isolation) error {
 }
 
 // missingPaths returns the read-only paths that do not exist or cannot be
-// looked up, the optional ones apart.
+// looked up, and apart the optional ones that do not exist. An optional path
+// that is there but out of reach is a fault like any other.
 func (d *Descriptor) missingPaths() (missing, absent []string) {
 	for _, path := range d.ReadOnly {
-		if _, err := os.Stat(path); err == nil {
+		_, err := os.Stat(path)
+		if err == nil {
 			continue
 		}
-		if _, ok := d.Optional[path]; ok {
+		if _, ok := d.Optional[path]; ok && errors.Is(err, os.ErrNotExist) {
 			absent = append(absent, path)
 		} else {
 			missing = append(missing, path)

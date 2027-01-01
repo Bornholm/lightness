@@ -88,7 +88,7 @@ Without `data_dir`, a plugin keeps nothing: its working directory goes away when
 
 `read_only` opens more paths of the host for reading and execution, directories with everything below them. A path cannot overlap a `data_dir`, of this plugin or of another: the plugin could then run what was written there. A path cannot overlap the directory of the descriptors either. If a path does not exist, the plugin starts without it. The page `/admin/tools` and the log then give the path. The supervisor looks for the paths again at each launch of the plugin.
 
-If the plugin does without a path, add it to `optional` too, with a sentence for the administrators. When the path does not exist, `/admin/tools` shows that sentence instead of a warning, and the log gives the path at the level `INFO`. The supervisor refuses the plugin if the path is not in `read_only` or has no sentence.
+If the plugin does without a path, add it to `optional` too, with a sentence for the administrators. When the path does not exist, `/admin/tools` shows that sentence instead of a warning, and the log gives the path at the level `INFO`. The supervisor refuses the plugin if the path is not in `read_only` or has no sentence. A path that exists but that the server cannot reach still gives a warning. In YAML, put the sentence in quotes.
 
 Before the plugin runs, the launcher checks from the inside that the data directory takes files and that the plugin cannot write to the read-only paths, whatever their permissions on the host. It does so by creating and removing an empty file named `.lightness-probe-*`, and by opening read-only files for writing without changing them. The plugin is refused if a check fails.
 
@@ -98,7 +98,7 @@ read_only:
   - /opt/lightness/models/embeddings
   - /usr/bin/pdftotext
 optional:
-  /opt/lightness/models/embeddings: Aucun modèle d'embeddings n'est installé. La recherche dans les documents se fait par les mots seulement.
+  /opt/lightness/models/embeddings: "Aucun modèle d'embeddings n'est installé. La recherche dans les documents se fait par les mots seulement."
 ```
 
 ### Memory
@@ -219,6 +219,8 @@ read_only:
   - /opt/lightness/models/ocr
   - /usr/bin/pdftotext
   - /usr/bin/pdftoppm
+optional:
+  /opt/lightness/models/embeddings: "Aucun modèle d'embeddings n'est installé. La recherche dans les documents se fait par les mots seulement."
 settings:
   model_dir: /opt/lightness/models/embeddings
   pdftotext: /usr/bin/pdftotext

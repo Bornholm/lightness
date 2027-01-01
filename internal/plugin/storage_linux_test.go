@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,6 +135,26 @@ func TestReadOnlyPaths(t *testing.T) {
 	}
 }
 
+// An optional path that cannot be looked up is not one that is absent.
+func TestMissingPaths(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	absent, unreachable := file+"-absent", filepath.Join(file, "below")
+	d := Descriptor{
+		ReadOnly: []string{file, absent, unreachable},
+		Optional: map[string]string{file: "a", absent: "b", unreachable: "c"},
+	}
+	missing, without := d.missingPaths()
+	if !slices.Equal(missing, []string{unreachable}) || !slices.Equal(without, []string{absent}) {
+		t.Errorf("missing %v, absent %v", missing, without)
+	}
+}
+
 func TestUnwritableDataDirIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -248,6 +269,9 @@ func TestStorageDescriptor(t *testing.T) {
 		"optional path not given": {func(d *Descriptor) {
 			d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/n": "By words."}
 		}, "not a path of read_only"},
+		"optional path given twice": {func(d *Descriptor) {
+			d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/m": "By words.", "/opt/m/": "By hand."}
+		}, "given twice"},
 		"optional path unexplained": {func(d *Descriptor) { d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/m": " "} }, "does not say"},
 		"data in the libraries":     {func(d *Descriptor) { d.DataDir = "/usr/lib/lightness-plugin" }, "overlaps"},
 		"two CPU limits":            {func(d *Descriptor) { d.Limits = Limits{CPUUnlimited: true, CPUSeconds: 5} }, "exclude"},
