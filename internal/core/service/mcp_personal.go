@@ -244,7 +244,8 @@ func (m *MCP) keep(ctx context.Context, server *model.MCPServer, credential *mod
 	m.saving.Lock()
 	defer m.saving.Unlock()
 
-	// Google Drive has no declaration in the catalog.
+	// Google Drive has no declaration in the catalog, and its address never
+	// changes. GoogleDrive.take waits for the renewals.
 	if server.ID != model.GoogleDriveServer {
 		current, err := m.Store.GetMCPServer(ctx, server.ID)
 		if err != nil && !errors.Is(err, port.ErrNotFound) {
@@ -466,6 +467,11 @@ func (m *MCP) SetUserKey(ctx context.Context, principal *Principal, serverID, ke
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+
+	// Not while the key of before is removed.
+	lock := m.renewLock(principal.User.ID, server.ID)
+	lock.Lock()
+	defer lock.Unlock()
 
 	now := m.now()
 	created := now

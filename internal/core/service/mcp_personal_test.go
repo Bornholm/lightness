@@ -329,6 +329,18 @@ func TestMCPPersonal_ServerChangedDuringARenewal(t *testing.T) {
 
 			return f.catalog.SaveServer(context.Background(), &moved, false)
 		},
+		"mode": func(f *mcpFixture, server *model.MCPServer) error {
+			changed := *server
+			changed.AuthMode, changed.OAuth = model.MCPAuthUserKey, model.OAuthClient{}
+
+			return f.catalog.SaveServer(context.Background(), &changed, false)
+		},
+		"client": func(f *mcpFixture, server *model.MCPServer) error {
+			changed := *server
+			changed.OAuth.ClientID = "another"
+
+			return f.catalog.SaveServer(context.Background(), &changed, false)
+		},
 		"removal": func(f *mcpFixture, server *model.MCPServer) error {
 			return f.catalog.DeleteServer(context.Background(), server.ID)
 		},
@@ -414,7 +426,7 @@ func TestMCP_ServerChangedDuringARefresh(t *testing.T) {
 	f := newMCPFixture(t)
 	admin := f.user("root", model.RoleAdmin)
 
-	refresh := func(during func() error) {
+	refresh := func(during func() error, outdated bool) {
 		t.Helper()
 
 		client := f.catalog.Client
@@ -428,8 +440,8 @@ func TestMCP_ServerChangedDuringARefresh(t *testing.T) {
 			t.Errorf("%+v", err)
 		}
 		close(slow.release)
-		if err := <-done; err != nil {
-			t.Errorf("%+v", err)
+		if err := <-done; errors.As(err, new(*service.RefreshError)) != outdated || err != nil && !outdated {
+			t.Errorf("the listing answered %v", err)
 		}
 		f.catalog.Client = client
 	}
@@ -439,7 +451,7 @@ func TestMCP_ServerChangedDuringARefresh(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 
-	refresh(func() error { return f.catalog.SetEnabled(context.Background(), "forge", false) })
+	refresh(func() error { return f.catalog.SetEnabled(context.Background(), "forge", false) }, false)
 	if got, err := f.store.GetMCPServer(t.Context(), "forge"); err != nil || got.Enabled || got.RefreshedAt == nil {
 		t.Errorf("after a stop: %+v, %v", got, err)
 	}
@@ -450,7 +462,7 @@ func TestMCP_ServerChangedDuringARefresh(t *testing.T) {
 		moved.URL = elsewhere
 
 		return f.catalog.SaveServer(context.Background(), &moved, false)
-	})
+	}, true)
 	if got, err := f.store.GetMCPServer(t.Context(), "forge"); err != nil || got.URL != elsewhere {
 		t.Errorf("after a move: %+v, %v", got, err)
 	}
@@ -459,9 +471,50 @@ func TestMCP_ServerChangedDuringARefresh(t *testing.T) {
 	if err := f.catalog.SaveServer(t.Context(), &back, false); err != nil {
 		t.Fatalf("%+v", err)
 	}
-	refresh(func() error { return f.catalog.DeleteServer(context.Background(), "forge") })
+	refresh(func() error { return f.catalog.DeleteServer(context.Background(), "forge") }, true)
 	if got, err := f.store.GetMCPServer(t.Context(), "forge"); !errors.Is(err, port.ErrNotFound) {
 		t.Errorf("after a removal: %+v, %v", got, err)
+	}
+	if tools, err := f.store.ListMCPTools(t.Context(), "forge"); err != nil || len(tools) != 0 {
+		t.Errorf("tools outlived the server: %+v, %v", tools, err)
+	}
+}
+
+// changingSealer runs change while a key is sealed, before it is stored.
+type changingSealer struct {
+	port.SecretSealer
+	change func()
+}
+
+func (s changingSealer) Seal(ctx context.Context, plain string) ([]byte, error) {
+	s.change()
+
+	return s.SecretSealer.Seal(ctx, plain)
+}
+
+// A key typed for a server that changes meanwhile is refused on the page.
+func TestMCPPersonal_ServerChangedWhileAKeyIsTyped(t *testing.T) {
+	f := newMCPFixture(t)
+	admin := f.user("root", model.RoleAdmin)
+
+	server := &model.MCPServer{ID: "perso", URL: f.fake.Endpoint, AuthMode: model.MCPAuthUserKey, Enabled: true}
+	if err := f.catalog.SaveServer(t.Context(), server, true); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	f.catalog.Sealer = changingSealer{f.catalog.Sealer, func() {
+		moved := *server
+		moved.URL = "https://ailleurs.exemple.fr/mcp"
+		if err := f.catalog.SaveServer(context.Background(), &moved, false); err != nil {
+			t.Errorf("%+v", err)
+		}
+	}}
+
+	if _, err := f.catalog.SetUserKey(t.Context(), admin, "perso", "key-root"); !errors.As(err, new(*service.MCPConfigError)) {
+		t.Errorf("the key answered %v", err)
+	}
+	if _, err := f.store.GetMCPCredential(t.Context(), admin.User.ID, "perso"); !errors.Is(err, port.ErrNotFound) {
+		t.Errorf("the key was kept: %v", err)
 	}
 }
 
