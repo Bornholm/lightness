@@ -55,6 +55,10 @@ func (r *Remote) Plugins() []service.PluginStatus {
 			Settings: status.Settings, Missing: status.Missing, Objects: status.Objects,
 		}
 
+		for _, path := range status.Absent {
+			plugin.Absent = append(plugin.Absent, service.AbsentPath{Path: path, Without: status.Optional[path]})
+		}
+
 		if job := status.Job; job != nil {
 			plugin.Job = &service.PluginJobInfo{Label: job.Label, Interval: job.Interval, Preview: job.Preview}
 		}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -101,11 +102,14 @@ func TestReadOnlyPaths(t *testing.T) {
 	path := func(name string) string { return filepath.Join(dir, name) }
 	// A script needs its shell: the dynamic libraries are allowed already.
 	e := start(t, Options{}, pluginSpec{id: "storage", binary: "storage",
-		extra: fmt.Sprintf(`"data_dir": %q, "read_only": [%q, %q, "/bin/sh", "/nonexistent/model"]`, path("data"), path("model"), path("tool"))})
+		extra: fmt.Sprintf(`"data_dir": %q, "read_only": [%q, %q, "/bin/sh", "/nonexistent/model", "/nonexistent/extra"], "optional": {"/nonexistent/extra/": " Works without. ", "/bin/sh": "No shell."}`, path("data"), path("model"), path("tool"))})
 
 	st := pluginStatus(t, e.sup, "storage")
 	if st.State != StateReady || len(st.Missing) != 1 || st.Missing[0] != "/nonexistent/model" {
 		t.Fatalf("status = %s (%s), missing %v", st.State, st.Reason, st.Missing)
+	}
+	if len(st.Absent) != 1 || st.Absent[0] != "/nonexistent/extra" || st.Optional["/nonexistent/extra"] != "Works without." {
+		t.Errorf("absent %v, optional %v", st.Absent, st.Optional)
 	}
 
 	report := storageCall(t, e.sup, map[string]any{"read": path("model"), "write_at": path("model"), "content": "overwritten", "run": path("tool")})
@@ -128,6 +132,26 @@ func TestReadOnlyPaths(t *testing.T) {
 	}
 	if report := storageCall(t, e.sup, map[string]any{"run": filepath.Join(path("data"), "dropped")}); report.RunError == "" {
 		t.Error("a file of the data directory was run")
+	}
+}
+
+// An optional path that cannot be looked up is not one that is absent.
+func TestMissingPaths(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	absent, unreachable := file+"-absent", filepath.Join(file, "below")
+	d := Descriptor{
+		ReadOnly: []string{file, absent, unreachable},
+		Optional: map[string]string{file: "a", absent: "b", unreachable: "c"},
+	}
+	missing, without := d.missingPaths()
+	if !slices.Equal(missing, []string{unreachable}) || !slices.Equal(without, []string{absent}) {
+		t.Errorf("missing %v, absent %v", missing, without)
 	}
 }
 
@@ -239,9 +263,19 @@ func TestStorageDescriptor(t *testing.T) {
 		"relative read-only path":       {func(d *Descriptor) { d.ReadOnly = []string{"model"} }, "absolute"},
 		"read-only path in the data":    {func(d *Descriptor) { d.DataDir = root + "/data"; d.ReadOnly = []string{root + "/data/m"} }, "data_dir"},
 		"read-only path above the data": {func(d *Descriptor) { d.DataDir = root + "/bin/data"; d.ReadOnly = []string{root + "/bin"} }, "data_dir"},
-		"data in the libraries":         {func(d *Descriptor) { d.DataDir = "/usr/lib/lightness-plugin" }, "overlaps"},
-		"two CPU limits":                {func(d *Descriptor) { d.Limits = Limits{CPUUnlimited: true, CPUSeconds: 5} }, "exclude"},
-		"negative cap":                  {func(d *Descriptor) { d.Limits.ResidentBytes = -1 }, "negative"},
+		"optional path": {func(d *Descriptor) {
+			d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/m/": "By words."}
+		}, ""},
+		"optional path not given": {func(d *Descriptor) {
+			d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/n": "By words."}
+		}, "not a path of read_only"},
+		"optional path given twice": {func(d *Descriptor) {
+			d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/m": "By words.", "/opt/m/": "By hand."}
+		}, "given twice"},
+		"optional path unexplained": {func(d *Descriptor) { d.ReadOnly, d.Optional = []string{"/opt/m"}, map[string]string{"/opt/m": " "} }, "does not say"},
+		"data in the libraries":     {func(d *Descriptor) { d.DataDir = "/usr/lib/lightness-plugin" }, "overlaps"},
+		"two CPU limits":            {func(d *Descriptor) { d.Limits = Limits{CPUUnlimited: true, CPUSeconds: 5} }, "exclude"},
+		"negative cap":              {func(d *Descriptor) { d.Limits.ResidentBytes = -1 }, "negative"},
 	} {
 		d := base()
 		test.change(&d)

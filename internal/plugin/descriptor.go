@@ -51,6 +51,10 @@ type Descriptor struct {
 	// run, such as a model or a command. A path that does not exist is
 	// reported and does not stop the plugin.
 	ReadOnly []string `json:"read_only,omitempty" yaml:"read_only,omitempty"`
+	// Optional names the paths of ReadOnly the plugin does without, each with
+	// what its absence changes, a sentence for the administration. Their
+	// absence is shown as information, not as a fault.
+	Optional map[string]string `json:"optional,omitempty" yaml:"optional,omitempty"`
 	// Settings are values for the plugin from the operator, such as the
 	// address of a service. Each call carries them, as a JSON object. The
 	// administration does not show them.

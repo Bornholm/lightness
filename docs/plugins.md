@@ -44,6 +44,7 @@ A descriptor is a `.json`, `.yaml` or `.yml` file. Other files and subdirectorie
 | `limits.concurrency` | no | Concurrent calls to the plugin. Default 4. |
 | `data_dir` | no | A directory the plugin keeps between launches. A relative path starts from the descriptor directory. See [Durable files](#durable-files). |
 | `read_only` | no | Absolute paths the plugin may read and run, such as a model or a command. |
+| `optional` | no | The paths of `read_only` the plugin does without, each with a sentence that says what its absence changes. See [Durable files](#durable-files). |
 | `destinations` | no | Approved outbound destinations for tools with an external effect. See [Known limitations](#known-limitations). |
 | `network.ports` | no | Gives the plugin network access. TCP ports it may connect to. Default 80 and 443 when `network` is present. See [Network access](#network-access). |
 | `network.allowed_hosts` | no | Internal host names or addresses the plugin may reach, such as a search service next to the server. No scheme, no port. |
@@ -87,6 +88,8 @@ Without `data_dir`, a plugin keeps nothing: its working directory goes away when
 
 `read_only` opens more paths of the host for reading and execution, directories with everything below them. A path cannot overlap a `data_dir`, of this plugin or of another: the plugin could then run what was written there. A path cannot overlap the directory of the descriptors either. If a path does not exist, the plugin starts without it. The page `/admin/tools` and the log then give the path. The supervisor looks for the paths again at each launch of the plugin.
 
+If the plugin does without a path, add it to `optional` too, with a sentence for the administrators. When the path does not exist, `/admin/tools` shows that sentence instead of a warning, and the log gives the path at the level `INFO`. The supervisor refuses the plugin if the path is not in `read_only` or has no sentence. A path that exists but that the server cannot reach still gives a warning. In YAML, put the sentence in quotes.
+
 Before the plugin runs, the launcher checks from the inside that the data directory takes files and that the plugin cannot write to the read-only paths, whatever their permissions on the host. It does so by creating and removing an empty file named `.lightness-probe-*`, and by opening read-only files for writing without changing them. The plugin is refused if a check fails.
 
 ```yaml
@@ -94,6 +97,8 @@ data_dir: /var/lib/lightness-plugins/library
 read_only:
   - /opt/lightness/models/embeddings
   - /usr/bin/pdftotext
+optional:
+  /opt/lightness/models/embeddings: "Aucun modèle d'embeddings n'est installé. La recherche dans les documents se fait par les mots seulement."
 ```
 
 ### Memory
@@ -214,6 +219,8 @@ read_only:
   - /opt/lightness/models/ocr
   - /usr/bin/pdftotext
   - /usr/bin/pdftoppm
+optional:
+  /opt/lightness/models/embeddings: "Aucun modèle d'embeddings n'est installé. La recherche dans les documents se fait par les mots seulement."
 settings:
   model_dir: /opt/lightness/models/embeddings
   pdftotext: /usr/bin/pdftotext
